@@ -40,18 +40,32 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // Constructor
 // [OLD BUG] Enabled validation layers unconditionally even in Release builds:
 // CogentEngine::CogentEngine() : graphicsDevice(true), gBuffer(graphicsDevice, WIDTH, HEIGHT)
-CogentEngine::CogentEngine(bool startInEditor)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
     : graphicsDevice(false),
 #endif
-      gBuffer(graphicsDevice, WIDTH, HEIGHT)
+      gBuffer(graphicsDevice, WIDTH, HEIGHT),
+      startupImportPaths(std::move(initialImports)),
+      startWithStress5k(stressTest5k),
+      startWithStressPhys(stressTestPhys)
 {
-    if (startInEditor) {
+    if (startInEditor || stressTest5k || stressTestPhys || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
+}
+
+void CogentEngine::drop_callback(GLFWwindow* window, int count, const char** paths) {
+    auto app = reinterpret_cast<CogentEngine*>(glfwGetWindowUserPointer(window));
+    if (!app || count <= 0 || !paths) return;
+    for (int i = 0; i < count; ++i) {
+        if (paths[i]) app->pendingDroppedFiles.emplace_back(paths[i]);
+    }
 }
 
 void CogentEngine::framebufferResizeCallback(GLFWwindow* window, int width, int height) {
@@ -110,6 +124,7 @@ void CogentEngine::initWindow() {
     glfwSetWindowUserPointer(window, this); // Important for callbacks
     glfwSetCursorPosCallback(window, mouse_callback);
     glfwSetFramebufferSizeCallback(window, framebufferResizeCallback);
+    glfwSetDropCallback(window, drop_callback);
     
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 }
@@ -165,7 +180,8 @@ void CogentEngine::initResources() {
     gridPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, { descriptorSetLayout });
     
     LOG_INFO("Generating Primitive Meshes...");
-    meshes.resize(4); // 0=Cube, 1=Sphere, 2=Capsule, 3=Plane
+    // [OLD CODE] meshes.resize(4); // 0=Cube, 1=Sphere, 2=Capsule, 3=Plane
+    meshes.resize(MESH_COUNT); // 0=Cube, 1=Sphere, 2=Capsule, 3=Plane, 4=Cylinder, 5=Cone, 6=Torus
     PrimitiveMesh generator;
 
     generator.createCube();
@@ -173,10 +189,13 @@ void CogentEngine::initResources() {
     // meshes[0].loadFromMesh(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), generator.vertices, generator.indices);
     meshes[0].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
 
-    generator.createSphere(1.0f, 64, 64);
+    // [OLD CODE] 64x64 sphere generated 8,192 triangles per instance (15M+ tris at 5,000 objects):
+    // generator.createSphere(1.0f, 64, 64);
+    generator.createSphere(1.0f, 32, 20);
     meshes[1].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
 
-    generator.createCapsule(0.5f, 2.0f, 32, 16);
+    // [OLD CODE] generator.createCapsule(0.5f, 2.0f, 32, 16);
+    generator.createCapsule(0.5f, 2.0f, 20, 10);
     meshes[2].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
 
     // Plane mesh for ground (Z-up world -> XY plane at Z=0, normal +Z, CCW winding)
@@ -193,6 +212,16 @@ void CogentEngine::initResources() {
     generator.vertices.push_back({{-5.0f,  5.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}});
     generator.indices = {0, 1, 2, 2, 3, 0};
     meshes[3].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
+
+    // 4. Cylinder, 5. Cone, 6. Torus (Phase 2 expanded built-in primitives)
+    generator.createCylinder(0.5f, 1.5f, 24);
+    meshes[MESH_CYLINDER].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
+
+    generator.createCone(0.5f, 1.4f, 24);
+    meshes[MESH_CONE].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
+
+    generator.createTorus(0.55f, 0.20f, 28, 16);
+    meshes[MESH_TORUS].loadFromMesh(graphicsDevice, generator.vertices, generator.indices);
 
     createTextureSampler(); 
     // createLightingDescriptors();  // REMOVED: Handled by DeferredLightingPass
@@ -220,8 +249,9 @@ void CogentEngine::initResources() {
     screenSpaceShadows = std::make_unique<ScreenSpaceShadows>(graphicsDevice, swapchainExtent);
     screenSpaceShadows->updateDescriptorSets(gBuffer.getDepthImageView(), textureSampler, uniformBuffers[0]);
 
-    // Initialize CSM ShadowPass (3-cascade 2048x2048 directional shadow map)
-    shadowPass = std::make_unique<ShadowPass>(graphicsDevice);
+    // Initialize CSM ShadowPass (3-cascade 2048x2048 directional shadow map with GPU Instancing SSBO layout)
+    // [OLD CODE] shadowPass = std::make_unique<ShadowPass>(graphicsDevice);
+    shadowPass = std::make_unique<ShadowPass>(graphicsDevice, textureDescriptorLayout);
 
     // Initialize VisibilitySystem (CPU Frustum Culling integrated into render loop!)
     visibilitySystem = std::make_unique<Cogent::Renderer::VisibilitySystem>();
@@ -259,6 +289,7 @@ void CogentEngine::initResources() {
     editorUI.Init(window, graphicsDevice.getInstance(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getDevice(), 
                 indices.graphicsFamily.value(),
                 graphicsDevice.getGraphicsQueue(), lightingRenderPass, 2);
+    editorUI.assetRegistry = &assetRegistry;
 
     // Apply persisted display mode / VSync if different from initial startup
     if (editorUI.settings.displayMode != currentDisplayMode) {
@@ -343,6 +374,7 @@ void CogentEngine::initResources() {
     gameObjects.back().color = glm::vec4(1.0f, 0.96f, 0.88f, 1.0f);
     gameObjects.back().emissive = 2.6f;
     gameObjects.back().isLight = true;
+    gameObjects.back().physics.enabled = false;
     gameObjects.back().lightColor = glm::vec3(1.0f, 0.96f, 0.88f);
     gameObjects.back().lightIntensity = 6.5f;
     gameObjects.back().lightRange = 9.0f;
@@ -356,6 +388,7 @@ void CogentEngine::initResources() {
     gameObjects.back().color = glm::vec4(0.30f, 0.55f, 1.0f, 1.0f);
     gameObjects.back().emissive = 2.2f;
     gameObjects.back().isLight = true;
+    gameObjects.back().physics.enabled = false;
     gameObjects.back().lightColor = glm::vec3(0.30f, 0.55f, 1.0f);
     gameObjects.back().lightIntensity = 5.5f;
     gameObjects.back().lightRange = 9.0f;
@@ -369,6 +402,7 @@ void CogentEngine::initResources() {
     gameObjects.back().color = glm::vec4(1.0f, 0.58f, 0.20f, 1.0f);
     gameObjects.back().emissive = 2.2f;
     gameObjects.back().isLight = true;
+    gameObjects.back().physics.enabled = false;
     gameObjects.back().lightColor = glm::vec3(1.0f, 0.58f, 0.20f);
     gameObjects.back().lightIntensity = 5.5f;
     gameObjects.back().lightRange = 9.0f;
@@ -379,6 +413,46 @@ void CogentEngine::initResources() {
     // Select Center Cube by default and sync selectedObject properly
     selectedObjectIndex = 1;
     selectedObject = gameObjects[1].getPushConstant();
+
+    // [PHASE 4] Initialize Jolt Physics v5.2.0 World
+    physicsWorld = std::make_unique<Cogent::Physics::PhysicsWorld>();
+    physicsWorld->init(static_cast<uint32_t>((std::max)(1, editorUI.settings.workerThreads)));
+
+    if (startWithStress5k) {
+        spawnStressTest5000();
+    } else if (startWithStressPhys) {
+        spawnStressTestPhysics200();
+    }
+    for (const auto& impPath : startupImportPaths) {
+        importAssetFromFile(impPath, true);
+    }
+    startupImportPaths.clear();
+}
+
+void CogentEngine::configureDefaultPhysics(GameObject& obj) const {
+    obj.physics.friction    = editorUI.settings.defaultFriction;
+    obj.physics.restitution = editorUI.settings.defaultRestitution;
+    if (obj.isLight || obj.meshID == MESH_EMPTY) {
+        obj.physics.enabled = false;
+        return;
+    }
+    obj.physics.enabled = true;
+    if (obj.meshID == MESH_PLANE) {
+        obj.physics.motionType = PhysicsMotionType::Static;
+        obj.physics.shapeType  = ColliderShapeType::Box;
+    } else if (obj.meshID == MESH_SPHERE) {
+        obj.physics.motionType = PhysicsMotionType::Dynamic;
+        obj.physics.shapeType  = ColliderShapeType::Sphere;
+    } else if (obj.meshID == MESH_CAPSULE) {
+        obj.physics.motionType = PhysicsMotionType::Dynamic;
+        obj.physics.shapeType  = ColliderShapeType::Capsule;
+    } else if (obj.meshID == MESH_CYLINDER) {
+        obj.physics.motionType = PhysicsMotionType::Dynamic;
+        obj.physics.shapeType  = ColliderShapeType::Cylinder;
+    } else {
+        obj.physics.motionType = PhysicsMotionType::Dynamic;
+        obj.physics.shapeType  = ColliderShapeType::Box;
+    }
 }
 
 void CogentEngine::spawnObject(int meshID, glm::vec3 position) {
@@ -386,27 +460,46 @@ void CogentEngine::spawnObject(int meshID, glm::vec3 position) {
     GameObject obj;
     obj.id = (int)gameObjects.size();
     
-    if (meshID < 0 || meshID >= meshes.size()) {
+    if (meshID != MESH_EMPTY && (meshID < 0 || meshID >= static_cast<int>(meshes.size()))) {
         LOG_ERROR("Invalid MeshID: " + std::to_string(meshID));
         return;
     }
 
     obj.meshID = meshID; 
 
-    if (meshID == 0) obj.name = "Cube " + std::to_string(obj.id);
-    else if (meshID == 1) obj.name = "Sphere " + std::to_string(obj.id);
-    else if (meshID == 2) obj.name = "Capsule " + std::to_string(obj.id);
-    else if (meshID == 3) obj.name = "Plane " + std::to_string(obj.id);
-    else obj.name = "Object " + std::to_string(obj.id);
+    if (meshID == MESH_EMPTY) obj.name = "Empty Actor " + std::to_string(obj.id);
+    else if (meshID == MESH_CUBE) obj.name = "Cube " + std::to_string(obj.id);
+    else if (meshID == MESH_SPHERE) obj.name = "Sphere " + std::to_string(obj.id);
+    else if (meshID == MESH_CAPSULE) obj.name = "Capsule " + std::to_string(obj.id);
+    else if (meshID == MESH_PLANE) obj.name = "Plane " + std::to_string(obj.id);
+    else if (meshID == MESH_CYLINDER) obj.name = "Cylinder " + std::to_string(obj.id);
+    else if (meshID == MESH_CONE) obj.name = "Cone " + std::to_string(obj.id);
+    else if (meshID == MESH_TORUS) obj.name = "Torus " + std::to_string(obj.id);
+    else {
+        std::string foundName = "Mesh_" + std::to_string(meshID);
+        for (const auto& entry : assetRegistry.getMeshEntries()) {
+            if (entry.meshID == meshID) {
+                foundName = entry.name + " " + std::to_string(obj.id);
+                obj.meshAssetPath = entry.sourcePath;
+                break;
+            }
+        }
+        obj.name = foundName;
+    }
     
     obj.model = glm::translate(glm::mat4(1.0f), position);
     obj.localModel = obj.model;
     obj.prevModel = obj.model;
     if (meshID >= 0 && meshID < static_cast<int>(meshes.size())) {
         obj.updateWorldAABB(meshes[meshID].getLocalAabbMin(), meshes[meshID].getLocalAabbMax());
+    } else {
+        obj.castShadows = false;
+        obj.updateWorldAABB(glm::vec3(-0.25f), glm::vec3(0.25f));
     }
     if (obj.color == glm::vec4(0.0f)) // Only set default if not already set
         obj.color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f); 
+
+    configureDefaultPhysics(obj);
 
     gameObjects.push_back(obj);
     selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
@@ -516,7 +609,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         spawnObject(1, glm::vec3(0.0f, 0.0f, 1.8f));
         auto& l = gameObjects.back();
         l.name = "Arena Key Light"; l.color = glm::vec4(1.0f, 0.88f, 0.65f, 1.0f);
-        l.emissive = 3.0f; l.isLight = true; l.lightColor = glm::vec3(1.0f, 0.88f, 0.65f);
+        l.emissive = 3.0f; l.isLight = true; l.physics.enabled = false; l.lightColor = glm::vec3(1.0f, 0.88f, 0.65f);
         l.lightIntensity = 12.0f; l.lightRange = 14.0f;
         l.model = glm::scale(l.model, glm::vec3(0.24f)); l.localModel = l.model; l.prevModel = l.model;
     } else if (templateId == 1) {
@@ -536,7 +629,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         spawnObject(1, glm::vec3(-2.4f, 1.8f, 2.2f));
         auto& pl = gameObjects.back();
         pl.name = "Rim Point Light"; pl.color = glm::vec4(0.35f, 0.60f, 1.0f, 1.0f);
-        pl.emissive = 2.6f; pl.isLight = true; pl.lightColor = glm::vec3(0.35f, 0.60f, 1.0f);
+        pl.emissive = 2.6f; pl.isLight = true; pl.physics.enabled = false; pl.lightColor = glm::vec3(0.35f, 0.60f, 1.0f);
         pl.lightIntensity = 8.0f; pl.lightRange = 12.0f;
         pl.model = glm::scale(pl.model, glm::vec3(0.2f)); pl.localModel = pl.model; pl.prevModel = pl.model;
     } else if (templateId == 2) {
@@ -595,6 +688,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         spawnObject(0, glm::vec3(0.0f, 0.0f, -2.0f));
         auto& pf = gameObjects.back();
         pf.name = "Platform 2D"; pf.color = glm::vec4(0.28f, 0.31f, 0.36f, 1.0f);
+        pf.physics.motionType = PhysicsMotionType::Static;
         pf.model = glm::scale(pf.model, glm::vec3(10.0f, 1.0f, 0.8f)); pf.localModel = pf.model; pf.prevModel = pf.model;
     }
 
@@ -604,6 +698,358 @@ void CogentEngine::applySceneTemplate(int templateId) {
     }
     updateSceneHierarchyAndAABBs();
     LOG_INFO("Loaded scene template ID: " + std::to_string(templateId));
+}
+
+void CogentEngine::spawnStressTest5000() {
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // Ground plane
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& g = gameObjects.back();
+        g.name = "Stress Ground Plane";
+        g.color = glm::vec4(0.18f, 0.20f, 0.24f, 1.0f);
+        g.roughness = 0.85f;
+        g.metallic = 0.05f;
+        g.model = glm::scale(g.model, glm::vec3(18.0f, 18.0f, 1.0f));
+        g.localModel = g.model;
+        g.prevModel = g.model;
+    }
+
+    // Spawn 5,000 instanced PBR objects in a 50 x 50 x 2 gallery grid!
+    constexpr int GRID_X = 50;
+    constexpr int GRID_Y = 50;
+    constexpr int LAYERS = 2;
+    gameObjects.reserve(GRID_X * GRID_Y * LAYERS + 4);
+
+    int nextId = static_cast<int>(gameObjects.size());
+    for (int z = 0; z < LAYERS; ++z) {
+        for (int y = 0; y < GRID_Y; ++y) {
+            for (int x = 0; x < GRID_X; ++x) {
+                GameObject obj{};
+                obj.id = nextId++;
+                obj.meshID = ((x + y + z) % 3 == 0) ? MESH_SPHERE : (((x + y) % 5 == 0) ? MESH_CAPSULE : MESH_CUBE);
+                obj.name = "Inst_" + std::to_string(obj.id);
+                float px = (static_cast<float>(x) - GRID_X * 0.5f) * 1.45f;
+                float py = (static_cast<float>(y) - GRID_Y * 0.5f) * 1.45f;
+                float pz = 0.55f + static_cast<float>(z) * 1.65f;
+                obj.model = glm::translate(glm::mat4(1.0f), glm::vec3(px, py, pz));
+                obj.model = glm::scale(obj.model, glm::vec3(0.45f));
+                obj.localModel = obj.model;
+                obj.prevModel = obj.model;
+
+                float fx = static_cast<float>(x) / static_cast<float>(GRID_X);
+                float fy = static_cast<float>(y) / static_cast<float>(GRID_Y);
+                obj.color = glm::vec4(0.25f + 0.70f * fx, 0.25f + 0.55f * fy, 0.85f - 0.55f * fx, 1.0f);
+                obj.metallic = (z == 1) ? 0.85f : 0.20f;
+                obj.roughness = 0.18f + 0.65f * fy;
+                obj.emissive = 0.0f;
+                obj.castShadows = (z == 0 && (x % 2 == 0) && (y % 2 == 0)); // 625 shadow casters + 5,000 GBuffer instances
+                if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
+                    obj.updateWorldAABB(meshes[obj.meshID].getLocalAabbMin(), meshes[obj.meshID].getLocalAabbMax());
+                }
+                gameObjects.push_back(std::move(obj));
+            }
+        }
+    }
+
+    mainCamera.isOrthographic = false;
+    mainCamera.position = glm::vec3(0.0f, -44.0f, 22.0f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -25.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = (gameObjects.size() > 1) ? 1 : -1;
+    updateSceneHierarchyAndAABBs();
+    LOG_INFO("Phase 1 Stress Test Spawned: " + std::to_string(gameObjects.size()) + " Objects (GPU Instanced).");
+}
+
+void CogentEngine::spawnStressTestPhysics200() {
+    if (physicsSimActive && physicsWorld) {
+        physicsWorld->endSimulation();
+        physicsSimActive = false;
+        playModeSnapshot.clear();
+    }
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // 1. Static Ground Plane (top rests cleanly at Z = 0.0)
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& g = gameObjects.back();
+        g.name = "Physics Floor (Static)";
+        g.color = glm::vec4(0.18f, 0.20f, 0.24f, 1.0f);
+        g.roughness = 0.82f;
+        g.metallic = 0.05f;
+        g.model = glm::scale(g.model, glm::vec3(4.5f, 4.5f, 1.0f));
+        g.localModel = g.model;
+        g.prevModel = g.model;
+        g.physics.enabled = true;
+        g.physics.motionType = PhysicsMotionType::Static;
+        g.physics.shapeType = ColliderShapeType::Box;
+        g.physics.friction = 0.70f;
+        g.physics.restitution = 0.35f;
+    }
+
+    // 2. Tilted Static Ramp so falling tower bodies roll, deflect & collide dynamically in 3D
+    spawnObject(MESH_CUBE, glm::vec3(0.0f, 0.0f, 0.45f));
+    {
+        auto& r = gameObjects.back();
+        r.name = "Deflector Ramp (Static)";
+        r.color = glm::vec4(0.83f, 0.69f, 0.22f, 1.0f);
+        r.metallic = 0.75f;
+        r.roughness = 0.28f;
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.45f));
+        m = glm::rotate(m, glm::radians(16.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        m = glm::scale(m, glm::vec3(7.0f, 3.2f, 0.35f));
+        r.model = m;
+        r.localModel = m;
+        r.prevModel = m;
+        r.physics.enabled = true;
+        r.physics.motionType = PhysicsMotionType::Static;
+        r.physics.shapeType = ColliderShapeType::Box;
+        r.physics.friction = 0.50f;
+        r.physics.restitution = 0.45f;
+    }
+
+    // 3. Spawn 200 Dynamic RigidBodies (5 x 5 x 8 multi-shape stack: Cubes, Spheres, Capsules, Cylinders)
+    constexpr int NX = 5, NY = 5, NZ = 8;
+    gameObjects.reserve(NX * NY * NZ + 4);
+    int idx = 0;
+    for (int z = 0; z < NZ; ++z) {
+        for (int y = 0; y < NY; ++y) {
+            for (int x = 0; x < NX; ++x) {
+                int shapeCycle = (x + y * 2 + z) % 4;
+                int meshId = MESH_CUBE;
+                if (shapeCycle == 1) meshId = MESH_SPHERE;
+                else if (shapeCycle == 2) meshId = MESH_CAPSULE;
+                else if (shapeCycle == 3) meshId = MESH_CYLINDER;
+
+                float jitterX = ((idx % 3) - 1) * 0.06f;
+                float jitterY = (((idx / 3) % 3) - 1) * 0.06f;
+                float px = (static_cast<float>(x) - (NX - 1) * 0.5f) * 1.15f + jitterX;
+                float py = (static_cast<float>(y) - (NY - 1) * 0.5f) * 1.15f + jitterY;
+                float pz = 1.6f + static_cast<float>(z) * 1.25f;
+
+                spawnObject(meshId, glm::vec3(px, py, pz));
+                auto& o = gameObjects.back();
+                o.name = "PhysBody_" + std::to_string(idx);
+
+                float fx = static_cast<float>(x) / static_cast<float>(NX - 1);
+                float fz = static_cast<float>(z) / static_cast<float>(NZ - 1);
+                o.color = glm::vec4(0.25f + 0.65f * fz, 0.35f + 0.45f * fx, 0.88f - 0.55f * fz, 1.0f);
+                o.metallic = (shapeCycle == 1) ? 0.82f : 0.25f;
+                o.roughness = 0.25f + 0.50f * fx;
+
+                float sc = (meshId == MESH_CAPSULE) ? 0.42f : ((meshId == MESH_CYLINDER) ? 0.52f : 0.68f);
+                o.model = glm::scale(o.model, glm::vec3(sc));
+                o.localModel = o.model;
+                o.prevModel = o.model;
+
+                o.physics.enabled = true;
+                o.physics.motionType = PhysicsMotionType::Dynamic;
+                o.physics.mass = 1.0f + 0.5f * static_cast<float>(shapeCycle);
+                o.physics.friction = 0.55f;
+                o.physics.restitution = (meshId == MESH_SPHERE) ? 0.65f : 0.32f;
+                ++idx;
+            }
+        }
+    }
+
+    mainCamera.isOrthographic = false;
+    mainCamera.position = glm::vec3(0.0f, -15.5f, 8.2f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -22.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = (gameObjects.size() > 2) ? 2 : -1;
+    updateSceneHierarchyAndAABBs();
+
+    // Auto-start Play mode so Jolt Physics simulates the 200-body tower collapse immediately!
+    editorUI.isPlaying = true;
+    LOG_INFO("Phase 4 Stress Test Spawned: 200 Dynamic RigidBodies + 2 Static Colliders (Jolt Physics v5.2.0).");
+}
+
+void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
+    uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
+    if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
+
+    VkDescriptorBufferInfo ssboInfo{};
+    ssboInfo.buffer = instanceBuffers[f]->getBuffer();
+    ssboInfo.offset = 0;
+    ssboInfo.range  = instanceBuffers[f]->getBufferSize();
+
+    VkWriteDescriptorSet ssboWrite{};
+    ssboWrite.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    ssboWrite.dstSet          = textureDescriptorSets[f];
+    ssboWrite.dstBinding      = 1;
+    ssboWrite.dstArrayElement = 0;
+    ssboWrite.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    ssboWrite.descriptorCount = 1;
+    ssboWrite.pBufferInfo     = &ssboInfo;
+
+    vkUpdateDescriptorSets(graphicsDevice.getDevice(), 1, &ssboWrite, 0, nullptr);
+}
+
+void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
+    uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
+    if (!instanceBuffers[f] || meshes.empty()) return;
+
+    gbufferBatches.clear();
+    shadowBatches.clear();
+    frameInstanceScratch.clear();
+
+    const size_t meshCount = meshes.size();
+    std::vector<std::vector<const GameObject*>> gbufBuckets(meshCount);
+    std::vector<std::vector<const GameObject*>> shadBuckets(meshCount);
+
+    // 1. Bucket visible objects for GBuffer pass (O(N) linear time)
+    for (const GameObject* objPtr : visibleObjects) {
+        if (!objPtr || !objPtr->visible) continue;
+        if (objPtr->meshID >= 0 && static_cast<size_t>(objPtr->meshID) < meshCount) {
+            gbufBuckets[objPtr->meshID].push_back(objPtr);
+        }
+    }
+
+    // 2. Bucket shadow-casting objects for CSM Shadow pass
+    if (editorUI.settings.enableShadows) {
+        for (const auto& obj : gameObjects) {
+            if (!obj.visible || !obj.castShadows || obj.isLight) continue;
+            if (obj.meshID >= 0 && static_cast<size_t>(obj.meshID) < meshCount) {
+                shadBuckets[obj.meshID].push_back(&obj);
+            }
+        }
+    }
+
+    frameInstanceScratch.reserve(visibleObjects.size() + gameObjects.size());
+
+    auto appendBuckets = [&](const std::vector<std::vector<const GameObject*>>& buckets, std::vector<DrawBatch>& outBatches) {
+        for (size_t m = 0; m < meshCount; ++m) {
+            if (buckets[m].empty()) continue;
+            uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
+            if (firstIdx >= MAX_GPU_INSTANCES) break;
+
+            uint32_t added = 0;
+            for (const GameObject* o : buckets[m]) {
+                if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
+                const auto& mat = assetRegistry.getMaterial(o->materialID);
+                GPUInstanceData inst{};
+                inst.model        = o->model;
+                inst.prevModel    = o->prevModel;
+                inst.color        = o->color * mat.baseColorTint;
+                inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
+                inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, mat.flags);
+                frameInstanceScratch.push_back(inst);
+                ++added;
+            }
+            if (added > 0) {
+                outBatches.push_back({ static_cast<int>(m), firstIdx, added });
+            }
+        }
+    };
+
+    appendBuckets(gbufBuckets, gbufferBatches);
+    appendBuckets(shadBuckets, shadowBatches);
+
+    lastGbufferDrawCalls = static_cast<uint32_t>(gbufferBatches.size());
+    lastShadowDrawCalls  = editorUI.settings.enableShadows
+        ? static_cast<uint32_t>(shadowBatches.size() * ShadowPass::CASCADE_COUNT)
+        : 0u;
+
+    if (instanceBuffers[f]->update(frameInstanceScratch)) {
+        updateInstanceDescriptor(f);
+    }
+}
+
+void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpawn) {
+    if (filepath.empty()) return;
+    vkDeviceWaitIdle(graphicsDevice.getDevice());
+
+    auto res = Cogent::Resources::AssetImporter::ImportAsset(
+        graphicsDevice,
+        assetRegistry,
+        meshes,
+        importedTextures,
+        filepath,
+        editorUI.settings.defaultImportScale
+    );
+
+    if (!res.success) {
+        editorUI.NotifyToast("Import Failed", res.errorMessage, 2);
+        return;
+    }
+
+    // Refresh Bindless Texture Array descriptors across all frames-in-flight
+    if (res.texSlot > 0) {
+        for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+            assetRegistry.writeTextureArrayDescriptor(graphicsDevice.getDevice(), textureDescriptorSets[f], 0);
+        }
+    }
+
+    if (res.isTexture) {
+        if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) {
+            auto& sel = gameObjects[selectedObjectIndex];
+            sel.materialID = res.materialID;
+            sel.albedoTexPath = res.albedoTexPath;
+            sel.color = glm::vec4(1.0f);
+            editorUI.NotifyToast("Texture Applied", res.assetName + " -> " + sel.name, 0);
+        } else {
+            editorUI.NotifyToast("Texture Imported", res.assetName + " (Slot #" + std::to_string(res.texSlot) + ")", 0);
+        }
+    } else if (autoSpawn && res.meshID >= 0 && res.meshID < static_cast<int>(meshes.size())) {
+        glm::vec3 spawnPos = mainCamera.position + mainCamera.front * 4.5f;
+        glm::vec3 lmin = meshes[res.meshID].getLocalAabbMin();
+        if (spawnPos.z + lmin.z < 0.0f) spawnPos.z = -lmin.z;
+
+        spawnObject(res.meshID, spawnPos);
+        auto& obj = gameObjects.back();
+        obj.name = res.assetName;
+        obj.materialID = res.materialID;
+        obj.color = res.baseColor;
+        obj.metallic = res.metallic;
+        obj.roughness = res.roughness;
+        obj.meshAssetPath = res.sourcePath;
+        obj.albedoTexPath = res.albedoTexPath;
+        updateSceneHierarchyAndAABBs();
+        selectedObject = obj.getPushConstant();
+
+        std::string det = std::to_string(res.vertexCount) + " verts" + (res.loadedFromCache ? " (.cmesh cache)" : "");
+        editorUI.NotifyToast("Imported 3D Asset", res.assetName + " (" + det + ")", 0);
+    }
+}
+
+void CogentEngine::resolveLoadedSceneAssets() {
+    bool anyTextureUpdated = false;
+    vkDeviceWaitIdle(graphicsDevice.getDevice());
+
+    for (auto& obj : gameObjects) {
+        if (!obj.meshAssetPath.empty()) {
+            auto res = Cogent::Resources::AssetImporter::ImportMesh(
+                graphicsDevice, assetRegistry, meshes, importedTextures, obj.meshAssetPath, editorUI.settings.defaultImportScale
+            );
+            if (res.success) {
+                obj.meshID = res.meshID;
+                if (res.texSlot > 0) {
+                    if (obj.materialID == 0) obj.materialID = res.materialID;
+                    anyTextureUpdated = true;
+                }
+            }
+        }
+        if (!obj.albedoTexPath.empty()) {
+            auto tres = Cogent::Resources::AssetImporter::ImportTexture(
+                graphicsDevice, assetRegistry, importedTextures, obj.albedoTexPath
+            );
+            if (tres.success) {
+                obj.materialID = tres.materialID;
+                anyTextureUpdated = true;
+            }
+        }
+    }
+    if (anyTextureUpdated) {
+        for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+            assetRegistry.writeTextureArrayDescriptor(graphicsDevice.getDevice(), textureDescriptorSets[f], 0);
+        }
+    }
+    updateSceneHierarchyAndAABBs();
 }
 
 void CogentEngine::mainLoop() {
@@ -638,6 +1084,71 @@ void CogentEngine::mainLoop() {
             cfg.pendingTemplateLoad = -1;
             applySceneTemplate(tpl);
         }
+        if (editorUI.requestSpawnStress5k) {
+            editorUI.requestSpawnStress5k = false;
+            spawnStressTest5000();
+        }
+        if (editorUI.requestSpawnStressPhys) {
+            editorUI.requestSpawnStressPhys = false;
+            spawnStressTestPhysics200();
+        }
+        // [PHASE 2] Process Drag-and-Drop files from OS Explorer & EditorUI Import Modal
+        if (!pendingDroppedFiles.empty()) {
+            auto files = std::move(pendingDroppedFiles);
+            pendingDroppedFiles.clear();
+            if (currentState != AppState::EDITOR) currentState = AppState::EDITOR;
+            for (const auto& f : files) importAssetFromFile(f, true);
+        }
+        if (!editorUI.pendingImportPaths.empty()) {
+            auto files = std::move(editorUI.pendingImportPaths);
+            editorUI.pendingImportPaths.clear();
+            for (const auto& f : files) importAssetFromFile(f, true);
+        }
+        if (editorUI.requestResolveSceneAssets) {
+            editorUI.requestResolveSceneAssets = false;
+            resolveLoadedSceneAssets();
+        }
+        if (startWithStress5k) {
+            static float stressLogAccum = 0.0f;
+            static uint32_t stressFrames = 0;
+            stressLogAccum += deltaTime;
+            stressFrames++;
+            if (stressLogAccum >= 1.0f) {
+                float avgFps = static_cast<float>(stressFrames) / stressLogAccum;
+                LOG_INFO("[STRESS-5K] FPS=" + std::to_string(static_cast<int>(avgFps))
+                    + " | Visible=" + std::to_string(visibleObjects.size()) + "/" + std::to_string(gameObjects.size())
+                    + " | DrawCalls=" + std::to_string(lastGbufferDrawCalls + lastShadowDrawCalls)
+                    + " (GBuf=" + std::to_string(lastGbufferDrawCalls) + ", Shadow=" + std::to_string(lastShadowDrawCalls) + ")");
+                stressLogAccum = 0.0f;
+                stressFrames = 0;
+            }
+        }
+        if (startWithStressPhys && physicsWorld) {
+            static float physLogAccum = 0.0f;
+            static uint32_t physFrames = 0;
+            physLogAccum += deltaTime;
+            physFrames++;
+            if (physLogAccum >= 1.0f) {
+                float avgFps = static_cast<float>(physFrames) / physLogAccum;
+                float minDynZ = 9999.0f;
+                for (const auto& o : gameObjects) {
+                    if (o.physics.enabled && o.physics.motionType == PhysicsMotionType::Dynamic) {
+                        minDynZ = (std::min)(minDynZ, o.model[3].z);
+                    }
+                }
+                char pBuf[256];
+                snprintf(pBuf, sizeof(pBuf), "[STRESS-PHYS] FPS=%d | Bodies=%u (Dyn=%u) | StepMs=%.3f | Collisions=%llu | MinDynZ=%.3f",
+                    static_cast<int>(avgFps),
+                    physicsWorld->getActiveBodyCount(),
+                    physicsWorld->getDynamicBodyCount(),
+                    physicsWorld->getLastStepMs(),
+                    static_cast<unsigned long long>(physicsWorld->getTotalCollisionCount()),
+                    minDynZ);
+                LOG_INFO(std::string(pBuf));
+                physLogAccum = 0.0f;
+                physFrames = 0;
+            }
+        }
 
         // F11 shortcut toggles Borderless Fullscreen <-> Windowed anywhere!
         bool f11Now = (glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS);
@@ -655,16 +1166,44 @@ void CogentEngine::mainLoop() {
             obj.prevModel = obj.model;
         }
 
-        // Animate / Physics Simulation ONLY when PLAY mode is active (so Edit mode Gizmo dragging is NEVER overwritten!)
-        if (currentState == AppState::EDITOR && editorUI.isPlaying && !gameObjects.empty()) {
-            if (playVelZ.size() != gameObjects.size()) playVelZ.assign(gameObjects.size(), 0.0f);
-
-            // Rotate Center Cube gently in-place during PLAY mode
-            if (gameObjects.size() > 1 && gameObjects[1].meshID == 0) {
-                gameObjects[1].model = glm::rotate(gameObjects[1].model, deltaTime * 0.6f, glm::vec3(0.0f, 0.0f, 1.0f));
-                gameObjects[1].localModel = gameObjects[1].model;
+        // [PHASE 4] Real 3D RigidBody Physics Simulation via Jolt Physics v5.2.0 + Exact Play/Stop Snapshot
+        const bool playOrPaused = (currentState == AppState::EDITOR) && (editorUI.isPlaying || editorUI.isPlayPaused());
+        if (playOrPaused && !physicsSimActive && !gameObjects.empty()) {
+            playModeSnapshot = gameObjects;
+            if (cfg.enablePhysicsInPlay && physicsWorld) {
+                std::vector<Cogent::Physics::MeshLocalBounds> bounds(meshes.size());
+                for (size_t m = 0; m < meshes.size(); ++m) {
+                    bounds[m].min = meshes[m].getLocalAabbMin();
+                    bounds[m].max = meshes[m].getLocalAabbMax();
+                }
+                physicsWorld->beginSimulation(gameObjects, bounds, cfg);
             }
-            // Orbiting Light (Index 3)
+            physicsSimActive = true;
+        } else if (!playOrPaused && physicsSimActive) {
+            if (physicsWorld) {
+                physicsWorld->endSimulation();
+            }
+            if (!playModeSnapshot.empty()) {
+                gameObjects = playModeSnapshot;
+                playModeSnapshot.clear();
+                if (selectedObjectIndex >= static_cast<int>(gameObjects.size())) {
+                    selectedObjectIndex = gameObjects.empty() ? -1 : static_cast<int>(gameObjects.size()) - 1;
+                }
+                if (selectedObjectIndex >= 0) {
+                    selectedObject = gameObjects[selectedObjectIndex].getPushConstant();
+                }
+                updateSceneHierarchyAndAABBs();
+            }
+            editorUI.lastPhysicsBodyCount    = 0;
+            editorUI.lastPhysicsDynamicCount = 0;
+            editorUI.lastPhysicsStepMs       = 0.0f;
+            editorUI.lastPhysicsCollisions   = 0;
+            physicsSimActive = false;
+            LOG_INFO("Play Mode Stopped: Restored pre-play scene transform snapshot.");
+        }
+
+        if (currentState == AppState::EDITOR && editorUI.isPlaying && !editorUI.isPlayPaused() && !gameObjects.empty()) {
+            // Orbiting Light (Demo Scene Index 3)
             if (gameObjects.size() > 3 && gameObjects[3].isLight) {
                 float radius = 2.4f;
                 float speed = 1.2f;
@@ -674,6 +1213,22 @@ void CogentEngine::mainLoop() {
                 gameObjects[3].model = glm::translate(glm::mat4(1.0f), glm::vec3(x, y, 1.3f));
                 gameObjects[3].model = glm::scale(gameObjects[3].model, glm::vec3(0.22f));
                 gameObjects[3].localModel = gameObjects[3].model;
+            }
+
+            if (cfg.enablePhysicsInPlay && physicsWorld && physicsWorld->isSimulating()) {
+                physicsWorld->step(deltaTime, gameObjects, cfg);
+                editorUI.lastPhysicsBodyCount    = physicsWorld->getActiveBodyCount();
+                editorUI.lastPhysicsDynamicCount = physicsWorld->getDynamicBodyCount();
+                editorUI.lastPhysicsStepMs       = physicsWorld->getLastStepMs();
+                editorUI.lastPhysicsCollisions   = physicsWorld->getTotalCollisionCount();
+            }
+            /* [OLD CODE] Legacy 1D vertical gravity + floor bounce loop (replaced by real 3D Jolt Physics v5.2.0):
+            if (playVelZ.size() != gameObjects.size()) playVelZ.assign(gameObjects.size(), 0.0f);
+
+            // Rotate Center Cube gently in-place during PLAY mode
+            if (gameObjects.size() > 1 && gameObjects[1].meshID == 0) {
+                gameObjects[1].model = glm::rotate(gameObjects[1].model, deltaTime * 0.6f, glm::vec3(0.0f, 0.0f, 1.0f));
+                gameObjects[1].localModel = gameObjects[1].model;
             }
             // Live Physics Gravity & Floor Bounce when enabled in Engine Settings -> Physics!
             if (cfg.enablePhysicsInPlay && deltaTime > 0.0f && deltaTime < 0.1f) {
@@ -693,7 +1248,8 @@ void CogentEngine::mainLoop() {
                     }
                 }
             }
-        } else {
+            */
+        } else if (!playOrPaused) {
             playVelZ.clear();
         }
 
@@ -729,6 +1285,9 @@ void CogentEngine::mainLoop() {
         }
 
         editorUI.visibleObjectCount = visibleObjects.size();
+        editorUI.lastGbufferDrawCalls = lastGbufferDrawCalls;
+        editorUI.lastShadowDrawCalls  = lastShadowDrawCalls;
+        editorUI.lastDrawCallCount    = lastGbufferDrawCalls + lastShadowDrawCalls;
         editorUI.Update(currentState, projectMode, showCursor, deltaTime, mainCamera, selectedObject, gameObjects, selectedObjectIndex, sceneDescriptorSet, [&](int meshID) {
             spawnObject(meshID, mainCamera.position + mainCamera.front * 5.0f); 
         }, &renderingViewportSize, { (float)swapchainExtent.width, (float)swapchainExtent.height });
@@ -798,7 +1357,11 @@ void CogentEngine::cleanup() {
         vkDeviceWaitIdle(dev);
     }
     
-    // [NEW] Shutdown Job System
+    // [NEW] Shutdown Job System & Jolt Physics
+    if (physicsWorld) {
+        physicsWorld->shutdown();
+        physicsWorld.reset();
+    }
     Cogent::Threading::JobSystem::Get().Shutdown();
 
     // [FIX] Shut down EditorUI ONCE before destroying Vulkan device/surface (and unregister Logger callback!)
@@ -828,6 +1391,10 @@ void CogentEngine::cleanup() {
         m.cleanup(dev);
     }
     meshes.clear();
+    for (auto& tex : importedTextures) {
+        if (tex) tex->cleanup(dev);
+    }
+    importedTextures.clear();
     whiteTexture.cleanup(dev);
 
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -866,6 +1433,9 @@ void CogentEngine::cleanup() {
         pipelineCache.reset();
     }
 
+    for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        instanceBuffers[i].reset();
+    }
     if (descriptorPool != VK_NULL_HANDLE) vkDestroyDescriptorPool(dev, descriptorPool, nullptr);
     if (descriptorSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, descriptorSetLayout, nullptr);
     if (textureDescriptorPool != VK_NULL_HANDLE) vkDestroyDescriptorPool(dev, textureDescriptorPool, nullptr);
@@ -1449,61 +2019,74 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
 }
 
 void CogentEngine::createTextureDescriptors() {
+    /* [OLD CODE] Single texture sampler binding without GPU Instance SSBO preserved:
     VkDescriptorSetLayoutBinding samplerLayoutBinding{};
     samplerLayoutBinding.binding = 0;
-    samplerLayoutBinding.descriptorCount = 1; 
+    samplerLayoutBinding.descriptorCount = 1;
     samplerLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    samplerLayoutBinding.pImmutableSamplers = nullptr; 
     samplerLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    ...
+    */
+    // Set 1: Binding 0 = Bindless Material Texture Array (64), Binding 1 = GPU Instance SSBO
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    bindings[0].binding = 0;
+    bindings[0].descriptorCount = MAX_BINDLESS_TEXTURES;
+    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[0].pImmutableSamplers = nullptr;
+    bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    bindings[1].binding = 1;
+    bindings[1].descriptorCount = 1;
+    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[1].pImmutableSamplers = nullptr;
+    bindings[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &samplerLayoutBinding;
+    layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+    layoutInfo.pBindings = bindings.data();
 
     if (vkCreateDescriptorSetLayout(graphicsDevice.getDevice(), &layoutInfo, nullptr, &textureDescriptorLayout) != VK_SUCCESS) {
-        throw std::runtime_error("FATAL ERROR: Failed to create Texture Descriptor Layout!");
+        throw std::runtime_error("FATAL ERROR: Failed to create Bindless Texture/Instance Descriptor Layout!");
     }
 
-    VkDescriptorPoolSize poolSize{};
-    poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSize.descriptorCount = 1;
+    std::array<VkDescriptorPoolSize, 2> poolSizes{};
+    poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    poolSizes[0].descriptorCount = MAX_FRAMES_IN_FLIGHT * MAX_BINDLESS_TEXTURES;
+    poolSizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    poolSizes[1].descriptorCount = MAX_FRAMES_IN_FLIGHT;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
-    poolInfo.maxSets = 1; 
+    poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+    poolInfo.pPoolSizes = poolSizes.data();
+    poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT;
 
     if (vkCreateDescriptorPool(graphicsDevice.getDevice(), &poolInfo, nullptr, &textureDescriptorPool) != VK_SUCCESS) {
-        throw std::runtime_error("FATAL ERROR: Failed to create Texture Descriptor Pool!");
+        throw std::runtime_error("FATAL ERROR: Failed to create Texture/Instance Descriptor Pool!");
     }
+
+    std::array<VkDescriptorSetLayout, MAX_FRAMES_IN_FLIGHT> setLayouts;
+    setLayouts.fill(textureDescriptorLayout);
 
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocInfo.descriptorPool = textureDescriptorPool;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &textureDescriptorLayout;
+    allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+    allocInfo.pSetLayouts = setLayouts.data();
 
-    if (vkAllocateDescriptorSets(graphicsDevice.getDevice(), &allocInfo, &textureDescriptorSet) != VK_SUCCESS) {
-        throw std::runtime_error("FATAL ERROR: Failed to allocate Texture Descriptor Set!");
+    if (vkAllocateDescriptorSets(graphicsDevice.getDevice(), &allocInfo, textureDescriptorSets.data()) != VK_SUCCESS) {
+        throw std::runtime_error("FATAL ERROR: Failed to allocate Texture/Instance Descriptor Sets!");
     }
+    textureDescriptorSet = textureDescriptorSets[0];
 
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    imageInfo.imageView = whiteTexture.getImageView();
-    imageInfo.sampler = whiteTexture.getSampler();
-
-    VkWriteDescriptorSet descriptorWrite{};
-    descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    descriptorWrite.dstSet = textureDescriptorSet;
-    descriptorWrite.dstBinding = 0; 
-    descriptorWrite.dstArrayElement = 0;
-    descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    descriptorWrite.descriptorCount = 1;
-    descriptorWrite.pImageInfo = &imageInfo;
-
-    vkUpdateDescriptorSets(graphicsDevice.getDevice(), 1, &descriptorWrite, 0, nullptr);
+    // Initialize AssetRegistry with whiteTexture fallback at Slot 0 & create per-frame GPU Instance SSBOs
+    assetRegistry.init(whiteTexture.getImageView(), whiteTexture.getSampler());
+    for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        instanceBuffers[f] = std::make_unique<Cogent::Renderer::InstanceBuffer>(graphicsDevice, 8192);
+        assetRegistry.writeTextureArrayDescriptor(graphicsDevice.getDevice(), textureDescriptorSets[f], 0);
+        updateInstanceDescriptor(f);
+    }
 }
 
 void CogentEngine::drawFrame() {
@@ -1531,9 +2114,10 @@ void CogentEngine::drawFrame() {
         imagesInFlight[imageIndex] = inFlightFences[currentFrame];
     }
 
-    // Safe to update this frame-in-flight's UBO & LightCulling buffers now that its fence has signaled
+    // Safe to update this frame-in-flight's UBO, LightCulling & GPU Instance SSBO now that its fence has signaled
     if (currentState == AppState::EDITOR) {
         updateUniformBuffer(currentFrame);
+        buildInstanceBatches(currentFrame);
     }
 
     vkResetFences(dev, 1, &inFlightFences[currentFrame]);
@@ -1623,13 +2207,21 @@ void CogentEngine::buildRenderGraph() {
     shadowNode.name = "CSM Shadow Pass";
     shadowNode.execute = [this](VkCommandBuffer cmd, uint32_t imageIndex) {
         if (shadowPass) {
+            /* [OLD CODE] Per-object non-instanced shadow draw loop preserved:
             if (editorUI.settings.enableShadows) {
                 shadowPass->execute(cmd, gameObjects, meshes);
             } else {
-                // Empty render pass clears shadow depth to 1.0 (unshadowed) while keeping layout valid!
                 static const std::vector<GameObject> noCasters;
                 shadowPass->execute(cmd, noCasters, meshes);
             }
+            */
+            static const std::vector<DrawBatch> emptyBatches;
+            shadowPass->executeInstanced(
+                cmd,
+                textureDescriptorSets[currentFrame],
+                editorUI.settings.enableShadows ? shadowBatches : emptyBatches,
+                meshes
+            );
         }
     };
 
@@ -1689,19 +2281,24 @@ void CogentEngine::buildRenderGraph() {
         
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, 
             gBufferPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, 
-            gBufferPipeline.getPipelineLayout(), 1, 1, &textureDescriptorSet, 0, nullptr);
+        // [OLD CODE] Bound single static textureDescriptorSet and pushed constants per object:
+        // vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gBufferPipeline.getPipelineLayout(), 1, 1, &textureDescriptorSet, 0, nullptr);
+        // for (const GameObject* objPtr : visibleObjects) {
+        //     if (!objPtr || !objPtr->visible) continue;
+        //     const auto& obj = *objPtr;
+        //     ObjectPushConstant pc = obj.getPushConstant();
+        //     vkCmdPushConstants(cmd, gBufferPipeline.getPipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ObjectPushConstant), &pc);
+        //     if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
+        //         meshes[obj.meshID].draw(cmd);
+        //     }
+        // }
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            gBufferPipeline.getPipelineLayout(), 1, 1, &textureDescriptorSets[currentFrame], 0, nullptr);
 
-        // [OLD BUG] Previously drew ALL gameObjects unconditionally without frustum culling:
-        // for (const auto& obj : gameObjects) { ... }
-        for (const GameObject* objPtr : visibleObjects) {
-            if (!objPtr || !objPtr->visible) continue;
-            const auto& obj = *objPtr;
-            ObjectPushConstant pc = obj.getPushConstant();  
-            vkCmdPushConstants(cmd, gBufferPipeline.getPipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ObjectPushConstant), &pc);
-
-            if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
-                meshes[obj.meshID].draw(cmd);
+        // [PHASE 1] GPU Instanced Batched Draw Calls (1 draw call per unique mesh!)
+        for (const auto& batch : gbufferBatches) {
+            if (batch.meshID >= 0 && batch.meshID < static_cast<int>(meshes.size()) && batch.instanceCount > 0) {
+                meshes[batch.meshID].drawInstanced(cmd, batch.instanceCount, batch.firstInstance);
             }
         }
 

@@ -12,9 +12,21 @@
 
 int main(int argc, char** argv) {
     bool startInEditor = false;
+    bool stressTest5k = false;
+    bool stressTestPhys = false;
+    std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--editor") == 0) {
             startInEditor = true;
+        } else if (std::strcmp(argv[i], "--stress5k") == 0) {
+            startInEditor = true;
+            stressTest5k = true;
+        } else if (std::strcmp(argv[i], "--stressphys") == 0) {
+            startInEditor = true;
+            stressTestPhys = true;
+        } else if (std::strcmp(argv[i], "--import") == 0 && i + 1 < argc) {
+            startInEditor = true;
+            initialImports.push_back(argv[++i]);
         }
     }
 
@@ -34,7 +46,10 @@ int main(int argc, char** argv) {
 
     try {
         LOG_INFO("Creating CogentEngine instance...");
-        CogentEngine* app = new CogentEngine(startInEditor);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports);
+        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys);
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;

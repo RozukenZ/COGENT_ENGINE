@@ -45,6 +45,10 @@
 #include "../Renderer/ScreenSpaceShadows.hpp"
 #include "../Renderer/HDRPipeline.hpp"
 #include "../Renderer/TAAPass.hpp"
+#include "../Renderer/InstanceBuffer.hpp"
+#include "../Resources/AssetRegistry.hpp"
+#include "../Resources/AssetImporter.hpp"
+#include "../Physics/PhysicsWorld.hpp"
 
 // Forward Declarations
 class Scene;
@@ -56,7 +60,10 @@ class Scene;
 
 class CogentEngine {
 public:
-    CogentEngine(bool startInEditor = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {});
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false);
     void run();
 
 private:
@@ -105,10 +112,18 @@ private:
     void updateSceneHierarchyAndAABBs();
     void applyDisplayMode(int mode);
     void applySceneTemplate(int templateId);
+    void spawnStressTest5000();
+    void spawnStressTestPhysics200();
+    void configureDefaultPhysics(GameObject& obj) const;
+    void buildInstanceBatches(uint32_t frameIndex);
+    void updateInstanceDescriptor(uint32_t frameIndex);
+    void importAssetFromFile(const std::string& filepath, bool autoSpawn = true);
+    void resolveLoadedSceneAssets();
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
     static void framebufferResizeCallback(GLFWwindow* window, int width, int height);
+    static void drop_callback(GLFWwindow* window, int count, const char** paths);
 
     // --- Member Variables (Previously Globals) ---
     
@@ -195,9 +210,31 @@ private:
     // VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> descriptorSets = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     
-    VkDescriptorSetLayout textureDescriptorLayout = VK_NULL_HANDLE;  // Material Textures
+    VkDescriptorSetLayout textureDescriptorLayout = VK_NULL_HANDLE;  // Set 1: Bindless Textures (0) + GPU Instance SSBO (1)
     VkDescriptorPool textureDescriptorPool = VK_NULL_HANDLE;
-    VkDescriptorSet textureDescriptorSet = VK_NULL_HANDLE;
+    // [OLD CODE] Single texture descriptor set replaced by per-frame sets carrying double-buffered InstanceSSBO:
+    // VkDescriptorSet textureDescriptorSet = VK_NULL_HANDLE;
+    VkDescriptorSet textureDescriptorSet = VK_NULL_HANDLE; // Alias to slot 0 for compatibility
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> textureDescriptorSets = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+
+    // [PHASE 1 & 2] Dynamic Asset/Material Registry, Imported Textures & Double-Buffered GPU Instancing SSBOs
+    Cogent::Resources::AssetRegistry assetRegistry;
+    std::vector<std::unique_ptr<Texture>> importedTextures;
+    std::vector<std::string> pendingDroppedFiles;
+    std::vector<std::string> startupImportPaths;
+    std::array<std::unique_ptr<Cogent::Renderer::InstanceBuffer>, MAX_FRAMES_IN_FLIGHT> instanceBuffers;
+    std::vector<GPUInstanceData> frameInstanceScratch;
+    std::vector<DrawBatch> gbufferBatches;
+    std::vector<DrawBatch> shadowBatches;
+    uint32_t lastGbufferDrawCalls = 0;
+    uint32_t lastShadowDrawCalls = 0;
+    bool startWithStress5k = false;
+    bool startWithStressPhys = false;
+
+    // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot
+    std::unique_ptr<Cogent::Physics::PhysicsWorld> physicsWorld;
+    std::vector<GameObject> playModeSnapshot;
+    bool physicsSimActive = false;
     
     VkDescriptorSetLayout lightingDescriptorLayout = VK_NULL_HANDLE; // G-Buffer Input
     VkDescriptorPool lightingDescriptorPool = VK_NULL_HANDLE;

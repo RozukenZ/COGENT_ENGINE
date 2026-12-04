@@ -24,6 +24,8 @@ struct PrimitiveMesh {
     void createSphere(float radius, int sectors, int stacks);
     void createCapsule(float radius, float height, int sectors, int stacks);
     void createCylinder(float radius, float height, int sectors);
+    void createCone(float radius, float height, int sectors);
+    void createTorus(float majorRadius, float minorRadius, int majorSegments, int minorSegments);
     void createTriangle();
 
     void cleanup(VkDevice device) {

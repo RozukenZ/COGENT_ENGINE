@@ -390,8 +390,23 @@ void GraphicsDevice::createLogicalDevice(VkSurfaceKHR surface) {
     VkPhysicalDeviceFeatures deviceFeatures{};
     deviceFeatures.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
 
+    // [PHASE 1] Enable Vulkan 1.2 Descriptor Indexing for Bindless Material Texture Arrays
+    VkPhysicalDeviceVulkan12Features supportedVk12{};
+    supportedVk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 supportedFeatures2{};
+    supportedFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    supportedFeatures2.pNext = &supportedVk12;
+    vkGetPhysicalDeviceFeatures2(physicalDevice, &supportedFeatures2);
+
+    VkPhysicalDeviceVulkan12Features enabledVk12{};
+    enabledVk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    enabledVk12.shaderSampledImageArrayNonUniformIndexing = supportedVk12.shaderSampledImageArrayNonUniformIndexing;
+    enabledVk12.descriptorBindingPartiallyBound           = supportedVk12.descriptorBindingPartiallyBound;
+    enabledVk12.runtimeDescriptorArray                    = supportedVk12.runtimeDescriptorArray;
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    createInfo.pNext = &enabledVk12;
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &deviceFeatures;

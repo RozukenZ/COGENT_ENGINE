@@ -25,12 +25,13 @@ public:
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
     };
 
-    ShadowPass(GraphicsDevice& device);
+    ShadowPass(GraphicsDevice& device, VkDescriptorSetLayout instanceDescLayout = VK_NULL_HANDLE);
     ~ShadowPass();
 
     void init();
     void updateCascades(const glm::mat4& cameraView, const glm::mat4& cameraProj, const glm::vec3& lightDir, uint32_t frameIndex = 0);
     void execute(VkCommandBuffer cmd, const std::vector<GameObject>& objects, const std::vector<Model>& meshes);
+    void executeInstanced(VkCommandBuffer cmd, VkDescriptorSet instanceDescSet, const std::vector<DrawBatch>& batches, const std::vector<Model>& meshes);
     
     VkRenderPass getRenderPass() const { return renderPass; }
     const std::array<Cascade, CASCADE_COUNT>& getCascades() const { return cascades; }
@@ -65,6 +66,7 @@ private:
 
     std::array<Cascade, CASCADE_COUNT> cascades;
     VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout instanceSetLayout = VK_NULL_HANDLE; // Non-owning: Set 0 InstanceSSBO layout
 
     // Depth-only shadow graphics pipeline
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;

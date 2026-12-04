@@ -13,6 +13,8 @@
 #include "../Core/Types.hpp"
 #include "../Core/Camera.hpp"
 #include "../Core/EngineSettings.hpp"
+#include "../Resources/AssetRegistry.hpp"
+#include "Tools/AutoPositioning.hpp"
 #include "UI/UIContext.hpp"
 #include "UI/PropertyInspector.hpp"
 #include "UI/NodeCanvas.hpp"
@@ -34,7 +36,27 @@ public:
     bool isSceneViewFocused = false;
     bool isSceneViewHovered = false;
     bool isPlaying = false; // Play/Stop toggle so demo animation never fights Gizmo in Edit mode
+    bool isPlayPaused() const { return isPaused; }
     size_t visibleObjectCount = 0; // Live VisibilitySystem frustum culling count
+    uint32_t lastDrawCallCount = 0;
+    uint32_t lastGbufferDrawCalls = 0;
+    uint32_t lastShadowDrawCalls = 0;
+    bool requestSpawnStress5k = false;
+
+    // [PHASE 4] Real Physics (Jolt Physics v5.2.0) Telemetry & Stress Trigger
+    bool     requestSpawnStressPhys = false;
+    uint32_t lastPhysicsBodyCount   = 0;
+    uint32_t lastPhysicsDynamicCount = 0;
+    float    lastPhysicsStepMs      = 0.0f;
+    uint64_t lastPhysicsCollisions  = 0;
+
+    // [PHASE 2] Universal Asset Importer & Registry Bridge
+    Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
+    std::vector<std::string> pendingImportPaths;
+    bool requestResolveSceneAssets = false;
+    void NotifyToast(const std::string& title, const std::string& detail = "", int kind = 0) {
+        PushToast(title, detail, kind);
+    }
 
     // Live Engine Settings (shared with CogentEngine — persisted in engine_settings.cfg)
     Cogent::Core::EngineSettings settings;
@@ -56,7 +78,7 @@ private:
     void Redo(std::vector<GameObject>& objects, int& selectedIndex);
     int PickObjectByRay(const glm::vec3& rayOrigin, const glm::vec3& rayDir, const std::vector<GameObject>& objects) const;
     void RenderConsole(); // [New]
-    void RenderContentBrowser(std::function<void(int)> onSpawn);
+    void RenderContentBrowser(std::vector<GameObject>& gameObjects, int& selectedIndex, std::function<void(int)> onSpawn);
     void RenderFolderBrowserModal(); 
     void RenderSettingsPanel(); // [New] for Engine Settings (floating modal)
     void RenderSettingsContent(bool embeddedInHub); // Shared 10-tab Engine Settings body
@@ -68,6 +90,9 @@ private:
     void LoadBlueprintPreset(int presetIdx);
     void SaveProjectsList() const;
     void LoadProjectsList();
+    void SyncMultiSelection(int selectedIndex, size_t objectCount);
+    void ToggleMultiSelect(int idx, int& selectedIndex);
+    bool IsActorSelected(int idx, int selectedIndex) const;
 
     VkDescriptorPool imguiPool = VK_NULL_HANDLE;
     float loadingProgress = 0.0f;
@@ -103,6 +128,13 @@ private:
     char contentSearchBuffer[128] = "";
     int selectedContentFolder = 0;
     int selectedContentAsset = -1;
+
+    // [PHASE 3] Multi-Selection, Marquee Box & Canva Smart Guides State
+    std::vector<int> selectedIndices;
+    bool marqueeSelecting = false;
+    ImVec2 marqueeStart = { 0.0f, 0.0f };
+    ImVec2 marqueeEnd   = { 0.0f, 0.0f };
+    Cogent::Editor::Tools::SnapResult lastSnapResult;
 
     // Additional Standardized Modals (Reference #5)
     bool showBuildExportModal = false;
