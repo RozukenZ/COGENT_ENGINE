@@ -66,6 +66,9 @@ namespace Cogent::Editor::UI {
         
         // Panning and Zooming State
         Vec2 _scrolling = {0.0f, 0.0f};
+        uint32_t _selectedNodeId = 0; // Active selected Blueprint node (0 = none)
+        char _explorerSearch[64] = "";
+        bool _lastCompiledOk = true;
 
         EditorNode* FindNode(uint32_t id);
         NodePin* FindPin(uint32_t id);

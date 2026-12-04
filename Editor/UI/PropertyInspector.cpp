@@ -1,6 +1,8 @@
 #include "PropertyInspector.hpp"
+#include "ThemeTokens.hpp"
 #include <iostream>
-#include <imgui.h>
+// [OLD BUG] <imgui.h> not on include path for standalone test_editor_ui (already included via ThemeTokens.hpp):
+// #include <imgui.h>
 
 namespace Cogent::Editor::UI {
 
@@ -65,14 +67,18 @@ namespace Cogent::Editor::UI {
 
     void PropertyInspector::RenderImGui() {
         for (auto& card : _cards) {
-            // Modern Card Style Header
-            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.15f, 0.15f, 0.18f, 1.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+            // [OLD UI] Hardcoded grey-blue card header:
+            // ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.15f, 0.15f, 0.18f, 1.0f));
+            // ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+            ImGui::PushStyleColor(ImGuiCol_Header, Cogent::Editor::Theme::Colors::SurfaceL2);
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Cogent::Editor::Theme::Colors::HoverNeutral);
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, Cogent::Editor::Theme::Colors::GoldSubtle);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, Cogent::Editor::Theme::Metrics::RadiusSmall);
             
             bool isOpen = ImGui::CollapsingHeader(card.headerName.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
             
             ImGui::PopStyleVar();
-            ImGui::PopStyleColor();
+            ImGui::PopStyleColor(3);
 
             if (isOpen) {
                 ImGui::Indent(10.0f);
