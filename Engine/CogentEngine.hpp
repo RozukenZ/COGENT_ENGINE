@@ -103,6 +103,8 @@ private:
     // Game Logic Helpers
     void spawnObject(int meshID, glm::vec3 position);
     void updateSceneHierarchyAndAABBs();
+    void applyDisplayMode(int mode);
+    void applySceneTemplate(int templateId);
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
@@ -245,9 +247,16 @@ private:
     float deltaTime = 0.0f;
     float lastFrame = 0.0f;
     
-    // Viewport
+    // Viewport & Display Mode State
     glm::vec2 renderingViewportSize = {1920, 1080};
     bool framebufferResized = false;
+    int  currentDisplayMode = 0; // 0=Windowed, 1=Borderless Fullscreen, 2=Exclusive Fullscreen
+    int  windowedPosX = 80;
+    int  windowedPosY = 60;
+    int  windowedWidth = 1600;
+    int  windowedHeight = 900;
+    bool prevF11Pressed = false;
+    std::vector<float> playVelZ; // Simple Play-mode vertical physics velocity per GameObject
     
     // Constants
     static constexpr uint32_t WIDTH = 1920;

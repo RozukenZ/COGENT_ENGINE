@@ -48,6 +48,9 @@ namespace Cogent::Editor::UI {
         // Core operations
         EditorNode& CreateNode(const std::string& title, Vec2 position);
         void AddPinToNode(uint32_t nodeId, const std::string& name, PinType type, DataType dataType);
+        void Clear();
+        void SetGraphName(const std::string& name) { _graphName = name; }
+        const std::string& GetGraphName() const { return _graphName; }
         
         // Connects Output to Input
         bool ConnectPins(uint32_t outPinId, uint32_t inPinId);
@@ -69,6 +72,7 @@ namespace Cogent::Editor::UI {
         uint32_t _selectedNodeId = 0; // Active selected Blueprint node (0 = none)
         char _explorerSearch[64] = "";
         bool _lastCompiledOk = true;
+        std::string _graphName = "PlayerController.bp";
 
         EditorNode* FindNode(uint32_t id);
         NodePin* FindPin(uint32_t id);

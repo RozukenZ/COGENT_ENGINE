@@ -248,12 +248,22 @@ void CogentEngine::initResources() {
 
     LOG_INFO("Initializing ImGui Editor UI...");
     
-    // We need to fetch Graphics Family Index again or expose it from GraphicsDevice
+    // Initialize ImGui Editor UI & populate live hardware info + load persisted engine_settings.cfg
+    VkPhysicalDeviceProperties gpuProps{};
+    vkGetPhysicalDeviceProperties(graphicsDevice.getPhysicalDevice(), &gpuProps);
+    editorUI.settings.detectedGpuName = gpuProps.deviceName;
+    editorUI.settings.Load("engine_settings.cfg");
+
     auto indices = GraphicsDevice::findQueueFamilies(graphicsDevice.getPhysicalDevice(), surface);
 
     editorUI.Init(window, graphicsDevice.getInstance(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getDevice(), 
                 indices.graphicsFamily.value(),
                 graphicsDevice.getGraphicsQueue(), lightingRenderPass, 2);
+
+    // Apply persisted display mode / VSync if different from initial startup
+    if (editorUI.settings.displayMode != currentDisplayMode) {
+        applyDisplayMode(editorUI.settings.displayMode);
+    }
 
     sceneDescriptorSet = ImGui_ImplVulkan_AddTexture(textureSampler, hdrPipeline->getTonemappedView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
@@ -429,11 +439,212 @@ void CogentEngine::updateSceneHierarchyAndAABBs() {
     }
 }
 
+void CogentEngine::applyDisplayMode(int mode) {
+    if (!window) return;
+    mode = std::clamp(mode, 0, 2);
+    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode* vidMode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+    if (!monitor || !vidMode) return;
+
+    // Save windowed geometry before entering fullscreen
+    if (currentDisplayMode == 0 && mode != 0) {
+        glfwGetWindowPos(window, &windowedPosX, &windowedPosY);
+        glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+        if (windowedWidth < 640) windowedWidth = 1280;
+        if (windowedHeight < 480) windowedHeight = 720;
+    }
+
+    if (mode == 0) {
+        // Windowed mode (restores titlebar & previous size/position)
+        glfwSetWindowMonitor(window, nullptr, windowedPosX, windowedPosY, windowedWidth, windowedHeight, 0);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+        glfwSetWindowPos(window, windowedPosX, windowedPosY);
+        glfwSetWindowSize(window, windowedWidth, windowedHeight);
+    } else if (mode == 1) {
+        // Borderless Fullscreen (instant alt-tab, zero monitor flicker)
+        int mx = 0, my = 0;
+        glfwGetMonitorPos(monitor, &mx, &my);
+        glfwSetWindowMonitor(window, nullptr, mx, my, vidMode->width, vidMode->height, 0);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowPos(window, mx, my);
+        glfwSetWindowSize(window, vidMode->width, vidMode->height);
+    } else {
+        // Exclusive Fullscreen
+        glfwSetWindowMonitor(window, monitor, 0, 0, vidMode->width, vidMode->height, vidMode->refreshRate);
+    }
+
+    currentDisplayMode = mode;
+    editorUI.settings.displayMode = mode;
+    editorUI.settings.fullscreen = (mode != 0);
+    framebufferResized = true;
+    LOG_INFO("Display mode changed to: " + std::string(mode == 0 ? "Windowed" : (mode == 1 ? "Borderless Fullscreen" : "Exclusive Fullscreen")));
+}
+
+void CogentEngine::applySceneTemplate(int templateId) {
+    gameObjects.clear();
+    playVelZ.clear();
+
+    auto makeGround = [&](glm::vec4 col, float scaleXY) {
+        spawnObject(3, glm::vec3(0.0f, 0.0f, 0.0f));
+        auto& g = gameObjects.back();
+        g.name = "Ground Plane";
+        g.color = col;
+        g.roughness = 0.82f;
+        g.metallic = 0.05f;
+        g.model = glm::scale(g.model, glm::vec3(scaleXY, scaleXY, 1.0f));
+        g.localModel = g.model;
+        g.prevModel = g.model;
+    };
+
+    if (templateId == 0) {
+        // First Person Arena
+        projectMode = ProjectMode::MODE_3D;
+        mainCamera.isOrthographic = false;
+        mainCamera.position = glm::vec3(0.0f, -8.5f, 2.2f);
+        mainCamera.yaw = 90.0f; mainCamera.pitch = -10.0f;
+        mainCamera.processMouseMovement(0.0f, 0.0f);
+        makeGround(glm::vec4(0.20f, 0.22f, 0.26f, 1.0f), 4.0f);
+        for (int i = -1; i <= 1; ++i) {
+            spawnObject(0, glm::vec3(i * 3.0f, 2.5f, 1.0f));
+            auto& p = gameObjects.back();
+            p.name = "Cover Pillar " + std::to_string(i + 2);
+            p.color = glm::vec4(0.32f, 0.34f, 0.38f, 1.0f);
+            p.roughness = 0.55f; p.metallic = 0.25f;
+            p.model = glm::scale(p.model, glm::vec3(1.0f, 1.0f, 2.0f));
+            p.localModel = p.model; p.prevModel = p.model;
+        }
+        spawnObject(1, glm::vec3(0.0f, 0.0f, 1.8f));
+        auto& l = gameObjects.back();
+        l.name = "Arena Key Light"; l.color = glm::vec4(1.0f, 0.88f, 0.65f, 1.0f);
+        l.emissive = 3.0f; l.isLight = true; l.lightColor = glm::vec3(1.0f, 0.88f, 0.65f);
+        l.lightIntensity = 12.0f; l.lightRange = 14.0f;
+        l.model = glm::scale(l.model, glm::vec3(0.24f)); l.localModel = l.model; l.prevModel = l.model;
+    } else if (templateId == 1) {
+        // Third Person Showcase (Capsule character + gold orb + floor)
+        projectMode = ProjectMode::MODE_3D;
+        mainCamera.isOrthographic = false;
+        mainCamera.position = glm::vec3(0.0f, -6.5f, 3.8f);
+        mainCamera.yaw = 90.0f; mainCamera.pitch = -24.0f;
+        mainCamera.processMouseMovement(0.0f, 0.0f);
+        makeGround(glm::vec4(0.24f, 0.26f, 0.30f, 1.0f), 3.5f);
+        spawnObject(2, glm::vec3(0.0f, 0.0f, 1.0f));
+        auto& ch = gameObjects.back();
+        ch.name = "PlayerCharacter"; ch.color = glm::vec4(0.84f, 0.68f, 0.24f, 1.0f);
+        ch.metallic = 0.65f; ch.roughness = 0.28f;
+        spawnObject(0, glm::vec3(2.2f, 1.2f, 0.5f));
+        gameObjects.back().name = "Interactive Crate"; gameObjects.back().color = glm::vec4(0.75f, 0.22f, 0.20f, 1.0f);
+        spawnObject(1, glm::vec3(-2.4f, 1.8f, 2.2f));
+        auto& pl = gameObjects.back();
+        pl.name = "Rim Point Light"; pl.color = glm::vec4(0.35f, 0.60f, 1.0f, 1.0f);
+        pl.emissive = 2.6f; pl.isLight = true; pl.lightColor = glm::vec3(0.35f, 0.60f, 1.0f);
+        pl.lightIntensity = 8.0f; pl.lightRange = 12.0f;
+        pl.model = glm::scale(pl.model, glm::vec3(0.2f)); pl.localModel = pl.model; pl.prevModel = pl.model;
+    } else if (templateId == 2) {
+        // Isometric RPG Courtyard
+        projectMode = ProjectMode::MODE_3D;
+        mainCamera.isOrthographic = false;
+        mainCamera.position = glm::vec3(-6.5f, -6.5f, 7.5f);
+        mainCamera.yaw = 45.0f; mainCamera.pitch = -40.0f;
+        mainCamera.processMouseMovement(0.0f, 0.0f);
+        makeGround(glm::vec4(0.22f, 0.25f, 0.24f, 1.0f), 3.5f);
+        spawnObject(2, glm::vec3(0.0f, 0.0f, 1.0f));
+        gameObjects.back().name = "HeroPawn"; gameObjects.back().color = glm::vec4(0.28f, 0.58f, 0.88f, 1.0f);
+        for (int i = 0; i < 4; ++i) {
+            float ang = i * 1.5707f + 0.78f;
+            spawnObject(0, glm::vec3(std::cos(ang) * 2.8f, std::sin(ang) * 2.8f, 0.6f));
+            gameObjects.back().name = "Stone Ruin " + std::to_string(i + 1);
+            gameObjects.back().color = glm::vec4(0.45f, 0.44f, 0.42f, 1.0f);
+            gameObjects.back().roughness = 0.85f;
+        }
+    } else if (templateId == 3) {
+        // Blank Studio Scene
+        projectMode = ProjectMode::MODE_3D;
+        mainCamera.isOrthographic = false;
+        mainCamera.position = glm::vec3(0.0f, -6.5f, 3.8f);
+        mainCamera.yaw = 90.0f; mainCamera.pitch = -26.0f;
+        mainCamera.processMouseMovement(0.0f, 0.0f);
+        makeGround(glm::vec4(0.22f, 0.24f, 0.28f, 1.0f), 3.0f);
+    } else if (templateId == 4) {
+        // PBR Material Showcase Lab (5 spheres across metallic/roughness spectrum)
+        projectMode = ProjectMode::MODE_3D;
+        mainCamera.isOrthographic = false;
+        mainCamera.position = glm::vec3(0.0f, -7.2f, 3.2f);
+        mainCamera.yaw = 90.0f; mainCamera.pitch = -20.0f;
+        mainCamera.processMouseMovement(0.0f, 0.0f);
+        makeGround(glm::vec4(0.18f, 0.20f, 0.23f, 1.0f), 4.0f);
+        const glm::vec4 cols[5] = {
+            {0.92f, 0.74f, 0.30f, 1.0f}, {0.82f, 0.84f, 0.88f, 1.0f},
+            {0.82f, 0.16f, 0.16f, 1.0f}, {0.20f, 0.56f, 0.88f, 1.0f}, {0.18f, 0.72f, 0.48f, 1.0f}
+        };
+        const char* names[5] = { "Gold Mirror", "Brushed Steel", "Crimson Ceramic", "Cobalt Satin", "Emerald Matte" };
+        const float metals[5] = { 0.95f, 0.85f, 0.10f, 0.35f, 0.05f };
+        const float roughs[5] = { 0.12f, 0.28f, 0.22f, 0.45f, 0.78f };
+        for (int i = 0; i < 5; ++i) {
+            spawnObject(1, glm::vec3((i - 2) * 1.55f, 0.0f, 0.55f));
+            auto& s = gameObjects.back();
+            s.name = names[i]; s.color = cols[i]; s.metallic = metals[i]; s.roughness = roughs[i];
+            s.model = glm::scale(s.model, glm::vec3(0.55f)); s.localModel = s.model; s.prevModel = s.model;
+        }
+    } else {
+        // 2D Orthographic Stage
+        projectMode = ProjectMode::MODE_2D;
+        mainCamera.set2DMode();
+        spawnObject(0, glm::vec3(0.0f, 0.0f, 0.0f));
+        gameObjects.back().name = "Player Sprite 2D";
+        gameObjects.back().color = glm::vec4(0.84f, 0.68f, 0.24f, 1.0f);
+        spawnObject(0, glm::vec3(0.0f, 0.0f, -2.0f));
+        auto& pf = gameObjects.back();
+        pf.name = "Platform 2D"; pf.color = glm::vec4(0.28f, 0.31f, 0.36f, 1.0f);
+        pf.model = glm::scale(pf.model, glm::vec3(10.0f, 1.0f, 0.8f)); pf.localModel = pf.model; pf.prevModel = pf.model;
+    }
+
+    selectedObjectIndex = (gameObjects.size() > 1) ? 1 : (gameObjects.empty() ? -1 : 0);
+    if (selectedObjectIndex >= 0) {
+        selectedObject = gameObjects[selectedObjectIndex].getPushConstant();
+    }
+    updateSceneHierarchyAndAABBs();
+    LOG_INFO("Loaded scene template ID: " + std::to_string(templateId));
+}
+
 void CogentEngine::mainLoop() {
     while (!glfwWindowShouldClose(window)) {
         float currentFrame = static_cast<float>(glfwGetTime());
         deltaTime = currentFrame - lastFrame;
         lastFrame = currentFrame;
+
+        // Live EngineSettings synchronization (Camera, UI Scale, HDR, Fullscreen, VSync, Templates)
+        auto& cfg = editorUI.settings;
+        mainCamera.movementSpeed    = cfg.cameraSpeed;
+        mainCamera.mouseSensitivity = cfg.mouseSensitivity;
+        mainCamera.fovDegrees       = cfg.cameraFov;
+        mainCamera.invertMouseY     = cfg.invertMouseY;
+        if (ImGui::GetCurrentContext()) {
+            ImGui::GetIO().FontGlobalScale = cfg.uiFontScale;
+        }
+        if (hdrPipeline) {
+            hdrPipeline->setExposure(cfg.exposure);
+            hdrPipeline->setBloomEnabled(cfg.enableBloom);
+        }
+        if (cfg.pendingDisplayUpdate) {
+            cfg.pendingDisplayUpdate = false;
+            applyDisplayMode(cfg.displayMode);
+        }
+        if (cfg.pendingSwapchainUpdate) {
+            cfg.pendingSwapchainUpdate = false;
+            framebufferResized = true;
+        }
+        if (cfg.pendingTemplateLoad >= 0) {
+            int tpl = cfg.pendingTemplateLoad;
+            cfg.pendingTemplateLoad = -1;
+            applySceneTemplate(tpl);
+        }
+
+        // F11 shortcut toggles Borderless Fullscreen <-> Windowed anywhere!
+        bool f11Now = (glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS);
+        if (f11Now && !prevF11Pressed) {
+            applyDisplayMode(currentDisplayMode == 0 ? 1 : 0);
+        }
+        prevF11Pressed = f11Now;
 
         // Update Streamer
         glm::vec3 camPos = mainCamera.position; 
@@ -444,23 +655,10 @@ void CogentEngine::mainLoop() {
             obj.prevModel = obj.model;
         }
 
-        // Animate objects ONLY when PLAY mode is active (so Edit mode Gizmo dragging & Inspector edits are NEVER overwritten!)
-        // [OLD BUG] Unconditionally overwrote gameObjects[1].model (Center Cube!) and gameObjects[2].model every frame in Edit mode:
-        // if (currentState == AppState::EDITOR && !gameObjects.empty()) {
-        //     if (gameObjects.size() > 1 && gameObjects[1].meshID == 0) {
-        //         gameObjects[1].model = glm::rotate(glm::mat4(1.0f), currentFrame * 0.5f, glm::vec3(0.0f, 0.0f, 1.0f));
-        //     }
-        //     if (gameObjects.size() > 2) {
-        //         float radius = 2.5f;
-        //         float speed = 1.5f;
-        //         float angle = currentFrame * speed;
-        //         float x = std::cos(angle) * radius;
-        //         float y = std::sin(angle) * radius;
-        //         gameObjects[2].model = glm::translate(glm::mat4(1.0f), glm::vec3(x, y, 0.0f));
-        //         gameObjects[2].model = glm::scale(gameObjects[2].model, glm::vec3(0.5f));
-        //     }
-        // }
+        // Animate / Physics Simulation ONLY when PLAY mode is active (so Edit mode Gizmo dragging is NEVER overwritten!)
         if (currentState == AppState::EDITOR && editorUI.isPlaying && !gameObjects.empty()) {
+            if (playVelZ.size() != gameObjects.size()) playVelZ.assign(gameObjects.size(), 0.0f);
+
             // Rotate Center Cube gently in-place during PLAY mode
             if (gameObjects.size() > 1 && gameObjects[1].meshID == 0) {
                 gameObjects[1].model = glm::rotate(gameObjects[1].model, deltaTime * 0.6f, glm::vec3(0.0f, 0.0f, 1.0f));
@@ -477,6 +675,26 @@ void CogentEngine::mainLoop() {
                 gameObjects[3].model = glm::scale(gameObjects[3].model, glm::vec3(0.22f));
                 gameObjects[3].localModel = gameObjects[3].model;
             }
+            // Live Physics Gravity & Floor Bounce when enabled in Engine Settings -> Physics!
+            if (cfg.enablePhysicsInPlay && deltaTime > 0.0f && deltaTime < 0.1f) {
+                for (size_t i = 1; i < gameObjects.size(); ++i) {
+                    auto& o = gameObjects[i];
+                    if (o.isLight || o.meshID == 3) continue; // Keep lights & ground plane static
+                    float minZ = (o.meshID == 2) ? 1.0f : 0.5f;
+                    if (o.model[3].z > minZ + 0.002f || std::abs(playVelZ[i]) > 0.02f) {
+                        playVelZ[i] += cfg.gravity[2] * deltaTime;
+                        o.model[3].z += playVelZ[i] * deltaTime;
+                        if (o.model[3].z <= minZ) {
+                            o.model[3].z = minZ;
+                            playVelZ[i] = -playVelZ[i] * cfg.defaultRestitution;
+                            if (std::abs(playVelZ[i]) < 0.25f) playVelZ[i] = 0.0f;
+                        }
+                        o.localModel = o.model;
+                    }
+                }
+            }
+        } else {
+            playVelZ.clear();
         }
 
         glfwPollEvents();
@@ -557,6 +775,17 @@ void CogentEngine::mainLoop() {
 
         // LOG_INFO("MainLoop: Calling drawFrame");
         drawFrame();
+        // Enforce optional Max FPS cap from Engine Settings -> Graphics
+        if (cfg.maxFps > 0) {
+            double targetSec = 1.0 / static_cast<double>(cfg.maxFps);
+            double elapsed = glfwGetTime() - static_cast<double>(currentFrame);
+            if (elapsed < targetSec) {
+                auto sleepMs = static_cast<long long>((targetSec - elapsed) * 1000.0);
+                if (sleepMs > 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+                }
+            }
+        }
         // LOG_INFO("MainLoop: drawFrame returned");
     } // End of main loop
     vkDeviceWaitIdle(graphicsDevice.getDevice());
@@ -723,7 +952,25 @@ void CogentEngine::createSwapchain() {
         }
     }
 
-    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR; 
+    // [OLD BUG] Hardcoded VK_PRESENT_MODE_FIFO_KHR so VSync setting had no effect:
+    // VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR; 
+    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    if (!editorUI.settings.vsync) {
+        uint32_t pmCount = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(graphicsDevice.getPhysicalDevice(), surface, &pmCount, nullptr);
+        std::vector<VkPresentModeKHR> modes(pmCount);
+        if (pmCount > 0) {
+            vkGetPhysicalDeviceSurfacePresentModesKHR(graphicsDevice.getPhysicalDevice(), surface, &pmCount, modes.data());
+            for (auto m : modes) {
+                if (m == VK_PRESENT_MODE_MAILBOX_KHR) { presentMode = m; break; }
+            }
+            if (presentMode == VK_PRESENT_MODE_FIFO_KHR) {
+                for (auto m : modes) {
+                    if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) { presentMode = m; break; }
+                }
+            }
+        }
+    }
 
     VkExtent2D extent;
     if (capabilities.currentExtent.width != UINT32_MAX) {
@@ -1105,10 +1352,10 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     ubo.view = mainCamera.getViewMatrix();
     float aspect = renderingViewportSize.y > 0 ? (renderingViewportSize.x / renderingViewportSize.y) : 1.777f;
     glm::mat4 baseProj = mainCamera.getProjectionMatrix(aspect);
-    // Apply Halton 2,3 sub-pixel jitter for TAA (and pass exact jitter offset to gbuffer.vert for jitter-free motion vectors!)
+    // Apply Halton 2,3 sub-pixel jitter for TAA (gated by EngineSettings::enableTAA!)
     glm::mat4 jitteredProj = baseProj;
     glm::vec2 jitter(0.0f);
-    if (taaPass && !mainCamera.isOrthographic) {
+    if (taaPass && editorUI.settings.enableTAA && !mainCamera.isOrthographic) {
         jitter = Cogent::Renderer::TAAPass::getJitterOffset(taaPass->getFrameCounter(), swapchainExtent);
         jitteredProj[2][0] += jitter.x;
         jitteredProj[2][1] += jitter.y;
@@ -1136,9 +1383,9 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     // ubo.lightDirection = glm::normalize(glm::vec3(0.5f, -1.0f, -0.5f));
     ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
     ubo.lightColor = glm::vec3(1.0f, 0.96f, 0.90f); // Warm Sun
-    // [OLD BUG] lightIntensity=3.0f combined with bloom caused highlights to blow out:
-    // ubo.lightIntensity = 3.0f;
-    ubo.lightIntensity = 2.5f;
+    // [OLD BUG] Hardcoded sun intensity; now driven live by EngineSettings::sunIntensity:
+    // ubo.lightIntensity = 2.5f;
+    ubo.lightIntensity = editorUI.settings.sunIntensity;
     
     // Collect active point lights from scene FIRST so gridDimensions.w matches actual count!
     std::vector<PointLight> activeLights;
@@ -1376,7 +1623,13 @@ void CogentEngine::buildRenderGraph() {
     shadowNode.name = "CSM Shadow Pass";
     shadowNode.execute = [this](VkCommandBuffer cmd, uint32_t imageIndex) {
         if (shadowPass) {
-            shadowPass->execute(cmd, gameObjects, meshes);
+            if (editorUI.settings.enableShadows) {
+                shadowPass->execute(cmd, gameObjects, meshes);
+            } else {
+                // Empty render pass clears shadow depth to 1.0 (unshadowed) while keeping layout valid!
+                static const std::vector<GameObject> noCasters;
+                shadowPass->execute(cmd, noCasters, meshes);
+            }
         }
     };
 
@@ -1452,9 +1705,15 @@ void CogentEngine::buildRenderGraph() {
             }
         }
 
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipeline());
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
-        vkCmdDraw(cmd, 6, 1, 0, 0);
+        // [OLD BUG] Unconditionally drew grid; now respects EngineSettings::showInfiniteGrid live:
+        // vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipeline());
+        // vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
+        // vkCmdDraw(cmd, 6, 1, 0, 0);
+        if (editorUI.settings.showInfiniteGrid) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipeline());
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
+            vkCmdDraw(cmd, 6, 1, 0, 0);
+        }
 
         vkCmdEndRenderPass(cmd);
     };

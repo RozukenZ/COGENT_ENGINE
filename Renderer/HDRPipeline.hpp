@@ -36,6 +36,10 @@ public:
     // Execute Tonemapping to off-screen buffer
     void executeTonemap(VkCommandBuffer cmd, VkExtent2D extent);
 
+    // Live Graphics Settings hooks
+    void setExposure(float e) { m_exposure = e; }
+    void setBloomEnabled(bool enabled) { m_bloomEnabled = enabled; }
+
 private:
     void createHDRTarget(VkExtent2D extent);
     void createBloomResources(VkExtent2D extent);
@@ -88,6 +92,8 @@ private:
     VkDescriptorSet tonemapDescriptorSet = VK_NULL_HANDLE;
 
     VkSampler linearSampler = VK_NULL_HANDLE;
+    float m_exposure = 1.0f;
+    bool  m_bloomEnabled = true;
 };
 
 } // namespace Renderer
