@@ -10,12 +10,20 @@ namespace Cogent {
         }
 
         Streamer::~Streamer() {
+            // [FIX] Wait for in-flight JobSystem workers capturing [this] before destroying queueMutex/resources (prevents UAF!)
+            // [OLD BUG] Destroyed Streamer immediately while async loadCPU jobs could still lock this->queueMutex:
+            Threading::JobSystem::Get().WaitAll();
+
             // Ensure all resources are unloaded or handles released
+            std::lock_guard<std::mutex> lock(queueMutex);
             for (auto& res : resources) {
-                if (res->state == StreamingState::RESIDENT) {
+                if (res && res->state == StreamingState::RESIDENT) {
                     res->unload();
                 }
             }
+            resources.clear();
+            loadQueue.clear();
+            uploadQueue.clear();
         }
 
         void Streamer::registerResource(std::shared_ptr<StreamableResource> resource) {
@@ -24,8 +32,15 @@ namespace Cogent {
         }
 
         void Streamer::requestLoad(std::shared_ptr<StreamableResource> resource) {
+            // [OLD BUG] Checked resource->state == UNLOADED outside queueMutex (TOCTOU race):
+            // if (resource->state == StreamingState::UNLOADED) {
+            //     std::lock_guard<std::mutex> lock(queueMutex);
+            //     resource->state = StreamingState::PENDING_LOAD;
+            //     loadQueue.push_back(resource);
+            // }
+            if (!resource) return;
+            std::lock_guard<std::mutex> lock(queueMutex);
             if (resource->state == StreamingState::UNLOADED) {
-                std::lock_guard<std::mutex> lock(queueMutex);
                 resource->state = StreamingState::PENDING_LOAD;
                 loadQueue.push_back(resource);
             }
@@ -63,7 +78,13 @@ namespace Cogent {
                             res->loadCPU();
                             
                             std::lock_guard<std::mutex> lock(queueMutex);
-                            if (res->state == StreamingState::LOADING) { // Check if cancelled
+                            // [OLD BUG] Checked `res->state == LOADING` even though Texture::loadCPU() already set `state = LOADED_CPU`!
+                            // That caused uploadQueue.push_back(res) to NEVER execute!
+                            // if (res->state == StreamingState::LOADING) { // Check if cancelled
+                            //     res->state = StreamingState::LOADED_CPU;
+                            //     uploadQueue.push_back(res);
+                            // }
+                            if (res->state == StreamingState::LOADING || res->state == StreamingState::LOADED_CPU) {
                                 res->state = StreamingState::LOADED_CPU;
                                 uploadQueue.push_back(res);
                             }
@@ -74,21 +95,32 @@ namespace Cogent {
                 }
             }
 
-            // 2. Check for Uploads -> Execute on Main Thread
-            // (Limit based on time or bytes - naive implementation)
+            // 2. Check for Uploads -> Execute on Main Thread OUTSIDE queueMutex so workers aren't stalled during GPU transfer!
+            // [OLD BUG] Held queueMutex across blocking res->uploadGPU(device):
+            // {
+            //     std::lock_guard<std::mutex> lock(queueMutex);
+            //     if (!uploadQueue.empty()) {
+            //         auto res = uploadQueue.front();
+            //         if (res->state == StreamingState::LOADED_CPU) {
+            //             res->uploadGPU(device);
+            //             if (res->state != StreamingState::RESIDENT) res->state = StreamingState::RESIDENT;
+            //             uploadQueue.pop_front();
+            //         }
+            //     }
+            // }
+            std::shared_ptr<StreamableResource> toUpload;
             {
                 std::lock_guard<std::mutex> lock(queueMutex);
                 if (!uploadQueue.empty()) {
-                    auto res = uploadQueue.front();
-                    if (res->state == StreamingState::LOADED_CPU) {
-                         res->uploadGPU(device); 
-                         // State is updated to RESIDENT inside uploadGPU usually, or we force it here
-                         if (res->state != StreamingState::RESIDENT) res->state = StreamingState::RESIDENT;
-                         
-                         // LOG_INFO("Streamed In Resource: " + res->path);
-                         
-                         uploadQueue.pop_front();
-                    }
+                    toUpload = uploadQueue.front();
+                    uploadQueue.pop_front();
+                }
+            }
+            if (toUpload && toUpload->state == StreamingState::LOADED_CPU) {
+                toUpload->uploadGPU(device);
+                std::lock_guard<std::mutex> lock(queueMutex);
+                if (toUpload->state != StreamingState::RESIDENT) {
+                    toUpload->state = StreamingState::RESIDENT;
                 }
             }
         }

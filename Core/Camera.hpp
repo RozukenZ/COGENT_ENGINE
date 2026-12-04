@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <GLFW/glfw3.h>
+#include <algorithm>
 
 class Camera {
 public:
@@ -26,13 +27,25 @@ public:
     bool isOrthographic;
     float orthographicSize;
 
-    Camera(glm::vec3 startPosition = glm::vec3(0.0f, 5.0f, 5.0f)) {
+    // [OLD BUG] Started at (0,5,5) looking -Y (so +X pointed LEFT!) with sluggish movementSpeed=2.5f:
+    // Camera(glm::vec3 startPosition = glm::vec3(0.0f, 5.0f, 5.0f)) {
+    //     position = startPosition;
+    //     worldUp = glm::vec3(0.0f, 0.0f, 1.0f); // Z is Up in Vulkan (custom coordinate)
+    //     yaw = -90.0f;
+    //     pitch = -45.0f;
+    //     movementSpeed = 2.5f;
+    //     mouseSensitivity = 0.1f;
+    //     isOrthographic = false;
+    //     orthographicSize = 10.0f;
+    //     updateCameraVectors();
+    // }
+    Camera(glm::vec3 startPosition = glm::vec3(0.0f, -6.5f, 3.8f)) {
         position = startPosition;
         worldUp = glm::vec3(0.0f, 0.0f, 1.0f); // Z is Up in Vulkan (custom coordinate)
-        yaw = -90.0f;
-        pitch = -45.0f;
-        movementSpeed = 2.5f;
-        mouseSensitivity = 0.1f;
+        yaw = 90.0f;   // Look along +Y so +X is Right, +Y is Forward, +Z is Up
+        pitch = -26.0f;
+        movementSpeed = 6.0f;
+        mouseSensitivity = 0.18f;
         isOrthographic = false;
         orthographicSize = 10.0f;
         updateCameraVectors();
@@ -57,37 +70,80 @@ public:
     
     void set2DMode() {
         isOrthographic = true;
-        yaw = -90.0f;
-        pitch = 0.0f; // Look straight along Y
-        position = glm::vec3(0.0f, -20.0f, 0.0f); // Move back along Y, facing positive Y (since yaw = -90 and Z is up)
+        // [OLD BUG] yaw = -90 gave sin(-90) = -1 -> camera at (0,-20,0) looked along -Y AWAY from origin!
+        // yaw = -90.0f;
+        yaw = 90.0f;
+        pitch = 0.0f; // Look straight along +Y toward origin
+        position = glm::vec3(0.0f, -20.0f, 0.0f);
         updateCameraVectors();
     }
 
     void processKeyboard(GLFWwindow* window, float deltaTime) {
-        float velocity = movementSpeed * deltaTime;
-        
-        // W A S D Movement
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        // [OLD BUG] Did not support Arrow keys, Q/E vertical fly, or Shift sprint:
+        // float velocity = movementSpeed * deltaTime;
+        // if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        //     position += front * velocity;
+        // if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        //     position -= front * velocity;
+        // if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        //     position -= right * velocity;
+        // if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        //     position += right * velocity;
+        // if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        //     position += worldUp * velocity;
+        // if (glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS)
+        //     position -= worldUp * velocity;
+
+        // Ignore movement when Ctrl is held (so Ctrl+S/Ctrl+D/Ctrl+Z editor shortcuts don't nudge the camera)
+        if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+            glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS) {
+            return;
+        }
+
+        float speedMult = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                           glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS) ? 2.5f : 1.0f;
+        float velocity = movementSpeed * speedMult * deltaTime;
+
+        // Forward / Backward (W/S or Up/Down arrows)
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
             position += front * velocity;
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
             position -= front * velocity;
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+
+        // Strafe Left / Right (A/D or Left/Right arrows)
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
             position -= right * velocity;
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
             position += right * velocity;
-            
-        // Fly Up/Down (Space/Ctrl)
-        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+
+        // Fly Up / Down (E/Space = Up, Q/C/Z = Down)
+        if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
             position += worldUp * velocity;
-        if (glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS)
+        if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS)
             position -= worldUp * velocity;
+    }
+
+    void processPan(float xoffset, float yoffset) {
+        float panSpeed = 0.01f;
+        position -= right * (xoffset * panSpeed);
+        position += up * (yoffset * panSpeed);
+    }
+
+    void processScroll(float yoffset) {
+        if (isOrthographic) {
+            orthographicSize = std::max(0.5f, orthographicSize - yoffset * 0.8f);
+        } else {
+            position += front * (yoffset * 0.8f);
+        }
     }
 
     void processMouseMovement(float xoffset, float yoffset) {
         xoffset *= mouseSensitivity;
         yoffset *= mouseSensitivity;
 
-        yaw   += xoffset;
+        // [OLD BUG] In right-handed Z-up (x=cos(yaw), y=sin(yaw)), yaw += xoffset turned LEFT when moving mouse RIGHT:
+        // yaw   += xoffset;
+        yaw   -= xoffset;
         pitch += yoffset;
 
         // Constraint agar tidak leher patah

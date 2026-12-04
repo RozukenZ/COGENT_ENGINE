@@ -1,3 +1,4 @@
+#define NOMINMAX
 #include "EditorUI.hpp"
 #include <array>
 #include <iostream>
@@ -8,6 +9,7 @@
 #include "../Core/Types.hpp"
 #include "../Core/Camera.hpp"
 #include "../Core/Logger.hpp"
+#include "../Scene/SceneSerializer.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -48,14 +50,16 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    // [OLD BUG] ImGuiConfigFlags_NavEnableKeyboard made ImGui hijack Arrow keys / Spacebar & set WantCaptureKeyboard=true:
+    // io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable; // Enable Docking
 
     // 3. Apply Ultra Modern Theme
     ApplyModernDarkTheme();
 
-    // 4. Subscribe to Logger
+    // 4. Subscribe to Logger (thread-safe with consoleLogsMutex)
     Cogent::Core::Logger::Get().AddCallback([this](const std::string& msg) {
+        std::lock_guard<std::mutex> lock(consoleLogsMutex);
         consoleLogs.push_back(msg);
         if (consoleLogs.size() > 1000) {
             consoleLogs.erase(consoleLogs.begin());
@@ -110,17 +114,18 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+    // [FIX] Previously NEVER called ImGuizmo::BeginFrame(), so ImGuizmo could not process any mouse click or drag!
+    ImGuizmo::BeginFrame();
 
     // 2. Setup Fullscreen Window Docking (Opsional tapi bagus untuk Editor)
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->Pos);
     ImGui::SetNextWindowSize(viewport->Size);
     
-    // 8. Properties Inspector (Right)
-    propertyInspector.RenderImGui();
-    
-    // 9. NVS Studio Canvas
-    nodeCanvas.RenderImGui();
+    // [OLD BUG] Rendered propertyInspector & nodeCanvas OUTSIDE any ImGui window even on LOADING & PROJECT_MENU,
+    // AND dereferenced stale raw pointers into gameObjects after vector reallocation (UAF crash!):
+    // propertyInspector.RenderImGui();
+    // nodeCanvas.RenderImGui();
 
     // 10. Floating Panels
     // Check Global Shortcuts
@@ -184,7 +189,8 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
             if (showFolderBrowser) {
                 RenderFolderBrowserModal();
             }
-            LOG_INFO("RenderProjectHub Finished");
+            // [OLD BUG] Logged every frame in ProjectHub:
+            // LOG_INFO("RenderProjectHub Finished");
         } catch (const std::exception& e) {
             LOG_ERROR("Exception in ProjectHub: " + std::string(e.what()));
         }
@@ -196,27 +202,36 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
     }
 
     // 4. Render Draw Data
-    LOG_INFO("ImGui::Render() Starting...");
+    // [OLD BUG] Logged twice every frame:
+    // LOG_INFO("ImGui::Render() Starting...");
     ImGui::Render();
-    LOG_INFO("ImGui::Render() Finished");
+    // LOG_INFO("ImGui::Render() Finished");
 }
 
 void EditorUI::Draw(VkCommandBuffer commandBuffer) {
-    LOG_INFO("EditorUI::Draw called");
+    // [OLD BUG] Logged twice every frame:
+    // LOG_INFO("EditorUI::Draw called");
     if (ImGui::GetDrawData()) {
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
-        LOG_INFO("ImGui_ImplVulkan_RenderDrawData Finished");
+        // LOG_INFO("ImGui_ImplVulkan_RenderDrawData Finished");
     } else {
         LOG_WARN("ImGui::GetDrawData() returned NULL!");
     }
 }
 
 void EditorUI::Cleanup(VkDevice device) {
+    // [FIX] Unregister Logger callback BEFORE EditorUI is destroyed (prevents UAF in main.cpp:42!)
+    Cogent::Core::Logger::Get().ClearCallbacks();
     Cogent::Editor::UI::UIContext::Get().Shutdown();
-    ImGui_ImplVulkan_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
-    vkDestroyDescriptorPool(device, imguiPool, nullptr);
+    if (ImGui::GetCurrentContext() != nullptr) {
+        ImGui_ImplVulkan_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+    }
+    if (imguiPool != VK_NULL_HANDLE && device != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device, imguiPool, nullptr);
+        imguiPool = VK_NULL_HANDLE;
+    }
 }
 
 // ==================================================================================
@@ -931,7 +946,32 @@ void EditorUI::RenderFolderBrowserModal() {
    void EditorUI::RenderEditorWorkspace(bool showCursor, float deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture, std::function<void(int)> onSpawn, glm::vec2* outSceneSize, glm::vec2 textureSize) {
     
     // 1. Setup DockSpace
-    ImGuiID dockspace_id = ImGui::GetID("MyDockSpace");
+    // [OLD BUG] Docked Toolbar into already-split dock_up (became tiny overlapping floating box) and gave NVS 50% of Scene View height:
+    // ImGuiID dockspace_id = ImGui::GetID("MyDockSpace");
+    // if (firstRun) {
+    //     ImGui::DockBuilderRemoveNode(dockspace_id);
+    //     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+    //     ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->Size);
+    //     ImGuiID dock_main_id = dockspace_id;
+    //     ImGuiID dock_up;
+    //     ImGuiID dock_down;
+    //     ImGuiID dock_left;
+    //     ImGuiID dock_right;
+    //     ImGuiID dock_nvs;
+    //     ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Down, 0.25f, &dock_down, &dock_up);
+    //     ImGui::DockBuilderSplitNode(dock_up, ImGuiDir_Left, 0.2f, &dock_left, &dock_main_id);
+    //     ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Right, 0.25f, &dock_right, &dock_main_id);
+    //     ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Down, 0.5f, &dock_nvs, &dock_main_id);
+    //     ImGui::DockBuilderDockWindow("Scene View", dock_main_id);
+    //     ImGui::DockBuilderDockWindow("Hierarchy", dock_left);
+    //     ImGui::DockBuilderDockWindow("Inspector", dock_right);
+    //     ImGui::DockBuilderDockWindow("Console", dock_down);
+    //     ImGui::DockBuilderDockWindow("NVS Studio - Node Canvas", dock_nvs);
+    //     ImGui::DockBuilderDockWindow("Toolbar", dock_up);
+    //     ImGui::DockBuilderFinish(dockspace_id);
+    //     firstRun = false;
+    // }
+    ImGuiID dockspace_id = ImGui::GetID("CogentDockSpace_v2");
 
     if (firstRun) {
         ImGui::DockBuilderRemoveNode(dockspace_id);
@@ -939,25 +979,23 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->Size);
 
         ImGuiID dock_main_id = dockspace_id;
-        ImGuiID dock_up;
-        ImGuiID dock_down;
-        ImGuiID dock_left;
-        ImGuiID dock_right;
-        ImGuiID dock_nvs;
+        ImGuiID dock_toolbar = 0;
+        ImGuiID dock_down = 0;
+        ImGuiID dock_left = 0;
+        ImGuiID dock_right = 0;
 
-        // Split Layout
-        ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Down, 0.25f, &dock_down, &dock_up);
-        ImGui::DockBuilderSplitNode(dock_up, ImGuiDir_Left, 0.2f, &dock_left, &dock_main_id);
+        // Dedicated top Toolbar strip (6% height), bottom Console/NVS tabs (22%), left Hierarchy (18%), right Inspector (22%)
+        ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Up, 0.06f, &dock_toolbar, &dock_main_id);
+        ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Down, 0.22f, &dock_down, &dock_main_id);
+        ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Left, 0.18f, &dock_left, &dock_main_id);
         ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Right, 0.25f, &dock_right, &dock_main_id);
-        ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Down, 0.5f, &dock_nvs, &dock_main_id);
 
-        // Dock Windows
+        ImGui::DockBuilderDockWindow("Toolbar", dock_toolbar);
         ImGui::DockBuilderDockWindow("Scene View", dock_main_id);
         ImGui::DockBuilderDockWindow("Hierarchy", dock_left);
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
         ImGui::DockBuilderDockWindow("Console", dock_down);
-        ImGui::DockBuilderDockWindow("NVS Studio - Node Canvas", dock_nvs);
-        ImGui::DockBuilderDockWindow("Toolbar", dock_up); // Put toolbar on top if possible or floating
+        ImGui::DockBuilderDockWindow("NVS Studio - Node Canvas", dock_down);
 
         ImGui::DockBuilderFinish(dockspace_id);
         firstRun = false;
@@ -977,11 +1015,55 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::Separator();
         
         if (ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("Save", "Ctrl+S")) {}
-            if (ImGui::MenuItem("Exit", "Alt+F4")) exit(0);
+            // [OLD BUG] File -> Save did nothing and Exit called exit(0) bypassing cleanup!
+            // if (ImGui::MenuItem("Save", "Ctrl+S")) {}
+            // if (ImGui::MenuItem("Exit", "Alt+F4")) exit(0);
+            if (ImGui::MenuItem("Save Scene", "Ctrl+S")) {
+                Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor);
+            }
+            if (ImGui::MenuItem("Load Scene", "Ctrl+O")) {
+                PushUndoState(gameObjects);
+                if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
+                    selectedIndex = gameObjects.empty() ? -1 : 0;
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Exit", "Alt+F4")) {
+                glfwSetWindowShouldClose(glfwGetCurrentContext(), GLFW_TRUE);
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Edit")) {
+            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !undoStack.empty())) {
+                Undo(gameObjects, selectedIndex);
+            }
+            if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !redoStack.empty())) {
+                Redo(gameObjects, selectedIndex);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Duplicate Selected", "Ctrl+D", false, selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()))) {
+                PushUndoState(gameObjects);
+                GameObject copy = gameObjects[selectedIndex];
+                int maxId = 0;
+                for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
+                copy.id = maxId + 1;
+                copy.name += " (Copy)";
+                copy.model = glm::translate(copy.model, glm::vec3(1.0f, 0.0f, 0.0f));
+                copy.localModel = copy.model;
+                copy.prevModel = copy.model;
+                gameObjects.push_back(copy);
+                selectedIndex = static_cast<int>(gameObjects.size()) - 1;
+            }
+            if (ImGui::MenuItem("Delete Selected", "Del", false, selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()))) {
+                PushUndoState(gameObjects);
+                int deletedId = gameObjects[selectedIndex].id;
+                for (auto& o : gameObjects) {
+                    if (o.parentId == deletedId) o.parentId = -1;
+                }
+                gameObjects.erase(gameObjects.begin() + selectedIndex);
+                selectedIndex = -1;
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("Settings", "Ctrl+,")) {
                 showSettings = true;
             }
@@ -997,54 +1079,158 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::EndMenu();
         }
              
-        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 150);
-        ImGui::TextDisabled("%.1f FPS", 1.0f / deltaTime);
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 280);
+        // [OLD BUG] Divided by 0 when deltaTime == 0 on first frame:
+        // ImGui::TextDisabled("%.1f FPS", 1.0f / deltaTime);
+        float fps = (deltaTime > 1e-6f) ? (1.0f / deltaTime) : 0.0f;
+        ImGui::TextDisabled("Visible: %zu/%zu | %.1f FPS", visibleObjectCount, gameObjects.size(), fps);
         ImGui::EndMainMenuBar();
     }
 
+    // Global Editor Keyboard Shortcuts (Ctrl+S, Ctrl+O, Ctrl+Z, Ctrl+Y, Ctrl+D, Delete)
+    if (!ImGui::GetIO().WantTextInput) {
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
+            Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor);
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O)) {
+            PushUndoState(gameObjects);
+            if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
+                selectedIndex = gameObjects.empty() ? -1 : 0;
+            }
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {
+            Undo(gameObjects, selectedIndex);
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) {
+            Redo(gameObjects, selectedIndex);
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            PushUndoState(gameObjects);
+            GameObject copy = gameObjects[selectedIndex];
+            int maxId = 0;
+            for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
+            copy.id = maxId + 1;
+            copy.name += " (Copy)";
+            copy.model = glm::translate(copy.model, glm::vec3(1.0f, 0.0f, 0.0f));
+            copy.localModel = copy.model;
+            copy.prevModel = copy.model;
+            gameObjects.push_back(copy);
+            selectedIndex = static_cast<int>(gameObjects.size()) - 1;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            PushUndoState(gameObjects);
+            int deletedId = gameObjects[selectedIndex].id;
+            for (auto& o : gameObjects) {
+                if (o.parentId == deletedId) o.parentId = -1;
+            }
+            gameObjects.erase(gameObjects.begin() + selectedIndex);
+            selectedIndex = -1;
+        }
+    }
+
     // 3. Toolbar (Top)
-    ImGui::Begin("Toolbar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoScrollbar);
-        ImGui::Dummy(ImVec2(0, 4));
-        
-        // Gizmo Controls (Left)
-        ImGui::SameLine(10);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, 0));
-        
-        // Use text representation since we don't have icons guaranteed
-        if (ImGui::Button(currentGizmoOperation == ImGuizmo::TRANSLATE ? "[T] Trans" : " T ", ImVec2(60, 30))) currentGizmoOperation = ImGuizmo::TRANSLATE;
+    // [OLD BUG] Hardcoded SameLine(220) / GetWindowWidth()/2 overlapped buttons when toolbar was narrow, and PLAY/STOP were empty stubs:
+    // ImGui::Begin("Toolbar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoScrollbar);
+    //     ImGui::Dummy(ImVec2(0, 4));
+    //     ImGui::SameLine(10);
+    //     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, 0));
+    //     if (ImGui::Button(currentGizmoOperation == ImGuizmo::TRANSLATE ? "[T] Trans" : " T ", ImVec2(60, 30))) currentGizmoOperation = ImGuizmo::TRANSLATE;
+    //     ImGui::SameLine();
+    //     if (ImGui::Button(currentGizmoOperation == ImGuizmo::ROTATE ? "[R] Rot" : " R ", ImVec2(60, 30))) currentGizmoOperation = ImGuizmo::ROTATE;
+    //     ImGui::SameLine();
+    //     if (ImGui::Button(currentGizmoOperation == ImGuizmo::SCALE ? "[S] Scale" : " S ", ImVec2(60, 30))) currentGizmoOperation = ImGuizmo::SCALE;
+    //     ImGui::SameLine(220);
+    //     if (ImGui::Button(currentGizmoMode == ImGuizmo::LOCAL ? "Local" : "Global", ImVec2(60, 30))) {
+    //         currentGizmoMode = (currentGizmoMode == ImGuizmo::LOCAL) ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+    //     }
+    //     ImGui::PopStyleVar();
+    //     ImGui::SameLine(ImGui::GetWindowWidth() / 2 - 65);
+    //     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
+    //     if(ImGui::Button("PLAY", ImVec2(60, 30))) {}
+    //     ImGui::PopStyleColor();
+    //     ImGui::SameLine();
+    //     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.2f, 0.2f, 1.0f));
+    //     if(ImGui::Button("STOP", ImVec2(60, 30))) {}
+    //     ImGui::PopStyleColor();
+    //     ImGui::SameLine(ImGui::GetWindowWidth() - 250);
+    //     ImGui::TextDisabled("Cam: %.1f, %.1f, %.1f", camera.position.x, camera.position.y, camera.position.z);
+    // ImGui::End();
+    ImGui::Begin("Toolbar", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6, 4));
+        ImVec4 activeBtnCol(0.28f, 0.56f, 0.92f, 1.0f);
+        ImVec4 normalBtnCol(0.20f, 0.21f, 0.25f, 1.0f);
+
+        ImGui::PushStyleColor(ImGuiCol_Button, currentGizmoOperation == ImGuizmo::TRANSLATE ? activeBtnCol : normalBtnCol);
+        if (ImGui::Button("[1] Move", ImVec2(78, 28))) currentGizmoOperation = ImGuizmo::TRANSLATE;
+        ImGui::PopStyleColor();
+
         ImGui::SameLine();
-        if (ImGui::Button(currentGizmoOperation == ImGuizmo::ROTATE ? "[R] Rot" : " R ", ImVec2(60, 30))) currentGizmoOperation = ImGuizmo::ROTATE;
+        ImGui::PushStyleColor(ImGuiCol_Button, currentGizmoOperation == ImGuizmo::ROTATE ? activeBtnCol : normalBtnCol);
+        if (ImGui::Button("[2] Rotate", ImVec2(84, 28))) currentGizmoOperation = ImGuizmo::ROTATE;
+        ImGui::PopStyleColor();
+
         ImGui::SameLine();
-        if (ImGui::Button(currentGizmoOperation == ImGuizmo::SCALE ? "[S] Scale" : " S ", ImVec2(60, 30))) currentGizmoOperation = ImGuizmo::SCALE;
-        
-        ImGui::SameLine(220);
-        if (ImGui::Button(currentGizmoMode == ImGuizmo::LOCAL ? "Local" : "Global", ImVec2(60, 30))) {
+        ImGui::PushStyleColor(ImGuiCol_Button, currentGizmoOperation == ImGuizmo::SCALE ? activeBtnCol : normalBtnCol);
+        if (ImGui::Button("[3] Scale", ImVec2(78, 28))) currentGizmoOperation = ImGuizmo::SCALE;
+        ImGui::PopStyleColor();
+
+        ImGui::SameLine();
+        if (ImGui::Button(currentGizmoMode == ImGuizmo::LOCAL ? "Local" : "World", ImVec2(64, 28))) {
             currentGizmoMode = (currentGizmoMode == ImGuizmo::LOCAL) ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
         }
-        ImGui::PopStyleVar();
 
-        // Play Controls (Center)
-        ImGui::SameLine(ImGui::GetWindowWidth() / 2 - 65);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
-        if(ImGui::Button("PLAY", ImVec2(60, 30))) {}
+        ImGui::SameLine(0.0f, 24.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, isPlaying ? ImVec4(0.15f, 0.72f, 0.30f, 1.0f) : ImVec4(0.20f, 0.50f, 0.24f, 1.0f));
+        if (ImGui::Button(isPlaying ? "PLAYING" : "PLAY", ImVec2(76, 28))) {
+            isPlaying = true;
+        }
         ImGui::PopStyleColor();
+
         ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.2f, 0.2f, 1.0f));
-        if(ImGui::Button("STOP", ImVec2(60, 30))) {}
+        ImGui::PushStyleColor(ImGuiCol_Button, !isPlaying ? ImVec4(0.75f, 0.22f, 0.22f, 1.0f) : ImVec4(0.45f, 0.18f, 0.18f, 1.0f));
+        if (ImGui::Button("STOP", ImVec2(64, 28))) {
+            isPlaying = false;
+        }
         ImGui::PopStyleColor();
-        
-        // Debug Coordinates (Right)
-        ImGui::SameLine(ImGui::GetWindowWidth() - 250);
+
+        ImGui::SameLine(0.0f, 24.0f);
+        ImGui::TextDisabled("WASD/Arrows: Move | RMB Drag: Look | MMB: Pan | Wheel: Zoom | 1/2/3: Gizmo");
+
+        float rightInfoX = ImGui::GetWindowWidth() - 220.0f;
+        if (rightInfoX > ImGui::GetCursorPosX() + 20.0f) {
+            ImGui::SameLine(rightInfoX);
+        } else {
+            ImGui::SameLine();
+        }
         ImGui::TextDisabled("Cam: %.1f, %.1f, %.1f", camera.position.x, camera.position.y, camera.position.z);
+        ImGui::PopStyleVar();
     ImGui::End();
 
     // 4. Scene View (The Central Node)
     // We render the texture here!
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0)); // No padding for image
-    ImGui::Begin("Scene View", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    // [OLD BUG] Missing ImGuiWindowFlags_NoMove allowed clicking/dragging viewport or gizmo to move the window:
+    // ImGui::Begin("Scene View", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    ImGui::Begin("Scene View", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
         
         // [New] Input Logic
-        isSceneViewFocused = ImGui::IsWindowFocused();
+        isSceneViewFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        isSceneViewHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        if (isSceneViewHovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+            ImGui::SetWindowFocus();
+            isSceneViewFocused = true;
+        }
+
+        // Gizmo mode shortcuts when Scene View is hovered/focused (won't clash with WASD movement!)
+        if ((isSceneViewHovered || isSceneViewFocused) && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl) {
+            if (ImGui::IsKeyPressed(ImGuiKey_1)) currentGizmoOperation = ImGuizmo::TRANSLATE;
+            if (ImGui::IsKeyPressed(ImGuiKey_2)) currentGizmoOperation = ImGuizmo::ROTATE;
+            if (ImGui::IsKeyPressed(ImGuiKey_3)) currentGizmoOperation = ImGuizmo::SCALE;
+            if (ImGui::IsKeyPressed(ImGuiKey_Tab)) {
+                currentGizmoMode = (currentGizmoMode == ImGuizmo::LOCAL) ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+            }
+        }
+
         // Get Window Size for Aspect Ratio
         ImVec2 windowSize = ImGui::GetContentRegionAvail();
         
@@ -1054,56 +1240,134 @@ void EditorUI::RenderFolderBrowserModal() {
             outSceneSize->y = windowSize.y;
         }
 
-
+        ImVec2 imgMin = ImGui::GetCursorScreenPos();
+        ImVec2 imgSize = windowSize;
 
         if (sceneTexture) {
-            // [FIX] UV Calculation for Dynamic Viewport
-            // We only display the portion of the G-Buffer that we actually rendered to (the top-left corner)
-            ImVec2 uv0 = ImVec2(0, 0);
-            ImVec2 uv1 = ImVec2(1, 1);
-            
-            if (textureSize.x > 0 && textureSize.y > 0) {
-                uv1.x = windowSize.x / textureSize.x;
-                uv1.y = windowSize.y / textureSize.y;
-                
-                // Safety Clamp (Don't sample outside texture)
-                if (uv1.x > 1.0f) uv1.x = 1.0f;
-                if (uv1.y > 1.0f) uv1.y = 1.0f;
-            }
-
-            ImGui::Image((ImTextureID)sceneTexture, windowSize, uv0, uv1);
+            // [OLD BUG] Cropped UV to top-left (windowSize / textureSize) even though the 3D pipeline renders full-screen!
+            // That pushed the center of the 3D scene off to the bottom-right corner / off-screen!
+            // ImVec2 uv0 = ImVec2(0, 0);
+            // ImVec2 uv1 = ImVec2(1, 1);
+            // if (textureSize.x > 0 && textureSize.y > 0) {
+            //     uv1.x = windowSize.x / textureSize.x;
+            //     uv1.y = windowSize.y / textureSize.y;
+            //     if (uv1.x > 1.0f) uv1.x = 1.0f;
+            //     if (uv1.y > 1.0f) uv1.y = 1.0f;
+            // }
+            // [OLD BUG #2] ImGui::Image() registers a full-viewport hovered item, making ImGui::IsAnyItemHovered() == true
+            // which caused ImGuizmo::CanActivate() to ALWAYS return false (Gizmo could NEVER be clicked or dragged!):
+            // ImGui::Image((ImTextureID)sceneTexture, windowSize, ImVec2(0, 0), ImVec2(1, 1));
+            // imgMin = ImGui::GetItemRectMin();
+            // imgSize = ImGui::GetItemRectSize();
+            imgMin = ImGui::GetCursorScreenPos();
+            imgSize = windowSize;
+            ImVec2 imgMax = ImVec2(imgMin.x + imgSize.x, imgMin.y + imgSize.y);
+            ImGui::GetWindowDrawList()->AddImage((ImTextureID)sceneTexture, imgMin, imgMax, ImVec2(0, 0), ImVec2(1, 1));
         } else {
              ImGui::TextDisabled("No Scene Texture Available");
         }
         
         // Gizmo Logic inside Scene Window
-        if (showCursor) {
+        // [OLD BUG] Used GetWindowContentRegionMin() instead of exact ImGui::Image rect:
+        // ImVec2 contentPos = ImGui::GetWindowPos();
+        // ImVec2 contentMin = ImGui::GetWindowContentRegionMin();
+        // ImVec2 viewportOrigin = ImVec2(contentPos.x + contentMin.x, contentPos.y + contentMin.y);
+        ImVec2 viewportOrigin = imgMin;
+
+        bool gizmoActive = false;
+        if (showCursor && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+            ImGuizmo::SetOrthographic(camera.isOrthographic);
             ImGuizmo::SetDrawlist();
             ImGuizmo::Enable(true);
-            
-            ImVec2 windowPos = ImGui::GetWindowPos();
-            ImVec2 windowSize = ImGui::GetWindowSize();
-            ImGuizmo::SetRect(windowPos.x, windowPos.y, windowSize.x, windowSize.y);
+            ImGuizmo::SetRect(viewportOrigin.x, viewportOrigin.y, imgSize.x, imgSize.y);
 
-            // Calculate formatted Camera Matrices
+            // [OLD BUG] Flipped projectionMatrix[1][1] *= -1 for ImGuizmo (ImGuizmo expects OpenGL Y-up projection without Vulkan Y-flip!)
+            // glm::mat4 projectionMatrix = glm::perspective(glm::radians(45.0f), windowSize.x / windowSize.y, 0.1f, 1000.0f);
+            // projectionMatrix[1][1] *= -1;
+            float aspect = imgSize.x / imgSize.y;
             glm::mat4 viewMatrix = camera.getViewMatrix();
-            glm::mat4 projectionMatrix = glm::perspective(glm::radians(45.0f), windowSize.x / windowSize.y, 0.1f, 1000.0f);
-            projectionMatrix[1][1] *= -1; 
-            
-            // Removed ImGuizmo::DrawGrid since we now have a native 3D Grid Pipeline
+            glm::mat4 projectionMatrix;
+            if (camera.isOrthographic) {
+                float halfW = camera.orthographicSize * aspect;
+                float halfH = camera.orthographicSize;
+                projectionMatrix = glm::ortho(-halfW, halfW, -halfH, halfH, -100.0f, 100.0f);
+            } else {
+                projectionMatrix = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+            }
 
-            ImGuizmo::Manipulate(
+            bool manipulated = ImGuizmo::Manipulate(
                 glm::value_ptr(viewMatrix),
                 glm::value_ptr(projectionMatrix),
                 currentGizmoOperation,
                 currentGizmoMode,
                 glm::value_ptr(selectedObject.model)
             );
+            (void)manipulated;
+
+            bool usingNow = ImGuizmo::IsUsing();
+            if (usingNow && !gizmoWasUsing) {
+                PushUndoState(gameObjects);
+            }
+            gizmoWasUsing = usingNow;
+            gizmoActive = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         }
 
-        // [FIX] Spawn Context Menu (Inside Scene View)
-        // Now safe because we are inside NewFrame() and inside a Window
-        if (showCursor && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered()) {
+        // Camera Mouse Look (RMB drag), Pan (MMB drag), and Zoom (Mouse Wheel) directly inside Scene View!
+        static bool rmbCameraActive = false;
+        if (isSceneViewHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            rmbCameraActive = true;
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            rmbCameraActive = false;
+        }
+        if (rmbCameraActive) {
+            ImVec2 delta = ImGui::GetIO().MouseDelta;
+            if (delta.x != 0.0f || delta.y != 0.0f) {
+                camera.processMouseMovement(delta.x, -delta.y);
+            }
+        }
+        if (isSceneViewHovered && !gizmoActive) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+                ImVec2 delta = ImGui::GetIO().MouseDelta;
+                camera.processPan(delta.x, delta.y);
+            }
+            float wheel = ImGui::GetIO().MouseWheel;
+            if (wheel != 0.0f) {
+                camera.processScroll(wheel);
+            }
+        }
+
+        // Viewport Raycast Mouse Picking (Left Click on any 3D object in Scene View!)
+        if (showCursor && !gizmoActive && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+            ImVec2 mousePos = ImGui::GetMousePos();
+            float localX = mousePos.x - viewportOrigin.x;
+            float localY = mousePos.y - viewportOrigin.y;
+            if (localX >= 0.0f && localX <= imgSize.x && localY >= 0.0f && localY <= imgSize.y) {
+                float ndcX = (localX / imgSize.x) * 2.0f - 1.0f;
+                float ndcY = (localY / imgSize.y) * 2.0f - 1.0f; // Vulkan NDC: top = -1, bottom = +1 (matches Camera::getProjectionMatrix Y-flip!)
+
+                glm::mat4 view = camera.getViewMatrix();
+                glm::mat4 proj = camera.getProjectionMatrix(imgSize.x / imgSize.y);
+                glm::mat4 invVP = glm::inverse(proj * view);
+
+                glm::vec4 nearWorld = invVP * glm::vec4(ndcX, ndcY, 0.0f, 1.0f);
+                glm::vec4 farWorld  = invVP * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+                nearWorld /= nearWorld.w;
+                farWorld  /= farWorld.w;
+
+                glm::vec3 rayOrigin = glm::vec3(nearWorld);
+                glm::vec3 rayDir = glm::normalize(glm::vec3(farWorld - nearWorld));
+                int hitIdx = PickObjectByRay(rayOrigin, rayDir, gameObjects);
+                selectedIndex = hitIdx;
+            }
+        }
+
+        // [OLD BUG] Triggered SpawnContext immediately on Right Mouse click, conflicting with RMB camera fly look!
+        // if (showCursor && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered()) {
+        //     ImGui::OpenPopup("SpawnContext");
+        // }
+        // Only open SpawnContext on a quick RMB release without dragging (so holding RMB to fly camera never pops up a menu!)
+        if (showCursor && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.0f)) {
             ImGui::OpenPopup("SpawnContext");
         }
 
@@ -1111,11 +1375,29 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::Text("Add Object");
             ImGui::Separator();
             
-            if (ImGui::MenuItem("Cube"))    { if(onSpawn) onSpawn(0); }
-            if (ImGui::MenuItem("Sphere"))  { if(onSpawn) onSpawn(1); }
-            if (ImGui::MenuItem("Capsule")) { if(onSpawn) onSpawn(2); }
+            if (ImGui::MenuItem("Cube"))    { PushUndoState(gameObjects); if(onSpawn) onSpawn(0); }
+            if (ImGui::MenuItem("Sphere"))  { PushUndoState(gameObjects); if(onSpawn) onSpawn(1); }
+            if (ImGui::MenuItem("Capsule")) { PushUndoState(gameObjects); if(onSpawn) onSpawn(2); }
+            if (ImGui::MenuItem("Plane"))   { PushUndoState(gameObjects); if(onSpawn) onSpawn(3); }
             ImGui::Separator();
-            if (ImGui::MenuItem("Sun (Light)")) { if(onSpawn) onSpawn(3); } // [FIX] Add Sun
+            if (ImGui::MenuItem("Point Light")) {
+                PushUndoState(gameObjects);
+                if (onSpawn) {
+                    onSpawn(1);
+                    if (!gameObjects.empty()) {
+                        auto& pl = gameObjects.back();
+                        pl.name = "Point Light " + std::to_string(pl.id);
+                        pl.color = glm::vec4(1.0f, 0.9f, 0.7f, 1.0f);
+                        pl.emissive = 5.0f;
+                        pl.isLight = true;
+                        pl.lightColor = glm::vec3(1.0f, 0.9f, 0.7f);
+                        pl.lightIntensity = 18.0f;
+                        pl.lightRange = 12.0f;
+                        pl.model = glm::scale(pl.model, glm::vec3(0.35f));
+                        pl.localModel = pl.model;
+                    }
+                }
+            }
             
             ImGui::EndPopup();
         }
@@ -1171,6 +1453,53 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::Text("Albedo Color");
                 ImGui::ColorEdit4("##picker", glm::value_ptr(selectedObject.color));
+                ImGui::SliderFloat("Metallic", &selectedObject.metallic, 0.0f, 1.0f);
+                ImGui::SliderFloat("Roughness", &selectedObject.roughness, 0.05f, 1.0f);
+                ImGui::SliderFloat("Emissive", &selectedObject.emissive, 0.0f, 32.0f);
+            }
+
+            // Hierarchy & Rendering Flags Section
+            auto& curObj = gameObjects[selectedIndex];
+            if (ImGui::CollapsingHeader("Hierarchy & Rendering", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Checkbox("Visible", &curObj.visible);
+                ImGui::SameLine();
+                ImGui::Checkbox("Cast Shadows", &curObj.castShadows);
+
+                // Parent selector dropdown (Scene Hierarchy)
+                std::string currentParentLabel = "(Root)";
+                for (const auto& candidate : gameObjects) {
+                    if (candidate.id == curObj.parentId) {
+                        currentParentLabel = candidate.name;
+                        break;
+                    }
+                }
+                if (ImGui::BeginCombo("Parent", currentParentLabel.c_str())) {
+                    if (ImGui::Selectable("(Root)", curObj.parentId == -1)) {
+                        PushUndoState(gameObjects);
+                        curObj.parentId = -1;
+                        curObj.localModel = curObj.model;
+                    }
+                    for (const auto& candidate : gameObjects) {
+                        if (candidate.id == curObj.id) continue; // Cannot parent to self
+                        bool isSelected = (curObj.parentId == candidate.id);
+                        if (ImGui::Selectable(candidate.name.c_str(), isSelected)) {
+                            PushUndoState(gameObjects);
+                            curObj.parentId = candidate.id;
+                            curObj.localModel = glm::inverse(candidate.model) * curObj.model;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+
+            // Point Light Component Section
+            if (ImGui::CollapsingHeader("Light Component", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Checkbox("Is Point Light", &curObj.isLight);
+                if (curObj.isLight) {
+                    ImGui::ColorEdit3("Light Color", glm::value_ptr(curObj.lightColor));
+                    ImGui::SliderFloat("Intensity", &curObj.lightIntensity, 0.0f, 100.0f);
+                    ImGui::SliderFloat("Range", &curObj.lightRange, 0.5f, 50.0f);
+                }
             }
 
             ImGui::Dummy(ImVec2(0, 30));
@@ -1207,29 +1536,23 @@ void EditorUI::RenderFolderBrowserModal() {
     // 6. Console
     RenderConsole();
     
-    // 7. Inspector (with Phase 3 PropertyInspector)
-    ImGui::Begin("Inspector");
-    if (selectedIndex >= 0 && selectedIndex < gameObjects.size()) {
-        propertyInspector.Clear();
-        
-        // Dynamically create cards based on selected object
-        Cogent::Editor::UI::InspectorCard transformCard;
-        transformCard.headerName = "Transform";
-        transformCard.AddField("Position", Cogent::Editor::UI::PropertyType::VECTOR3, glm::value_ptr(gameObjects[selectedIndex].model[3]));
-        
-        Cogent::Editor::UI::InspectorCard meshCard;
-        meshCard.headerName = "GameObject Data";
-        meshCard.AddField("Name", Cogent::Editor::UI::PropertyType::STRING, &gameObjects[selectedIndex].name);
-        
-        propertyInspector.AddCard(transformCard);
-        propertyInspector.AddCard(meshCard);
-        
-        // Let PropertyInspector render real ImGui widgets
-        propertyInspector.RenderImGui();
-    } else {
-        ImGui::TextDisabled("Select an object to inspect.");
-    }
-    ImGui::End();
+    // 7. [OLD BUG] Duplicate second "Inspector" window clashed with selectedObject & Gizmo writeback!
+    // ImGui::Begin("Inspector");
+    // if (selectedIndex >= 0 && selectedIndex < gameObjects.size()) {
+    //     propertyInspector.Clear();
+    //     Cogent::Editor::UI::InspectorCard transformCard;
+    //     transformCard.headerName = "Transform";
+    //     transformCard.AddField("Position", Cogent::Editor::UI::PropertyType::VECTOR3, glm::value_ptr(gameObjects[selectedIndex].model[3]));
+    //     Cogent::Editor::UI::InspectorCard meshCard;
+    //     meshCard.headerName = "GameObject Data";
+    //     meshCard.AddField("Name", Cogent::Editor::UI::PropertyType::STRING, &gameObjects[selectedIndex].name);
+    //     propertyInspector.AddCard(transformCard);
+    //     propertyInspector.AddCard(meshCard);
+    //     propertyInspector.RenderImGui();
+    // } else {
+    //     ImGui::TextDisabled("Select an object to inspect.");
+    // }
+    // ImGui::End();
 
     // 8. NVS Studio (Phase 3 NodeCanvas)
     nodeCanvas.RenderImGui();
@@ -1271,40 +1594,38 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
     
     ImGui::BeginChild("HierarchyList", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
     
-    // Loop semua object
+    // Loop semua object (nested parent-child tree when search is empty, flat filtered list when searching)
     std::string searchStr = hierarchySearchBuffer;
-    // convert to lowercase for case-insensitive search
-    for (char& c : searchStr) c = std::tolower(c);
+    for (char& c : searchStr) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     
-    for (int i = 0; i < objects.size(); i++) {
-        std::string objNameLower = objects[i].name;
-        for (char& c : objNameLower) c = std::tolower(c);
-        
-        // Filter logic
-        if (!searchStr.empty() && objNameLower.find(searchStr) == std::string::npos) {
-            continue;
+    if (searchStr.empty()) {
+        for (int i = 0; i < static_cast<int>(objects.size()); i++) {
+            // Render root nodes (parentId == -1 or parent no longer exists)
+            bool hasParent = false;
+            if (objects[i].parentId >= 0) {
+                for (const auto& p : objects) {
+                    if (p.id == objects[i].parentId) { hasParent = true; break; }
+                }
+            }
+            if (!hasParent) {
+                RenderHierarchyNode(objects, i, selectedIndex, camera);
+            }
         }
-        
-        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-        if (selectedIndex == i) {
-            flags |= ImGuiTreeNodeFlags_Selected;
-        }
+    } else {
+        for (int i = 0; i < static_cast<int>(objects.size()); i++) {
+            std::string objNameLower = objects[i].name;
+            for (char& c : objNameLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (objNameLower.find(searchStr) == std::string::npos) continue;
 
-        // Determine icon based on object type or name (simple logic)
-        std::string icon = "[O]"; // Default icon
-        if (objects[i].name.find("Light") != std::string::npos || objects[i].name.find("Sun") != std::string::npos) {
-            icon = "[*]";
-        }
-
-        std::string label = icon + " " + objects[i].name;
-        ImGui::TreeNodeEx((void*)(intptr_t)i, flags, "%s", label.c_str());
-
-        if (ImGui::IsItemClicked()) {
-            selectedIndex = i;
-            
-            // [New] Focus Camera on Click
-            glm::vec3 objPos = glm::vec3(objects[i].model[3]);
-            camera.Focus(objPos, 5.0f);
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            if (selectedIndex == i) flags |= ImGuiTreeNodeFlags_Selected;
+            std::string icon = objects[i].isLight ? "[*]" : "[O]";
+            std::string label = icon + " " + objects[i].name;
+            ImGui::TreeNodeEx((void*)(intptr_t)i, flags, "%s", label.c_str());
+            if (ImGui::IsItemClicked()) {
+                selectedIndex = i;
+                camera.Focus(glm::vec3(objects[i].model[3]), 5.0f);
+            }
         }
     }
     
@@ -1317,8 +1638,112 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
     ImGui::End();
 }
 
+void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, int& selectedIndex, Camera& camera) {
+    bool hasChildren = false;
+    for (int c = 0; c < static_cast<int>(objects.size()); ++c) {
+        if (c != index && objects[c].parentId == objects[index].id) {
+            hasChildren = true;
+            break;
+        }
+    }
+
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
+    if (!hasChildren) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (selectedIndex == index) flags |= ImGuiTreeNodeFlags_Selected;
+
+    std::string icon = objects[index].isLight ? "[*]" : "[O]";
+    std::string label = icon + " " + objects[index].name;
+    bool opened = ImGui::TreeNodeEx((void*)(intptr_t)objects[index].id, flags, "%s", label.c_str());
+
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+        selectedIndex = index;
+        camera.Focus(glm::vec3(objects[index].model[3]), 5.0f);
+    }
+
+    if (hasChildren && opened) {
+        for (int c = 0; c < static_cast<int>(objects.size()); ++c) {
+            if (c != index && objects[c].parentId == objects[index].id) {
+                RenderHierarchyNode(objects, c, selectedIndex, camera);
+            }
+        }
+        ImGui::TreePop();
+    }
+}
+
+void EditorUI::PushUndoState(const std::vector<GameObject>& objects) {
+    undoStack.push_back(objects);
+    if (undoStack.size() > 50) {
+        undoStack.erase(undoStack.begin());
+    }
+    redoStack.clear();
+}
+
+void EditorUI::Undo(std::vector<GameObject>& objects, int& selectedIndex) {
+    if (undoStack.empty()) return;
+    redoStack.push_back(objects);
+    objects = std::move(undoStack.back());
+    undoStack.pop_back();
+    if (selectedIndex >= static_cast<int>(objects.size())) {
+        selectedIndex = objects.empty() ? -1 : static_cast<int>(objects.size()) - 1;
+    }
+    LOG_INFO("Editor: Undo applied.");
+}
+
+void EditorUI::Redo(std::vector<GameObject>& objects, int& selectedIndex) {
+    if (redoStack.empty()) return;
+    undoStack.push_back(objects);
+    objects = std::move(redoStack.back());
+    redoStack.pop_back();
+    if (selectedIndex >= static_cast<int>(objects.size())) {
+        selectedIndex = objects.empty() ? -1 : static_cast<int>(objects.size()) - 1;
+    }
+    LOG_INFO("Editor: Redo applied.");
+}
+
+int EditorUI::PickObjectByRay(const glm::vec3& rayOrigin, const glm::vec3& rayDir, const std::vector<GameObject>& objects) const {
+    int closestIdx = -1;
+    float closestT = std::numeric_limits<float>::max();
+
+    for (int i = 0; i < static_cast<int>(objects.size()); ++i) {
+        if (!objects[i].visible) continue;
+        const glm::vec3& bmin = objects[i].aabbMin;
+        const glm::vec3& bmax = objects[i].aabbMax;
+
+        float tmin = 0.0f;
+        float tmax = std::numeric_limits<float>::max();
+        bool hit = true;
+
+        for (int axis = 0; axis < 3; ++axis) {
+            if (std::abs(rayDir[axis]) < 1e-6f) {
+                if (rayOrigin[axis] < bmin[axis] || rayOrigin[axis] > bmax[axis]) {
+                    hit = false;
+                    break;
+                }
+            } else {
+                float invD = 1.0f / rayDir[axis];
+                float t1 = (bmin[axis] - rayOrigin[axis]) * invD;
+                float t2 = (bmax[axis] - rayOrigin[axis]) * invD;
+                if (t1 > t2) std::swap(t1, t2);
+                tmin = std::max(tmin, t1);
+                tmax = std::min(tmax, t2);
+                if (tmin > tmax) {
+                    hit = false;
+                    break;
+                }
+            }
+        }
+
+        if (hit && tmin >= 0.0f && tmin < closestT) {
+            closestT = tmin;
+            closestIdx = i;
+        }
+    }
+    return closestIdx;
+}
+
 void EditorUI::RenderConsole() {
     ImGui::Begin("Console");
+    std::lock_guard<std::mutex> lock(consoleLogsMutex);
     if (ImGui::Button("Clear")) consoleLogs.clear();
     ImGui::SameLine();
     ImGui::Text("Log Count: %zu", consoleLogs.size());

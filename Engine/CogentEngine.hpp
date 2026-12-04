@@ -41,6 +41,7 @@
 #include "../Core/Threading/JobSystem.hpp"
 #include "../Core/Graphics/GraphicsDevice.hpp"
 #include "../Renderer/DeferredLightingPass.hpp"
+#include "../Renderer/ShadowPass.hpp"
 #include "../Renderer/ScreenSpaceShadows.hpp"
 #include "../Renderer/HDRPipeline.hpp"
 #include "../Renderer/TAAPass.hpp"
@@ -55,7 +56,7 @@ class Scene;
 
 class CogentEngine {
 public:
-    CogentEngine();
+    CogentEngine(bool startInEditor = false);
     void run();
 
 private:
@@ -83,7 +84,7 @@ private:
     void createUniformBuffer();
     void createDescriptorPool();
     void createDescriptorSets();
-    void updateUniformBuffer();
+    void updateUniformBuffer(uint32_t frameIndex);
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory);
     
     // Texture Helpers
@@ -101,6 +102,7 @@ private:
     
     // Game Logic Helpers
     void spawnObject(int meshID, glm::vec3 position);
+    void updateSceneHierarchyAndAABBs();
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
@@ -115,24 +117,49 @@ private:
 
     // Vulkan Handles (Legacy/Direct Access) - Consider removing if GraphicsDevice covers all
     VkInstance instance = VK_NULL_HANDLE;
-    VkSurfaceKHR surface;
+    // [OLD BUG] Uninitialized Vulkan handles (especially imguiPool) caused 0xc0000005 crash in cleanup():
+    // VkSurfaceKHR surface;
+    // VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    // VkDevice device;
+    // VkQueue graphicsQueue;
+    // VkQueue computeQueue;
+    // VkQueue presentQueue;
+    // VkCommandPool commandPool;
+    // VkCommandBuffer commandBuffer;
+    // VkSemaphore imageAvailableSemaphore;
+    // VkSemaphore renderFinishedSemaphore;
+    // VkFence inFlightFence;
+    // VkSwapchainKHR swapchain;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkDevice device;
-    VkQueue graphicsQueue;
-    VkQueue computeQueue;
-    VkQueue presentQueue;
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue graphicsQueue = VK_NULL_HANDLE;
+    VkQueue computeQueue = VK_NULL_HANDLE;
+    VkQueue presentQueue = VK_NULL_HANDLE;
     
-    VkCommandPool commandPool;
-    VkCommandBuffer commandBuffer;
+    // [OLD BUG] Single frame-in-flight forced full CPU-GPU lockstep stall on vkWaitForFences every frame:
+    // VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    // VkSemaphore imageAvailableSemaphore = VK_NULL_HANDLE;
+    // VkSemaphore renderFinishedSemaphore = VK_NULL_HANDLE;
+    // VkFence inFlightFence = VK_NULL_HANDLE;
+    static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+    uint32_t currentFrame = 0;
+
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    std::array<VkCommandBuffer, MAX_FRAMES_IN_FLIGHT> commandBuffers = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     
-    VkSemaphore imageAvailableSemaphore;
-    VkSemaphore renderFinishedSemaphore;
-    VkFence inFlightFence;
+    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT> imageAvailableSemaphores = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    // [OLD BUG] Sizing renderFinishedSemaphores to MAX_FRAMES_IN_FLIGHT (2) while swapchain has 3 images
+    // triggered VUID-vkQueueSubmit-pSignalSemaphores-00067 (reusing semaphore still in use by present engine):
+    // std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT> renderFinishedSemaphores = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    std::vector<VkSemaphore> renderFinishedSemaphores; // 1 semaphore per swapchain image (indexed by imageIndex)
+    std::array<VkFence, MAX_FRAMES_IN_FLIGHT> inFlightFences = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    std::vector<VkFence> imagesInFlight;
     
-    VkSwapchainKHR swapchain;
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     std::vector<VkImage> swapchainImages;
-    VkFormat swapchainImageFormat;
-    VkExtent2D swapchainExtent;
+    VkFormat swapchainImageFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D swapchainExtent{};
     std::vector<VkImageView> swapchainImageViews;
     std::vector<VkFramebuffer> swapchainFramebuffers;
     
@@ -143,6 +170,7 @@ private:
     GridPipeline gridPipeline;
     RayTracer rayTracer;
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
+    std::unique_ptr<ShadowPass> shadowPass;
     std::unique_ptr<ScreenSpaceShadows> screenSpaceShadows;
     std::unique_ptr<Cogent::Renderer::SSAO> ssao;
     std::unique_ptr<Cogent::Renderer::TAAPass> taaPass;
@@ -156,28 +184,35 @@ private:
     // Resources
     Texture myTexture;
     Texture whiteTexture;
-    VkSampler textureSampler;
+    VkSampler textureSampler = VK_NULL_HANDLE;
     
     // Descriptors
-    VkDescriptorSetLayout descriptorSetLayout;      // UBO Camera
-    VkDescriptorPool descriptorPool;
-    VkDescriptorSet descriptorSet;
+    VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;      // UBO Camera
+    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+    // [OLD BUG] Single descriptorSet & uniformBuffer prevented 2 frames-in-flight:
+    // VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> descriptorSets = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     
-    VkDescriptorSetLayout textureDescriptorLayout;  // Material Textures
-    VkDescriptorPool textureDescriptorPool;
-    VkDescriptorSet textureDescriptorSet;
+    VkDescriptorSetLayout textureDescriptorLayout = VK_NULL_HANDLE;  // Material Textures
+    VkDescriptorPool textureDescriptorPool = VK_NULL_HANDLE;
+    VkDescriptorSet textureDescriptorSet = VK_NULL_HANDLE;
     
-    VkDescriptorSetLayout lightingDescriptorLayout; // G-Buffer Input
-    VkDescriptorPool lightingDescriptorPool;
-    VkDescriptorSet lightingDescriptorSet;
+    VkDescriptorSetLayout lightingDescriptorLayout = VK_NULL_HANDLE; // G-Buffer Input
+    VkDescriptorPool lightingDescriptorPool = VK_NULL_HANDLE;
+    VkDescriptorSet lightingDescriptorSet = VK_NULL_HANDLE;
     
-    VkDescriptorPool imguiPool;
+    // [OLD BUG] Uninitialized VkDescriptorPool imguiPool; was never created by CogentEngine (EditorUI owns its own):
+    // VkDescriptorPool imguiPool;
+    VkDescriptorPool imguiPool = VK_NULL_HANDLE;
     VkDescriptorSet sceneDescriptorSet = VK_NULL_HANDLE;
     
-    // Uniform Buffers
-    VkBuffer uniformBuffer;
-    VkDeviceMemory uniformBufferMemory;
-    void* uniformBufferMapped;
+    // Uniform Buffers (double-buffered for MAX_FRAMES_IN_FLIGHT)
+    // VkBuffer uniformBuffer = VK_NULL_HANDLE;
+    // VkDeviceMemory uniformBufferMemory = VK_NULL_HANDLE;
+    // void* uniformBufferMapped = nullptr;
+    std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT> uniformBuffers = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    std::array<VkDeviceMemory, MAX_FRAMES_IN_FLIGHT> uniformBuffersMemory = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> uniformBuffersMapped = { nullptr, nullptr };
     
     // Systems
     std::unique_ptr<Cogent::Memory::LinearAllocator> frameAllocator;
@@ -219,5 +254,7 @@ private:
     static constexpr uint32_t HEIGHT = 1080;
     
 public:
-    Camera mainCamera{glm::vec3(0.0f, 5.0f, 5.0f)}; // Pointing back at 0,0,0
+    // [OLD BUG] Started at (0,5,5) looking -Y (+X was on the left):
+    // Camera mainCamera{glm::vec3(0.0f, 5.0f, 5.0f)}; // Pointing back at 0,0,0
+    Camera mainCamera{glm::vec3(0.0f, -6.5f, 3.8f)}; // Classic 3/4 Z-up editor view looking toward origin
 };

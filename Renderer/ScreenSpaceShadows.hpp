@@ -27,13 +27,21 @@ private:
     GraphicsDevice& device;
     VkExtent2D extent;
 
-    VkImage image;
-    VkDeviceMemory memory;
-    VkImageView imageView;
+    // [OLD BUG] Uninitialized Vulkan handles:
+    // VkImage image;
+    // VkDeviceMemory memory;
+    // VkImageView imageView;
+    // VkPipeline pipeline;
+    // VkPipelineLayout pipelineLayout;
+    // VkDescriptorSetLayout descriptorSetLayout;
+    // VkDescriptorPool descriptorPool;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView imageView = VK_NULL_HANDLE;
 
-    VkPipeline pipeline;
-    VkPipelineLayout pipelineLayout;
-    VkDescriptorSetLayout descriptorSetLayout;
-    VkDescriptorPool descriptorPool;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
+    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
 };

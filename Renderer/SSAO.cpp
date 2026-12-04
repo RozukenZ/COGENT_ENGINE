@@ -24,6 +24,7 @@ SSAO::~SSAO() {
 
 void SSAO::cleanupResources() {
     auto device = m_device.getDevice();
+    if (device == VK_NULL_HANDLE) return;
 
     if (ssaoRawView) vkDestroyImageView(device, ssaoRawView, nullptr);
     if (ssaoRawImage) vkDestroyImage(device, ssaoRawImage, nullptr);
@@ -280,8 +281,18 @@ void SSAO::createResources() {
     vkBindImageMemory(m_device.getDevice(), ssaoRawImage, ssaoRawMemory, 0);
 
     // SSAO Blur
+    // [OLD BUG] Reused ssaoRawImage's allocInfo without calling vkGetImageMemoryRequirements(ssaoBlurImage):
+    // vkCreateImage(m_device.getDevice(), &imageInfo, nullptr, &ssaoBlurImage);
+    // vkAllocateMemory(m_device.getDevice(), &allocInfo, nullptr, &ssaoBlurMemory);
+    // vkBindImageMemory(m_device.getDevice(), ssaoBlurImage, ssaoBlurMemory, 0);
     vkCreateImage(m_device.getDevice(), &imageInfo, nullptr, &ssaoBlurImage);
-    vkAllocateMemory(m_device.getDevice(), &allocInfo, nullptr, &ssaoBlurMemory);
+    VkMemoryRequirements blurMemReqs{};
+    vkGetImageMemoryRequirements(m_device.getDevice(), ssaoBlurImage, &blurMemReqs);
+    VkMemoryAllocateInfo blurAllocInfo{};
+    blurAllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    blurAllocInfo.allocationSize = blurMemReqs.size;
+    blurAllocInfo.memoryTypeIndex = m_device.findMemoryType(blurMemReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    vkAllocateMemory(m_device.getDevice(), &blurAllocInfo, nullptr, &ssaoBlurMemory);
     vkBindImageMemory(m_device.getDevice(), ssaoBlurImage, ssaoBlurMemory, 0);
 
     // Image Views
@@ -386,34 +397,43 @@ void SSAO::createPipelines() {
 }
 
 void SSAO::createDescriptorSets() {
-    // Descriptor Pool
+    // [OLD BUG] Only allocated 1 SSAO set (pool maxSets = 2), preventing 2 frames-in-flight UBO double buffering:
+    // poolSizes[0].descriptorCount = 5;
+    // poolSizes[1].descriptorCount = 2;
+    // poolSizes[2].descriptorCount = 2;
+    // poolInfo.maxSets = 2;
+    // ssaoDescriptorSet = sets[0];
+    // blurDescriptorSet = sets[1];
+
+    // Descriptor Pool (2 SSAO sets for 2 frames-in-flight + 1 Blur set = 3 sets)
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSizes[0].descriptorCount = 5;
+    poolSizes[0].descriptorCount = 7; // 3*2 (SSAO) + 1 (Blur)
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    poolSizes[1].descriptorCount = 2; // Kernel + Global UBO
+    poolSizes[1].descriptorCount = 4; // (Kernel + Global UBO) * 2
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    poolSizes[2].descriptorCount = 2;
+    poolSizes[2].descriptorCount = 3; // 1*2 (SSAO) + 1 (Blur)
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
     poolInfo.pPoolSizes = poolSizes.data();
-    poolInfo.maxSets = 2;
+    poolInfo.maxSets = 3;
     vkCreateDescriptorPool(m_device.getDevice(), &poolInfo, nullptr, &descriptorPool);
 
     // Allocate Sets
-    std::array<VkDescriptorSetLayout, 2> layouts = {ssaoDescriptorLayout, blurDescriptorLayout};
+    std::array<VkDescriptorSetLayout, 3> layouts = {ssaoDescriptorLayout, ssaoDescriptorLayout, blurDescriptorLayout};
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocInfo.descriptorPool = descriptorPool;
-    allocInfo.descriptorSetCount = 2;
+    allocInfo.descriptorSetCount = 3;
     allocInfo.pSetLayouts = layouts.data();
 
-    std::array<VkDescriptorSet, 2> sets;
+    std::array<VkDescriptorSet, 3> sets{};
     vkAllocateDescriptorSets(m_device.getDevice(), &allocInfo, sets.data());
-    ssaoDescriptorSet = sets[0];
-    blurDescriptorSet = sets[1];
+    ssaoDescriptorSets[0] = sets[0];
+    ssaoDescriptorSets[1] = sets[1];
+    blurDescriptorSet = sets[2];
 }
 
 void SSAO::init() {
@@ -466,7 +486,13 @@ void SSAO::init() {
 }
 
 void SSAO::updateDescriptorSets(VkImageView positionView, VkImageView normalView, VkBuffer globalUbo) {
-    // Update SSAO descriptor set
+    updateDescriptorSets(positionView, normalView, globalUbo, globalUbo);
+}
+
+void SSAO::updateDescriptorSets(VkImageView positionView, VkImageView normalView, VkBuffer globalUbo0, VkBuffer globalUbo1) {
+    // Update both SSAO descriptor sets (for 2 frames-in-flight)
+    VkBuffer ubos[2] = { globalUbo0, globalUbo1 };
+
     VkDescriptorImageInfo posInfo{};
     posInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     posInfo.imageView = positionView;
@@ -491,62 +517,64 @@ void SSAO::updateDescriptorSets(VkImageView positionView, VkImageView normalView
     ssaoRawImageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     ssaoRawImageInfo.imageView = ssaoRawView;
 
-    VkDescriptorBufferInfo globalUboInfo{};
-    globalUboInfo.buffer = globalUbo;
-    globalUboInfo.offset = 0;
-    globalUboInfo.range = VK_WHOLE_SIZE;
+    for (uint32_t f = 0; f < 2; ++f) {
+        VkDescriptorBufferInfo globalUboInfo{};
+        globalUboInfo.buffer = ubos[f];
+        globalUboInfo.offset = 0;
+        globalUboInfo.range = VK_WHOLE_SIZE;
 
-    std::array<VkWriteDescriptorSet, 6> ssaoWrites{};
+        std::array<VkWriteDescriptorSet, 6> ssaoWrites{};
 
-    ssaoWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ssaoWrites[0].dstSet = ssaoDescriptorSet;
-    ssaoWrites[0].dstBinding = 0;
-    ssaoWrites[0].dstArrayElement = 0;
-    ssaoWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ssaoWrites[0].descriptorCount = 1;
-    ssaoWrites[0].pImageInfo = &posInfo;
+        ssaoWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        ssaoWrites[0].dstSet = ssaoDescriptorSets[f];
+        ssaoWrites[0].dstBinding = 0;
+        ssaoWrites[0].dstArrayElement = 0;
+        ssaoWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        ssaoWrites[0].descriptorCount = 1;
+        ssaoWrites[0].pImageInfo = &posInfo;
 
-    ssaoWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ssaoWrites[1].dstSet = ssaoDescriptorSet;
-    ssaoWrites[1].dstBinding = 1;
-    ssaoWrites[1].dstArrayElement = 0;
-    ssaoWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ssaoWrites[1].descriptorCount = 1;
-    ssaoWrites[1].pImageInfo = &normInfo;
+        ssaoWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        ssaoWrites[1].dstSet = ssaoDescriptorSets[f];
+        ssaoWrites[1].dstBinding = 1;
+        ssaoWrites[1].dstArrayElement = 0;
+        ssaoWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        ssaoWrites[1].descriptorCount = 1;
+        ssaoWrites[1].pImageInfo = &normInfo;
 
-    ssaoWrites[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ssaoWrites[2].dstSet = ssaoDescriptorSet;
-    ssaoWrites[2].dstBinding = 2;
-    ssaoWrites[2].dstArrayElement = 0;
-    ssaoWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ssaoWrites[2].descriptorCount = 1;
-    ssaoWrites[2].pImageInfo = &noiseInfo;
+        ssaoWrites[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        ssaoWrites[2].dstSet = ssaoDescriptorSets[f];
+        ssaoWrites[2].dstBinding = 2;
+        ssaoWrites[2].dstArrayElement = 0;
+        ssaoWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        ssaoWrites[2].descriptorCount = 1;
+        ssaoWrites[2].pImageInfo = &noiseInfo;
 
-    ssaoWrites[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ssaoWrites[3].dstSet = ssaoDescriptorSet;
-    ssaoWrites[3].dstBinding = 3;
-    ssaoWrites[3].dstArrayElement = 0;
-    ssaoWrites[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    ssaoWrites[3].descriptorCount = 1;
-    ssaoWrites[3].pBufferInfo = &kernelInfo;
+        ssaoWrites[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        ssaoWrites[3].dstSet = ssaoDescriptorSets[f];
+        ssaoWrites[3].dstBinding = 3;
+        ssaoWrites[3].dstArrayElement = 0;
+        ssaoWrites[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        ssaoWrites[3].descriptorCount = 1;
+        ssaoWrites[3].pBufferInfo = &kernelInfo;
 
-    ssaoWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ssaoWrites[4].dstSet = ssaoDescriptorSet;
-    ssaoWrites[4].dstBinding = 4;
-    ssaoWrites[4].dstArrayElement = 0;
-    ssaoWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    ssaoWrites[4].descriptorCount = 1;
-    ssaoWrites[4].pImageInfo = &ssaoRawImageInfo;
+        ssaoWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        ssaoWrites[4].dstSet = ssaoDescriptorSets[f];
+        ssaoWrites[4].dstBinding = 4;
+        ssaoWrites[4].dstArrayElement = 0;
+        ssaoWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        ssaoWrites[4].descriptorCount = 1;
+        ssaoWrites[4].pImageInfo = &ssaoRawImageInfo;
 
-    ssaoWrites[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ssaoWrites[5].dstSet = ssaoDescriptorSet;
-    ssaoWrites[5].dstBinding = 5;
-    ssaoWrites[5].dstArrayElement = 0;
-    ssaoWrites[5].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    ssaoWrites[5].descriptorCount = 1;
-    ssaoWrites[5].pBufferInfo = &globalUboInfo;
+        ssaoWrites[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        ssaoWrites[5].dstSet = ssaoDescriptorSets[f];
+        ssaoWrites[5].dstBinding = 5;
+        ssaoWrites[5].dstArrayElement = 0;
+        ssaoWrites[5].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        ssaoWrites[5].descriptorCount = 1;
+        ssaoWrites[5].pBufferInfo = &globalUboInfo;
 
-    vkUpdateDescriptorSets(m_device.getDevice(), static_cast<uint32_t>(ssaoWrites.size()), ssaoWrites.data(), 0, nullptr);
+        vkUpdateDescriptorSets(m_device.getDevice(), static_cast<uint32_t>(ssaoWrites.size()), ssaoWrites.data(), 0, nullptr);
+    }
 
     // Update Blur descriptor set
     VkDescriptorImageInfo rawImageInfo{};
@@ -580,12 +608,85 @@ void SSAO::updateDescriptorSets(VkImageView positionView, VkImageView normalView
 }
 
 void SSAO::resize(VkExtent2D newExtent) {
-    // Resize logic
+    // [OLD BUG] Empty body left SSAO images at old extent after swapchain resize!
+    // // Resize logic
+    if (newExtent.width == 0 || newExtent.height == 0) return;
+    VkDevice dev = m_device.getDevice();
+    if (dev == VK_NULL_HANDLE) return;
+
+    m_extent = newExtent;
+
+    if (ssaoRawView) { vkDestroyImageView(dev, ssaoRawView, nullptr); ssaoRawView = VK_NULL_HANDLE; }
+    if (ssaoRawImage) { vkDestroyImage(dev, ssaoRawImage, nullptr); ssaoRawImage = VK_NULL_HANDLE; }
+    if (ssaoRawMemory) { vkFreeMemory(dev, ssaoRawMemory, nullptr); ssaoRawMemory = VK_NULL_HANDLE; }
+
+    if (ssaoBlurView) { vkDestroyImageView(dev, ssaoBlurView, nullptr); ssaoBlurView = VK_NULL_HANDLE; }
+    if (ssaoBlurImage) { vkDestroyImage(dev, ssaoBlurImage, nullptr); ssaoBlurImage = VK_NULL_HANDLE; }
+    if (ssaoBlurMemory) { vkFreeMemory(dev, ssaoBlurMemory, nullptr); ssaoBlurMemory = VK_NULL_HANDLE; }
+
+    VkFormat format = VK_FORMAT_R8_UNORM;
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.extent = { m_extent.width, m_extent.height, 1 };
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.format = format;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    imageInfo.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    auto createTarget = [&](VkImage& img, VkDeviceMemory& mem, VkImageView& view) {
+        vkCreateImage(dev, &imageInfo, nullptr, &img);
+        VkMemoryRequirements memReqs{};
+        vkGetImageMemoryRequirements(dev, img, &memReqs);
+        VkMemoryAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocInfo.allocationSize = memReqs.size;
+        allocInfo.memoryTypeIndex = m_device.findMemoryType(memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        vkAllocateMemory(dev, &allocInfo, nullptr, &mem);
+        vkBindImageMemory(dev, img, mem, 0);
+
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = img;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = format;
+        viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        viewInfo.subresourceRange.baseMipLevel = 0;
+        viewInfo.subresourceRange.levelCount = 1;
+        viewInfo.subresourceRange.baseArrayLayer = 0;
+        viewInfo.subresourceRange.layerCount = 1;
+        vkCreateImageView(dev, &viewInfo, nullptr, &view);
+    };
+
+    createTarget(ssaoRawImage, ssaoRawMemory, ssaoRawView);
+    createTarget(ssaoBlurImage, ssaoBlurMemory, ssaoBlurView);
 }
 
-void SSAO::executeSSAO(VkCommandBuffer cmd) {
+void SSAO::executeSSAO(VkCommandBuffer cmd, uint32_t frameIndex) {
+    // [FIX] Transition ssaoRawImage to GENERAL before compute shader writes to it
+    // [OLD BUG] ssaoRawImage was created UNDEFINED and never transitioned!
+    VkImageMemoryBarrier rawBarrier{};
+    rawBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    rawBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    rawBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    rawBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    rawBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    rawBarrier.image = ssaoRawImage;
+    rawBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    rawBarrier.subresourceRange.baseMipLevel = 0;
+    rawBarrier.subresourceRange.levelCount = 1;
+    rawBarrier.subresourceRange.baseArrayLayer = 0;
+    rawBarrier.subresourceRange.layerCount = 1;
+    rawBarrier.srcAccessMask = 0;
+    rawBarrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &rawBarrier);
+
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ssaoPipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ssaoPipelineLayout, 0, 1, &ssaoDescriptorSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ssaoPipelineLayout, 0, 1, &ssaoDescriptorSets[frameIndex % 2], 0, nullptr);
     
     glm::vec2 screenDim(m_extent.width, m_extent.height);
     vkCmdPushConstants(cmd, ssaoPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::vec2), &screenDim);
@@ -594,6 +695,24 @@ void SSAO::executeSSAO(VkCommandBuffer cmd) {
 }
 
 void SSAO::executeSSAOBlur(VkCommandBuffer cmd) {
+    // [FIX] Transition ssaoRawImage from GENERAL -> SHADER_READ_ONLY_OPTIMAL before blur samples it
+    // [OLD BUG] CogentEngine only emitted a VkMemoryBarrier without an image layout transition!
+    VkImageMemoryBarrier rawToRead{};
+    rawToRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    rawToRead.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    rawToRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    rawToRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    rawToRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    rawToRead.image = ssaoRawImage;
+    rawToRead.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    rawToRead.subresourceRange.baseMipLevel = 0;
+    rawToRead.subresourceRange.levelCount = 1;
+    rawToRead.subresourceRange.baseArrayLayer = 0;
+    rawToRead.subresourceRange.layerCount = 1;
+    rawToRead.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    rawToRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &rawToRead);
+
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, blurPipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, blurPipelineLayout, 0, 1, &blurDescriptorSet, 0, nullptr);
     vkCmdDispatch(cmd, (m_extent.width + 15) / 16, (m_extent.height + 15) / 16, 1);

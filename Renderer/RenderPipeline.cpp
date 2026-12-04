@@ -91,10 +91,13 @@ void GridPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D ext
     colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     colorBlendAttachment.blendEnable = VK_FALSE;
 
-    std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments;
-    blendAttachments[0] = colorBlendAttachment; 
-    blendAttachments[1] = colorBlendAttachment; 
-    blendAttachments[2] = colorBlendAttachment; 
+    // [OLD BUG] GBuffer render pass has 5 color attachments (Pos, Norm, Albedo, Material, Velocity), not 3!
+    // std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments;
+    // blendAttachments[0] = colorBlendAttachment; 
+    // blendAttachments[1] = colorBlendAttachment; 
+    // blendAttachments[2] = colorBlendAttachment; 
+    std::array<VkPipelineColorBlendAttachmentState, 5> blendAttachments;
+    blendAttachments.fill(colorBlendAttachment);
 
     VkPipelineColorBlendStateCreateInfo colorBlending{};
     colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -249,7 +252,11 @@ void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D e
     rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
     rasterizer.lineWidth = 1.0f;
     rasterizer.cullMode = VK_CULL_MODE_BACK_BIT; // Hapus bagian belakang objek
-    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; // Urutan vertex CCW
+    // [NOTE] In Vulkan, framebuffer Y points down AND Camera::getProjectionMatrix() applies proj[1][1] *= -1;
+    // those two sign flips cancel out, so CCW world-space triangles stay VK_FRONT_FACE_COUNTER_CLOCKWISE!
+    // [OLD EXPERIMENT - CULLED FRONT FACES]:
+    // rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; // Urutan vertex CCW (matches Cube, Sphere, Capsule, Plane)
     rasterizer.depthBiasEnable = VK_FALSE;
 
     VkPipelineMultisampleStateCreateInfo multisampling{};
@@ -272,10 +279,13 @@ void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D e
     colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     colorBlendAttachment.blendEnable = VK_FALSE; // G-Buffer biasanya tidak butuh blending
 
-    std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments;
-    blendAttachments[0] = colorBlendAttachment; // Albedo
-    blendAttachments[1] = colorBlendAttachment; // Normal
-    blendAttachments[2] = colorBlendAttachment; // Velocity
+    // [OLD BUG] Only configured 3 blend attachments while GBuffer has 5 color attachments (VUID-VkGraphicsPipelineCreateInfo-renderPass-07609):
+    // std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments;
+    // blendAttachments[0] = colorBlendAttachment; // Albedo
+    // blendAttachments[1] = colorBlendAttachment; // Normal
+    // blendAttachments[2] = colorBlendAttachment; // Velocity
+    std::array<VkPipelineColorBlendAttachmentState, 5> blendAttachments;
+    blendAttachments.fill(colorBlendAttachment); // Position, Normal, Albedo, Material, Velocity
 
     VkPipelineColorBlendStateCreateInfo colorBlending{};
     colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -343,6 +353,15 @@ void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D e
 }
 
 void RenderPipeline::cleanup(VkDevice device) {
-    vkDestroyPipeline(device, pipeline, nullptr);
-    vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+    // [OLD BUG] Destroyed handles unconditionally without nulling them:
+    // vkDestroyPipeline(device, pipeline, nullptr);
+    // vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+    if (pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, pipeline, nullptr);
+        pipeline = VK_NULL_HANDLE;
+    }
+    if (pipelineLayout != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+        pipelineLayout = VK_NULL_HANDLE;
+    }
 }

@@ -65,8 +65,18 @@ namespace Cogent::Threading {
             _activeJobs.fetch_add(1, std::memory_order_release);
 
             Job wrappedJob = [job, handleState, this]() {
-                // Future: Insert PROFILE_SCOPE("WorkerExecution") here for NX Insight
-                job();
+                // [OLD BUG] Uncaught exception in job() skipped handleState/activeJobs updates and permanently hung WaitAll():
+                // job();
+                // handleState->store(true, std::memory_order_release);
+                // this->_activeJobs.fetch_sub(1, std::memory_order_release);
+                // this->_totalJobsExecuted.fetch_add(1, std::memory_order_relaxed);
+                try {
+                    job();
+                } catch (const std::exception& e) {
+                    std::cerr << "[CTS] Uncaught exception in worker job: " << e.what() << "\n";
+                } catch (...) {
+                    std::cerr << "[CTS] Unknown uncaught exception in worker job.\n";
+                }
                 handleState->store(true, std::memory_order_release);
                 this->_activeJobs.fetch_sub(1, std::memory_order_release);
                 this->_totalJobsExecuted.fetch_add(1, std::memory_order_relaxed);
@@ -94,7 +104,13 @@ namespace Cogent::Threading {
         void Shutdown() {
             if (!_initialized) return;
             
-            _shutDown.store(true, std::memory_order_release);
+            // [OLD BUG] Stored _shutDown and called notify_all() WITHOUT holding _queueMutex (classic lost-wakeup deadlock!):
+            // _shutDown.store(true, std::memory_order_release);
+            // _condition.notify_all();
+            {
+                std::lock_guard<std::mutex> lock(_queueMutex);
+                _shutDown.store(true, std::memory_order_release);
+            }
             _condition.notify_all();
             
             for (std::thread& worker : _workerThreads) {

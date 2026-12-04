@@ -1,17 +1,38 @@
 #include "TAAPass.hpp"
 #include <stdexcept>
 #include <array>
+#include <glm/glm.hpp>
 #include "../Core/VulkanUtils.hpp"
 #include "../Core/EmbeddedShaders.hpp"
 
 namespace Cogent {
 namespace Renderer {
 
+static float haltonSequence(uint32_t index, uint32_t base) {
+    float f = 1.0f;
+    float r = 0.0f;
+    while (index > 0) {
+        f /= static_cast<float>(base);
+        r += f * static_cast<float>(index % base);
+        index /= base;
+    }
+    return r;
+}
+
+glm::vec2 TAAPass::getJitterOffset(uint32_t frameIndex, VkExtent2D extent) {
+    if (extent.width == 0 || extent.height == 0) return glm::vec2(0.0f);
+    uint32_t idx = (frameIndex % 16) + 1;
+    float jx = (haltonSequence(idx, 2) - 0.5f) * (2.0f / static_cast<float>(extent.width));
+    float jy = (haltonSequence(idx, 3) - 0.5f) * (2.0f / static_cast<float>(extent.height));
+    return glm::vec2(jx, jy);
+}
+
 TAAPass::TAAPass(GraphicsDevice& device, PipelineCache& pipelineCache)
     : m_device(device), m_pipelineCache(pipelineCache) {
 }
 
 TAAPass::~TAAPass() {
+    if (m_device.getDevice() == VK_NULL_HANDLE) return;
     cleanupResources();
     if (sampler) vkDestroySampler(m_device.getDevice(), sampler, nullptr);
     if (descriptorPool) vkDestroyDescriptorPool(m_device.getDevice(), descriptorPool, nullptr);
@@ -28,8 +49,12 @@ void TAAPass::init(VkExtent2D extent) {
 }
 
 void TAAPass::resize(VkExtent2D newExtent) {
+    if (newExtent.width == 0 || newExtent.height == 0) return;
     cleanupResources();
     m_extent = newExtent;
+    currentFrameIdx = 0;
+    lastWrittenIdx = 0;
+    frameCounter = 0;
     createResources(newExtent);
 }
 
@@ -61,7 +86,9 @@ void TAAPass::createResources(VkExtent2D extent) {
         imageInfo.format = format;
         imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        // [OLD BUG] Missing VK_IMAGE_USAGE_TRANSFER_DST_BIT and never cleared initial history buffers (VRAM garbage on frame 0):
+        // imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
 
@@ -113,8 +140,24 @@ void TAAPass::createResources(VkExtent2D extent) {
         barrier.subresourceRange.baseArrayLayer = 0;
         barrier.subresourceRange.layerCount = 1;
         barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+        // [FIX] Clear history images to zero so frame 0 does not sample uninitialized VRAM garbage
+        VkClearColorValue clearZero = {{0.0f, 0.0f, 0.0f, 1.0f}};
+        VkImageSubresourceRange clearRange{};
+        clearRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        clearRange.baseMipLevel = 0;
+        clearRange.levelCount = 1;
+        clearRange.baseArrayLayer = 0;
+        clearRange.layerCount = 1;
+        vkCmdClearColorImage(cmd, taaImages[i], VK_IMAGE_LAYOUT_GENERAL, &clearZero, 1, &clearRange);
+
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
         
         m_device.endSingleTimeCommands(cmd);
     }
@@ -289,8 +332,12 @@ void TAAPass::dispatch(VkCommandBuffer cmd, uint32_t width, uint32_t height) {
 
     vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
     
-    // Switch ping pong
+    // [FIX] Record which buffer was just written BEFORE flipping currentFrameIdx for next frame!
+    // [OLD BUG] Flipped currentFrameIdx immediately so getOutputImage() returned the stale history buffer:
+    // currentFrameIdx = (currentFrameIdx + 1) % 2;
+    lastWrittenIdx = currentFrameIdx;
     currentFrameIdx = (currentFrameIdx + 1) % 2;
+    frameCounter++;
 }
 
 } // namespace Renderer

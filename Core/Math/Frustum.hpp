@@ -57,10 +57,16 @@ namespace Cogent::Math {
             planes[TOP].normal.z = m[2][3] - m[2][1];
             planes[TOP].distance = m[3][3] - m[3][1];
 
-            planes[BACK].normal.x = m[0][3] + m[0][2];
-            planes[BACK].normal.y = m[1][3] + m[1][2];
-            planes[BACK].normal.z = m[2][3] + m[2][2];
-            planes[BACK].distance = m[3][3] + m[3][2];
+            // [OLD BUG] Used OpenGL [-1, 1] near plane formula (m[i][3] + m[i][2]) despite GLM_FORCE_DEPTH_ZERO_TO_ONE (Vulkan [0, 1]):
+            // planes[BACK].normal.x = m[0][3] + m[0][2];
+            // planes[BACK].normal.y = m[1][3] + m[1][2];
+            // planes[BACK].normal.z = m[2][3] + m[2][2];
+            // planes[BACK].distance = m[3][3] + m[3][2];
+            // Vulkan clip space Z is [0, w] -> Near plane is z >= 0 -> row 2 directly:
+            planes[BACK].normal.x = m[0][2];
+            planes[BACK].normal.y = m[1][2];
+            planes[BACK].normal.z = m[2][2];
+            planes[BACK].distance = m[3][2];
 
             planes[FRONT].normal.x = m[0][3] - m[0][2];
             planes[FRONT].normal.y = m[1][3] - m[1][2];

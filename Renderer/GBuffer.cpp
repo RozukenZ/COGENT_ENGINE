@@ -25,7 +25,9 @@ void GBuffer::init() {
     // 1. Create Attachments
     createAttachment(VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, position);
     createAttachment(VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, normal);
-    createAttachment(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, albedo);
+    // [OLD BUG] Albedo used R8G8B8A8_UNORM while gbuffer.frag linearized sRGB colors, causing 8-bit dark banding:
+    // createAttachment(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, albedo);
+    createAttachment(VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, albedo);
     createAttachment(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, material);
     createAttachment(VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, velocity);
     
@@ -120,22 +122,38 @@ void GBuffer::init() {
     subpass.pDepthStencilAttachment = &depthRef;
 
     // Dependencies
-    std::array<VkSubpassDependency, 2> dependencies;
+    // [OLD BUG] Used invalid BOTTOM_OF_PIPE_BIT + MEMORY_READ_BIT and omitted depth stages/compute shader consumers:
+    // std::array<VkSubpassDependency, 2> dependencies;
+    // dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    // dependencies[0].dstSubpass = 0;
+    // dependencies[0].srcStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    // dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    // dependencies[0].srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+    // dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    // dependencies[0].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    // dependencies[1].srcSubpass = 0;
+    // dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    // dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    // dependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    // dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    // dependencies[1].dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+    // dependencies[1].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    std::array<VkSubpassDependency, 2> dependencies{};
     dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
     dependencies[0].dstSubpass = 0;
-    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-    dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependencies[0].srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    dependencies[0].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependencies[0].dependencyFlags = 0;
 
     dependencies[1].srcSubpass = 0;
     dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    dependencies[1].dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-    dependencies[1].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    dependencies[1].dependencyFlags = 0;
 
     VkRenderPassCreateInfo renderPassInfo = {};
     renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -251,20 +269,35 @@ void GBuffer::cleanup() {
     VkDevice dev = device.getDevice();
     if (dev == VK_NULL_HANDLE) return;
 
-    vkDestroySampler(dev, sampler, nullptr);
-    vkDestroyFramebuffer(dev, framebuffer, nullptr);
-    vkDestroyRenderPass(dev, renderPass, nullptr);
+    // [OLD BUG] Did not null handles after destroy (double-free on explicit cleanup + destructor) and leaked velocity attachment:
+    // vkDestroySampler(dev, sampler, nullptr);
+    // vkDestroyFramebuffer(dev, framebuffer, nullptr);
+    // vkDestroyRenderPass(dev, renderPass, nullptr);
+    // auto destroyAttach = [&](FramebufferAttachment& att) {
+    //     vkDestroyImageView(dev, att.view, nullptr);
+    //     vkDestroyImage(dev, att.image, nullptr);
+    //     vkFreeMemory(dev, att.mem, nullptr);
+    // };
+    // destroyAttach(position);
+    // destroyAttach(normal);
+    // destroyAttach(albedo);
+    // destroyAttach(material);
+    // destroyAttach(depth);
+    if (sampler != VK_NULL_HANDLE) { vkDestroySampler(dev, sampler, nullptr); sampler = VK_NULL_HANDLE; }
+    if (framebuffer != VK_NULL_HANDLE) { vkDestroyFramebuffer(dev, framebuffer, nullptr); framebuffer = VK_NULL_HANDLE; }
+    if (renderPass != VK_NULL_HANDLE) { vkDestroyRenderPass(dev, renderPass, nullptr); renderPass = VK_NULL_HANDLE; }
 
     auto destroyAttach = [&](FramebufferAttachment& att) {
-        vkDestroyImageView(dev, att.view, nullptr);
-        vkDestroyImage(dev, att.image, nullptr);
-        vkFreeMemory(dev, att.mem, nullptr);
+        if (att.view != VK_NULL_HANDLE) { vkDestroyImageView(dev, att.view, nullptr); att.view = VK_NULL_HANDLE; }
+        if (att.image != VK_NULL_HANDLE) { vkDestroyImage(dev, att.image, nullptr); att.image = VK_NULL_HANDLE; }
+        if (att.mem != VK_NULL_HANDLE) { vkFreeMemory(dev, att.mem, nullptr); att.mem = VK_NULL_HANDLE; }
     };
 
     destroyAttach(position);
     destroyAttach(normal);
     destroyAttach(albedo);
     destroyAttach(material);
+    destroyAttach(velocity); // [FIX] Previously leaked velocity attachment!
     destroyAttach(depth);
     
     attachments.clear();

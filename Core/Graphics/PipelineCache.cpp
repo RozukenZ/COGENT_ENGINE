@@ -25,6 +25,10 @@ void PipelineCache::cleanup() {
 }
 
 void PipelineCache::defaultPipelineConfigInfo(PipelineConfig& configInfo) {
+    // [OLD BUG] Forgot to set vertexInputInfo.sType (VUID-VkPipelineVertexInputStateCreateInfo-sType-sType validation error!):
+    configInfo.vertexInputInfo = {};
+    configInfo.vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+
     configInfo.inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     configInfo.inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     configInfo.inputAssembly.primitiveRestartEnable = VK_FALSE;
@@ -127,4 +131,14 @@ VkPipeline PipelineCache::getPipeline(const std::string& name) {
         return cachedPipelines[name];
     }
     return VK_NULL_HANDLE;
+}
+
+void PipelineCache::invalidate(const std::string& name) {
+    auto it = cachedPipelines.find(name);
+    if (it != cachedPipelines.end()) {
+        if (device != VK_NULL_HANDLE && it->second != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device, it->second, nullptr);
+        }
+        cachedPipelines.erase(it);
+    }
 }

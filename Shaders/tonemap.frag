@@ -25,17 +25,19 @@ void main() {
     vec3 hdr = texture(hdrColor, inUV).rgb;
     vec3 bloom = texture(bloomTexture, inUV).rgb;
     
-    // Add bloom
-    hdr += bloom; // additive blending
+    // Add bloom (subtle physically-balanced energy conservation)
+    // [OLD BUG] Added 100% unscaled multi-mip additive bloom, blowing out the entire viewport to white:
+    // hdr += bloom; // additive blending
+    hdr += bloom * 0.07;
     
-    // Exposure tone mapping
-    vec3 mapped = vec3(1.0) - exp(-hdr * pc.exposure);
-    
-    // ACES Tonemapping
-    mapped = ACESFilm(hdr * pc.exposure);
-    
-    // Gamma correction
-    mapped = pow(mapped, vec3(1.0 / pc.gamma));
+    // [OLD BUG] Dead Reinhard/exponential mapping overwritten immediately by ACESFilm,
+    // AND manual gamma correction pow(1/2.2) into UNORM followed by ImGui drawing to SRGB swapchain caused DOUBLE GAMMA (washed-out image):
+    // vec3 mapped = vec3(1.0) - exp(-hdr * pc.exposure);
+    // mapped = ACESFilm(hdr * pc.exposure);
+    // mapped = pow(mapped, vec3(1.0 / pc.gamma));
+
+    // ACES Tonemapping (output linear to VK_FORMAT_R8G8B8A8_SRGB attachment; hardware handles sRGB encoding once)
+    vec3 mapped = ACESFilm(hdr * pc.exposure);
     
     outColor = vec4(mapped, 1.0);
 }

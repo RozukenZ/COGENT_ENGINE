@@ -35,6 +35,8 @@ struct RenderPassNode {
     std::string name;
     std::vector<RenderPassResourceInfo> inputs;
     std::vector<RenderPassResourceInfo> outputs;
+    // [FIX] Track post-pass layout/access changes performed by VkRenderPass::finalLayout or internal pass transitions
+    std::vector<RenderPassResourceInfo> postStateOverrides;
     
     std::function<void(VkCommandBuffer, uint32_t)> execute;
     std::function<void(GraphicsDevice&)> setup;

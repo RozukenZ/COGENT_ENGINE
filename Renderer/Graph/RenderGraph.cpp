@@ -10,9 +10,10 @@ RenderGraph::~RenderGraph() {
 }
 
 void RenderGraph::cleanup() {
+    VkDevice dev = device.getDevice();
     for (auto& pair : resources) {
-        if (pair.second.isTransient) {
-            vkDestroyImageView(device.getDevice(), pair.second.view, nullptr);
+        if (pair.second.isTransient && dev != VK_NULL_HANDLE) {
+            vkDestroyImageView(dev, pair.second.view, nullptr);
             vmaDestroyImage(device.getAllocator(), pair.second.image, pair.second.allocation);
         }
     }
@@ -130,14 +131,38 @@ void RenderGraph::execute(VkCommandBuffer cmd, uint32_t imageIndex) {
         if (pass.execute) {
             pass.execute(cmd, imageIndex);
         }
+
+        // [FIX] Sync tracked state with VkRenderPass::finalLayout or manual in-pass transitions
+        for (const auto& post : pass.postStateOverrides) {
+            auto it = resources.find(post.name);
+            if (it != resources.end()) {
+                it->second.currentLayout = post.targetLayout;
+                it->second.currentAccess = post.targetAccess;
+                it->second.currentStage = post.targetStage;
+            }
+        }
     }
 }
 
 void RenderGraph::insertBarrier(VkCommandBuffer cmd, RenderGraphResource& resource, const RenderPassResourceInfo& target) {
-    // Only insert barrier if layout or access changes
-    if (resource.currentLayout == target.targetLayout && 
+    // [OLD BUG] Skipped barriers whenever layout/access/stage matched, breaking WAW hazards on GENERAL storage images:
+    // if (resource.currentLayout == target.targetLayout && 
+    //     resource.currentAccess == target.targetAccess &&
+    //     resource.currentStage == target.targetStage) {
+    //     return;
+    // }
+    const VkAccessFlags writeMask =
+        VK_ACCESS_SHADER_WRITE_BIT |
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+        VK_ACCESS_TRANSFER_WRITE_BIT |
+        VK_ACCESS_MEMORY_WRITE_BIT;
+    const bool hasWriteHazard = ((resource.currentAccess & writeMask) != 0) || ((target.targetAccess & writeMask) != 0);
+
+    if (resource.currentLayout == target.targetLayout &&
         resource.currentAccess == target.targetAccess &&
-        resource.currentStage == target.targetStage) {
+        resource.currentStage == target.targetStage &&
+        !hasWriteHazard) {
         return;
     }
 
@@ -149,9 +174,17 @@ void RenderGraph::insertBarrier(VkCommandBuffer cmd, RenderGraphResource& resour
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = resource.image;
     
-    // Determine Aspect Mask based on format roughly
-    if (target.targetLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL || 
-        target.targetLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
+    // [OLD BUG] Determined aspectMask from targetLayout instead of resource.format, putting COLOR_BIT on D32_SFLOAT depth when transitioning to SHADER_READ_ONLY_OPTIMAL:
+    // if (target.targetLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL || 
+    //     target.targetLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
+    //     barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    // } else {
+    //     barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    // }
+    if (resource.format == VK_FORMAT_D32_SFLOAT ||
+        resource.format == VK_FORMAT_D16_UNORM ||
+        resource.format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
+        resource.format == VK_FORMAT_D24_UNORM_S8_UINT) {
         barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
     } else {
         barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;

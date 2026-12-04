@@ -17,9 +17,13 @@ void main() {
     if (coord.x >= size.x || coord.y >= size.y) return;
 
     vec2 uv = (vec2(coord) + 0.5) / vec2(size);
-    vec2 texelSize = vec2(1.0) / vec2(textureSize(srcTexture, 0));
+    // [OLD BUG] Used same UV radius for X and Y, stretching bloom horizontally on 16:9 screens:
+    // vec2 texelSize = vec2(1.0) / vec2(textureSize(srcTexture, 0));
+    // float x = pc.filterRadius;
+    // float y = pc.filterRadius;
+    float aspect = float(size.x) / max(float(size.y), 1.0);
     float x = pc.filterRadius;
-    float y = pc.filterRadius;
+    float y = pc.filterRadius * aspect;
 
     // 9-tap upsample (tent filter)
     vec3 a = texture(srcTexture, vec2(uv.x - x, uv.y + y)).rgb;
