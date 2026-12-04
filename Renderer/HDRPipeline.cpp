@@ -646,7 +646,7 @@ void HDRPipeline::executeBloom(VkCommandBuffer cmd) {
         float invRes[4] = {1.0f / static_cast<float>(srcWidth), 1.0f / static_cast<float>(srcHeight), 0.0f, 0.0f};
         // [OLD BUG] Threshold 1.0 caused normal sunlit diffuse/specular surfaces to trigger bloom glare:
         // if (i == 0) invRes[2] = 1.0f; // threshold for pass 0
-        if (i == 0) invRes[2] = 1.6f; // threshold for pass 0 (only genuine HDR emissive/specular peaks bloom)
+        if (i == 0) invRes[2] = m_bloomEnabled ? 1.6f : 1e9f; // 1e9 disables bloom cleanly with all layout barriers intact
         vkCmdPushConstants(cmd, bloomPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float)*4, invRes);
         
         vkCmdDispatch(cmd, (mipWidth + 7)/8, (mipHeight + 7)/8, 1);
@@ -716,7 +716,9 @@ void HDRPipeline::executeTonemap(VkCommandBuffer cmd, VkExtent2D extent) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tonemapPipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tonemapPipelineLayout, 0, 1, &tonemapDescriptorSet, 0, nullptr);
     
-    float exposure[2] = {1.0f, 2.2f};
+    // [OLD BUG] Hardcoded exposure=1.0f; now driven live by EngineSettings::exposure:
+    // float exposure[2] = {1.0f, 2.2f};
+    float exposure[2] = {m_exposure, 2.2f};
     vkCmdPushConstants(cmd, tonemapPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float)*2, exposure);
     
     vkCmdDraw(cmd, 3, 1, 0, 0); // Triangle for fullscreen quad

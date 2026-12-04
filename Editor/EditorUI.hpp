@@ -12,6 +12,7 @@
 #include <filesystem>
 #include "../Core/Types.hpp"
 #include "../Core/Camera.hpp"
+#include "../Core/EngineSettings.hpp"
 #include "UI/UIContext.hpp"
 #include "UI/PropertyInspector.hpp"
 #include "UI/NodeCanvas.hpp"
@@ -35,6 +36,9 @@ public:
     bool isPlaying = false; // Play/Stop toggle so demo animation never fights Gizmo in Edit mode
     size_t visibleObjectCount = 0; // Live VisibilitySystem frustum culling count
 
+    // Live Engine Settings (shared with CogentEngine — persisted in engine_settings.cfg)
+    Cogent::Core::EngineSettings settings;
+
     void Update(AppState& currentState, ProjectMode& projectMode, bool& showCursor, float& deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture = VK_NULL_HANDLE, std::function<void(int)> onSpawn = nullptr, glm::vec2* outSceneSize = nullptr, glm::vec2 textureSize = {0,0});
     void Draw(VkCommandBuffer commandBuffer);
     void Cleanup(VkDevice device);
@@ -54,12 +58,16 @@ private:
     void RenderConsole(); // [New]
     void RenderContentBrowser(std::function<void(int)> onSpawn);
     void RenderFolderBrowserModal(); 
-    void RenderSettingsPanel(); // [New] for Engine Settings
+    void RenderSettingsPanel(); // [New] for Engine Settings (floating modal)
+    void RenderSettingsContent(bool embeddedInHub); // Shared 10-tab Engine Settings body
     void RenderBuildExportModal();
     void RenderAssetImporterModal();
     void RenderUnsavedChangesModal();
     void RenderToasts(float deltaTime);
     void PushToast(const std::string& title, const std::string& detail = "", int kind = 0, float progress = -1.0f);
+    void LoadBlueprintPreset(int presetIdx);
+    void SaveProjectsList() const;
+    void LoadProjectsList();
 
     VkDescriptorPool imguiPool = VK_NULL_HANDLE;
     float loadingProgress = 0.0f;
@@ -80,6 +88,10 @@ private:
     bool showHeroBanner = true;
     int selectedProjectCard = 0;
     int selectedHubTab = 0; 
+    int selectedLearnGuide = 0;
+    int selectedMarketplaceCategory = 0;
+    bool marketplaceInstalled[6] = { false, false, false, false, false, false };
+    std::vector<Cogent::Core::ProjectEntry> userProjects;
     int newProjectCategory = 0;   // 0=3D Games, 1=2D Games, 2=Open World, 3=Blueprint Starter
     int newProjectTemplate = 1;   // 0=First Person, 1=Third Person, 2=Isometric RPG, 3=Blank Scene
     int newProjectRenderer = 0;   // 0=Deferred Vulkan, 1=Forward+ Vulkan
@@ -126,6 +138,7 @@ private:
     // Settings State
     bool showSettings = false;
     int selectedSettingsTab = 0;
+    bool requestReturnToHub = false;
     
     // Config State (Graphics)
     int config_RendererAPI = 0; // 0 = Vulkan

@@ -1,0 +1,277 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <fstream>
+#include <sstream>
+#include <thread>
+#include <algorithm>
+
+namespace Cogent::Core {
+
+struct PluginEntry {
+    std::string id;
+    std::string name;
+    std::string version;
+    std::string category;
+    std::string description;
+    bool enabled = true;
+    bool builtIn = true;
+};
+
+struct ProjectEntry {
+    std::string name;
+    std::string path;
+    std::string subtitle;
+    std::string lastModified;
+    bool is2D = false;
+    bool pinned = false;
+    int themeVariant = 0; // 0..5 thumbnail style
+    int templateId = 0;
+};
+
+struct EngineSettings {
+    // 1. GRAPHICS
+    int   rendererApi     = 0;     // 0 = Vulkan, 1 = DirectX 12 (Experimental)
+    int   gpuSelection    = 0;     // 0 = Auto (Best Discrete GPU)
+    int   displayMode     = 0;     // 0 = Windowed, 1 = Borderless Fullscreen, 2 = Exclusive Fullscreen
+    bool  fullscreen      = false; // Synced with displayMode != 0
+    bool  vsync           = true;  // LIVE: switches FIFO vs MAILBOX/IMMEDIATE + recreates swapchain
+    int   maxFps          = 0;     // LIVE: 0=Unlimited, 60, 120, 144, 240
+    int   shadowQuality   = 2;     // 0=Low, 1=Medium, 2=High (2048 CSM), 3=Ultra
+    bool  enableShadows   = true;  // LIVE: toggles CSM shadow pass execution
+    bool  enableSSAO      = true;  // LIVE: toggles SSAO
+    bool  enableSSS       = true;  // LIVE: toggles Screen Space Shadows
+    bool  enableTAA       = true;  // LIVE: toggles TAA + Halton jitter
+    bool  enableBloom     = true;  // LIVE: toggles Bloom pass
+    bool  rayTracing      = false;
+    bool  globalIllum     = true;
+    bool  frameGen        = false;
+    int   textureQuality  = 2;     // 0=Low, 1=Med, 2=High, 3=Ultra
+    float renderScale     = 1.0f;  // 0.5..2.0
+    float exposure        = 1.0f;  // LIVE: tonemap push constant exposure
+    float sunIntensity    = 2.5f;  // LIVE: CameraUBO directional sun intensity
+
+    // 2. EDITOR
+    float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
+    float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity
+    float cameraFov         = 45.0f; // LIVE: mainCamera.fovDegrees
+    bool  invertMouseY      = false; // LIVE: inverts pitch look
+    bool  showViewportHud   = true;  // LIVE: toggles top-left FPS/MS HUD
+    bool  showAxisCompass   = true;  // LIVE: toggles top-right XYZ compass
+    bool  showInfiniteGrid  = true;  // LIVE: toggles gridPipeline draw in GBuffer pass
+    bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
+    float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size
+    bool  autoSaveEnabled   = true;
+    int   autoSaveMinutes   = 5;
+    int   undoLimit         = 50;    // LIVE: max Undo stack size
+    float uiFontScale       = 1.0f;  // LIVE: ImGui::GetIO().FontGlobalScale
+
+    // 3. WORKSPACE
+    std::string defaultProjectDir = ".";
+    std::string defaultSceneFile  = "scene.cogent";
+    int   startupBehavior         = 0; // 0 = Project Hub, 1 = Last Scene
+    bool  panelHierarchy          = true;
+    bool  panelInspector          = true;
+    bool  panelContentBrowser     = true;
+    bool  panelConsole            = true;
+    bool  panelBlueprint          = true;
+    bool  requestResetLayout      = false;
+
+    // 4. AUDIO
+    bool  audioMute        = false;
+    float masterVolume     = 0.85f;
+    float sfxVolume        = 0.90f;
+    float musicVolume      = 0.70f;
+    float uiVolume         = 0.65f;
+    int   audioSampleRate  = 1;     // 0=44100, 1=48000, 2=96000
+    bool  spatialAudio3D   = true;
+    float dopplerFactor    = 1.0f;
+
+    // 5. PHYSICS
+    bool  enablePhysicsInPlay = true;  // LIVE: applies gravity & ground bounce in PLAY mode!
+    float gravity[3]          = { 0.0f, 0.0f, -9.81f }; // LIVE: Z-up world gravity
+    int   fixedStepPreset     = 0;     // 0=60Hz, 1=90Hz, 2=120Hz
+    int   solverIterations    = 8;
+    float defaultRestitution  = 0.45f; // LIVE: floor bounce restitution in PLAY mode
+    float defaultFriction     = 0.60f;
+    bool  showPhysicsBounds   = false;
+
+    // 6. AI RUNTIME
+    int   workerThreads       = 8;
+    int   aiBackend           = 0;     // 0=CPU Fallback, 1=ONNX DirectML, 2=TensorRT FP16
+    int   aiPrecision         = 1;     // 0=FP32, 1=FP16, 2=INT8
+    bool  aiNeuralUpscale     = false;
+    bool  aiDenoiser          = true;
+    int   maxAiAgents         = 1000;
+    float lastAiBenchMs       = 0.0f;
+
+    // 7. NETWORK
+    int   listenPort          = 7777;
+    int   maxPlayers          = 16;
+    int   serverTickRate      = 60;
+    int   transportProtocol   = 0;     // 0=UDP Reliable, 1=TCP, 2=WebSocket
+    int   simLatencyMs        = 0;
+    float simPacketLossPct    = 0.0f;
+    bool  autoDiscoverLan     = true;
+    float lastPingMs          = 0.4f;
+
+    // 8. BUILD
+    int   buildPlatform       = 0;     // 0=Windows, 1=Linux, 2=Android, 3=WebGL
+    int   buildConfig         = 2;     // 0=Debug, 1=Development, 2=Shipping Release
+    std::string buildOutDir   = "./Export";
+    bool  buildCompressTex    = true;
+    bool  buildGenMipmaps     = true;
+    bool  buildStripSymbols   = true;
+    int   shaderOptLevel      = 2;     // 0=None, 1=Size, 2=Performance
+
+    // 9. PLUGINS
+    std::vector<PluginEntry> plugins;
+
+    // 10. ASSET PIPELINE
+    bool  autoReimport        = true;
+    int   texCompression      = 0;     // 0=BC7, 1=ASTC, 2=Uncompressed
+    int   maxTextureSize      = 2;     // 0=512, 1=1024, 2=2048, 3=4096
+    bool  autoGenMipmaps      = true;
+    bool  optimizeMeshCache   = true;
+    float defaultImportScale  = 1.0f;
+    bool  shaderHotReload     = true;
+    int   lastScannedShaders  = 0;
+    int   lastScannedTextures = 0;
+
+    // Runtime Hardware Metadata & Live Synchronization Flags
+    std::string detectedGpuName = "Vulkan GPU";
+    uint32_t    detectedCpuCores = 4;
+    bool        pendingDisplayUpdate   = false;
+    bool        pendingSwapchainUpdate = false;
+    int         pendingTemplateLoad    = -1; // >= 0 triggers CogentEngine::applySceneTemplate()
+
+    EngineSettings() {
+        detectedCpuCores = std::max(1u, std::thread::hardware_concurrency());
+        workerThreads = static_cast<int>(std::max(1u, detectedCpuCores > 1 ? detectedCpuCores - 1 : 1));
+        InitDefaultPlugins();
+    }
+
+    void InitDefaultPlugins() {
+        plugins = {
+            { "core.vulkan_pbr",    "Vulkan Deferred PBR Core",      "2.0.0", "Renderer",  "5-attachment G-Buffer, Cook-Torrance BRDF, ACES HDR & Bloom.", true, true },
+            { "core.shadows",       "CSM + Screen-Space Shadows",    "2.0.0", "Lighting",  "3-Cascade 2048x2048 Hardware PCF + Screen-Space raymarched shadows.", true, true },
+            { "core.clustered",     "Clustered Forward+ Lights",     "2.0.0", "Lighting",  "16x16x24 compute light culling supporting up to 1024 point lights.", true, true },
+            { "core.nvs_blueprint", "NVS Visual Blueprint Studio",   "2.0.0", "Scripting", "Visual node graph compiler, VM runtime & interactive node editor.", true, true },
+            { "core.imguizmo",      "ImGuizmo 3D Manipulator",       "1.9.1", "Editor",    "Translate, Rotate & Scale viewport gizmos with World/Local space.", true, true },
+            { "core.serializer",    "COGENT Scene Serializer IO",    "2.0.0", "Core",      "Save/Load .cogent scene files, hierarchy & camera state.", true, true }
+        };
+    }
+
+    void ResetDefaults() {
+        std::string savedGpu = detectedGpuName;
+        uint32_t savedCores = detectedCpuCores;
+        *this = EngineSettings();
+        detectedGpuName = savedGpu;
+        detectedCpuCores = savedCores;
+        pendingDisplayUpdate = true;
+        pendingSwapchainUpdate = true;
+    }
+
+    bool Save(const std::string& path = "engine_settings.cfg") const {
+        std::ofstream out(path);
+        if (!out.is_open()) return false;
+        out << "displayMode=" << displayMode << "\n";
+        out << "fullscreen=" << (fullscreen ? 1 : 0) << "\n";
+        out << "vsync=" << (vsync ? 1 : 0) << "\n";
+        out << "maxFps=" << maxFps << "\n";
+        out << "shadowQuality=" << shadowQuality << "\n";
+        out << "enableShadows=" << (enableShadows ? 1 : 0) << "\n";
+        out << "enableSSAO=" << (enableSSAO ? 1 : 0) << "\n";
+        out << "enableSSS=" << (enableSSS ? 1 : 0) << "\n";
+        out << "enableTAA=" << (enableTAA ? 1 : 0) << "\n";
+        out << "enableBloom=" << (enableBloom ? 1 : 0) << "\n";
+        out << "exposure=" << exposure << "\n";
+        out << "sunIntensity=" << sunIntensity << "\n";
+        out << "renderScale=" << renderScale << "\n";
+        out << "cameraSpeed=" << cameraSpeed << "\n";
+        out << "mouseSensitivity=" << mouseSensitivity << "\n";
+        out << "cameraFov=" << cameraFov << "\n";
+        out << "invertMouseY=" << (invertMouseY ? 1 : 0) << "\n";
+        out << "showViewportHud=" << (showViewportHud ? 1 : 0) << "\n";
+        out << "showAxisCompass=" << (showAxisCompass ? 1 : 0) << "\n";
+        out << "showInfiniteGrid=" << (showInfiniteGrid ? 1 : 0) << "\n";
+        out << "gizmoSnap=" << (gizmoSnap ? 1 : 0) << "\n";
+        out << "gizmoSnapStep=" << gizmoSnapStep << "\n";
+        out << "uiFontScale=" << uiFontScale << "\n";
+        out << "defaultProjectDir=" << defaultProjectDir << "\n";
+        out << "defaultSceneFile=" << defaultSceneFile << "\n";
+        out << "audioMute=" << (audioMute ? 1 : 0) << "\n";
+        out << "masterVolume=" << masterVolume << "\n";
+        out << "sfxVolume=" << sfxVolume << "\n";
+        out << "musicVolume=" << musicVolume << "\n";
+        out << "enablePhysicsInPlay=" << (enablePhysicsInPlay ? 1 : 0) << "\n";
+        out << "gravityZ=" << gravity[2] << "\n";
+        out << "defaultRestitution=" << defaultRestitution << "\n";
+        out << "workerThreads=" << workerThreads << "\n";
+        out << "aiBackend=" << aiBackend << "\n";
+        out << "listenPort=" << listenPort << "\n";
+        out << "maxPlayers=" << maxPlayers << "\n";
+        out << "buildPlatform=" << buildPlatform << "\n";
+        out << "buildOutDir=" << buildOutDir << "\n";
+        out << "autoReimport=" << (autoReimport ? 1 : 0) << "\n";
+        return true;
+    }
+
+    bool Load(const std::string& path = "engine_settings.cfg") {
+        std::ifstream in(path);
+        if (!in.is_open()) return false;
+        std::string line;
+        while (std::getline(in, line)) {
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq);
+            std::string v = line.substr(eq + 1);
+            try {
+                if (k == "displayMode") displayMode = std::stoi(v);
+                else if (k == "fullscreen") fullscreen = (std::stoi(v) != 0);
+                else if (k == "vsync") vsync = (std::stoi(v) != 0);
+                else if (k == "maxFps") maxFps = std::stoi(v);
+                else if (k == "shadowQuality") shadowQuality = std::stoi(v);
+                else if (k == "enableShadows") enableShadows = (std::stoi(v) != 0);
+                else if (k == "enableSSAO") enableSSAO = (std::stoi(v) != 0);
+                else if (k == "enableSSS") enableSSS = (std::stoi(v) != 0);
+                else if (k == "enableTAA") enableTAA = (std::stoi(v) != 0);
+                else if (k == "enableBloom") enableBloom = (std::stoi(v) != 0);
+                else if (k == "exposure") exposure = std::clamp(std::stof(v), 0.2f, 3.0f);
+                else if (k == "sunIntensity") sunIntensity = std::clamp(std::stof(v), 0.0f, 8.0f);
+                else if (k == "renderScale") renderScale = std::clamp(std::stof(v), 0.5f, 2.0f);
+                else if (k == "cameraSpeed") cameraSpeed = std::clamp(std::stof(v), 1.0f, 30.0f);
+                else if (k == "mouseSensitivity") mouseSensitivity = std::clamp(std::stof(v), 0.03f, 1.0f);
+                else if (k == "cameraFov") cameraFov = std::clamp(std::stof(v), 30.0f, 110.0f);
+                else if (k == "invertMouseY") invertMouseY = (std::stoi(v) != 0);
+                else if (k == "showViewportHud") showViewportHud = (std::stoi(v) != 0);
+                else if (k == "showAxisCompass") showAxisCompass = (std::stoi(v) != 0);
+                else if (k == "showInfiniteGrid") showInfiniteGrid = (std::stoi(v) != 0);
+                else if (k == "gizmoSnap") gizmoSnap = (std::stoi(v) != 0);
+                else if (k == "gizmoSnapStep") gizmoSnapStep = std::clamp(std::stof(v), 0.1f, 10.0f);
+                else if (k == "uiFontScale") uiFontScale = std::clamp(std::stof(v), 0.85f, 1.35f);
+                else if (k == "defaultProjectDir" && !v.empty()) defaultProjectDir = v;
+                else if (k == "defaultSceneFile" && !v.empty()) defaultSceneFile = v;
+                else if (k == "audioMute") audioMute = (std::stoi(v) != 0);
+                else if (k == "masterVolume") masterVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
+                else if (k == "sfxVolume") sfxVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
+                else if (k == "musicVolume") musicVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
+                else if (k == "enablePhysicsInPlay") enablePhysicsInPlay = (std::stoi(v) != 0);
+                else if (k == "gravityZ") gravity[2] = std::stof(v);
+                else if (k == "defaultRestitution") defaultRestitution = std::clamp(std::stof(v), 0.0f, 0.98f);
+                else if (k == "workerThreads") workerThreads = std::max(1, std::stoi(v));
+                else if (k == "aiBackend") aiBackend = std::stoi(v);
+                else if (k == "listenPort") listenPort = std::clamp(std::stoi(v), 1024, 65535);
+                else if (k == "maxPlayers") maxPlayers = std::clamp(std::stoi(v), 1, 128);
+                else if (k == "buildPlatform") buildPlatform = std::stoi(v);
+                else if (k == "buildOutDir" && !v.empty()) buildOutDir = v;
+                else if (k == "autoReimport") autoReimport = (std::stoi(v) != 0);
+            } catch (...) {}
+        }
+        fullscreen = (displayMode != 0);
+        return true;
+    }
+};
+
+} // namespace Cogent::Core

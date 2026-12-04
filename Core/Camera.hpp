@@ -22,6 +22,8 @@ public:
     // Camera options
     float movementSpeed;
     float mouseSensitivity;
+    float fovDegrees = 45.0f;
+    bool invertMouseY = false;
     
     // 2D Options
     bool isOrthographic;
@@ -62,7 +64,9 @@ public:
             float halfHeight = orthographicSize;
             proj = glm::ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, -100.0f, 100.0f);
         } else {
-            proj = glm::perspective(glm::radians(45.0f), aspectRatio, 0.1f, 100.0f);
+            // [OLD BUG] Hardcoded 45 deg FOV; now driven live by EngineSettings::cameraFov:
+            // proj = glm::perspective(glm::radians(45.0f), aspectRatio, 0.1f, 100.0f);
+            proj = glm::perspective(glm::radians(fovDegrees), aspectRatio, 0.1f, 100.0f);
         }
         proj[1][1] *= -1;
         return proj;
@@ -144,7 +148,7 @@ public:
         // [OLD BUG] In right-handed Z-up (x=cos(yaw), y=sin(yaw)), yaw += xoffset turned LEFT when moving mouse RIGHT:
         // yaw   += xoffset;
         yaw   -= xoffset;
-        pitch += yoffset;
+        pitch += invertMouseY ? -yoffset : yoffset;
 
         // Constraint agar tidak leher patah
         if (pitch > 89.0f) pitch = 89.0f;

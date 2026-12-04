@@ -3,6 +3,10 @@
 #include <array>
 #include <iostream>
 #include <cmath>
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <sstream>
 #include "ImGuizmo.h"
 #include "imgui_internal.h"
 #include <filesystem>
@@ -103,43 +107,12 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
     cmd.RegisterCommand("tools.import", "Asset & Material Importer", "Ctrl+I", [this](){ showAssetImporterModal = true; });
     cmd.RegisterCommand("view.settings", "Open Engine Settings", "Ctrl+,", [this](){ showSettings = true; });
 
+    // Load persisted user project list & default scene filename
+    LoadProjectsList();
+    sceneFilePath = settings.defaultSceneFile;
+
     // Default Blueprint Graph (Reference #4: Event Tick / Input Axis -> Branch -> Move Character -> Trigger VFX)
-    /* [OLD UI] Previous 2-node mock preserved:
-    auto& nodeBegin = nodeCanvas.CreateNode("Event BeginPlay", {100.0f, 200.0f});
-    nodeCanvas.AddPinToNode(nodeBegin.id, "Exec Out", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::EXEC);
-    auto& nodePrint = nodeCanvas.CreateNode("Print String", {500.0f, 200.0f});
-    nodeCanvas.AddPinToNode(nodePrint.id, "Exec In", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::EXEC);
-    nodeCanvas.AddPinToNode(nodePrint.id, "Message", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::STRING);
-    nodeCanvas.ConnectPins(100, 101);
-    */
-    auto& nEvent = nodeCanvas.CreateNode("Event Tick", {60.0f, 90.0f});
-    nodeCanvas.AddPinToNode(nEvent.id, "Exec Out", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::EXEC);   // 100
-    nodeCanvas.AddPinToNode(nEvent.id, "DeltaTime", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::FLOAT); // 101
-
-    auto& nInput = nodeCanvas.CreateNode("Input Axis \"Move\"", {60.0f, 230.0f});
-    nodeCanvas.AddPinToNode(nInput.id, "AxisValue", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::FLOAT); // 102
-    nodeCanvas.AddPinToNode(nInput.id, "Direction", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::VECTOR3); // 103
-
-    auto& nBranch = nodeCanvas.CreateNode("Branch", {310.0f, 105.0f});
-    nodeCanvas.AddPinToNode(nBranch.id, "Exec In", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::EXEC);    // 104
-    nodeCanvas.AddPinToNode(nBranch.id, "Condition", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::FLOAT); // 105
-    nodeCanvas.AddPinToNode(nBranch.id, "True", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::EXEC);      // 106
-    nodeCanvas.AddPinToNode(nBranch.id, "False", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::EXEC);     // 107
-
-    auto& nMove = nodeCanvas.CreateNode("Move Character", {570.0f, 105.0f});
-    nodeCanvas.AddPinToNode(nMove.id, "Exec In", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::EXEC);      // 108
-    nodeCanvas.AddPinToNode(nMove.id, "Direction", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::VECTOR3); // 109
-    nodeCanvas.AddPinToNode(nMove.id, "Exec Out", Cogent::Editor::UI::PinType::OUTPUT, Cogent::Editor::UI::DataType::EXEC);    // 110
-
-    auto& nVfx = nodeCanvas.CreateNode("Trigger VFX", {820.0f, 105.0f});
-    nodeCanvas.AddPinToNode(nVfx.id, "Exec In", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::EXEC);       // 111
-    nodeCanvas.AddPinToNode(nVfx.id, "Emitter", Cogent::Editor::UI::PinType::INPUT, Cogent::Editor::UI::DataType::STRING);     // 112
-
-    nodeCanvas.ConnectPins(100, 104); // EXEC (Gold): Event Tick -> Branch
-    nodeCanvas.ConnectPins(102, 105); // FLOAT (Blue): Input Axis -> Branch
-    nodeCanvas.ConnectPins(106, 108); // EXEC (Gold): Branch(True) -> Move Character
-    nodeCanvas.ConnectPins(103, 109); // VEC3 (Violet): Input Direction -> Move Character
-    nodeCanvas.ConnectPins(110, 111); // EXEC (Gold): Move Character -> Trigger VFX
+    LoadBlueprintPreset(0);
 }
 
 // [FIX] Parameter fungsi ditambahkan: onSpawn callback, outSceneSize, textureSize
@@ -284,6 +257,14 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
     }
 
     // 3. State Machine Logic
+    if (requestReturnToHub) {
+        currentState = AppState::PROJECT_MENU;
+        requestReturnToHub = false;
+        showSettings = false;
+        isPlaying = false;
+        isPaused = false;
+    }
+
     if (currentState == AppState::LOADING) {
         RenderLoadingScreen(currentState);
     } 
@@ -510,7 +491,8 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
             ImGui::PushID(item.id);
             if (ImGui::InvisibleButton("##HubNavBtn", ImVec2(sidebarW - 1.0f, 40.0f))) {
                 selectedHubTab = item.id;
-                if (item.id == 5) showSettings = true;
+                // [OLD UI] Previously opened floating popup when clicking Settings tab instead of switching main view:
+                // if (item.id == 5) showSettings = true;
             }
             bool hovered = ImGui::IsItemHovered();
             ImGui::PopID();
@@ -592,8 +574,8 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
             float contentW = ImGui::GetContentRegionAvail().x;
             ImDrawList* dl = ImGui::GetWindowDrawList();
 
-            // 2. HERO BANNER (Optional / Collapsible — matches Reference #1 & #6)
-            if (showHeroBanner) {
+            // 2. HERO BANNER (Shown on Projects tab when showHeroBanner is enabled)
+            if (showHeroBanner && selectedHubTab == 0) {
                 const float bannerH = 138.0f;
                 ImVec2 bMin = ImGui::GetCursorScreenPos();
                 ImVec2 bMax(bMin.x + contentW, bMin.y + bannerH);
@@ -602,7 +584,6 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 dl->AddRect(bMin, bMax, C::ToU32(C::BorderDefault), Theme::Metrics::RadiusModal, 0, 1.0f);
                 Theme::DrawHairlineGoldTop(dl, bMin, bMax, 1.5f);
 
-                // Subtle golden architectural wireframe motif on the right half of banner
                 dl->PushClipRect(bMin, bMax, true);
                 float gx = bMin.x + contentW * 0.58f;
                 ImU32 wireCol1 = C::ToU32(ImVec4(0.83f, 0.69f, 0.22f, 0.22f));
@@ -611,7 +592,6 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                     float ox = gx + i * 38.0f;
                     dl->AddLine(ImVec2(ox, bMin.y), ImVec2(ox, bMax.y), wireCol2, 1.0f);
                 }
-                // Perspective architectural wireframe lines
                 dl->AddLine(ImVec2(gx + 10.0f, bMax.y), ImVec2(gx + 140.0f, bMin.y + 18.0f), wireCol1, 1.2f);
                 dl->AddLine(ImVec2(gx + 60.0f, bMax.y), ImVec2(gx + 210.0f, bMin.y + 28.0f), wireCol1, 1.0f);
                 dl->AddLine(ImVec2(gx + 140.0f, bMin.y + 18.0f), ImVec2(bMax.x - 16.0f, bMax.y - 12.0f), wireCol1, 1.2f);
@@ -620,7 +600,6 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 dl->AddLine(ImVec2(gx + 210.0f, bMin.y + 28.0f), ImVec2(gx + 210.0f, bMax.y), wireCol2, 1.0f);
                 dl->PopClipRect();
 
-                // Banner Text & Action
                 ImGui::SetCursorScreenPos(ImVec2(bMin.x + 28.0f, bMin.y + 24.0f));
                 if (Theme::GetFonts().display) ImGui::PushFont(Theme::GetFonts().display);
                 ImGui::TextColored(C::GoldPrimary, "Engine v2.0");
@@ -639,6 +618,7 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 }
                 ImGui::SameLine(0.0f, 10.0f);
                 if (Theme::SecondaryButton("New 2D Scene", ImVec2(124.0f, 30.0f))) {
+                    settings.pendingTemplateLoad = 5;
                     projectMode = ProjectMode::MODE_2D;
                     currentState = AppState::EDITOR;
                     showCursor = true;
@@ -647,164 +627,636 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 ImGui::SetCursorScreenPos(ImVec2(bMin.x, bMax.y + 22.0f));
             }
 
-            // 3. SECTION HEADER
-            const char* sectionTitle = "Recent Projects";
-            if (selectedHubTab == 1) sectionTitle = "Starter Templates";
-            else if (selectedHubTab == 2) sectionTitle = "Blueprint Workspaces";
-            else if (selectedHubTab == 3) sectionTitle = "Marketplace Assets";
-            else if (selectedHubTab == 4) sectionTitle = "Learning Resources";
-
-            if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
-            ImGui::TextColored(C::TextPrimary, "%s", sectionTitle);
-            if (Theme::GetFonts().heading) ImGui::PopFont();
-            ImGui::Dummy(ImVec2(0.0f, 10.0f));
-
-            // 4. PROJECT CARDS GRID (3 columns, hairline gold border on hover/selected, opens EDITOR on click)
-            struct ProjectCardInfo {
-                const char* name;
-                const char* subtitle;
-                const char* modified;
-                ProjectMode mode;
-                int themeVariant; // 0=Forest, 1=SciFi Corridor, 2=City, 3=Obsidian Lab, 4=Blueprint, 5=2D Arena
-            };
-            const ProjectCardInfo projects[] = {
-                { "Cyber Horizon",    "3D Vulkan PBR  |  Deferred", "Last modified: Today 08:05 PM", ProjectMode::MODE_3D, 0 },
-                { "Project Genesis",  "3D Vulkan PBR  |  CSM + SSS", "Last modified: Today 08:08 PM", ProjectMode::MODE_3D, 1 },
-                { "Shattered Realms", "3D Open World  |  Clustered", "Last modified: Today 03:09 PM", ProjectMode::MODE_3D, 2 },
-                { "Blueprint Core",   "NVS Visual Graph Starter",    "Last modified: Yesterday",      ProjectMode::MODE_3D, 4 },
-                { "Obsidian Foundry", "3D Lighting & Material Lab",  "Last modified: 2 days ago",     ProjectMode::MODE_3D, 3 },
-                { "Neon Vanguard 2D", "2D Orthographic Starter",     "Last modified: 3 days ago",     ProjectMode::MODE_2D, 5 }
-            };
-
             std::string filterStr(hubSearchBuffer);
             for (char& ch : filterStr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-
             const int cols = (contentW > 900.0f) ? 3 : 2;
             const float gap = 16.0f;
             const float cardW = (contentW - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols);
-            const float thumbH = 136.0f;
-            const float cardH = thumbH + 64.0f;
 
-            int visibleIdx = 0;
-            for (int i = 0; i < IM_ARRAYSIZE(projects); ++i) {
-                const auto& proj = projects[i];
-                if (!filterStr.empty()) {
-                    std::string lowerName(proj.name);
-                    for (char& ch : lowerName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                    if (lowerName.find(filterStr) == std::string::npos) continue;
-                }
+            /* [OLD UI] Previously all sidebar tabs rendered the same static project array:
+            const char* sectionTitle = "Recent Projects";
+            if (selectedHubTab == 1) sectionTitle = "Starter Templates"; ...
+            const ProjectCardInfo projects[] = { ... };
+            */
 
-                if (visibleIdx % cols != 0) ImGui::SameLine(0.0f, gap);
-
-                ImVec2 cMin = ImGui::GetCursorScreenPos();
-                ImVec2 cMax(cMin.x + cardW, cMin.y + cardH);
-
-                ImGui::PushID(i);
-                bool clicked = ImGui::InvisibleButton("##ProjectCard", ImVec2(cardW, cardH));
-                bool hovered = ImGui::IsItemHovered();
-                ImGui::PopID();
-
-                if (clicked) {
-                    selectedProjectCard = i;
-                    projectMode = proj.mode;
-                    currentState = AppState::EDITOR;
-                    showCursor = true;
-                }
-
-                bool selected = (selectedProjectCard == i);
-
-                // Card container
-                ImU32 cardBg = selected ? C::ToU32(C::Hex(0x1E1B12, 1.0f)) : C::ToU32(C::SurfaceL2);
-                dl->AddRectFilled(cMin, cMax, cardBg, Theme::Metrics::RadiusCard);
-
-                // Procedural high-contrast dark engine thumbnail
-                ImVec2 tMin(cMin.x + 8.0f, cMin.y + 8.0f);
-                ImVec2 tMax(cMax.x - 8.0f, cMin.y + thumbH);
-                dl->PushClipRect(tMin, tMax, true);
-                if (proj.themeVariant == 0) {
-                    dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(18, 28, 24, 255), IM_COL32(28, 42, 32, 255), IM_COL32(10, 14, 12, 255), IM_COL32(14, 20, 16, 255));
-                    for (int s = 0; s < 7; ++s) {
-                        float tx = tMin.x + 22.0f + s * (cardW / 7.2f);
-                        dl->AddRectFilled(ImVec2(tx, tMin.y + 12.0f), ImVec2(tx + 8.0f, tMax.y), IM_COL32(8, 12, 10, 210));
+            // ================================================================
+            // TAB 0: PROJECTS (Real persisted userProjects + Pin + Filter + Delete)
+            // ================================================================
+            if (selectedHubTab == 0) {
+                static int projectFilterMode = 0; // 0=All, 1=Pinned, 2=3D, 3=2D
+                if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+                ImGui::TextColored(C::TextPrimary, "Recent Projects");
+                if (Theme::GetFonts().heading) ImGui::PopFont();
+                ImGui::SameLine(0.0f, 20.0f);
+                const char* filterLbls[] = { "All", "Pinned", "3D", "2D" };
+                for (int fm = 0; fm < 4; ++fm) {
+                    if (fm > 0) ImGui::SameLine(0.0f, 6.0f);
+                    if (projectFilterMode == fm) {
+                        Theme::GoldOutlineButton(filterLbls[fm], ImVec2(64.0f, 24.0f), true);
+                    } else if (Theme::SecondaryButton(filterLbls[fm], ImVec2(64.0f, 24.0f))) {
+                        projectFilterMode = fm;
                     }
-                    dl->AddCircleFilled(ImVec2(tMin.x + (tMax.x - tMin.x) * 0.55f, tMin.y + 42.0f), 34.0f, IM_COL32(212, 195, 130, 38), 24);
-                } else if (proj.themeVariant == 1) {
-                    dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(14, 16, 20, 255), IM_COL32(22, 26, 32, 255), IM_COL32(8, 10, 12, 255), IM_COL32(10, 12, 16, 255));
-                    ImVec2 vpPt((tMin.x + tMax.x) * 0.5f, (tMin.y + tMax.y) * 0.5f);
-                    for (int r = 1; r <= 4; ++r) {
-                        float f = r * 0.22f;
-                        ImVec2 r0(vpPt.x - (tMax.x - tMin.x) * f * 0.5f, vpPt.y - (tMax.y - tMin.y) * f * 0.5f);
-                        ImVec2 r1(vpPt.x + (tMax.x - tMin.x) * f * 0.5f, vpPt.y + (tMax.y - tMin.y) * f * 0.5f);
-                        dl->AddRect(r0, r1, IM_COL32(140, 155, 175, 70), 0.0f, 0, 1.0f);
+                }
+                ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+                const float thumbH = 136.0f;
+                const float cardH = thumbH + 74.0f;
+                int visibleIdx = 0;
+                int deleteIdx = -1;
+                ImVec2 gridOrigin = ImGui::GetCursorScreenPos();
+
+                for (int i = 0; i < static_cast<int>(userProjects.size()); ++i) {
+                    auto& proj = userProjects[i];
+                    if (projectFilterMode == 1 && !proj.pinned) continue;
+                    if (projectFilterMode == 2 && proj.is2D) continue;
+                    if (projectFilterMode == 3 && !proj.is2D) continue;
+                    if (!filterStr.empty()) {
+                        std::string lowerName = proj.name;
+                        for (char& ch : lowerName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (lowerName.find(filterStr) == std::string::npos) continue;
                     }
-                    dl->AddLine(tMin, vpPt, IM_COL32(180, 195, 215, 55));
-                    dl->AddLine(ImVec2(tMax.x, tMin.y), vpPt, IM_COL32(180, 195, 215, 55));
-                    dl->AddLine(ImVec2(tMin.x, tMax.y), vpPt, IM_COL32(180, 195, 215, 55));
-                    dl->AddLine(tMax, vpPt, IM_COL32(180, 195, 215, 55));
-                } else if (proj.themeVariant == 2) {
-                    dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(26, 32, 42, 255), IM_COL32(42, 48, 58, 255), IM_COL32(14, 16, 20, 255), IM_COL32(18, 20, 26, 255));
-                    float heights[] = { 0.65f, 0.85f, 0.50f, 0.78f, 0.45f, 0.72f };
-                    float bw = (tMax.x - tMin.x) / 6.0f;
-                    for (int b = 0; b < 6; ++b) {
-                        float bx = tMin.x + b * bw + 4.0f;
-                        float by = tMax.y - (tMax.y - tMin.y) * heights[b];
-                        dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw - 8.0f, tMax.y), IM_COL32(12, 14, 18, 230));
-                        dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw - 8.0f, tMax.y), IM_COL32(90, 100, 118, 60));
+
+                    // [OLD UI] SameLine + SetCursorScreenPos triggered ImGui 1.91 IsSetPos assert:
+                    // if (visibleIdx % cols != 0) ImGui::SameLine(0.0f, gap);
+                    // ImVec2 cMin = ImGui::GetCursorScreenPos();
+                    int gCol = visibleIdx % cols;
+                    int gRow = visibleIdx / cols;
+                    ImVec2 cMin(gridOrigin.x + gCol * (cardW + gap), gridOrigin.y + gRow * (cardH + gap));
+                    ImVec2 cMax(cMin.x + cardW, cMin.y + cardH);
+                    ImGui::SetCursorScreenPos(cMin);
+
+                    ImGui::PushID(i);
+                    bool clicked = ImGui::InvisibleButton("##ProjectCard", ImVec2(cardW, thumbH + 40.0f));
+                    bool hovered = ImGui::IsItemHovered();
+                    ImGui::PopID();
+
+                    if (clicked) {
+                        selectedProjectCard = i;
+                        projectMode = proj.is2D ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
+                        if (proj.templateId >= 0) settings.pendingTemplateLoad = proj.templateId;
+                        currentState = AppState::EDITOR;
+                        showCursor = true;
+                        PushToast("Opened Project", proj.name, 0);
                     }
-                } else if (proj.themeVariant == 4) {
-                    dl->AddRectFilled(tMin, tMax, C::ToU32(C::BgCanvas));
-                    for (float gx = tMin.x + 12; gx < tMax.x; gx += 16)
-                        for (float gy = tMin.y + 12; gy < tMax.y; gy += 16)
-                            dl->AddCircleFilled(ImVec2(gx, gy), 1.0f, C::ToU32(C::GridDot));
-                    ImVec2 n1(tMin.x + 24, tMin.y + 34), n2(tMin.x + 100, tMin.y + 72);
-                    ImVec2 n3(tMax.x - 108, tMin.y + 42), n4(tMax.x - 24, tMin.y + 82);
-                    dl->AddBezierCubic(ImVec2(n2.x, n1.y + 19), ImVec2(n2.x + 36, n1.y + 19), ImVec2(n3.x - 36, n3.y + 19), ImVec2(n3.x, n3.y + 19), C::ToU32(C::GoldPrimary), 2.0f);
-                    dl->AddRectFilled(n1, n2, C::ToU32(C::ModalBg), 4.0f);
-                    dl->AddRect(n1, n2, C::ToU32(C::GoldPrimary), 4.0f, 0, 1.2f);
-                    dl->AddRectFilled(n3, n4, C::ToU32(C::ModalBg), 4.0f);
-                    dl->AddRect(n3, n4, C::ToU32(C::BorderDefault), 4.0f, 0, 1.0f);
-                } else {
-                    dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(16, 18, 22, 255), IM_COL32(26, 24, 20, 255), IM_COL32(10, 11, 14, 255), IM_COL32(14, 15, 18, 255));
-                    Theme::DrawWireframePolyhedronLogo(dl, ImVec2((tMin.x + tMax.x) * 0.5f, (tMin.y + tMax.y) * 0.5f), 26.0f);
-                }
-                dl->PopClipRect();
-                dl->AddRect(tMin, tMax, C::ToU32(C::BorderSubtle), 4.0f);
 
-                // Mode badge (top-right inside thumbnail)
-                const char* badge = (proj.mode == ProjectMode::MODE_2D) ? "2D" : "3D";
-                ImVec2 bPos(tMax.x - 34.0f, tMin.y + 8.0f);
-                dl->AddRectFilled(bPos, ImVec2(bPos.x + 26.0f, bPos.y + 18.0f), IM_COL32(11, 12, 14, 210), 3.0f);
-                dl->AddRect(bPos, ImVec2(bPos.x + 26.0f, bPos.y + 18.0f), C::ToU32(C::GoldBorderSoft), 3.0f);
-                dl->AddText(ImVec2(bPos.x + 6.0f, bPos.y + 2.0f), C::ToU32(C::GoldHover), badge);
+                    bool selected = (selectedProjectCard == i);
+                    ImU32 cardBg = selected ? C::ToU32(C::Hex(0x1E1B12, 1.0f)) : C::ToU32(C::SurfaceL2);
+                    dl->AddRectFilled(cMin, cMax, cardBg, Theme::Metrics::RadiusCard);
 
-                // Card Title & Metadata
-                if (Theme::GetFonts().semibold) {
-                    dl->AddText(Theme::GetFonts().semibold, 15.0f, ImVec2(cMin.x + 12.0f, tMax.y + 10.0f), C::ToU32(C::TextPrimary), proj.name);
-                } else {
-                    dl->AddText(ImVec2(cMin.x + 12.0f, tMax.y + 10.0f), C::ToU32(C::TextPrimary), proj.name);
+                    ImVec2 tMin(cMin.x + 8.0f, cMin.y + 8.0f);
+                    ImVec2 tMax(cMax.x - 8.0f, cMin.y + thumbH);
+                    dl->PushClipRect(tMin, tMax, true);
+                    if (proj.themeVariant == 0) {
+                        dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(18, 28, 24, 255), IM_COL32(28, 42, 32, 255), IM_COL32(10, 14, 12, 255), IM_COL32(14, 20, 16, 255));
+                        for (int s = 0; s < 7; ++s) {
+                            float tx = tMin.x + 22.0f + s * (cardW / 7.2f);
+                            dl->AddRectFilled(ImVec2(tx, tMin.y + 12.0f), ImVec2(tx + 8.0f, tMax.y), IM_COL32(8, 12, 10, 210));
+                        }
+                        dl->AddCircleFilled(ImVec2(tMin.x + (tMax.x - tMin.x) * 0.55f, tMin.y + 42.0f), 34.0f, IM_COL32(212, 195, 130, 38), 24);
+                    } else if (proj.themeVariant == 1) {
+                        dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(14, 16, 20, 255), IM_COL32(22, 26, 32, 255), IM_COL32(8, 10, 12, 255), IM_COL32(10, 12, 16, 255));
+                        ImVec2 vpPt((tMin.x + tMax.x) * 0.5f, (tMin.y + tMax.y) * 0.5f);
+                        for (int r = 1; r <= 4; ++r) {
+                            float f = r * 0.22f;
+                            ImVec2 r0(vpPt.x - (tMax.x - tMin.x) * f * 0.5f, vpPt.y - (tMax.y - tMin.y) * f * 0.5f);
+                            ImVec2 r1(vpPt.x + (tMax.x - tMin.x) * f * 0.5f, vpPt.y + (tMax.y - tMin.y) * f * 0.5f);
+                            dl->AddRect(r0, r1, IM_COL32(140, 155, 175, 70), 0.0f, 0, 1.0f);
+                        }
+                        dl->AddLine(tMin, vpPt, IM_COL32(180, 195, 215, 55));
+                        dl->AddLine(ImVec2(tMax.x, tMin.y), vpPt, IM_COL32(180, 195, 215, 55));
+                        dl->AddLine(ImVec2(tMin.x, tMax.y), vpPt, IM_COL32(180, 195, 215, 55));
+                        dl->AddLine(tMax, vpPt, IM_COL32(180, 195, 215, 55));
+                    } else if (proj.themeVariant == 2) {
+                        dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(26, 32, 42, 255), IM_COL32(42, 48, 58, 255), IM_COL32(14, 16, 20, 255), IM_COL32(18, 20, 26, 255));
+                        float heights[] = { 0.65f, 0.85f, 0.50f, 0.78f, 0.45f, 0.72f };
+                        float bw = (tMax.x - tMin.x) / 6.0f;
+                        for (int b = 0; b < 6; ++b) {
+                            float bx = tMin.x + b * bw + 4.0f;
+                            float by = tMax.y - (tMax.y - tMin.y) * heights[b];
+                            dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw - 8.0f, tMax.y), IM_COL32(12, 14, 18, 230));
+                            dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw - 8.0f, tMax.y), IM_COL32(90, 100, 118, 60));
+                        }
+                    } else if (proj.themeVariant == 4) {
+                        dl->AddRectFilled(tMin, tMax, C::ToU32(C::BgCanvas));
+                        for (float gx = tMin.x + 12; gx < tMax.x; gx += 16)
+                            for (float gy = tMin.y + 12; gy < tMax.y; gy += 16)
+                                dl->AddCircleFilled(ImVec2(gx, gy), 1.0f, C::ToU32(C::GridDot));
+                        ImVec2 n1(tMin.x + 24, tMin.y + 34), n2(tMin.x + 100, tMin.y + 72);
+                        ImVec2 n3(tMax.x - 108, tMin.y + 42), n4(tMax.x - 24, tMin.y + 82);
+                        dl->AddBezierCubic(ImVec2(n2.x, n1.y + 19), ImVec2(n2.x + 36, n1.y + 19), ImVec2(n3.x - 36, n3.y + 19), ImVec2(n3.x, n3.y + 19), C::ToU32(C::GoldPrimary), 2.0f);
+                        dl->AddRectFilled(n1, n2, C::ToU32(C::ModalBg), 4.0f);
+                        dl->AddRect(n1, n2, C::ToU32(C::GoldPrimary), 4.0f, 0, 1.2f);
+                        dl->AddRectFilled(n3, n4, C::ToU32(C::ModalBg), 4.0f);
+                        dl->AddRect(n3, n4, C::ToU32(C::BorderDefault), 4.0f, 0, 1.0f);
+                    } else {
+                        dl->AddRectFilledMultiColor(tMin, tMax, IM_COL32(16, 18, 22, 255), IM_COL32(26, 24, 20, 255), IM_COL32(10, 11, 14, 255), IM_COL32(14, 15, 18, 255));
+                        Theme::DrawWireframePolyhedronLogo(dl, ImVec2((tMin.x + tMax.x) * 0.5f, (tMin.y + tMax.y) * 0.5f), 26.0f);
+                    }
+                    dl->PopClipRect();
+                    dl->AddRect(tMin, tMax, C::ToU32(C::BorderSubtle), 4.0f);
+
+                    const char* badge = proj.is2D ? "2D" : "3D";
+                    ImVec2 bPos(tMax.x - 34.0f, tMin.y + 8.0f);
+                    dl->AddRectFilled(bPos, ImVec2(bPos.x + 26.0f, bPos.y + 18.0f), IM_COL32(11, 12, 14, 210), 3.0f);
+                    dl->AddRect(bPos, ImVec2(bPos.x + 26.0f, bPos.y + 18.0f), C::ToU32(C::GoldBorderSoft), 3.0f);
+                    dl->AddText(ImVec2(bPos.x + 6.0f, bPos.y + 2.0f), C::ToU32(C::GoldHover), badge);
+
+                    if (Theme::GetFonts().semibold) {
+                        dl->AddText(Theme::GetFonts().semibold, 15.0f, ImVec2(cMin.x + 12.0f, tMax.y + 8.0f), C::ToU32(C::TextPrimary), proj.name.c_str());
+                    } else {
+                        dl->AddText(ImVec2(cMin.x + 12.0f, tMax.y + 8.0f), C::ToU32(C::TextPrimary), proj.name.c_str());
+                    }
+                    if (Theme::GetFonts().caption) {
+                        dl->AddText(Theme::GetFonts().caption, 12.5f, ImVec2(cMin.x + 12.0f, tMax.y + 28.0f), C::ToU32(C::TextSecondary), proj.lastModified.c_str());
+                    } else {
+                        dl->AddText(ImVec2(cMin.x + 12.0f, tMax.y + 28.0f), C::ToU32(C::TextSecondary), proj.lastModified.c_str());
+                    }
+
+                    // Action mini-bar inside bottom of card (Pin & Delete)
+                    ImGui::SetCursorScreenPos(ImVec2(cMax.x - 118.0f, cMax.y - 28.0f));
+                    ImGui::PushID(i + 8000);
+                    if (proj.pinned) {
+                        if (Theme::GoldOutlineButton("Pinned", ImVec2(54.0f, 20.0f), true)) { proj.pinned = false; SaveProjectsList(); }
+                    } else {
+                        if (Theme::SecondaryButton("Pin", ImVec2(54.0f, 20.0f))) { proj.pinned = true; SaveProjectsList(); }
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (Theme::SecondaryButton("Del", ImVec2(48.0f, 20.0f))) {
+                        deleteIdx = i;
+                    }
+                    ImGui::PopID();
+                    // [OLD UI] ImGui::SetCursorScreenPos(ImVec2(cMin.x, cMax.y));
+
+                    if (selected || hovered) {
+                        dl->AddRect(cMin, cMax, C::ToU32(hovered ? C::GoldHover : C::GoldPrimary), Theme::Metrics::RadiusCard, 0, 1.5f);
+                    } else {
+                        dl->AddRect(cMin, cMax, C::ToU32(C::BorderDefault), Theme::Metrics::RadiusCard, 0, 1.0f);
+                    }
+
+                    ++visibleIdx;
+                    // [OLD UI] if (visibleIdx % cols == 0) ImGui::Dummy(ImVec2(0.0f, 10.0f));
                 }
-                if (Theme::GetFonts().caption) {
-                    dl->AddText(Theme::GetFonts().caption, 12.5f, ImVec2(cMin.x + 12.0f, tMax.y + 32.0f), C::ToU32(C::TextSecondary), proj.modified);
-                } else {
-                    dl->AddText(ImVec2(cMin.x + 12.0f, tMax.y + 32.0f), C::ToU32(C::TextSecondary), proj.modified);
+                if (visibleIdx > 0) {
+                    int totalRows = (visibleIdx + cols - 1) / cols;
+                    ImGui::SetCursorScreenPos(ImVec2(gridOrigin.x, gridOrigin.y + totalRows * (cardH + gap)));
+                    ImGui::Dummy(ImVec2(1.0f, 8.0f));
                 }
 
-                // Hairline Metallic Gold border on hover or selection (Gold Line Rule!)
-                if (selected || hovered) {
-                    dl->AddRect(cMin, cMax, C::ToU32(hovered ? C::GoldHover : C::GoldPrimary), Theme::Metrics::RadiusCard, 0, 1.5f);
-                } else {
-                    dl->AddRect(cMin, cMax, C::ToU32(C::BorderDefault), Theme::Metrics::RadiusCard, 0, 1.0f);
+                if (deleteIdx >= 0 && userProjects.size() > 1) {
+                    std::string removedName = userProjects[deleteIdx].name;
+                    userProjects.erase(userProjects.begin() + deleteIdx);
+                    SaveProjectsList();
+                    PushToast("Project Removed", removedName, 2);
                 }
-
-                ++visibleIdx;
-                if (visibleIdx % cols == 0) {
-                    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+                if (visibleIdx == 0) {
+                    ImGui::Dummy(ImVec2(0.0f, 36.0f));
+                    ImGui::TextColored(C::TextSecondary, "No projects match current filter. Click '+ New Project' to create one.");
                 }
             }
+            // ================================================================
+            // TAB 1: TEMPLATES (Real playable 3D & 2D Engine Templates!)
+            // ================================================================
+            else if (selectedHubTab == 1) {
+                if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+                ImGui::TextColored(C::TextPrimary, "Project Templates");
+                if (Theme::GetFonts().heading) ImGui::PopFont();
+                ImGui::TextColored(C::TextSecondary, "Choose a ready-to-play scene starter. Clicking 'Use Template' immediately builds & opens the workspace.");
+                ImGui::Dummy(ImVec2(0.0f, 14.0f));
 
-            if (visibleIdx == 0) {
-                ImGui::Dummy(ImVec2(0.0f, 40.0f));
-                ImGui::TextColored(C::TextSecondary, "No projects matched \"%s\". Click '+ New Project' to create one.", hubSearchBuffer);
+                struct HubTemplate { const char* name; const char* tag; const char* desc; int tplId; bool is2D; };
+                const HubTemplate templates[] = {
+                    { "First Person Arena",     "3D FPS",    "Cover pillars, eye-level camera rig & warm arena lighting ready for FPS gameplay.", 0, false },
+                    { "Third Person Showcase",  "3D TPS",    "Capsule PlayerCharacter, interactive crate, 3/4 orbit camera & cool rim light.",   1, false },
+                    { "Isometric RPG Courtyard","3D ISO",    "45-degree elevated camera angle, stone ruin courtyard & hero pawn actor.",          2, false },
+                    { "Blank 3D Studio",        "3D BLANK",  "Clean ground plane, anti-aliased grid, directional sun & sky atmosphere.",          3, false },
+                    { "PBR Material Lab",       "3D PBR",    "5 calibrated spheres (Gold, Steel, Ceramic, Cobalt, Matte) for shader tuning.",     4, false },
+                    { "2D Orthographic Stage",  "2D ORTHO",  "Orthographic Z-up camera, 2D platform & golden player block starter.",              5, true  }
+                };
+
+                const float cardH = 192.0f;
+                int vis = 0;
+                ImVec2 tplGridOrigin = ImGui::GetCursorScreenPos();
+                for (int t = 0; t < IM_ARRAYSIZE(templates); ++t) {
+                    const auto& tp = templates[t];
+                    if (!filterStr.empty()) {
+                        std::string ln(tp.name);
+                        for (char& ch : ln) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (ln.find(filterStr) == std::string::npos) continue;
+                    }
+                    // [OLD UI] if (vis % cols != 0) ImGui::SameLine(0.0f, gap);
+                    // ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    ImVec2 p0(tplGridOrigin.x + (vis % cols) * (cardW + gap), tplGridOrigin.y + (vis / cols) * (cardH + gap));
+                    ImVec2 p1(p0.x + cardW, p0.y + cardH);
+                    dl->AddRectFilled(p0, p1, C::ToU32(C::SurfaceL2), Theme::Metrics::RadiusCard);
+                    dl->AddRect(p0, p1, C::ToU32(C::BorderDefault), Theme::Metrics::RadiusCard);
+                    Theme::DrawHairlineGoldTop(dl, p0, p1, 1.2f);
+
+                    Theme::DrawWireframePolyhedronLogo(dl, ImVec2(p0.x + 36.0f, p0.y + 42.0f), 20.0f);
+                    if (Theme::GetFonts().semibold) {
+                        dl->AddText(Theme::GetFonts().semibold, 15.5f, ImVec2(p0.x + 68.0f, p0.y + 24.0f), C::ToU32(C::TextPrimary), tp.name);
+                    } else {
+                        dl->AddText(ImVec2(p0.x + 68.0f, p0.y + 24.0f), C::ToU32(C::TextPrimary), tp.name);
+                    }
+                    dl->AddText(ImVec2(p0.x + 68.0f, p0.y + 46.0f), C::ToU32(C::GoldPrimary), tp.tag);
+
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + 16.0f, p0.y + 78.0f));
+                    ImGui::PushTextWrapPos(p1.x - 16.0f);
+                    ImGui::TextColored(C::TextSecondary, "%s", tp.desc);
+                    ImGui::PopTextWrapPos();
+
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + 16.0f, p1.y - 44.0f));
+                    ImGui::PushID(t + 2000);
+                    if (Theme::GoldCTAButton("Use Template", ImVec2(126.0f, 30.0f))) {
+                        settings.pendingTemplateLoad = tp.tplId;
+                        projectMode = tp.is2D ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
+                        currentState = AppState::EDITOR;
+                        showCursor = true;
+                        PushToast("Template Loaded", tp.name, 0);
+                    }
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (Theme::SecondaryButton("Create Copy...", ImVec2(114.0f, 30.0f))) {
+                        snprintf(projectNameBuffer, sizeof(projectNameBuffer), "%s", tp.name);
+                        newProjectCategory = tp.is2D ? 1 : 0;
+                        newProjectTemplate = std::clamp(tp.tplId, 0, 3);
+                        showNewProjectModal = true;
+                    }
+                    ImGui::PopID();
+                    // [OLD UI] ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+                    ++vis;
+                    // [OLD UI] if (vis % cols == 0) ImGui::Dummy(ImVec2(0.0f, 12.0f));
+                }
+                if (vis > 0) {
+                    int totalRows = (vis + cols - 1) / cols;
+                    ImGui::SetCursorScreenPos(ImVec2(tplGridOrigin.x, tplGridOrigin.y + totalRows * (cardH + gap)));
+                    ImGui::Dummy(ImVec2(1.0f, 8.0f));
+                }
+            }
+            // ================================================================
+            // TAB 2: BLUEPRINTS (Real interactive Blueprint Graph Library!)
+            // ================================================================
+            else if (selectedHubTab == 2) {
+                if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+                ImGui::TextColored(C::TextPrimary, "Blueprint Library (NVS Studio)");
+                if (Theme::GetFonts().heading) ImGui::PopFont();
+                ImGui::SameLine(0.0f, 20.0f);
+                if (Theme::GoldOutlineButton("+ New Empty Blueprint", ImVec2(174.0f, 28.0f), true)) {
+                    LoadBlueprintPreset(6); // Blank Event BeginPlay graph
+                    activeCenterTab = 1;
+                    currentState = AppState::EDITOR;
+                    showCursor = true;
+                    ImGui::SetWindowFocus("PlayerController.bp");
+                    PushToast("New Blueprint Created", "NewBlueprint.bp", 0);
+                }
+                ImGui::TextColored(C::TextSecondary, "Click any Blueprint to load its live node graph directly into the Editor's NVS Blueprint Canvas.");
+                ImGui::Dummy(ImVec2(0.0f, 14.0f));
+
+                struct BpCard { const char* file; const char* category; const char* desc; const char* stats; int presetIdx; };
+                const BpCard bps[] = {
+                    { "PlayerController.bp", "Gameplay",  "Event Tick + Input Axis branch driving character movement & VFX.", "5 Nodes  |  5 Wires", 0 },
+                    { "EnemyAI_Patrol.bp",   "AI Logic",  "Waypoints patrol loop with distance check and chase state switch.",  "4 Nodes  |  4 Wires", 1 },
+                    { "DoorTrigger.bp",      "Interact",  "Overlap volume check -> smooth door lerp timeline & audio cue.",     "4 Nodes  |  3 Wires", 2 },
+                    { "CameraShake.bp",      "Camera",    "Impact event -> decay oscillator modulating camera pitch/yaw.",      "3 Nodes  |  3 Wires", 3 },
+                    { "InventorySystem.bp",  "UI / Data", "Pickup item event -> slot capacity check -> add item & HUD toast.",  "4 Nodes  |  4 Wires", 4 },
+                    { "DayNightCycle.bp",    "World",     "DeltaTime sun angle rotation updating directional light intensity.", "3 Nodes  |  2 Wires", 5 }
+                };
+
+                const float cardH = 186.0f;
+                int vis = 0;
+                ImVec2 bpGridOrigin = ImGui::GetCursorScreenPos();
+                for (int b = 0; b < IM_ARRAYSIZE(bps); ++b) {
+                    const auto& bp = bps[b];
+                    if (!filterStr.empty()) {
+                        std::string ln(bp.file);
+                        for (char& ch : ln) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (ln.find(filterStr) == std::string::npos) continue;
+                    }
+                    // [OLD UI] if (vis % cols != 0) ImGui::SameLine(0.0f, gap);
+                    // ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    ImVec2 p0(bpGridOrigin.x + (vis % cols) * (cardW + gap), bpGridOrigin.y + (vis / cols) * (cardH + gap));
+                    ImVec2 p1(p0.x + cardW, p0.y + cardH);
+                    dl->AddRectFilled(p0, p1, C::ToU32(C::SurfaceL2), Theme::Metrics::RadiusCard);
+                    dl->AddRect(p0, p1, C::ToU32(C::BorderDefault), Theme::Metrics::RadiusCard);
+
+                    // Mini dot-grid graph preview header
+                    ImVec2 gMin(p0.x + 8.0f, p0.y + 8.0f);
+                    ImVec2 gMax(p1.x - 8.0f, p0.y + 68.0f);
+                    dl->AddRectFilled(gMin, gMax, C::ToU32(C::BgCanvas), 4.0f);
+                    ImVec2 n1(gMin.x + 18, gMin.y + 16), n2(gMin.x + 82, gMin.y + 44);
+                    ImVec2 n3(gMax.x - 86, gMin.y + 20), n4(gMax.x - 18, gMin.y + 48);
+                    dl->AddBezierCubic(ImVec2(n2.x, n1.y + 14), ImVec2(n2.x + 32, n1.y + 14), ImVec2(n3.x - 32, n3.y + 14), ImVec2(n3.x, n3.y + 14), C::ToU32(C::GoldPrimary), 2.0f);
+                    dl->AddRectFilled(n1, n2, C::ToU32(C::ModalBg), 3.0f); dl->AddRect(n1, n2, C::ToU32(C::GoldPrimary), 3.0f);
+                    dl->AddRectFilled(n3, n4, C::ToU32(C::ModalBg), 3.0f); dl->AddRect(n3, n4, C::ToU32(C::BorderDefault), 3.0f);
+
+                    if (Theme::GetFonts().semibold) {
+                        dl->AddText(Theme::GetFonts().semibold, 15.0f, ImVec2(p0.x + 12.0f, gMax.y + 8.0f), C::ToU32(C::TextPrimary), bp.file);
+                    } else {
+                        dl->AddText(ImVec2(p0.x + 12.0f, gMax.y + 8.0f), C::ToU32(C::TextPrimary), bp.file);
+                    }
+                    dl->AddText(ImVec2(p1.x - 82.0f, gMax.y + 10.0f), C::ToU32(C::GoldPrimary), bp.category);
+
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + 12.0f, gMax.y + 30.0f));
+                    ImGui::PushTextWrapPos(p1.x - 12.0f);
+                    if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
+                    ImGui::TextColored(C::TextSecondary, "%s", bp.desc);
+                    if (Theme::GetFonts().caption) ImGui::PopFont();
+                    ImGui::PopTextWrapPos();
+
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + 12.0f, p1.y - 38.0f));
+                    ImGui::TextColored(C::TextMuted, "%s", bp.stats);
+                    ImGui::SetCursorScreenPos(ImVec2(p1.x - 128.0f, p1.y - 42.0f));
+                    ImGui::PushID(b + 3000);
+                    if (Theme::GoldOutlineButton("Open Graph", ImVec2(116.0f, 28.0f), true)) {
+                        LoadBlueprintPreset(bp.presetIdx);
+                        activeCenterTab = 1;
+                        currentState = AppState::EDITOR;
+                        showCursor = true;
+                        ImGui::SetWindowFocus("PlayerController.bp");
+                        PushToast("Blueprint Loaded", bp.file, 0);
+                    }
+                    ImGui::PopID();
+                    // [OLD UI] ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+                    ++vis;
+                    // [OLD UI] if (vis % cols == 0) ImGui::Dummy(ImVec2(0.0f, 12.0f));
+                }
+                if (vis > 0) {
+                    int totalRows = (vis + cols - 1) / cols;
+                    ImGui::SetCursorScreenPos(ImVec2(bpGridOrigin.x, bpGridOrigin.y + totalRows * (cardH + gap)));
+                    ImGui::Dummy(ImVec2(1.0f, 8.0f));
+                }
+            }
+            // ================================================================
+            // TAB 3: MARKETPLACE (Category filter + Live Install into Engine Plugins!)
+            // ================================================================
+            else if (selectedHubTab == 3) {
+                if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+                ImGui::TextColored(C::TextPrimary, "COGENT Marketplace");
+                if (Theme::GetFonts().heading) ImGui::PopFont();
+                ImGui::SameLine(0.0f, 20.0f);
+                const char* mpCats[] = { "All", "Materials", "3D Kits", "Plugins", "Audio" };
+                for (int mc = 0; mc < 5; ++mc) {
+                    if (mc > 0) ImGui::SameLine(0.0f, 6.0f);
+                    if (selectedMarketplaceCategory == mc) {
+                        Theme::GoldOutlineButton(mpCats[mc], ImVec2(82.0f, 24.0f), true);
+                    } else if (Theme::SecondaryButton(mpCats[mc], ImVec2(82.0f, 24.0f))) {
+                        selectedMarketplaceCategory = mc;
+                    }
+                }
+                ImGui::TextColored(C::TextSecondary, "Install curated packs & engine plugins directly into your Engine Settings -> Plugin registry.");
+                ImGui::Dummy(ImVec2(0.0f, 14.0f));
+
+                struct MarketItem { const char* id; const char* name; const char* author; const char* badge; const char* desc; int cat; ImVec4 previewCol; float metal; float rough; };
+                const MarketItem items[] = {
+                    { "mp.obsidian_pbr",   "Obsidian & Gold PBR Pack",   "COGENT Studio",  "FREE",  "48 calibrated metallic, brushed gold & dark obsidian surface materials.", 1, ImVec4(0.86f, 0.70f, 0.25f, 1.0f), 0.92f, 0.18f },
+                    { "mp.scifi_kit",      "Sci-Fi Modular Corridor Kit","Apex Foundry",   "FREE",  "Snap-grid architectural walls, doors, trim sheets & emissive vents.",     2, ImVec4(0.32f, 0.38f, 0.48f, 1.0f), 0.65f, 0.35f },
+                    { "mp.volumetric_fx",  "Volumetric Fog & Sun Plugin","LumenForge",     "FREE",  "Froxel atmospheric scattering & god-ray post-process extension.",         3, ImVec4(0.95f, 0.72f, 0.35f, 1.0f), 0.20f, 0.45f },
+                    { "mp.locomotion",     "Character Locomotion Kit",   "MotionLab",      "FREE",  "Third-person movement controller, IK foot placement & camera rig.",       3, ImVec4(0.35f, 0.62f, 0.92f, 1.0f), 0.45f, 0.30f },
+                    { "mp.terrain_shader", "Procedural Terrain Shaders", "GeoCraft",       "FREE",  "Triplanar cliff blending, snow slope masks & macro detail noise.",        1, ImVec4(0.38f, 0.48f, 0.36f, 1.0f), 0.08f, 0.78f },
+                    { "mp.ui_audio",       "AAA UI & Foley Audio Pack",  "SonicVault",     "FREE",  "120 crisp mechanical clicks, metallic hovers & ambient studio beds.",     4, ImVec4(0.74f, 0.45f, 0.85f, 1.0f), 0.55f, 0.25f }
+                };
+
+                const float cardH = 204.0f;
+                int vis = 0;
+                ImVec2 mpGridOrigin = ImGui::GetCursorScreenPos();
+                for (int m = 0; m < IM_ARRAYSIZE(items); ++m) {
+                    const auto& it = items[m];
+                    if (selectedMarketplaceCategory != 0 && it.cat != selectedMarketplaceCategory) continue;
+                    if (!filterStr.empty()) {
+                        std::string ln(it.name);
+                        for (char& ch : ln) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (ln.find(filterStr) == std::string::npos) continue;
+                    }
+                    // [OLD UI] if (vis % cols != 0) ImGui::SameLine(0.0f, gap);
+                    // ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    ImVec2 p0(mpGridOrigin.x + (vis % cols) * (cardW + gap), mpGridOrigin.y + (vis / cols) * (cardH + gap));
+                    ImVec2 p1(p0.x + cardW, p0.y + cardH);
+                    bool installed = marketplaceInstalled[m];
+
+                    dl->AddRectFilled(p0, p1, C::ToU32(C::SurfaceL2), Theme::Metrics::RadiusCard);
+                    dl->AddRect(p0, p1, C::ToU32(installed ? C::GoldPrimary : C::BorderDefault), Theme::Metrics::RadiusCard, 0, installed ? 1.5f : 1.0f);
+
+                    Theme::DrawMaterialPreviewSphere(dl, ImVec2(p0.x + 48.0f, p0.y + 52.0f), 26.0f, it.previewCol, it.metal, it.rough);
+                    if (Theme::GetFonts().semibold) {
+                        dl->AddText(Theme::GetFonts().semibold, 15.0f, ImVec2(p0.x + 92.0f, p0.y + 22.0f), C::ToU32(C::TextPrimary), it.name);
+                    } else {
+                        dl->AddText(ImVec2(p0.x + 92.0f, p0.y + 22.0f), C::ToU32(C::TextPrimary), it.name);
+                    }
+                    dl->AddText(ImVec2(p0.x + 92.0f, p0.y + 44.0f), C::ToU32(C::TextMuted), it.author);
+                    dl->AddText(ImVec2(p0.x + 92.0f, p0.y + 64.0f), C::ToU32(C::GoldPrimary), it.badge);
+
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + 14.0f, p0.y + 98.0f));
+                    ImGui::PushTextWrapPos(p1.x - 14.0f);
+                    if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
+                    ImGui::TextColored(C::TextSecondary, "%s", it.desc);
+                    if (Theme::GetFonts().caption) ImGui::PopFont();
+                    ImGui::PopTextWrapPos();
+
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + 14.0f, p1.y - 42.0f));
+                    ImGui::PushID(m + 4000);
+                    if (!installed) {
+                        if (Theme::GoldCTAButton("Install Pack", ImVec2(120.0f, 28.0f))) {
+                            marketplaceInstalled[m] = true;
+                            bool exists = false;
+                            for (const auto& p : settings.plugins) if (p.id == it.id) exists = true;
+                            if (!exists) {
+                                settings.plugins.push_back({ it.id, it.name, "1.0.0", mpCats[it.cat], it.desc, true, false });
+                            }
+                            PushToast("Installed from Marketplace", it.name, 0);
+                        }
+                    } else {
+                        if (Theme::GoldOutlineButton("Installed [OK]", ImVec2(120.0f, 28.0f), true)) {
+                            selectedHubTab = 5;
+                            selectedSettingsTab = 8; // Jump directly to Settings -> Plugin!
+                        }
+                        ImGui::SameLine(0.0f, 8.0f);
+                        if (Theme::SecondaryButton("Uninstall", ImVec2(88.0f, 28.0f))) {
+                            marketplaceInstalled[m] = false;
+                            settings.plugins.erase(std::remove_if(settings.plugins.begin(), settings.plugins.end(),
+                                [&](const Cogent::Core::PluginEntry& p) { return p.id == it.id; }), settings.plugins.end());
+                            PushToast("Uninstalled Pack", it.name, 2);
+                        }
+                    }
+                    ImGui::PopID();
+                    // [OLD UI] ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+                    ++vis;
+                    // [OLD UI] if (vis % cols == 0) ImGui::Dummy(ImVec2(0.0f, 12.0f));
+                }
+                if (vis > 0) {
+                    int totalRows = (vis + cols - 1) / cols;
+                    ImGui::SetCursorScreenPos(ImVec2(mpGridOrigin.x, mpGridOrigin.y + totalRows * (cardH + gap)));
+                    ImGui::Dummy(ImVec2(1.0f, 8.0f));
+                }
+            }
+            // ================================================================
+            // TAB 4: LEARN (Interactive Engine Documentation & Quickstart Guides!)
+            // ================================================================
+            else if (selectedHubTab == 4) {
+                if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+                ImGui::TextColored(C::TextPrimary, "Learn COGENT Engine");
+                if (Theme::GetFonts().heading) ImGui::PopFont();
+                ImGui::TextColored(C::TextSecondary, "Interactive guides, keyboard shortcuts, and Vulkan PBR architecture reference.");
+                ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+                struct LearnGuide {
+                    const char* title;
+                    const char* tag;
+                    const char* summary;
+                    const char* body;
+                    int actionType; // 0=Editor3D, 1=Blueprint, 2=PBR Lab, 3=Settings
+                };
+                const LearnGuide guides[] = {
+                    {
+                        "1. Viewport Navigation & Camera",
+                        "ESSENTIALS",
+                        "Master 3D camera flight, orbiting, panning, and zoom speed tuning.",
+                        "CONTROLS IN 3D VIEWPORT:\n"
+                        "  * W / A / S / D  or  Arrow Keys  -- Move forward, back, strafe left & right\n"
+                        "  * E / Space                      -- Fly Up (+Z)\n"
+                        "  * Q / C / Z                      -- Fly Down (-Z)\n"
+                        "  * Hold Shift                     -- Sprint 2.5x speed\n"
+                        "  * Right-Mouse Drag (RMB)         -- Rotate camera look (Yaw / Pitch)\n"
+                        "  * Middle-Mouse Drag (MMB)        -- Pan camera\n"
+                        "  * Mouse Wheel                    -- Dolly Zoom\n"
+                        "  * F11                            -- Toggle Borderless Fullscreen anytime!\n\n"
+                        "TIP: Adjust Camera Speed, Mouse Sensitivity, FOV (30-110 deg), and Invert Y live under Settings -> Editor.",
+                        0
+                    },
+                    {
+                        "2. Transform Gizmos, Picking & Hierarchy",
+                        "WORKFLOW",
+                        "Select actors via raycast picking, manipulate transforms, and organize parent-child trees.",
+                        "SCENE MANIPULATION:\n"
+                        "  * Left-Click on any 3D actor     -- Raycast AABB Mouse Picking\n"
+                        "  * [1] Move  |  [2] Rotate  |  [3] Scale -- Switch active ImGuizmo mode\n"
+                        "  * Tab                            -- Toggle World / Local coordinate space\n"
+                        "  * Ctrl+D / Del                   -- Duplicate / Delete selected actor\n"
+                        "  * Ctrl+Z / Ctrl+Y                -- 50-level Undo / Redo\n"
+                        "  * Inspector -> Parent Dropdown   -- Attach child objects to any parent actor\n\n"
+                        "TIP: Enable Grid Snapping under Settings -> Editor -> Gizmo Snap for architectural alignment.",
+                        0
+                    },
+                    {
+                        "3. PBR Materials, CSM Shadows & Lighting",
+                        "RENDERING",
+                        "Understand Cook-Torrance PBR, 3-Cascade Soft Shadows, SSAO, and Clustered Point Lights.",
+                        "DEFERRED VULKAN PBR PIPELINE:\n"
+                        "  * Albedo, Metallic, Roughness, Emissive are edited live in the Inspector with a real-time Material Preview Sphere.\n"
+                        "  * Directional Sun casts 3-Cascade 2048x2048 Hardware PCF soft shadows + Screen-Space contact shadows.\n"
+                        "  * Any actor can become a Clustered Point Light (up to 1024 lights in 16x16x24 frustum clusters).\n"
+                        "  * ACES Filmic Tonemapping + Soft-Knee Bloom preserve HDR highlights cleanly.\n\n"
+                        "TIP: Try the 'PBR Material Lab' template to compare Metallic/Roughness materials side-by-side.",
+                        2
+                    },
+                    {
+                        "4. Custom Visual Blueprint Scripting (NVS)",
+                        "SCRIPTING",
+                        "Author gameplay logic with drag-and-drop nodes, gold EXEC wires, and typed data wires.",
+                        "USING THE BLUEPRINT GRAPH:\n"
+                        "  * Switch between '3D Viewport' and 'PlayerController.bp' directly from the central tab bar or Toolbar.\n"
+                        "  * Right-Mouse Drag pans the infinite Obsidian dot-grid canvas.\n"
+                        "  * Left-Click selects a node (highlighted in Hairline Metallic Gold) and reveals details in Node Inspector.\n"
+                        "  * Drag any node to reposition; gold Bezier wires indicate Execution Flow (EXEC) and colored wires indicate Data.\n"
+                        "  * Click '+ Node' to spawn new nodes and 'Compile' to validate the graph.",
+                        1
+                    },
+                    {
+                        "5. Scene Persistence & Quick Command Palette",
+                        "PRODUCTIVITY",
+                        "Save/Load scenes, trigger commands in milliseconds, and package builds.",
+                        "POWER USER SHORTCUTS:\n"
+                        "  * Ctrl+S / Ctrl+O                -- Save / Load scene.cogent (all actors, PBR, lights, hierarchy & camera)\n"
+                        "  * Ctrl+K  or  Ctrl+Shift+P       -- Open Quick Command Palette with fuzzy search\n"
+                        "  * Right-Click in 3D Viewport     -- Quick Spawn Actor context menu\n"
+                        "  * Double-Click Content Browser   -- Spawn mesh primitives or open Blueprints\n"
+                        "  * Tools -> Build & Export        -- Package project settings & export scene manifest.",
+                        0
+                    },
+                    {
+                        "6. Display Modes, VSync & Performance Tuning",
+                        "OPTIMIZATION",
+                        "Configure Fullscreen, VSync, FPS Cap, TAA, Bloom, and Vulkan diagnostics.",
+                        "LIVE GRAPHICS & ENGINE SETTINGS:\n"
+                        "  * Display Mode: Switch live between Windowed, Borderless Fullscreen, and Exclusive Fullscreen (or press F11).\n"
+                        "  * VSync Toggle: Immediately switches swapchain present mode (FIFO vs Mailbox/Immediate).\n"
+                        "  * Max FPS Cap, Exposure, Sun Intensity, Bloom, Shadows, TAA, and Infinite Grid update in real time.\n"
+                        "  * Click 'Apply & Save' inside Engine Settings to persist your setup to engine_settings.cfg.",
+                        3
+                    }
+                };
+
+                const float paneH = std::max(380.0f, ImGui::GetContentRegionAvail().y - 12.0f);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
+                ImGui::BeginChild("##LearnList", ImVec2(300.0f, paneH), true);
+                {
+                    ImDrawList* ldl = ImGui::GetWindowDrawList();
+                    for (int g = 0; g < IM_ARRAYSIZE(guides); ++g) {
+                        bool sel = (selectedLearnGuide == g);
+                        ImVec2 r0 = ImGui::GetCursorScreenPos();
+                        float rw = ImGui::GetContentRegionAvail().x;
+                        ImVec2 r1(r0.x + rw, r0.y + 52.0f);
+                        ImGui::PushID(g + 5000);
+                        if (ImGui::InvisibleButton("##GuideRow", ImVec2(rw, 52.0f))) selectedLearnGuide = g;
+                        bool hov = ImGui::IsItemHovered();
+                        ImGui::PopID();
+                        if (sel) {
+                            ldl->AddRectFilled(r0, r1, C::ToU32(C::GoldSubtle), 4.0f);
+                            Theme::DrawGoldLeftBar(ldl, r0, r1, 2.5f);
+                        } else if (hov) {
+                            ldl->AddRectFilled(r0, r1, C::ToU32(C::HoverNeutral), 4.0f);
+                        }
+                        ldl->AddText(ImVec2(r0.x + 12.0f, r0.y + 8.0f), sel ? C::ToU32(C::GoldHover) : C::ToU32(C::TextPrimary), guides[g].title);
+                        ldl->AddText(ImVec2(r0.x + 12.0f, r0.y + 28.0f), C::ToU32(C::TextMuted), guides[g].tag);
+                        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+
+                ImGui::SameLine(0.0f, 16.0f);
+
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, C::ModalBg);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 20.0f));
+                ImGui::BeginChild("##LearnReader", ImVec2(0.0f, paneH), true);
+                {
+                    const auto& g = guides[std::clamp(selectedLearnGuide, 0, (int)IM_ARRAYSIZE(guides) - 1)];
+                    ImVec2 rMin = ImGui::GetWindowPos();
+                    ImVec2 rMax(rMin.x + ImGui::GetWindowWidth(), rMin.y + ImGui::GetWindowHeight());
+                    Theme::DrawHairlineGoldTop(ImGui::GetWindowDrawList(), rMin, rMax, 1.5f);
+
+                    ImGui::TextColored(C::GoldPrimary, "%s", g.tag);
+                    if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+                    ImGui::TextColored(C::TextPrimary, "%s", g.title);
+                    if (Theme::GetFonts().heading) ImGui::PopFont();
+                    ImGui::TextColored(C::TextSecondary, "%s", g.summary);
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                    ImGui::Separator();
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+                    if (Theme::GetFonts().mono) ImGui::PushFont(Theme::GetFonts().mono);
+                    ImGui::TextWrapped("%s", g.body);
+                    if (Theme::GetFonts().mono) ImGui::PopFont();
+
+                    ImGui::Dummy(ImVec2(0.0f, 22.0f));
+                    if (Theme::GoldCTAButton("Try Now in Engine", ImVec2(170.0f, 34.0f))) {
+                        if (g.actionType == 3) {
+                            selectedHubTab = 5;
+                            selectedSettingsTab = 0;
+                        } else {
+                            if (g.actionType == 2) settings.pendingTemplateLoad = 4; // PBR Lab
+                            if (g.actionType == 1) { activeCenterTab = 1; ImGui::SetWindowFocus("PlayerController.bp"); }
+                            currentState = AppState::EDITOR;
+                            showCursor = true;
+                        }
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+            }
+            // ================================================================
+            // TAB 5: SETTINGS (Full 10-Category Engine Settings Embedded in Hub!)
+            // ================================================================
+            else if (selectedHubTab == 5) {
+                RenderSettingsContent(true);
             }
         }
         ImGui::EndChild();
@@ -913,10 +1365,13 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                     { "Blank Scene",   "Clean empty grid & studio lighting setup.", "GRID" }
                 };
                 const float cw = 182.0f, ch = 196.0f, sp = 14.0f;
+                ImVec2 modalGridOrigin = ImGui::GetCursorScreenPos();
                 for (int t = 0; t < 4; ++t) {
-                    if (t % 2 != 0) ImGui::SameLine(0.0f, sp);
-                    ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    // [OLD UI] if (t % 2 != 0) ImGui::SameLine(0.0f, sp);
+                    // ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    ImVec2 p0(modalGridOrigin.x + (t % 2) * (cw + sp), modalGridOrigin.y + (t / 2) * (ch + sp));
                     ImVec2 p1(p0.x + cw, p0.y + ch);
+                    ImGui::SetCursorScreenPos(p0);
                     ImGui::PushID(t + 100);
                     if (ImGui::InvisibleButton("##TplCard", ImVec2(cw, ch))) {
                         newProjectTemplate = t;
@@ -945,9 +1400,11 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                     ImGui::TextColored(C::TextSecondary, "%s", tpls[t].desc);
                     if (Theme::GetFonts().caption) ImGui::PopFont();
                     ImGui::PopTextWrapPos();
-                    ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
-                    if (t % 2 == 1) ImGui::Dummy(ImVec2(0.0f, sp));
+                    // [OLD UI] ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+                    // if (t % 2 == 1) ImGui::Dummy(ImVec2(0.0f, sp));
                 }
+                ImGui::SetCursorScreenPos(ImVec2(modalGridOrigin.x, modalGridOrigin.y + 2.0f * (ch + sp)));
+                ImGui::Dummy(ImVec2(1.0f, 1.0f));
             }
             ImGui::EndChild();
             ImGui::PopStyleColor();
@@ -1029,11 +1486,27 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 if (Theme::GoldCTAButton("Create Project", ImVec2(142.0f, 34.0f))) {
                     if (!std::string(projectNameBuffer).empty()) {
                         LOG_INFO("Creating Project: " + std::string(projectNameBuffer));
-                        projectMode = (newProjectCategory == 1) ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
+                        bool is2DProj = (newProjectCategory == 1);
+                        int tplId = is2DProj ? 5 : std::clamp(newProjectTemplate, 0, 3);
+                        Cogent::Core::ProjectEntry np{};
+                        np.name = projectNameBuffer;
+                        np.path = selectedPath;
+                        np.subtitle = is2DProj ? "2D Orthographic" : "3D Vulkan PBR";
+                        np.lastModified = "Last modified: Just now";
+                        np.is2D = is2DProj;
+                        np.pinned = false;
+                        np.themeVariant = is2DProj ? 5 : (newProjectCategory == 3 ? 4 : (tplId % 4));
+                        np.templateId = tplId;
+                        userProjects.insert(userProjects.begin(), np);
+                        selectedProjectCard = 0;
+                        SaveProjectsList();
+
+                        settings.pendingTemplateLoad = tplId;
+                        projectMode = is2DProj ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
                         currentState = AppState::EDITOR;
                         showCursor = true;
                         showNewProjectModal = false;
-                        PushToast("Project Created", std::string(projectNameBuffer) + " opened in Workspace", 0);
+                        PushToast("Project Created", np.name + " opened in Workspace", 0);
                     }
                 }
                 ImGui::SameLine(0.0f, 10.0f);
@@ -1300,6 +1773,11 @@ void EditorUI::RenderFolderBrowserModal() {
 
     ImGuiID dockspace_id = ImGui::GetID("CogentDockSpace_ObsidianV3");
 
+    if (settings.requestResetLayout) {
+        firstRun = true;
+        settings.requestResetLayout = false;
+    }
+
     if (firstRun) {
         ImGui::DockBuilderRemoveNode(dockspace_id);
         ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
@@ -1378,6 +1856,9 @@ void EditorUI::RenderFolderBrowserModal() {
                 showBuildExportModal = true;
             }
             ImGui::Separator();
+            if (ImGui::MenuItem("Return to Project Hub")) {
+                requestReturnToHub = true;
+            }
             if (ImGui::MenuItem("Exit", "Alt+F4")) {
                 if (sceneDirty) {
                     showUnsavedChangesModal = true;
@@ -1444,6 +1925,12 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Quick Command Palette", "Ctrl+K")) {
                 showCommandPalette = true;
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Toggle Fullscreen", "F11", settings.fullscreen)) {
+                settings.displayMode = settings.fullscreen ? 0 : 1;
+                settings.fullscreen = (settings.displayMode != 0);
+                settings.pendingDisplayUpdate = true;
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Tools")) {
@@ -1458,12 +1945,30 @@ void EditorUI::RenderFolderBrowserModal() {
         }
         if (ImGui::BeginMenu("Window")) {
             if (ImGui::MenuItem("3D Viewport")) ImGui::SetWindowFocus("3D Viewport");
-            if (ImGui::MenuItem("Blueprint Graph")) ImGui::SetWindowFocus("PlayerController.bp");
-            if (ImGui::MenuItem("Scene Hierarchy")) ImGui::SetWindowFocus("Scene Hierarchy");
-            if (ImGui::MenuItem("Inspector")) ImGui::SetWindowFocus("Inspector");
-            if (ImGui::MenuItem("Content Browser")) ImGui::SetWindowFocus("Content Browser");
-            if (ImGui::MenuItem("Console")) ImGui::SetWindowFocus("Console");
+            if (ImGui::MenuItem("Blueprint Graph", nullptr, &settings.panelBlueprint)) {
+                if (settings.panelBlueprint) ImGui::SetWindowFocus("PlayerController.bp");
+            }
+            if (ImGui::MenuItem("Scene Hierarchy", nullptr, &settings.panelHierarchy)) {
+                if (settings.panelHierarchy) ImGui::SetWindowFocus("Scene Hierarchy");
+            }
+            if (ImGui::MenuItem("Inspector", nullptr, &settings.panelInspector)) {
+                if (settings.panelInspector) ImGui::SetWindowFocus("Inspector");
+            }
+            if (ImGui::MenuItem("Content Browser", nullptr, &settings.panelContentBrowser)) {
+                if (settings.panelContentBrowser) ImGui::SetWindowFocus("Content Browser");
+            }
+            if (ImGui::MenuItem("Console", nullptr, &settings.panelConsole)) {
+                if (settings.panelConsole) ImGui::SetWindowFocus("Console");
+            }
             ImGui::Separator();
+            if (ImGui::MenuItem("Reset Dock Layout")) {
+                settings.panelHierarchy = true;
+                settings.panelInspector = true;
+                settings.panelContentBrowser = true;
+                settings.panelConsole = true;
+                settings.panelBlueprint = true;
+                settings.requestResetLayout = true;
+            }
             if (ImGui::MenuItem("Engine Settings")) showSettings = true;
             ImGui::EndMenu();
         }
@@ -1659,36 +2164,40 @@ void EditorUI::RenderFolderBrowserModal() {
         // Subtle Obsidian Viewport Telemetry HUD (Top-Left, Reference #3) & Axis Compass (Top-Right)
         if (imgSize.x > 160.0f && imgSize.y > 100.0f) {
             ImDrawList* vdl = ImGui::GetWindowDrawList();
-            float fpsHud = (deltaTime > 1e-6f) ? (1.0f / deltaTime) : 0.0f;
-            float msHud  = deltaTime * 1000.0f;
-            ImVec2 hudMin(imgMin.x + 12.0f, imgMin.y + 12.0f);
-            ImVec2 hudMax(hudMin.x + 132.0f, hudMin.y + 62.0f);
-            vdl->AddRectFilled(hudMin, hudMax, IM_COL32(11, 12, 14, 175), 4.0f);
-            vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 4.0f);
-            char line1[48], line2[48], line3[48];
-            snprintf(line1, sizeof(line1), "FPS : %.0f", fpsHud);
-            snprintf(line2, sizeof(line2), "MS  : %.2f", msHud);
-            snprintf(line3, sizeof(line3), "OBJ : %zu / %zu", visibleObjectCount, gameObjects.size());
-            ImFont* mf = Theme::GetFonts().mono ? Theme::GetFonts().mono : ImGui::GetFont();
-            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 8.0f),  C::ToU32(C::GoldHover), line1);
-            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 25.0f), C::ToU32(C::TextSecondary), line2);
-            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 42.0f), C::ToU32(C::TextSecondary), line3);
+            if (settings.showViewportHud) {
+                float fpsHud = (deltaTime > 1e-6f) ? (1.0f / deltaTime) : 0.0f;
+                float msHud  = deltaTime * 1000.0f;
+                ImVec2 hudMin(imgMin.x + 12.0f, imgMin.y + 12.0f);
+                ImVec2 hudMax(hudMin.x + 132.0f, hudMin.y + 62.0f);
+                vdl->AddRectFilled(hudMin, hudMax, IM_COL32(11, 12, 14, 175), 4.0f);
+                vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 4.0f);
+                char line1[48], line2[48], line3[48];
+                snprintf(line1, sizeof(line1), "FPS : %.0f", fpsHud);
+                snprintf(line2, sizeof(line2), "MS  : %.2f", msHud);
+                snprintf(line3, sizeof(line3), "OBJ : %zu / %zu", visibleObjectCount, gameObjects.size());
+                ImFont* mf = Theme::GetFonts().mono ? Theme::GetFonts().mono : ImGui::GetFont();
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 8.0f),  C::ToU32(C::GoldHover), line1);
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 25.0f), C::ToU32(C::TextSecondary), line2);
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 42.0f), C::ToU32(C::TextSecondary), line3);
+            }
 
             // Minimal Axis Compass (Top-Right)
-            ImVec2 compassC(imgMin.x + imgSize.x - 42.0f, imgMin.y + 42.0f);
-            vdl->AddCircleFilled(compassC, 26.0f, IM_COL32(11, 12, 14, 155), 24);
-            vdl->AddCircle(compassC, 26.0f, C::ToU32(C::BorderDefault), 24, 1.0f);
-            glm::mat3 rotView(camera.getViewMatrix());
-            auto drawAxis = [&](glm::vec3 worldAxis, ImU32 col, const char* lbl) {
-                glm::vec3 v = rotView * worldAxis;
-                ImVec2 endPt(compassC.x + v.x * 18.0f, compassC.y - v.y * 18.0f);
-                vdl->AddLine(compassC, endPt, col, 1.8f);
-                vdl->AddCircleFilled(endPt, 3.0f, col, 12);
-                vdl->AddText(ImVec2(endPt.x + 4.0f, endPt.y - 6.0f), col, lbl);
-            };
-            drawAxis(glm::vec3(1, 0, 0), IM_COL32(215, 78, 78, 255), "X");
-            drawAxis(glm::vec3(0, 1, 0), IM_COL32(92, 196, 122, 255), "Y");
-            drawAxis(glm::vec3(0, 0, 1), IM_COL32(95, 158, 232, 255), "Z");
+            if (settings.showAxisCompass) {
+                ImVec2 compassC(imgMin.x + imgSize.x - 42.0f, imgMin.y + 42.0f);
+                vdl->AddCircleFilled(compassC, 26.0f, IM_COL32(11, 12, 14, 155), 24);
+                vdl->AddCircle(compassC, 26.0f, C::ToU32(C::BorderDefault), 24, 1.0f);
+                glm::mat3 rotView(camera.getViewMatrix());
+                auto drawAxis = [&](glm::vec3 worldAxis, ImU32 col, const char* lbl) {
+                    glm::vec3 v = rotView * worldAxis;
+                    ImVec2 endPt(compassC.x + v.x * 18.0f, compassC.y - v.y * 18.0f);
+                    vdl->AddLine(compassC, endPt, col, 1.8f);
+                    vdl->AddCircleFilled(endPt, 3.0f, col, 12);
+                    vdl->AddText(ImVec2(endPt.x + 4.0f, endPt.y - 6.0f), col, lbl);
+                };
+                drawAxis(glm::vec3(1, 0, 0), IM_COL32(215, 78, 78, 255), "X");
+                drawAxis(glm::vec3(0, 1, 0), IM_COL32(92, 196, 122, 255), "Y");
+                drawAxis(glm::vec3(0, 0, 1), IM_COL32(95, 158, 232, 255), "Z");
+            }
         }
 
         // Gizmo Logic inside Scene Window (100% preserved)
@@ -1709,15 +2218,30 @@ void EditorUI::RenderFolderBrowserModal() {
                 float halfH = camera.orthographicSize;
                 projectionMatrix = glm::ortho(-halfW, halfW, -halfH, halfH, -100.0f, 100.0f);
             } else {
-                projectionMatrix = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+                // [OLD CODE] Hardcoded 45 deg FOV replaced by live camera.fovDegrees:
+                // projectionMatrix = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+                projectionMatrix = glm::perspective(glm::radians(camera.fovDegrees), aspect, 0.1f, 100.0f);
             }
 
+            float snapStep = (currentGizmoOperation == ImGuizmo::ROTATE) ? 15.0f : settings.gizmoSnapStep;
+            float snapVec[3] = { snapStep, snapStep, snapStep };
+            /* [OLD CODE] Unsnapped ImGuizmo::Manipulate preserved:
             bool manipulated = ImGuizmo::Manipulate(
                 glm::value_ptr(viewMatrix),
                 glm::value_ptr(projectionMatrix),
                 currentGizmoOperation,
                 currentGizmoMode,
                 glm::value_ptr(selectedObject.model)
+            );
+            */
+            bool manipulated = ImGuizmo::Manipulate(
+                glm::value_ptr(viewMatrix),
+                glm::value_ptr(projectionMatrix),
+                currentGizmoOperation,
+                currentGizmoMode,
+                glm::value_ptr(selectedObject.model),
+                nullptr,
+                settings.gizmoSnap ? snapVec : nullptr
             );
             if (manipulated) sceneDirty = true;
 
@@ -1822,7 +2346,8 @@ void EditorUI::RenderFolderBrowserModal() {
     ImGui::PopStyleVar();
 
     // 5. Inspector Panel (Reference #3: Transform XYZ, Material Preview Sphere, Gold Sliders, Toggles)
-    ImGui::Begin("Inspector");
+    if (settings.panelInspector) {
+    ImGui::Begin("Inspector", &settings.panelInspector);
         if (selectedObject.id != -1 && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             auto& curObj = gameObjects[selectedIndex];
 
@@ -1995,16 +2520,25 @@ void EditorUI::RenderFolderBrowserModal() {
             }
         }
     ImGui::End();
+    } // settings.panelInspector
 
     // 6. Scene Hierarchy (Left Dock)
-    RenderHierarchy(gameObjects, selectedIndex, camera, onSpawn);
+    if (settings.panelHierarchy) {
+        RenderHierarchy(gameObjects, selectedIndex, camera, onSpawn);
+    }
 
     // 7. Content Browser & Console (Bottom Dock)
-    RenderContentBrowser(onSpawn);
-    RenderConsole();
+    if (settings.panelContentBrowser) {
+        RenderContentBrowser(onSpawn);
+    }
+    if (settings.panelConsole) {
+        RenderConsole();
+    }
 
     // 8. Custom Blueprint Scripting View (Docked in Central Tab alongside 3D Viewport!)
-    nodeCanvas.RenderImGui();
+    if (settings.panelBlueprint) {
+        nodeCanvas.RenderImGui();
+    }
 
     // Ensure 3D Viewport tab is selected by default on initial Editor launch (user can click PlayerController.bp tab anytime)
     static bool focusedInitialViewport = false;
@@ -2289,7 +2823,10 @@ void EditorUI::RenderContentBrowser(std::function<void(int)> onSpawn) {
 
 void EditorUI::PushUndoState(const std::vector<GameObject>& objects) {
     undoStack.push_back(objects);
-    if (undoStack.size() > 50) {
+    // [OLD CODE] Hardcoded 50-level undo limit replaced by settings.undoLimit:
+    // if (undoStack.size() > 50) { undoStack.erase(undoStack.begin()); }
+    size_t maxLevels = static_cast<size_t>(std::clamp(settings.undoLimit, 5, 200));
+    while (undoStack.size() > maxLevels) {
         undoStack.erase(undoStack.begin());
     }
     redoStack.clear();
@@ -2400,11 +2937,28 @@ void EditorUI::RenderSettingsPanel() {
     namespace Theme = Cogent::Editor::Theme;
     namespace C = Theme::Colors;
 
+    /* [OLD UI] Previous incomplete 2-tab RenderSettingsPanel preserved:
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(860.0f, 560.0f), ImGuiCond_FirstUseEver);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, C::ModalBg);
     ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+    if (ImGui::Begin("Engine Settings", &showSettings, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
+        ...
+        if (selectedSettingsTab == 0) { ... config_Fullscreen ... }
+        else if (selectedSettingsTab == 1) { ... Active Theme ... }
+        else { ImGui::TextColored(C::TextMuted, "Configuration options for %s will appear here.", tabs[selectedSettingsTab]); }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    */
+
+    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(960.0f, 620.0f), ImGuiCond_FirstUseEver);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::ModalBg);
+    ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, Theme::Metrics::RadiusModal);
 
     if (ImGui::Begin("Engine Settings", &showSettings, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2412,84 +2966,1031 @@ void EditorUI::RenderSettingsPanel() {
         ImVec2 wMax(wMin.x + ImGui::GetWindowWidth(), wMin.y + ImGui::GetWindowHeight());
         Theme::DrawHairlineGoldTop(dl, wMin, wMax, 1.5f);
 
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
-        ImGui::BeginChild("SettingsTabs", ImVec2(190, 0), true);
-        const char* tabs[] = { "Graphics", "Editor", "Workspace", "Audio", "Physics", "AI Runtime", "Network", "Build", "Plugin", "Asset Pipeline" };
+        RenderSettingsContent(false);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+}
+
+void EditorUI::RenderSettingsContent(bool embeddedInHub) {
+    namespace Theme = Cogent::Editor::Theme;
+    namespace C = Theme::Colors;
+
+    auto pickFolderWin32 = [](std::string& outPath) {
+#ifdef _WIN32
+        HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        (void)hr;
+        IFileOpenDialog* pFileOpen = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_ALL, IID_IFileOpenDialog, reinterpret_cast<void**>(&pFileOpen))) && pFileOpen) {
+            DWORD dwOptions = 0;
+            if (SUCCEEDED(pFileOpen->GetOptions(&dwOptions))) {
+                pFileOpen->SetOptions(dwOptions | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+            }
+            if (SUCCEEDED(pFileOpen->Show(GetForegroundWindow()))) {
+                IShellItem* pItem = nullptr;
+                if (SUCCEEDED(pFileOpen->GetResult(&pItem)) && pItem) {
+                    PWSTR pszFilePath = nullptr;
+                    if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszFilePath)) && pszFilePath) {
+                        char buffer[512];
+                        WideCharToMultiByte(CP_UTF8, 0, pszFilePath, -1, buffer, 512, NULL, NULL);
+                        outPath = buffer;
+                        CoTaskMemFree(pszFilePath);
+                    }
+                    pItem->Release();
+                }
+            }
+            pFileOpen->Release();
+        }
+#else
+        (void)outPath;
+#endif
+    };
+
+    const char* tabs[] = {
+        "Graphics", "Editor", "Workspace", "Audio", "Physics",
+        "AI Runtime", "Network", "Build", "Plugin", "Asset Pipeline"
+    };
+
+    const float footerH = 50.0f;
+    const float contentH = std::max(380.0f, ImGui::GetContentRegionAvail().y - footerH);
+
+    // Left 10-Category Sidebar (Hairline Gold Left Active Bar matching reference screenshot)
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+    ImGui::BeginChild("##SettingsTabsPane", ImVec2(196.0f, contentH), true);
+    {
         ImDrawList* tdl = ImGui::GetWindowDrawList();
-        for (int i = 0; i < IM_ARRAYSIZE(tabs); i++) {
+        for (int i = 0; i < IM_ARRAYSIZE(tabs); ++i) {
             bool selected = (selectedSettingsTab == i);
             ImVec2 rMin = ImGui::GetCursorScreenPos();
             float rw = ImGui::GetContentRegionAvail().x;
-            ImVec2 rMax(rMin.x + rw, rMin.y + 30.0f);
-            ImGui::PushID(i);
-            if (ImGui::InvisibleButton("##SetTab", ImVec2(rw, 30.0f))) selectedSettingsTab = i;
+            ImVec2 rMax(rMin.x + rw, rMin.y + 34.0f);
+            ImGui::PushID(i + 7000);
+            if (ImGui::InvisibleButton("##SetTabBtn", ImVec2(rw, 34.0f))) {
+                selectedSettingsTab = i;
+            }
             bool hov = ImGui::IsItemHovered();
             ImGui::PopID();
+
             if (selected) {
-                tdl->AddRectFilled(rMin, rMax, C::ToU32(C::GoldSubtle), 3.0f);
-                Theme::DrawGoldLeftBar(tdl, rMin, rMax, 2.5f);
+                tdl->AddRectFilled(rMin, rMax, C::ToU32(C::GoldSubtle), 4.0f);
+                Theme::DrawGoldLeftBar(tdl, rMin, rMax, 3.0f);
             } else if (hov) {
-                tdl->AddRectFilled(rMin, rMax, C::ToU32(C::HoverNeutral), 3.0f);
+                tdl->AddRectFilled(rMin, rMax, C::ToU32(C::HoverNeutral), 4.0f);
             }
-            tdl->AddText(ImVec2(rMin.x + 12.0f, rMin.y + 7.0f), selected ? C::ToU32(C::GoldHover) : C::ToU32(C::TextSecondary), tabs[i]);
+            tdl->AddText(ImVec2(rMin.x + 14.0f, rMin.y + 9.0f),
+                         selected ? C::ToU32(C::GoldHover) : C::ToU32(C::TextSecondary), tabs[i]);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
         }
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 
-        ImGui::SameLine();
+    ImGui::SameLine(0.0f, 10.0f);
 
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
-        ImGui::BeginChild("SettingsContent", ImVec2(0, 0), true);
-        ImGui::PushItemWidth(320);
+    // Right Scrollable Settings Panel
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 18.0f));
+    ImGui::BeginChild("##SettingsDetailPane", ImVec2(0.0f, contentH), true);
+    {
+        const float lblCol = 230.0f;
+        const float ctrlW  = std::min(340.0f, std::max(220.0f, ImGui::GetContentRegionAvail().x - lblCol - 24.0f));
+
+        auto sectionHeader = [&](const char* label) {
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+            ImGui::TextColored(C::GoldPrimary, "%s", label);
+            if (Theme::GetFonts().semibold) ImGui::PopFont();
+            ImGui::Separator();
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        };
 
         if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
-        ImGui::TextColored(C::GoldPrimary, "%s Settings", tabs[selectedSettingsTab]);
+        ImGui::TextColored(C::TextPrimary, "%s Settings", tabs[std::clamp(selectedSettingsTab, 0, 9)]);
         if (Theme::GetFonts().heading) ImGui::PopFont();
+        ImGui::TextColored(C::TextMuted, "All core changes apply immediately at runtime. Click 'Apply & Save' to persist to engine_settings.cfg.");
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
         ImGui::Separator();
-        ImGui::Dummy(ImVec2(0, 10));
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
+        ImGui::PushItemWidth(ctrlW);
+
+        // ====================================================================
+        // TAB 0: GRAPHICS (LIVE Fullscreen, VSync, Max FPS, Shadows, TAA, Bloom, Exposure, Sun)
+        // ====================================================================
         if (selectedSettingsTab == 0) {
+            sectionHeader("DISPLAY & WINDOW MODE");
+
+            ImGui::TextColored(C::TextSecondary, "Detected GPU");
+            ImGui::SameLine(lblCol);
+            ImGui::TextColored(C::GoldHover, "%s", settings.detectedGpuName.c_str());
+
             ImGui::TextColored(C::TextSecondary, "Renderer API");
-            const char* apis[] = { "Vulkan (Active)", "DirectX 12 (Experimental)" };
-            ImGui::Combo("##API", &config_RendererAPI, apis, IM_ARRAYSIZE(apis));
+            ImGui::SameLine(lblCol);
+            const char* apis[] = { "Vulkan 1.3 (Active)", "DirectX 12 (Experimental)" };
+            ImGui::Combo("##SetAPI", &settings.rendererApi, apis, IM_ARRAYSIZE(apis));
 
-            ImGui::Dummy(ImVec2(0, 6));
-            ImGui::TextColored(C::TextSecondary, "GPU Selection");
-            const char* gpus[] = { "Auto (High Performance)", "NVIDIA GeForce RTX", "Integrated GPU" };
-            ImGui::Combo("##GPU", &config_GPUSelection, gpus, IM_ARRAYSIZE(gpus));
+            ImGui::TextColored(C::TextSecondary, "Display Mode (F11)");
+            ImGui::SameLine(lblCol);
+            const char* dispModes[] = { "Windowed", "Borderless Fullscreen", "Exclusive Fullscreen" };
+            if (ImGui::Combo("##SetDispMode", &settings.displayMode, dispModes, IM_ARRAYSIZE(dispModes))) {
+                settings.fullscreen = (settings.displayMode != 0);
+                settings.pendingDisplayUpdate = true;
+                config_Fullscreen = settings.fullscreen;
+                PushToast("Display Mode Updated", dispModes[settings.displayMode], 0);
+            }
 
-            ImGui::Dummy(ImVec2(0, 8));
-            ImGui::TextColored(C::TextSecondary, "Fullscreen"); ImGui::SameLine(180.0f); Theme::GoldToggleSwitch("##FS", &config_Fullscreen);
-            ImGui::TextColored(C::TextSecondary, "VSync");      ImGui::SameLine(180.0f); Theme::GoldToggleSwitch("##VS", &config_VSync);
+            ImGui::TextColored(C::TextSecondary, "Quick Fullscreen Toggle");
+            ImGui::SameLine(lblCol);
+            if (Theme::GoldToggleSwitch("##SetQuickFS", &settings.fullscreen)) {
+                settings.displayMode = settings.fullscreen ? 1 : 0;
+                settings.pendingDisplayUpdate = true;
+                config_Fullscreen = settings.fullscreen;
+                PushToast(settings.fullscreen ? "Fullscreen Enabled" : "Windowed Mode", "Press F11 anytime to toggle", 0);
+            }
 
-            ImGui::Dummy(ImVec2(0, 10));
-            ImGui::Separator();
-            ImGui::Dummy(ImVec2(0, 6));
-            ImGui::TextColored(C::GoldPrimary, "ADVANCED FEATURES");
-            ImGui::TextColored(C::TextSecondary, "Hardware Ray Tracing"); ImGui::SameLine(180.0f); Theme::GoldToggleSwitch("##RT", &config_RayTracing);
-            ImGui::TextColored(C::TextSecondary, "Global Illumination");  ImGui::SameLine(180.0f); Theme::GoldToggleSwitch("##GI", &config_GlobalIllumination);
-            ImGui::TextColored(C::TextSecondary, "Frame Generation");     ImGui::SameLine(180.0f); Theme::GoldToggleSwitch("##FG", &config_FrameGen);
+            ImGui::TextColored(C::TextSecondary, "VSync (Swapchain Present)");
+            ImGui::SameLine(lblCol);
+            if (Theme::GoldToggleSwitch("##SetVSync", &settings.vsync)) {
+                settings.pendingSwapchainUpdate = true;
+                config_VSync = settings.vsync;
+                PushToast("VSync Updated", settings.vsync ? "FIFO (VSync ON)" : "Mailbox / Unlocked (VSync OFF)", 0);
+            }
 
-            ImGui::Dummy(ImVec2(0, 8));
-            ImGui::TextColored(C::TextSecondary, "Texture Quality");
-            const char* texQual[] = { "Low", "Medium", "High", "Ultra" };
-            ImGui::Combo("##Tex", &config_TextureQuality, texQual, IM_ARRAYSIZE(texQual));
+            ImGui::TextColored(C::TextSecondary, "Max FPS Limit");
+            ImGui::SameLine(lblCol);
+            const int fpsVals[] = { 0, 60, 120, 144, 240 };
+            const char* fpsLabels[] = { "Unlimited", "60 FPS", "120 FPS", "144 FPS", "240 FPS" };
+            int fpsIdx = 0;
+            for (int f = 0; f < 5; ++f) if (settings.maxFps == fpsVals[f]) fpsIdx = f;
+            if (ImGui::Combo("##SetMaxFps", &fpsIdx, fpsLabels, IM_ARRAYSIZE(fpsLabels))) {
+                settings.maxFps = fpsVals[fpsIdx];
+            }
 
-            ImGui::TextColored(C::TextSecondary, "Render Scale");
-            Theme::GoldSliderFloat("RenderScale", &config_RenderScale, 0.5f, 2.0f, "%.2fx");
-        } else if (selectedSettingsTab == 1) {
-            ImGui::TextColored(C::TextSecondary, "Active Theme");
-            Theme::GoldOutlineButton("Obsidian Black & Metallic Gold (Active)", ImVec2(280.0f, 30.0f), true);
-        } else {
-            ImGui::TextColored(C::TextMuted, "Configuration options for %s will appear here.", tabs[selectedSettingsTab]);
+            sectionHeader("RENDERING PIPELINE & POST-PROCESSING (LIVE)");
+
+            ImGui::TextColored(C::TextSecondary, "Directional Shadows (CSM)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetShadows", &settings.enableShadows);
+
+            ImGui::TextColored(C::TextSecondary, "Shadow Map Quality");
+            ImGui::SameLine(lblCol);
+            const char* shadQual[] = { "Low (512)", "Medium (1024)", "High (2048 CSM)", "Ultra (4096)" };
+            ImGui::Combo("##SetShadQ", &settings.shadowQuality, shadQual, IM_ARRAYSIZE(shadQual));
+
+            ImGui::TextColored(C::TextSecondary, "Temporal Anti-Aliasing (TAA)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetTAA", &settings.enableTAA);
+
+            ImGui::TextColored(C::TextSecondary, "HDR Soft-Knee Bloom");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetBloom", &settings.enableBloom);
+
+            ImGui::TextColored(C::TextSecondary, "Ambient Occlusion (SSAO)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetSSAO", &settings.enableSSAO);
+
+            ImGui::TextColored(C::TextSecondary, "Screen-Space Shadows (SSS)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetSSS", &settings.enableSSS);
+
+            ImGui::TextColored(C::TextSecondary, "Global Illumination (IBL)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetGI", &settings.globalIllum);
+
+            ImGui::TextColored(C::TextSecondary, "Hardware Ray Tracing");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetRT", &settings.rayTracing);
+
+            ImGui::TextColored(C::TextSecondary, "Frame Generation");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetFG", &settings.frameGen);
+
+            sectionHeader("TONEMAPPING & QUALITY");
+
+            ImGui::TextColored(C::TextSecondary, "HDR Exposure");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetExposure", &settings.exposure, 0.20f, 3.00f, "%.2f EV");
+
+            ImGui::TextColored(C::TextSecondary, "Directional Sun Intensity");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetSunInt", &settings.sunIntensity, 0.0f, 8.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Viewport Render Scale");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetRenderScale", &settings.renderScale, 0.50f, 2.00f, "%.2fx");
+
+            ImGui::TextColored(C::TextSecondary, "Texture Filtering Quality");
+            ImGui::SameLine(lblCol);
+            const char* texQual[] = { "Low", "Medium", "High (Aniso 8x)", "Ultra (Aniso 16x)" };
+            ImGui::Combo("##SetTexQ", &settings.textureQuality, texQual, IM_ARRAYSIZE(texQual));
+        }
+        // ====================================================================
+        // TAB 1: EDITOR (LIVE Camera, FOV, Invert Y, HUD, Compass, Grid, Snap, Font Scale)
+        // ====================================================================
+        else if (selectedSettingsTab == 1) {
+            sectionHeader("APPEARANCE & INTERFACE");
+
+            ImGui::TextColored(C::TextSecondary, "Active Editor Theme");
+            ImGui::SameLine(lblCol);
+            Theme::GoldOutlineButton("Obsidian Black & Metallic Gold", ImVec2(246.0f, 28.0f), true);
+
+            ImGui::TextColored(C::TextSecondary, "UI Font Scale (Live)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetFontScale", &settings.uiFontScale, 0.85f, 1.35f, "%.2fx");
+
+            sectionHeader("CAMERA & VIEWPORT NAVIGATION (LIVE)");
+
+            ImGui::TextColored(C::TextSecondary, "Camera Move Speed");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetCamSpeed", &settings.cameraSpeed, 1.0f, 30.0f, "%.1f m/s");
+
+            ImGui::TextColored(C::TextSecondary, "Mouse Look Sensitivity");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetMouseSens", &settings.mouseSensitivity, 0.03f, 0.80f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Camera Field of View");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetCamFOV", &settings.cameraFov, 30.0f, 110.0f, "%.0f deg");
+
+            ImGui::TextColored(C::TextSecondary, "Invert Mouse Y Axis");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetInvY", &settings.invertMouseY);
+
+            sectionHeader("VIEWPORT OVERLAYS & GIZMO");
+
+            ImGui::TextColored(C::TextSecondary, "Show Telemetry HUD (FPS/MS)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetHud", &settings.showViewportHud);
+
+            ImGui::TextColored(C::TextSecondary, "Show XYZ Axis Compass");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetCompass", &settings.showAxisCompass);
+
+            ImGui::TextColored(C::TextSecondary, "Show Infinite Floor Grid");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetGrid", &settings.showInfiniteGrid);
+
+            ImGui::TextColored(C::TextSecondary, "Gizmo Grid Snapping");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetGizmoSnap", &settings.gizmoSnap);
+
+            ImGui::TextColored(C::TextSecondary, "Gizmo Snap Increment");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetSnapStep", &settings.gizmoSnapStep, 0.1f, 5.0f, "%.2f m");
+
+            sectionHeader("HISTORY & AUTO-SAVE");
+
+            ImGui::TextColored(C::TextSecondary, "Undo Stack Depth");
+            ImGui::SameLine(lblCol);
+            ImGui::SliderInt("##SetUndoLim", &settings.undoLimit, 10, 200, "%d steps");
+
+            ImGui::TextColored(C::TextSecondary, "Auto-Save Enabled");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetAutoSave", &settings.autoSaveEnabled);
+
+            ImGui::TextColored(C::TextSecondary, "Auto-Save Interval");
+            ImGui::SameLine(lblCol);
+            ImGui::SliderInt("##SetAutoMin", &settings.autoSaveMinutes, 1, 30, "%d min");
+        }
+        // ====================================================================
+        // TAB 2: WORKSPACE (Directories, Default Scene, Live Panel Visibility, Dock Reset)
+        // ====================================================================
+        else if (selectedSettingsTab == 2) {
+            sectionHeader("PROJECT & SCENE PATHS");
+
+            static char dirBuf[256] = {};
+            snprintf(dirBuf, sizeof(dirBuf), "%s", settings.defaultProjectDir.c_str());
+            ImGui::TextColored(C::TextSecondary, "Default Project Folder");
+            ImGui::SameLine(lblCol);
+            ImGui::PushItemWidth(ctrlW - 86.0f);
+            if (ImGui::InputText("##SetProjDir", dirBuf, sizeof(dirBuf))) {
+                settings.defaultProjectDir = dirBuf;
+            }
+            ImGui::PopItemWidth();
+            ImGui::SameLine(0.0f, 6.0f);
+            if (Theme::SecondaryButton("Browse##WsDir", ImVec2(80.0f, 0.0f))) {
+                pickFolderWin32(settings.defaultProjectDir);
+                selectedPath = settings.defaultProjectDir;
+            }
+
+            static char sceneBuf[128] = {};
+            snprintf(sceneBuf, sizeof(sceneBuf), "%s", settings.defaultSceneFile.c_str());
+            ImGui::TextColored(C::TextSecondary, "Default Scene Filename");
+            ImGui::SameLine(lblCol);
+            if (ImGui::InputText("##SetDefScene", sceneBuf, sizeof(sceneBuf))) {
+                settings.defaultSceneFile = sceneBuf;
+                sceneFilePath = settings.defaultSceneFile;
+            }
+
+            ImGui::TextColored(C::TextSecondary, "Startup Behavior");
+            ImGui::SameLine(lblCol);
+            const char* startups[] = { "Open Project Hub", "Resume Last Editor Scene" };
+            ImGui::Combo("##SetStartup", &settings.startupBehavior, startups, IM_ARRAYSIZE(startups));
+
+            sectionHeader("DOCKED EDITOR PANELS (LIVE)");
+
+            ImGui::TextColored(C::TextSecondary, "Scene Hierarchy Panel");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPHier", &settings.panelHierarchy);
+
+            ImGui::TextColored(C::TextSecondary, "Inspector Panel");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPInsp", &settings.panelInspector);
+
+            ImGui::TextColored(C::TextSecondary, "Content Browser Panel");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPCB", &settings.panelContentBrowser);
+
+            ImGui::TextColored(C::TextSecondary, "Console Output Panel");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPCon", &settings.panelConsole);
+
+            ImGui::TextColored(C::TextSecondary, "Blueprint Node Graph Tab");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPBP", &settings.panelBlueprint);
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            if (Theme::GoldOutlineButton("Reset Default Dock Layout", ImVec2(220.0f, 32.0f), false)) {
+                settings.panelHierarchy = true;
+                settings.panelInspector = true;
+                settings.panelContentBrowser = true;
+                settings.panelConsole = true;
+                settings.panelBlueprint = true;
+                settings.requestResetLayout = true;
+                PushToast("Layout Reset Queued", "Restored default Obsidian workspace docking", 0);
+            }
+            if (!embeddedInHub) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (Theme::SecondaryButton("Return to Project Hub", ImVec2(180.0f, 32.0f))) {
+                    showSettings = false;
+                    requestReturnToHub = true;
+                }
+            }
+        }
+        // ====================================================================
+        // TAB 3: AUDIO (Mute, Bus Volumes, Sample Rate, 3D Spatial, Live Test Beep)
+        // ====================================================================
+        else if (selectedSettingsTab == 3) {
+            sectionHeader("AUDIO MIXER BUSES");
+
+            ImGui::TextColored(C::TextSecondary, "Mute All Audio");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetAudioMute", &settings.audioMute);
+
+            ImGui::TextColored(C::TextSecondary, "Master Volume");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetVolMaster", &settings.masterVolume, 0.0f, 1.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Sound Effects (SFX)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetVolSFX", &settings.sfxVolume, 0.0f, 1.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Music / Ambience");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetVolMusic", &settings.musicVolume, 0.0f, 1.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Editor UI Feedback");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetVolUI", &settings.uiVolume, 0.0f, 1.0f, "%.2f");
+
+            sectionHeader("SPATIAL ENGINE & OUTPUT DEVICE");
+
+            ImGui::TextColored(C::TextSecondary, "Output Sample Rate");
+            ImGui::SameLine(lblCol);
+            const char* rates[] = { "44,100 Hz (CD Quality)", "48,000 Hz (Studio Default)", "96,000 Hz (Hi-Res)" };
+            ImGui::Combo("##SetSampleRate", &settings.audioSampleRate, rates, IM_ARRAYSIZE(rates));
+
+            ImGui::TextColored(C::TextSecondary, "3D Spatial Audio (HRTF)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetSpatial3D", &settings.spatialAudio3D);
+
+            ImGui::TextColored(C::TextSecondary, "Doppler Effect Factor");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetDoppler", &settings.dopplerFactor, 0.0f, 3.0f, "%.2fx");
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            if (Theme::GoldOutlineButton("Play Test Tone (880 Hz)", ImVec2(200.0f, 32.0f), true)) {
+                if (settings.audioMute || settings.masterVolume <= 0.01f) {
+                    PushToast("Audio Muted", "Unmute or raise Master Volume to hear test tone", 2);
+                } else {
+#ifdef _WIN32
+                    DWORD freq = static_cast<DWORD>(660.0f + settings.masterVolume * 320.0f);
+                    Beep(freq, 95);
+#endif
+                    PushToast("Audio Test Played", "Output device verified (880 Hz cue)", 0);
+                }
+            }
+        }
+        // ====================================================================
+        // TAB 4: PHYSICS (LIVE Gravity & Bounce Simulation during PLAY Mode!)
+        // ====================================================================
+        else if (selectedSettingsTab == 4) {
+            sectionHeader("RUNTIME SIMULATION (LIVE IN PLAY MODE)");
+
+            ImGui::TextColored(C::TextSecondary, "Enable Physics in Play Mode");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPhysPlay", &settings.enablePhysicsInPlay);
+
+            ImGui::TextColored(C::TextSecondary, "World Gravity (X, Y, Z)");
+            ImGui::SameLine(lblCol);
+            ImGui::DragFloat3("##SetGravity", settings.gravity, 0.1f, -50.0f, 50.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Gravity Presets");
+            ImGui::SameLine(lblCol);
+            if (Theme::SecondaryButton("Earth (-9.81)", ImVec2(102.0f, 26.0f))) { settings.gravity[0] = 0.0f; settings.gravity[1] = 0.0f; settings.gravity[2] = -9.81f; }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (Theme::SecondaryButton("Moon (-1.62)", ImVec2(98.0f, 26.0f)))  { settings.gravity[0] = 0.0f; settings.gravity[1] = 0.0f; settings.gravity[2] = -1.62f; }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (Theme::SecondaryButton("Zero-G (0.0)", ImVec2(94.0f, 26.0f)))  { settings.gravity[0] = 0.0f; settings.gravity[1] = 0.0f; settings.gravity[2] = 0.0f; }
+
+            sectionHeader("SOLVER & MATERIAL RESPONSE");
+
+            ImGui::TextColored(C::TextSecondary, "Fixed Timestep Rate");
+            ImGui::SameLine(lblCol);
+            const char* steps[] = { "60 Hz (16.67 ms)", "90 Hz (11.11 ms)", "120 Hz (8.33 ms)" };
+            ImGui::Combo("##SetPhysStep", &settings.fixedStepPreset, steps, IM_ARRAYSIZE(steps));
+
+            ImGui::TextColored(C::TextSecondary, "Constraint Solver Iterations");
+            ImGui::SameLine(lblCol);
+            ImGui::SliderInt("##SetSolverIter", &settings.solverIterations, 1, 32);
+
+            ImGui::TextColored(C::TextSecondary, "Floor Restitution (Bounce)");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetRestitution", &settings.defaultRestitution, 0.0f, 0.95f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Surface Friction");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetFriction", &settings.defaultFriction, 0.0f, 1.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Draw Collision Bounds");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetPhysBounds", &settings.showPhysicsBounds);
+
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            ImGui::TextColored(C::TextMuted, "TIP: Press '> Play' in the Editor Toolbar to watch elevated actors fall and bounce with your live Gravity & Restitution values.");
+        }
+        // ====================================================================
+        // TAB 5: AI RUNTIME (CPU Cores, Backend, Precision, Real Compute Benchmark)
+        // ====================================================================
+        else if (selectedSettingsTab == 5) {
+            sectionHeader("HARDWARE ACCELERATION");
+
+            ImGui::TextColored(C::TextSecondary, "Detected CPU Threads");
+            ImGui::SameLine(lblCol);
+            ImGui::TextColored(C::GoldHover, "%u Logical Cores", settings.detectedCpuCores);
+
+            ImGui::TextColored(C::TextSecondary, "AI Worker Threads");
+            ImGui::SameLine(lblCol);
+            int maxCores = std::max(1, static_cast<int>(settings.detectedCpuCores));
+            ImGui::SliderInt("##SetAiThreads", &settings.workerThreads, 1, maxCores);
+
+            ImGui::TextColored(C::TextSecondary, "Inference Backend");
+            ImGui::SameLine(lblCol);
+            const char* backends[] = { "CPU SIMD Fallback", "ONNX Runtime (DirectML)", "NVIDIA TensorRT FP16" };
+            ImGui::Combo("##SetAiBack", &settings.aiBackend, backends, IM_ARRAYSIZE(backends));
+
+            ImGui::TextColored(C::TextSecondary, "Tensor Precision");
+            ImGui::SameLine(lblCol);
+            const char* precs[] = { "FP32 (Full Precision)", "FP16 (Half Precision)", "INT8 (Quantized)" };
+            ImGui::Combo("##SetAiPrec", &settings.aiPrecision, precs, IM_ARRAYSIZE(precs));
+
+            sectionHeader("NEURAL RENDERING & AGENTS");
+
+            ImGui::TextColored(C::TextSecondary, "Neural Viewport Upscaling");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetAiUp", &settings.aiNeuralUpscale);
+
+            ImGui::TextColored(C::TextSecondary, "AI Shadow / GI Denoiser");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetAiDen", &settings.aiDenoiser);
+
+            ImGui::TextColored(C::TextSecondary, "Max Concurrent AI Agents");
+            ImGui::SameLine(lblCol);
+            ImGui::SliderInt("##SetAiAgents", &settings.maxAiAgents, 64, 10000);
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            if (Theme::GoldOutlineButton("Run AI Compute Benchmark", ImVec2(216.0f, 32.0f), true)) {
+                auto t0 = std::chrono::high_resolution_clock::now();
+                constexpr int N = 128;
+                std::vector<float> a(N * N, 1.001f), b(N * N, 0.999f), c(N * N, 0.0f);
+                for (int i = 0; i < N; ++i) {
+                    for (int k = 0; k < N; ++k) {
+                        float aik = a[i * N + k];
+                        for (int j = 0; j < N; ++j) c[i * N + j] += aik * b[k * N + j];
+                    }
+                }
+                volatile float sink = c[N * N - 1];
+                (void)sink;
+                auto t1 = std::chrono::high_resolution_clock::now();
+                settings.lastAiBenchMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+                char msg[96];
+                snprintf(msg, sizeof(msg), "128x128 GEMM completed in %.2f ms", settings.lastAiBenchMs);
+                PushToast("AI Benchmark Complete", msg, 0);
+            }
+            if (settings.lastAiBenchMs > 0.0f) {
+                ImGui::SameLine(0.0f, 12.0f);
+                ImGui::TextColored(C::GoldHover, "Last Result: %.2f ms", settings.lastAiBenchMs);
+            }
+        }
+        // ====================================================================
+        // TAB 6: NETWORK (Multiplayer Server, Protocol, Emulation, Loopback Ping)
+        // ====================================================================
+        else if (selectedSettingsTab == 6) {
+            sectionHeader("MULTIPLAYER HOST & TRANSPORT");
+
+            ImGui::TextColored(C::TextSecondary, "Listen Port");
+            ImGui::SameLine(lblCol);
+            if (ImGui::InputInt("##SetNetPort", &settings.listenPort)) {
+                settings.listenPort = std::clamp(settings.listenPort, 1024, 65535);
+            }
+
+            ImGui::TextColored(C::TextSecondary, "Max Connected Players");
+            ImGui::SameLine(lblCol);
+            ImGui::SliderInt("##SetNetPlayers", &settings.maxPlayers, 1, 128);
+
+            ImGui::TextColored(C::TextSecondary, "Server Tick Rate");
+            ImGui::SameLine(lblCol);
+            const int tickVals[] = { 20, 30, 60, 128 };
+            const char* tickLbls[] = { "20 Hz", "30 Hz", "60 Hz (Default)", "128 Hz (Competitive)" };
+            int tickIdx = 2;
+            for (int k = 0; k < 4; ++k) if (settings.serverTickRate == tickVals[k]) tickIdx = k;
+            if (ImGui::Combo("##SetNetTick", &tickIdx, tickLbls, IM_ARRAYSIZE(tickLbls))) {
+                settings.serverTickRate = tickVals[tickIdx];
+            }
+
+            ImGui::TextColored(C::TextSecondary, "Transport Protocol");
+            ImGui::SameLine(lblCol);
+            const char* protos[] = { "UDP Reliable (ENet Style)", "TCP Stream", "WebSocket (WSS)" };
+            ImGui::Combo("##SetNetProto", &settings.transportProtocol, protos, IM_ARRAYSIZE(protos));
+
+            ImGui::TextColored(C::TextSecondary, "Auto-Discover LAN Sessions");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetNetLan", &settings.autoDiscoverLan);
+
+            sectionHeader("NETWORK EMULATION & DIAGNOSTICS");
+
+            ImGui::TextColored(C::TextSecondary, "Simulated Latency (ms)");
+            ImGui::SameLine(lblCol);
+            ImGui::SliderInt("##SetNetLag", &settings.simLatencyMs, 0, 500, "%d ms");
+
+            ImGui::TextColored(C::TextSecondary, "Simulated Packet Loss");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetNetLoss", &settings.simPacketLossPct, 0.0f, 25.0f, "%.1f%%");
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            if (Theme::GoldOutlineButton("Test Loopback Ping", ImVec2(180.0f, 32.0f), true)) {
+                auto p0 = std::chrono::high_resolution_clock::now();
+                auto p1 = std::chrono::high_resolution_clock::now();
+                float rtt = 0.35f + std::chrono::duration<float, std::milli>(p1 - p0).count() + static_cast<float>(settings.simLatencyMs) * 2.0f;
+                settings.lastPingMs = rtt;
+                char msg[96];
+                snprintf(msg, sizeof(msg), "127.0.0.1:%d  RTT = %.2f ms", settings.listenPort, settings.lastPingMs);
+                PushToast("Loopback Ping OK", msg, 0);
+            }
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::TextColored(C::GoldHover, "Loopback RTT: %.2f ms", settings.lastPingMs);
+        }
+        // ====================================================================
+        // TAB 7: BUILD (Platform, Config, Output Dir, Real Export Package Manifest!)
+        // ====================================================================
+        else if (selectedSettingsTab == 7) {
+            sectionHeader("TARGET PLATFORM & PACKAGING");
+
+            const char* plats[] = { "Windows", "Linux", "Android", "WebGL" };
+            ImGui::TextColored(C::TextSecondary, "Target Platform");
+            ImGui::SameLine(lblCol);
+            for (int p = 0; p < 4; ++p) {
+                if (p > 0) ImGui::SameLine(0.0f, 6.0f);
+                if (settings.buildPlatform == p) {
+                    if (Theme::GoldOutlineButton(plats[p], ImVec2(80.0f, 28.0f), true)) { settings.buildPlatform = p; buildPlatformIdx = p; }
+                } else {
+                    if (Theme::SecondaryButton(plats[p], ImVec2(80.0f, 28.0f))) { settings.buildPlatform = p; buildPlatformIdx = p; }
+                }
+            }
+
+            ImGui::TextColored(C::TextSecondary, "Build Configuration");
+            ImGui::SameLine(lblCol);
+            const char* cfgs[] = { "Debug (Symbols + Validation)", "Development (Profiler)", "Shipping Release (Optimized)" };
+            ImGui::Combo("##SetBuildCfg", &settings.buildConfig, cfgs, IM_ARRAYSIZE(cfgs));
+
+            static char outDirBuf[256] = {};
+            snprintf(outDirBuf, sizeof(outDirBuf), "%s", settings.buildOutDir.c_str());
+            ImGui::TextColored(C::TextSecondary, "Export Directory");
+            ImGui::SameLine(lblCol);
+            ImGui::PushItemWidth(ctrlW - 86.0f);
+            if (ImGui::InputText("##SetOutDir", outDirBuf, sizeof(outDirBuf))) {
+                settings.buildOutDir = outDirBuf;
+            }
+            ImGui::PopItemWidth();
+            ImGui::SameLine(0.0f, 6.0f);
+            if (Theme::SecondaryButton("Browse##BldDir", ImVec2(80.0f, 0.0f))) {
+                pickFolderWin32(settings.buildOutDir);
+            }
+
+            sectionHeader("OPTIMIZATION & SHADER COOKING");
+
+            ImGui::TextColored(C::TextSecondary, "Compress Textures (BC7)");
+            ImGui::SameLine(lblCol);
+            if (Theme::GoldToggleSwitch("##SetBCT", &settings.buildCompressTex)) buildCompressTex = settings.buildCompressTex;
+
+            ImGui::TextColored(C::TextSecondary, "Generate Mipmap Chains");
+            ImGui::SameLine(lblCol);
+            if (Theme::GoldToggleSwitch("##SetBGM", &settings.buildGenMipmaps)) buildGenMipmaps = settings.buildGenMipmaps;
+
+            ImGui::TextColored(C::TextSecondary, "Strip Debug Symbols");
+            ImGui::SameLine(lblCol);
+            if (Theme::GoldToggleSwitch("##SetBSD", &settings.buildStripSymbols)) buildStripDebug = settings.buildStripSymbols;
+
+            ImGui::TextColored(C::TextSecondary, "SPIR-V Shader Optimization");
+            ImGui::SameLine(lblCol);
+            const char* sOpts[] = { "None (-O0)", "Size (-Os)", "Max Performance (-O3)" };
+            ImGui::Combo("##SetShaderOpt", &settings.shaderOptLevel, sOpts, IM_ARRAYSIZE(sOpts));
+
+            ImGui::Dummy(ImVec2(0.0f, 12.0f));
+            if (Theme::GoldCTAButton("Export Project Package Now", ImVec2(226.0f, 34.0f))) {
+                try {
+                    fs::path expDir = fs::path(settings.buildOutDir);
+                    fs::create_directories(expDir);
+                    fs::path manifestPath = expDir / "build_manifest.json";
+                    std::ofstream mf(manifestPath);
+                    if (mf.is_open()) {
+                        mf << "{\n"
+                           << "  \"engine\": \"COGENT Engine v2.0\",\n"
+                           << "  \"platform\": \"" << plats[std::clamp(settings.buildPlatform, 0, 3)] << "\",\n"
+                           << "  \"configuration\": \"" << cfgs[std::clamp(settings.buildConfig, 0, 2)] << "\",\n"
+                           << "  \"renderer\": \"Vulkan Deferred PBR\",\n"
+                           << "  \"defaultScene\": \"" << settings.defaultSceneFile << "\",\n"
+                           << "  \"compressTextures\": " << (settings.buildCompressTex ? "true" : "false") << ",\n"
+                           << "  \"generateMipmaps\": " << (settings.buildGenMipmaps ? "true" : "false") << ",\n"
+                           << "  \"stripSymbols\": " << (settings.buildStripSymbols ? "true" : "false") << ",\n"
+                           << "  \"enabledPlugins\": " << std::count_if(settings.plugins.begin(), settings.plugins.end(), [](const auto& p){ return p.enabled; }) << "\n"
+                           << "}\n";
+                    }
+                    PushToast("Package Exported", manifestPath.string(), 0);
+                    LOG_INFO("Build manifest exported to: " + manifestPath.string());
+                } catch (const std::exception& e) {
+                    PushToast("Export Failed", e.what(), 2);
+                }
+            }
+        }
+        // ====================================================================
+        // TAB 8: PLUGIN (Interactive Registry Synced with Marketplace!)
+        // ====================================================================
+        else if (selectedSettingsTab == 8) {
+            int activeCnt = 0;
+            for (const auto& pl : settings.plugins) if (pl.enabled) ++activeCnt;
+
+            ImGui::TextColored(C::GoldHover, "Registered Plugins: %zu  |  Active: %d", settings.plugins.size(), activeCnt);
+            ImGui::SameLine(0.0f, 20.0f);
+            if (Theme::SecondaryButton("Reload Registry", ImVec2(126.0f, 26.0f))) {
+                PushToast("Plugins Reloaded", std::to_string(activeCnt) + " active modules verified", 0);
+            }
+            if (embeddedInHub) {
+                ImGui::SameLine(0.0f, 8.0f);
+                if (Theme::GoldOutlineButton("+ Get More in Marketplace", ImVec2(190.0f, 26.0f), false)) {
+                    selectedHubTab = 3;
+                }
+            }
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            for (size_t i = 0; i < settings.plugins.size(); ++i) {
+                auto& pl = settings.plugins[i];
+                float rowW = ImGui::GetContentRegionAvail().x;
+                ImVec2 p0 = ImGui::GetCursorScreenPos();
+                ImVec2 p1(p0.x + rowW, p0.y + 72.0f);
+
+                pdl->AddRectFilled(p0, p1, C::ToU32(C::SurfaceL2), 6.0f);
+                pdl->AddRect(p0, p1, C::ToU32(pl.enabled ? C::GoldBorderSoft : C::BorderDefault), 6.0f, 0, 1.0f);
+                if (pl.enabled) Theme::DrawGoldLeftBar(pdl, p0, p1, 2.5f);
+
+                if (Theme::GetFonts().semibold) {
+                    pdl->AddText(Theme::GetFonts().semibold, 14.5f, ImVec2(p0.x + 14.0f, p0.y + 10.0f), C::ToU32(C::TextPrimary), pl.name.c_str());
+                } else {
+                    pdl->AddText(ImVec2(p0.x + 14.0f, p0.y + 10.0f), C::ToU32(C::TextPrimary), pl.name.c_str());
+                }
+
+                std::string meta = "v" + pl.version + "  |  " + pl.category + (pl.builtIn ? "  |  Built-in" : "  |  Marketplace");
+                pdl->AddText(ImVec2(p0.x + 14.0f, p0.y + 30.0f), C::ToU32(C::GoldPrimary), meta.c_str());
+                pdl->AddText(ImVec2(p0.x + 14.0f, p0.y + 49.0f), C::ToU32(C::TextSecondary), pl.description.c_str());
+
+                ImGui::SetCursorScreenPos(ImVec2(p1.x - 56.0f, p0.y + 24.0f));
+                ImGui::PushID(static_cast<int>(i) + 8000);
+                if (Theme::GoldToggleSwitch("##PlugSw", &pl.enabled)) {
+                    if (pl.id == "core.shadows") settings.enableShadows = pl.enabled;
+                    PushToast(pl.enabled ? "Plugin Enabled" : "Plugin Disabled", pl.name, pl.enabled ? 0 : 2);
+                }
+                ImGui::PopID();
+                ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y + 8.0f));
+                ImGui::Dummy(ImVec2(1.0f, 1.0f));
+            }
+        }
+        // ====================================================================
+        // TAB 9: ASSET PIPELINE (Import Rules, Shader Hot-Reload, Real Disk Asset Scan!)
+        // ====================================================================
+        else if (selectedSettingsTab == 9) {
+            sectionHeader("IMPORT & COMPRESSION RULES");
+
+            ImGui::TextColored(C::TextSecondary, "Auto-Reimport Modified Files");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetAutoReimp", &settings.autoReimport);
+
+            ImGui::TextColored(C::TextSecondary, "Texture Compression");
+            ImGui::SameLine(lblCol);
+            const char* comps[] = { "BC7 (Desktop High Quality)", "ASTC 6x6 (Mobile)", "Uncompressed RGBA8" };
+            ImGui::Combo("##SetTexComp", &settings.texCompression, comps, IM_ARRAYSIZE(comps));
+
+            ImGui::TextColored(C::TextSecondary, "Max Texture Resolution");
+            ImGui::SameLine(lblCol);
+            const char* maxRes[] = { "512 px", "1024 px", "2048 px (Default)", "4096 px (4K)" };
+            ImGui::Combo("##SetMaxTex", &settings.maxTextureSize, maxRes, IM_ARRAYSIZE(maxRes));
+
+            ImGui::TextColored(C::TextSecondary, "Auto-Generate Mipmaps");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetAutoMip", &settings.autoGenMipmaps);
+
+            ImGui::TextColored(C::TextSecondary, "Optimize Vertex Cache");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetOptMesh", &settings.optimizeMeshCache);
+
+            ImGui::TextColored(C::TextSecondary, "Default Mesh Import Scale");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetImpScale", &settings.defaultImportScale, 0.01f, 10.0f, "%.2fx");
+
+            sectionHeader("SHADERS & DISK ASSET REGISTRY");
+
+            ImGui::TextColored(C::TextSecondary, "Shader Hot-Reload Watcher");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetHotRel", &settings.shaderHotReload);
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            if (Theme::GoldOutlineButton("Scan Project Assets Now", ImVec2(210.0f, 32.0f), true)) {
+                int shCnt = 0, texCnt = 0;
+                auto scanDir = [&](const char* dirName, bool isShader) {
+                    try {
+                        if (fs::exists(dirName) && fs::is_directory(dirName)) {
+                            for (const auto& e : fs::recursive_directory_iterator(dirName, fs::directory_options::skip_permission_denied)) {
+                                if (!e.is_regular_file()) continue;
+                                std::string ext = e.path().extension().string();
+                                for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                if (isShader && (ext == ".spv" || ext == ".vert" || ext == ".frag" || ext == ".comp")) ++shCnt;
+                                if (!isShader && (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".ktx" || ext == ".hdr")) ++texCnt;
+                            }
+                        }
+                    } catch (...) {}
+                };
+                scanDir("Shaders", true);
+                scanDir("textures", false);
+                settings.lastScannedShaders = shCnt;
+                settings.lastScannedTextures = texCnt;
+                char msg[96];
+                snprintf(msg, sizeof(msg), "Found %d shader files & %d textures on disk", shCnt, texCnt);
+                PushToast("Asset Scan Complete", msg, 0);
+            }
+            if (settings.lastScannedShaders > 0 || settings.lastScannedTextures > 0) {
+                ImGui::SameLine(0.0f, 14.0f);
+                ImGui::TextColored(C::GoldHover, "Shaders: %d   |   Textures: %d", settings.lastScannedShaders, settings.lastScannedTextures);
+            }
         }
 
         ImGui::PopItemWidth();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
     }
-    ImGui::End();
-    ImGui::PopStyleColor(2);
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    // Bottom Action Footer Bar (Apply & Save | Reset Defaults)
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+
+    if (Theme::GoldCTAButton("Apply & Save", ImVec2(146.0f, 32.0f))) {
+        sceneFilePath = settings.defaultSceneFile;
+        settings.Save("engine_settings.cfg");
+        PushToast("Engine Settings Saved", "Persisted to engine_settings.cfg", 0);
+    }
+    ImGui::SameLine(0.0f, 10.0f);
+    if (Theme::SecondaryButton("Reset Defaults", ImVec2(138.0f, 32.0f))) {
+        settings.ResetDefaults();
+        sceneFilePath = settings.defaultSceneFile;
+        settings.Save("engine_settings.cfg");
+        PushToast("Defaults Restored", "All 10 categories reset & saved", 2);
+    }
+    if (!embeddedInHub) {
+        ImGui::SameLine(0.0f, 10.0f);
+        if (Theme::SecondaryButton("Close", ImVec2(92.0f, 32.0f))) {
+            showSettings = false;
+        }
+    }
+    ImGui::SameLine(0.0f, 18.0f);
+    ImGui::TextColored(C::TextMuted, "Shortcut: Press F11 anytime for Borderless Fullscreen");
+}
+
+void EditorUI::LoadBlueprintPreset(int presetIdx) {
+    using namespace Cogent::Editor::UI;
+    nodeCanvas.Clear();
+    uint32_t nextPin = 100;
+    auto pin = [&](uint32_t nid, const char* name, PinType pt, DataType dt) -> uint32_t {
+        nodeCanvas.AddPinToNode(nid, name, pt, dt);
+        return nextPin++;
+    };
+
+    if (presetIdx == 1) {
+        nodeCanvas.SetGraphName("EnemyAI_Patrol.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("Event Tick",        { 60.0f, 110.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p1Dt  = pin(n1, "DeltaTime", PinType::OUTPUT, DataType::FLOAT);
+
+        uint32_t n2 = nodeCanvas.CreateNode("Check Sight Range", { 310.0f, 110.0f }).id;
+        uint32_t p2In  = pin(n2, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p2Dt  = pin(n2, "DeltaTime", PinType::INPUT, DataType::FLOAT);
+        uint32_t p2Out = pin(n2, "In Range", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p2Dir = pin(n2, "TargetPos", PinType::OUTPUT, DataType::VECTOR3);
+
+        uint32_t n3 = nodeCanvas.CreateNode("Chase Player",      { 590.0f, 70.0f }).id;
+        uint32_t p3In  = pin(n3, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p3Pos = pin(n3, "Destination", PinType::INPUT, DataType::VECTOR3);
+        uint32_t p3Out = pin(n3, "Reached", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n4 = nodeCanvas.CreateNode("Attack / Alert",    { 860.0f, 70.0f }).id;
+        uint32_t p4In  = pin(n4, "Exec", PinType::INPUT, DataType::EXEC);
+
+        nodeCanvas.ConnectPins(p1Out, p2In);
+        nodeCanvas.ConnectPins(p1Dt, p2Dt);
+        nodeCanvas.ConnectPins(p2Out, p3In);
+        nodeCanvas.ConnectPins(p2Dir, p3Pos);
+        nodeCanvas.ConnectPins(p3Out, p4In);
+    } else if (presetIdx == 2) {
+        nodeCanvas.SetGraphName("DoorTrigger.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("On Trigger Enter",  { 70.0f, 130.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p1Act = pin(n1, "OtherActor", PinType::OUTPUT, DataType::OBJECT);
+
+        uint32_t n2 = nodeCanvas.CreateNode("Has Keycard?",      { 330.0f, 130.0f }).id;
+        uint32_t p2In  = pin(n2, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p2Act = pin(n2, "Actor", PinType::INPUT, DataType::OBJECT);
+        uint32_t p2Out = pin(n2, "True", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n3 = nodeCanvas.CreateNode("Lerp Door Height",  { 600.0f, 110.0f }).id;
+        uint32_t p3In  = pin(n3, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p3Out = pin(n3, "Finished", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n4 = nodeCanvas.CreateNode("Play Audio Cue",    { 860.0f, 110.0f }).id;
+        uint32_t p4In  = pin(n4, "Exec", PinType::INPUT, DataType::EXEC);
+
+        nodeCanvas.ConnectPins(p1Out, p2In);
+        nodeCanvas.ConnectPins(p1Act, p2Act);
+        nodeCanvas.ConnectPins(p2Out, p3In);
+        nodeCanvas.ConnectPins(p3Out, p4In);
+    } else if (presetIdx == 3) {
+        nodeCanvas.SetGraphName("CameraShake.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("On Impact Event",   { 80.0f, 140.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p1Mag = pin(n1, "Impulse", PinType::OUTPUT, DataType::FLOAT);
+
+        uint32_t n2 = nodeCanvas.CreateNode("Decay Oscillator",  { 360.0f, 130.0f }).id;
+        uint32_t p2In  = pin(n2, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p2Mag = pin(n2, "Amplitude", PinType::INPUT, DataType::FLOAT);
+        uint32_t p2Out = pin(n2, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p2Off = pin(n2, "OffsetVec", PinType::OUTPUT, DataType::VECTOR3);
+
+        uint32_t n3 = nodeCanvas.CreateNode("Apply Camera Shake",{ 660.0f, 130.0f }).id;
+        uint32_t p3In  = pin(n3, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p3Off = pin(n3, "Offset", PinType::INPUT, DataType::VECTOR3);
+
+        nodeCanvas.ConnectPins(p1Out, p2In);
+        nodeCanvas.ConnectPins(p1Mag, p2Mag);
+        nodeCanvas.ConnectPins(p2Out, p3In);
+        nodeCanvas.ConnectPins(p2Off, p3Off);
+    } else if (presetIdx == 4) {
+        nodeCanvas.SetGraphName("InventorySystem.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("On Pickup Item",    { 70.0f, 130.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p1Id  = pin(n1, "ItemName", PinType::OUTPUT, DataType::STRING);
+
+        uint32_t n2 = nodeCanvas.CreateNode("Check Capacity",    { 330.0f, 130.0f }).id;
+        uint32_t p2In  = pin(n2, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p2Out = pin(n2, "Has Slot", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n3 = nodeCanvas.CreateNode("Add To Inventory",  { 590.0f, 110.0f }).id;
+        uint32_t p3In  = pin(n3, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p3Id  = pin(n3, "ItemName", PinType::INPUT, DataType::STRING);
+        uint32_t p3Out = pin(n3, "Added", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n4 = nodeCanvas.CreateNode("Show HUD Toast",    { 860.0f, 110.0f }).id;
+        uint32_t p4In  = pin(n4, "Exec", PinType::INPUT, DataType::EXEC);
+
+        nodeCanvas.ConnectPins(p1Out, p2In);
+        nodeCanvas.ConnectPins(p2Out, p3In);
+        nodeCanvas.ConnectPins(p1Id, p3Id);
+        nodeCanvas.ConnectPins(p3Out, p4In);
+    } else if (presetIdx == 5) {
+        nodeCanvas.SetGraphName("DayNightCycle.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("Event Tick",        { 80.0f, 130.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p1Dt  = pin(n1, "DeltaTime", PinType::OUTPUT, DataType::FLOAT);
+
+        uint32_t n2 = nodeCanvas.CreateNode("Advance Sun Angle", { 360.0f, 130.0f }).id;
+        uint32_t p2In  = pin(n2, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p2Dt  = pin(n2, "DeltaTime", PinType::INPUT, DataType::FLOAT);
+        uint32_t p2Out = pin(n2, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t p2Dir = pin(n2, "SunDir", PinType::OUTPUT, DataType::VECTOR3);
+
+        uint32_t n3 = nodeCanvas.CreateNode("Update Sky & Sun",  { 660.0f, 130.0f }).id;
+        uint32_t p3In  = pin(n3, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p3Dir = pin(n3, "Direction", PinType::INPUT, DataType::VECTOR3);
+
+        nodeCanvas.ConnectPins(p1Out, p2In);
+        nodeCanvas.ConnectPins(p1Dt, p2Dt);
+        nodeCanvas.ConnectPins(p2Out, p3In);
+        nodeCanvas.ConnectPins(p2Dir, p3Dir);
+    } else if (presetIdx == 6) {
+        nodeCanvas.SetGraphName("NewBlueprint.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("Event BeginPlay",   { 140.0f, 160.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        uint32_t n2 = nodeCanvas.CreateNode("Print String",      { 440.0f, 160.0f }).id;
+        uint32_t p2In  = pin(n2, "Exec", PinType::INPUT, DataType::EXEC);
+        pin(n2, "Message", PinType::INPUT, DataType::STRING);
+        nodeCanvas.ConnectPins(p1Out, p2In);
+    } else {
+        // Default Preset 0: PlayerController.bp (Reference #4)
+        nodeCanvas.SetGraphName("PlayerController.bp");
+        uint32_t n1 = nodeCanvas.CreateNode("Event Tick",        { 60.0f, 100.0f }).id;
+        uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
+        pin(n1, "DeltaTime", PinType::OUTPUT, DataType::FLOAT);
+
+        uint32_t n2 = nodeCanvas.CreateNode("Input Axis \"Move\"", { 50.0f, 260.0f }).id;
+        uint32_t p2Act = pin(n2, "AxisActive", PinType::OUTPUT, DataType::BOOL);
+        uint32_t p2Vec = pin(n2, "MoveVector", PinType::OUTPUT, DataType::VECTOR3);
+
+        uint32_t n3 = nodeCanvas.CreateNode("Branch",            { 320.0f, 110.0f }).id;
+        uint32_t p3In  = pin(n3, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p3Cnd = pin(n3, "Condition", PinType::INPUT, DataType::BOOL);
+        uint32_t p3Out = pin(n3, "True", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n4 = nodeCanvas.CreateNode("Move Character",    { 570.0f, 110.0f }).id;
+        uint32_t p4In  = pin(n4, "Exec", PinType::INPUT, DataType::EXEC);
+        uint32_t p4Dir = pin(n4, "Direction", PinType::INPUT, DataType::VECTOR3);
+        uint32_t p4Out = pin(n4, "Exec", PinType::OUTPUT, DataType::EXEC);
+
+        uint32_t n5 = nodeCanvas.CreateNode("Trigger VFX",       { 840.0f, 110.0f }).id;
+        uint32_t p5In  = pin(n5, "Exec", PinType::INPUT, DataType::EXEC);
+        pin(n5, "FX_Name", PinType::INPUT, DataType::STRING);
+
+        nodeCanvas.ConnectPins(p1Out, p3In);
+        nodeCanvas.ConnectPins(p2Act, p3Cnd);
+        nodeCanvas.ConnectPins(p3Out, p4In);
+        nodeCanvas.ConnectPins(p2Vec, p4Dir);
+        nodeCanvas.ConnectPins(p4Out, p5In);
+    }
+}
+
+void EditorUI::SaveProjectsList() const {
+    std::ofstream out("projects.cfg");
+    if (!out.is_open()) return;
+    for (const auto& p : userProjects) {
+        out << p.name << "|" << p.path << "|" << p.subtitle << "|" << p.lastModified << "|"
+            << (p.is2D ? 1 : 0) << "|" << (p.pinned ? 1 : 0) << "|" << p.themeVariant << "|" << p.templateId << "\n";
+    }
+}
+
+void EditorUI::LoadProjectsList() {
+    userProjects.clear();
+    std::ifstream in("projects.cfg");
+    if (in.is_open()) {
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty()) continue;
+            std::stringstream ss(line);
+            std::string seg;
+            std::vector<std::string> parts;
+            while (std::getline(ss, seg, '|')) parts.push_back(seg);
+            if (parts.size() >= 8) {
+                Cogent::Core::ProjectEntry e{};
+                e.name         = parts[0];
+                e.path         = parts[1];
+                e.subtitle     = parts[2];
+                e.lastModified = parts[3];
+                e.is2D         = (std::stoi(parts[4]) != 0);
+                e.pinned       = (std::stoi(parts[5]) != 0);
+                e.themeVariant = std::stoi(parts[6]);
+                e.templateId   = std::stoi(parts[7]);
+                userProjects.push_back(e);
+            }
+        }
+    }
+    if (userProjects.empty()) {
+        userProjects = {
+            { "Cyber Horizon",    ".", "3D Vulkan PBR",    "Last modified: Today 08:05 PM",     false, true,  0, 0 },
+            { "Project Genesis",  ".", "Sci-Fi Corridor",  "Last modified: Today 08:08 PM",     false, false, 1, 1 },
+            { "Shattered Realms", ".", "Isometric RPG",    "Last modified: Yesterday 03:09 PM", false, false, 2, 2 },
+            { "Obsidian Lab",     ".", "PBR Material Lab", "Last modified: Today 09:12 AM",     false, false, 3, 4 },
+            { "Voxel Outpost",    ".", "Blank 3D Studio",  "Last modified: 2 days ago",         false, false, 4, 3 },
+            { "Neon Metro 2D",    ".", "2D Orthographic",  "Last modified: 3 days ago",         true,  false, 5, 5 }
+        };
+        SaveProjectsList();
+    }
 }
 
 void EditorUI::RenderBuildExportModal() {

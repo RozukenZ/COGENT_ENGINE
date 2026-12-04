@@ -17,6 +17,15 @@ namespace Cogent::Editor::UI {
         return _nodes.back();
     }
 
+    void NodeCanvas::Clear() {
+        _nodes.clear();
+        _wires.clear();
+        _nodeIdCounter = 1;
+        _pinIdCounter = 100;
+        _selectedNodeId = 0;
+        _scrolling = { 0.0f, 0.0f };
+    }
+
     EditorNode* NodeCanvas::FindNode(uint32_t id) {
         for (auto& node : _nodes) {
             if (node.id == id) return &node;
@@ -176,7 +185,7 @@ namespace Cogent::Editor::UI {
             ImGui::TextColored(C::GoldPrimary, "BP");
             if (Theme::GetFonts().semibold) ImGui::PopFont();
             ImGui::SameLine();
-            ImGui::TextColored(C::TextPrimary, "PlayerController.bp");
+            ImGui::TextColored(C::TextPrimary, "%s", _graphName.c_str());
             ImGui::SameLine(0.0f, 16.0f);
             ImGui::TextColored(C::TextMuted, "|  %zu Nodes  |  %zu Wires  |  RMB Drag: Pan", _nodes.size(), _wires.size());
 
