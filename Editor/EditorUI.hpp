@@ -30,7 +30,7 @@ public:
     // [New] Check if Scene View is focused for Input
     bool isSceneViewFocused = false;
 
-    void Update(AppState& currentState, bool& showCursor, float& deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture = VK_NULL_HANDLE, std::function<void(int)> onSpawn = nullptr, glm::vec2* outSceneSize = nullptr, glm::vec2 textureSize = {0,0});
+    void Update(AppState& currentState, ProjectMode& projectMode, bool& showCursor, float& deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture = VK_NULL_HANDLE, std::function<void(int)> onSpawn = nullptr, glm::vec2* outSceneSize = nullptr, glm::vec2 textureSize = {0,0});
     void Draw(VkCommandBuffer commandBuffer);
     void Cleanup(VkDevice device);
     
@@ -38,7 +38,7 @@ public:
 private:
     void ApplyModernDarkTheme();
     void RenderLoadingScreen(AppState& currentState);
-    void RenderProjectHub(AppState& currentState, bool& showCursor);
+    void RenderProjectHub(AppState& currentState, ProjectMode& projectMode, bool& showCursor);
     void RenderEditorWorkspace(bool showCursor, float deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture, std::function<void(int)> onSpawn, glm::vec2* outSceneSize = nullptr, glm::vec2 textureSize = {0,0});
     void RenderHierarchy(std::vector<GameObject>& objects, int& selectedIndex, Camera& camera, std::function<void(int)> onSpawn);
     void RenderConsole(); // [New]

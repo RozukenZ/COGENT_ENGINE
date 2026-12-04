@@ -1,0 +1,948 @@
+{
+	"configurations" : 
+	[
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-Debug-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-Debug-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-Debug-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-Debug-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-Debug-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"build" : ".",
+					"jsonFile" : "directory-.-Debug-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"name" : "Debug",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-Debug-e1b83091003730f472f7.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-Debug-f74875473eae9fd8a456.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-Debug-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-Debug-56b8217ca6fd1e13a12a.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-Debug-71614f485d825c8f3224.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-Debug-be7aefa9fb7c92148060.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-Debug-0987814f44ef042fdfe4.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-Debug-ee9d67a46c0f4ed6b49c.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-Debug-ad312ec35e6be690472e.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-Debug-363bae7d15b3552573e9.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-Debug-acffe57bbd103d276970.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-Debug-31724eabe48101637d86.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-Debug-dc933cfe1becc3167ed8.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-Debug-55bf0f296ff0ac7f3857.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-Debug-bd43130f9cbb77f61e20.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-Debug-fd02c29db3197f7f5d7d.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		},
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-Release-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-Release-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-Release-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-Release-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-Release-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"build" : ".",
+					"jsonFile" : "directory-.-Release-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"name" : "Release",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-Release-e1b83091003730f472f7.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-Release-9ac039cc1664ef331f1f.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-Release-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-Release-c310dc286ec82ba88712.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-Release-c2acefadda3d61b893ae.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-Release-08bbefc9f0c43450fe2b.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-Release-6e21b30fa205f55b45ce.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-Release-c147be6c43964978916f.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-Release-350ed4f9bd1ae003fc68.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-Release-7fcb176d5092cffc6656.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-Release-333e204179f832f63269.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-Release-0dc77506a503c34d6793.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-Release-4a07d929ce1f7933a48a.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-Release-6794a3ed36bb15a53294.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-Release-537ce3f1d44b0b06557a.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-Release-af5c22cf78db3183685d.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		},
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-MinSizeRel-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-MinSizeRel-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-MinSizeRel-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-MinSizeRel-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-MinSizeRel-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"build" : ".",
+					"jsonFile" : "directory-.-MinSizeRel-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"name" : "MinSizeRel",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-MinSizeRel-e1b83091003730f472f7.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-MinSizeRel-1a18ac8308a0ccbed41f.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-MinSizeRel-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-MinSizeRel-837db6779aaf353a8578.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-MinSizeRel-d89d303a7ec2d6738438.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-MinSizeRel-c959bb25a1828414bdcd.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-MinSizeRel-6bf1f725800a051b3ecc.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-MinSizeRel-6c3f763d19f477f607ab.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-MinSizeRel-0dac15718e052ab1f35b.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-MinSizeRel-edf395dc35efc2afe737.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-MinSizeRel-86a7f9fd39391c5f7d74.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-MinSizeRel-fe27e4ab2fda5c2a502d.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-MinSizeRel-3683593e53fd92877a24.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-MinSizeRel-e22343d16770e264397e.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-MinSizeRel-5fed05433260447f3644.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-MinSizeRel-12f0f158e32e77e4bd01.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		},
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-RelWithDebInfo-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-RelWithDebInfo-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-RelWithDebInfo-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-RelWithDebInfo-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-RelWithDebInfo-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"build" : ".",
+					"jsonFile" : "directory-.-RelWithDebInfo-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"name" : "RelWithDebInfo",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-RelWithDebInfo-e1b83091003730f472f7.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-RelWithDebInfo-b21abffcf9723fc47941.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-RelWithDebInfo-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-RelWithDebInfo-80f97580eb4559616695.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-RelWithDebInfo-9d6a3a8fd484861a95db.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-RelWithDebInfo-f38db009baa9ebc6abef.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-RelWithDebInfo-44d991f753d31f79ea9d.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-RelWithDebInfo-573ccbeb65b9416d9b45.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-RelWithDebInfo-eec405b8ec21eace70d8.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-RelWithDebInfo-c040b1e4330518c422f0.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-RelWithDebInfo-306026d97aa0f3d13dcd.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-RelWithDebInfo-fc09212c709688b11f52.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-RelWithDebInfo-dde022f32a0cc144ffbf.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-RelWithDebInfo-a166d19e994b3957b055.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-RelWithDebInfo-0790eebee2ef4e321204.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-RelWithDebInfo-3c06594f05318d2e1be7.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "D:/MyProject/Backup_COGENT_ENGINE/build",
+		"source" : "D:/MyProject/Backup_COGENT_ENGINE"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 9
+	}
+}
