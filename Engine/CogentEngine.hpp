@@ -192,6 +192,7 @@ private:
     
     // Game State
     AppState currentState = AppState::LOADING;
+    ProjectMode projectMode = ProjectMode::MODE_3D;
     EditorUI editorUI;
     
     std::vector<Model> meshes; 

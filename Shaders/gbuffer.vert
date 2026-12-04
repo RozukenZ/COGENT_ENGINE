@@ -25,10 +25,15 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     float deltaTime;
 } ubo;
 
+// Must match ObjectPushConstant in C++
 layout(push_constant) uniform PushConsts {
     mat4 model;
     mat4 prevModel;
     vec4 color;
+    int id;
+    float metallic;
+    float roughness;
+    float emissive;
 } push;
 
 void main() {
@@ -37,7 +42,8 @@ void main() {
     
     fragPos = worldPos.xyz;
     fragColor = push.color.rgb * inColor; // Use push constant color * vertex color
-    fragNormal = mat3(push.model) * inNormal;
+    // Inverse-transpose keeps normals correct under non-uniform scaling
+    fragNormal = transpose(inverse(mat3(push.model))) * inNormal;
     fragTexCoord = inTexCoord;
 
     currClipPos = ubo.proj * ubo.view * worldPos;

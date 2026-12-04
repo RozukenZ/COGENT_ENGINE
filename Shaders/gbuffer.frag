@@ -11,7 +11,7 @@ layout(location = 5) in vec4 prevClipPos;
 // OUTPUT TO G-BUFFER (Must match GBuffer attachment order: 0=Position, 1=Normal, 2=Albedo, 3=Material, 4=Velocity)
 layout(location = 0) out vec4 outPosition;
 layout(location = 1) out vec4 outNormal;
-layout(location = 2) out vec4 outAlbedo;
+layout(location = 2) out vec4 outAlbedo;   // SRGB attachment: we write linear values
 layout(location = 3) out vec4 outMaterial;
 layout(location = 4) out vec4 outVelocity;
 
@@ -26,29 +26,29 @@ layout(push_constant) uniform PushConstants {
     int id;
     float metallic;
     float roughness;
+    float emissive;
 } pc;
 
 void main() {
-    // 1. POSITION: World-space position for Deferred Lighting
+    // 1. POSITION: World-space position for Deferred Lighting (w = 1 marks geometry)
     outPosition = vec4(fragPos, 1.0);
 
-    // 2. NORMAL: Normalized world-space normal
-    outNormal = vec4(normalize(fragNormal), 1.0);
+    // 2. NORMAL: Normalized world-space normal (two-sided: flip towards the viewer)
+    vec3 N = normalize(fragNormal);
+    if (!gl_FrontFacing) N = -N;
+    outNormal = vec4(N, 1.0);
 
-    // 3. ALBEDO: Object color * texture
+    // 3. ALBEDO: editor colors are authored in sRGB -> convert to linear
     vec4 texColor = texture(texSampler, fragTexCoord);
-    outAlbedo = vec4(fragColor * texColor.rgb, texColor.a);
+    vec3 albedo = pow(max(fragColor, vec3(0.0)), vec3(2.2)) * texColor.rgb;
+    outAlbedo = vec4(clamp(albedo, 0.0, 1.0), 1.0);
     
-    // 4. MATERIAL: R=Metallic, G=Roughness, B=AO, A=Unused
-    outMaterial = vec4(pc.metallic, pc.roughness, 1.0, 0.0);
+    // 4. MATERIAL: R=Metallic, G=Roughness, B=AO, A=Emissive (0..32 packed)
+    outMaterial = vec4(clamp(pc.metallic, 0.0, 1.0), clamp(pc.roughness, 0.02, 1.0), 1.0,
+                       clamp(pc.emissive / 32.0, 0.0, 1.0));
 
     // 5. VELOCITY: Screen space motion vector
     vec2 currNDC = currClipPos.xy / currClipPos.w;
     vec2 prevNDC = prevClipPos.xy / prevClipPos.w;
-    
-    // Convert NDC [-1, 1] to UV [0, 1] motion
-    vec2 currUV = currNDC * 0.5 + 0.5;
-    vec2 prevUV = prevNDC * 0.5 + 0.5;
-    
-    outVelocity = vec4(currUV - prevUV, 0.0, 0.0);
+    outVelocity = vec4((currNDC - prevNDC) * 0.5, 0.0, 0.0);
 }

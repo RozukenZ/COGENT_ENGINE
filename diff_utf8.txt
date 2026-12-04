@@ -1,0 +1,628 @@
+﻿diff --git a/Editor/EditorUI.cpp b/Editor/EditorUI.cpp
+index 6044986..ee40868 100644
+--- a/Editor/EditorUI.cpp
++++ b/Editor/EditorUI.cpp
+@@ -380,184 +380,401 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+     showCursor = true; 
+     
+     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove;
++    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.18f, 0.20f, 0.22f, 1.0f)); // Lighter dark grey for main bg
+     ImGui::Begin("Hub", nullptr, flags);
+ 
+-    // [LOG] Start Hub
+-    // LOG_INFO("Project Hub Rendered");
+-
+     ImGui::Columns(2, "HubSplit", false);
+     ImGui::SetColumnWidth(0, 320);
+ 
+     // --- LEFT SIDEBAR ---
+-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.10f, 1.0f));
++    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.12f, 0.14f, 1.0f)); // Darker for sidebar
+     ImGui::BeginChild("Sidebar", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar);
+     
+     ImGui::Dummy(ImVec2(0, 30));
+     
+-    // Logo
+-    ImGui::SetCursorPosX(40);
+-    ImGui::SetWindowFontScale(1.5f);
+-    ImGui::TextColored(ImVec4(0.35f, 0.65f, 1.00f, 1.0f), "COGENT");
++    // User profile text
++    ImGui::SetCursorPosX(30);
++    ImGui::SetWindowFontScale(1.6f);
++    ImGui::TextColored(ImVec4(0.9f, 0.9f, 0.9f, 1.0f), "Username");
+     ImGui::SetWindowFontScale(1.0f);
+-    ImGui::SetCursorPosX(40);
+-    ImGui::TextDisabled("Game Engine Hub");
+     
+     ImGui::Dummy(ImVec2(0, 40));
+     
+     // Navigation Buttons
+-    ImGui::Indent(25);
+-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
++    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
++    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.1f, 0.5f)); // Left align text
+     
+-    // Logic Tab Active Color
+-    ImVec4 activeBtn = ImVec4(0.35f, 0.40f, 0.45f, 1.0f); 
+-    ImVec4 normalBtn = ImVec4(0.25f, 0.25f, 0.30f, 1.0f);
++    ImVec4 activeBtn = ImVec4(0.25f, 0.30f, 0.35f, 1.0f); 
++    ImVec4 normalBtn = ImVec4(0.0f, 0.0f, 0.0f, 0.0f); // Transparent normal bg
++
++    auto DrawNavBtn = [&](const char* label, int tabIndex) {
++        ImGui::PushStyleColor(ImGuiCol_Button, selectedHubTab == tabIndex ? activeBtn : normalBtn);
++        ImGui::PushStyleColor(ImGuiCol_Text, selectedHubTab == tabIndex ? ImVec4(1,1,1,1) : ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
++        if (ImGui::Button(label, ImVec2(280, 50))) selectedHubTab = tabIndex;
++        ImGui::PopStyleColor(2);
++        ImGui::Dummy(ImVec2(0, 5));
++    };
+ 
+-    ImGui::PushStyleColor(ImGuiCol_Button, selectedHubTab == 0 ? activeBtn : normalBtn);
+-    if (ImGui::Button("PROJECTS", ImVec2(250, 50))) selectedHubTab = 0;
+-    ImGui::PopStyleColor();
+-    ImGui::Dummy(ImVec2(0, 8));
+-    
+-    ImGui::PushStyleColor(ImGuiCol_Button, selectedHubTab == 1 ? activeBtn : normalBtn);
+-    if (ImGui::Button("LEARN", ImVec2(250, 50))) selectedHubTab = 1;
+-    ImGui::PopStyleColor();
+-    ImGui::Dummy(ImVec2(0, 8));
+-    
+-    ImGui::PushStyleColor(ImGuiCol_Button, selectedHubTab == 2 ? activeBtn : normalBtn);
+-    if (ImGui::Button("COMMUNITY", ImVec2(250, 50))) selectedHubTab = 2;
+-    ImGui::PopStyleColor();
+-    ImGui::Dummy(ImVec2(0, 8));
+-    
+-    ImGui::PushStyleColor(ImGuiCol_Button, selectedHubTab == 3 ? activeBtn : normalBtn);
+-    if (ImGui::Button("SETTINGS", ImVec2(250, 50))) selectedHubTab = 3;
+-    ImGui::PopStyleColor();
+-    
+-    ImGui::PopStyleVar();
+-    ImGui::Unindent(25);
+-    
+-    // Footer
+-    ImGui::SetCursorPos(ImVec2(40, ImGui::GetWindowHeight() - 60));
+-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.55f, 1.0f));
+-    ImGui::Text("Version 1.0.0");
+-    ImGui::Text("Â© 2026 Cogent Studios");
+-    ImGui::PopStyleColor();
++    ImGui::Indent(20);
++    DrawNavBtn("Setting", 0);
++    DrawNavBtn("Privacy", 1);
++    DrawNavBtn("Appearance", 2);
++    DrawNavBtn("Accounts Setting", 3);
++    ImGui::Unindent(20);
+     
++    ImGui::PopStyleVar(2);
+     ImGui::EndChild();
+-    ImGui::PopStyleColor();
++    ImGui::PopStyleColor(); // Sidebar ChildBg
+ 
+     ImGui::NextColumn();
+ 
+     // --- RIGHT PANEL (CONTENT) ---
+     ImGui::BeginChild("MainContent", ImVec2(0, 0), false);
+     
+-    ImGui::Dummy(ImVec2(0, 30));
+-    
+-    if (selectedHubTab == 0) {
+-        // Header
+-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.96f, 0.98f, 1.0f));
++    ImGui::Dummy(ImVec2(0, 20));
++
++    if (ImGui::BeginTable("MainLayout", 2, ImGuiTableFlags_None)) {
++        ImGui::TableSetupColumn("Left", ImGuiTableColumnFlags_WidthStretch, 0.45f);
++        ImGui::TableSetupColumn("Right", ImGuiTableColumnFlags_WidthStretch, 0.55f);
++        ImGui::TableNextRow();
++        ImGui::TableSetColumnIndex(0); // Left half of right panel
++
++        // 1. Logo section
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.35f, 0.35f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.35f, 0.35f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f, 0.35f, 0.35f, 1.0f));
++        
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 30.0f); // Circle-ish
++        ImGui::Button("##LogoCircle", ImVec2(60, 60));
++        ImGui::PopStyleVar();
++        
++        ImGui::SameLine();
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
++        ImGui::Button("HERE Lies our logo", ImVec2(ImGui::GetContentRegionAvail().x - 10, 60));
++        ImGui::PopStyleVar();
++        ImGui::PopStyleColor(3);
++        
++        ImGui::Dummy(ImVec2(0, 30));
++
++        // 2. Welcome User
+         ImGui::SetWindowFontScale(1.8f);
+-        ImGui::Text("Recent Projects");
++        ImGui::Text("Welcome {user}");
+         ImGui::SetWindowFontScale(1.0f);
+-        ImGui::PopStyleColor();
+-        ImGui::TextDisabled("Continue where you left off");
+-        
++
+         ImGui::Dummy(ImVec2(0, 20));
++
++        // 3. Create New Projects (Large Button)
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.40f, 0.40f, 0.40f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.45f, 0.45f, 0.45f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.1f, 0.1f, 1.0f)); // Dark text like in wireframe
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 16.0f);
+         
+-        // Search
+-        ImGui::PushItemWidth(400);
+-        static char searchBuf[128] = "";
+-        ImGui::InputTextWithHint("##search", "Search projects...", searchBuf, 128);
+-        ImGui::PopItemWidth();
++        if (ImGui::Button("Create New Projects", ImVec2(ImGui::GetContentRegionAvail().x - 10, 200))) {
++            showNewProjectModal = true;
++        }
+         
+-        ImGui::Dummy(ImVec2(0, 20));
++        ImGui::Dummy(ImVec2(0, 15));
+ 
+-        // Project Cards Area
+-        ImGui::BeginChild("ProjectCards", ImVec2(0, -100), false);
++        // 4. 3D and 2D Buttons
++        float halfWidth = (ImGui::GetContentRegionAvail().x - 20) / 2.0f;
++        ImGui::Button("3D", ImVec2(halfWidth, 150));
++        ImGui::SameLine();
++        ImGui::Button("2D", ImVec2(halfWidth, 150));
+         
+-        // Card 1
+-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.14f, 0.17f, 1.0f));
+-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
++        ImGui::PopStyleVar(); // FrameRounding
++        ImGui::PopStyleColor(3); // Button, Hovered, Text
++
++        // Right Column
++        ImGui::TableSetColumnIndex(1);
+         
+-        ImGui::BeginChild("Card1", ImVec2(ImGui::GetContentRegionAvail().x, 100), true, ImGuiWindowFlags_NoScrollbar);
+-        ImGui::SetCursorPos(ImVec2(20, 20)); ImGui::SetWindowFontScale(1.3f); ImGui::Text("FPS Shooter Demo"); ImGui::SetWindowFontScale(1.0f);
+-        ImGui::SetCursorPos(ImVec2(20, 50)); ImGui::TextDisabled("D:/Dev/FPS_Demo");
+-        ImGui::SetCursorPos(ImVec2(20, 70)); ImGui::TextDisabled("Last modified: 2 hours ago");
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.40f, 0.40f, 0.40f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.45f, 0.45f, 0.45f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.1f, 0.1f, 1.0f)); // Dark text
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+         
+-        ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 120, 30));
+-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.65f, 1.00f, 1.0f));
+-        if (ImGui::Button("OPEN", ImVec2(100, 40))) { 
+-            LOG_INFO("Opening Demo Project: FPS Shooter");
+-            currentState = AppState::EDITOR; 
+-            showCursor = false; 
+-        }
+-        ImGui::PopStyleColor();
+-        ImGui::EndChild();
++        // Banner Box
++        ImGui::Button("Banner gambar untuk what news dll", ImVec2(ImGui::GetContentRegionAvail().x - 20, 220));
++        
++        ImGui::Dummy(ImVec2(0, 20));
++
++        // YOUR Project Header
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.30f, 0.30f, 1.0f)); // Darker grey for header
++        ImGui::Button("YOUR Project", ImVec2(ImGui::GetContentRegionAvail().x - 20, 120));
++        ImGui::PopStyleColor(); // Restore grey
++
++        // Carousel Background
++        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
++        ImGui::BeginChild("Carousel", ImVec2(ImGui::GetContentRegionAvail().x - 20, 250), false, ImGuiWindowFlags_NoScrollbar);
+         
+         ImGui::Dummy(ImVec2(0, 15));
++
++        float availableWidth = ImGui::GetContentRegionAvail().x;
++        float arrowWidth = 40.0f;
++        float spacing = 15.0f;
++        // 3 Cards spacing logic
++        float cardWidth = (availableWidth - (arrowWidth * 2) - (spacing * 4)) / 3.0f;
++        
++        // Left Arrow
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // Invisible bg
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
++        ImGui::SetWindowFontScale(2.5f);
++        ImGui::Button("<", ImVec2(arrowWidth, 160));
++        ImGui::SetWindowFontScale(1.0f);
++        ImGui::PopStyleColor(2);
+         
+-        // Card 2
+-        ImGui::BeginChild("Card2", ImVec2(ImGui::GetContentRegionAvail().x, 100), true, ImGuiWindowFlags_NoScrollbar);
+-        ImGui::SetCursorPos(ImVec2(20, 20)); ImGui::SetWindowFontScale(1.3f); ImGui::Text("RPG Open World"); ImGui::SetWindowFontScale(1.0f);
+-        ImGui::SetCursorPos(ImVec2(20, 50)); ImGui::TextDisabled("D:/Dev/RPG_Project");
+-        ImGui::SetCursorPos(ImVec2(20, 70)); ImGui::TextDisabled("Last modified: 1 day ago");
++        ImGui::SameLine(0, spacing);
++
++        // 3 Cards
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.50f, 0.50f, 0.50f, 1.0f)); // Light grey
+         
+-        ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 120, 30));
+-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.65f, 1.00f, 1.0f));
+-        if (ImGui::Button("OPEN##2", ImVec2(100, 40))) { 
+-            LOG_INFO("Opening Demo Project: RPG Open World");
++        if(ImGui::Button("Name:Projek 1\nLast Changed:", ImVec2(cardWidth, 160))) {
+             currentState = AppState::EDITOR; 
+             showCursor = false; 
+         }
++        ImGui::SameLine(0, spacing);
++        if(ImGui::Button("Name:Projek 2\nLast Changed:", ImVec2(cardWidth, 160))) {
++            currentState = AppState::EDITOR; 
++            showCursor = false; 
++        }
++        ImGui::SameLine(0, spacing);
++        if(ImGui::Button("Name:Projek 3\nLast Changed:", ImVec2(cardWidth, 160))) {
++            currentState = AppState::EDITOR; 
++            showCursor = false; 
++        }
++
+         ImGui::PopStyleColor();
+-        ImGui::EndChild();
++        ImGui::SameLine(0, spacing);
++
++        // Right Arrow
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // Invisible bg
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
++        ImGui::SetWindowFontScale(2.5f);
++        ImGui::Button(">", ImVec2(arrowWidth, 160));
++        ImGui::SetWindowFontScale(1.0f);
++        ImGui::PopStyleColor(2);
+         
++        ImGui::Dummy(ImVec2(0, 10));
++        
++        // Carousel Indicators (Circles)
++        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 150) / 2.0f);
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
++        ImGui::Button("##1", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##2", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##3", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##4", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##5", ImVec2(20, 20));
++        ImGui::PopStyleColor();
+         ImGui::PopStyleVar();
++
++        ImGui::EndChild();
++        ImGui::PopStyleColor(); // Carousel ChildBg
++
++        ImGui::PopStyleVar(); // FrameRounding
++        ImGui::PopStyleColor(3); // Button, Hovered, Text
++
++        ImGui::EndTable();
++    }
++    
++    // --- CREATE PROJECT OVERLAY ---
++    // If flag is active, render the Create Form INSTEAD of using a Popup
++    if (showNewProjectModal) {
++        // [1] DIMMER BACKGROUND
++        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->Pos);
++        ImGui::SetNextWindowSize(ImGui::GetMainViewport()->Size);
++        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0.7f));
++        ImGui::Begin("##Dimmer", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
++        ImGui::End();
+         ImGui::PopStyleColor();
+-        ImGui::EndChild(); // End ProjectCards
+ 
+-        // Action Buttons (Bottom)
++        // [2] CREATE PROJECT WINDOW (Floating, Centered)
++        ImVec2 center = ImGui::GetMainViewport()->GetCenter();
++        ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
++        ImGui::SetNextWindowSize(ImVec2(600, 450));
++        
++        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.14f, 1.0f));
++        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f); 
++        
++        ImGui::Begin("Create New Project", &showNewProjectModal, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking);
++        
++        ImGui::SetWindowFontScale(1.3f);
++        ImGui::TextColored(ImVec4(0.35f, 0.65f, 1.00f, 1.0f), "Create New Project");
++        ImGui::SetWindowFontScale(1.0f);
++        
+         ImGui::Dummy(ImVec2(0, 10));
++        ImGui::Separator();
++        ImGui::Dummy(ImVec2(0, 20));
+         
+-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.65f, 1.00f, 1.0f));
+-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
++        ImGui::Text("Project Name");
++        ImGui::Dummy(ImVec2(0, 5));
++        ImGui::PushItemWidth(-1);
+         
+-        // [FIX UTAMA] Logic Show New Project (Toggle Flag Overlay)
+-        if (ImGui::Button("NEW PROJECT", ImVec2(200, 50))) {
+-            LOG_INFO("Button [NEW PROJECT] Clicked");
+-            showNewProjectModal = true;
++        if (projectNameBuffer != nullptr) {
++             ImGui::InputTextWithHint("##Name", "Enter project name...", projectNameBuffer, 128);
+         }
+         
++        ImGui::PopItemWidth();
++        
++        ImGui::Dummy(ImVec2(0, 20));
++        ImGui::Text("Project Location");
++        ImGui::Dummy(ImVec2(0, 5));
++        
++        ImGui::PushItemWidth(-120);
++        
++        char pathBuf[256] = {0}; 
++        snprintf(pathBuf, sizeof(pathBuf), "%s", selectedPath.c_str());
++        
++        ImGui::InputText("##Path", pathBuf, 256, ImGuiInputTextFlags_ReadOnly);
++        ImGui::PopItemWidth();
++        
+         ImGui::SameLine();
+-        ImGui::PopStyleColor();
+-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.25f, 0.30f, 1.0f));
+         
+-        if (ImGui::Button("OPEN FROM DISK", ImVec2(200, 50))) { }
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.35f, 0.50f, 1.0f));
++        
++        if (ImGui::Button("Browse...", ImVec2(100, 0))) {
++#ifdef _WIN32
++            HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
++            IFileOpenDialog *pFileOpen;
++            hr = CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_ALL, IID_IFileOpenDialog, reinterpret_cast<void**>(&pFileOpen));
++            if (SUCCEEDED(hr)) {
++                DWORD dwOptions;
++                if (SUCCEEDED(pFileOpen->GetOptions(&dwOptions))) {
++                    pFileOpen->SetOptions(dwOptions | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
++                }
++                hr = pFileOpen->Show(GetForegroundWindow());
++                if (SUCCEEDED(hr)) {
++                    IShellItem *pItem;
++                    hr = pFileOpen->GetResult(&pItem);
++                    if (SUCCEEDED(hr)) {
++                        PWSTR pszFilePath;
++        
++        ImGui::Dummy(ImVec2(0, 30));
++
++        // 2. Welcome User
++        ImGui::SetWindowFontScale(1.8f);
++        ImGui::Text("Welcome {user}");
++        ImGui::SetWindowFontScale(1.0f);
++
++        ImGui::Dummy(ImVec2(0, 20));
++
++        // 3. Create New Projects (Large Button)
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.40f, 0.40f, 0.40f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.45f, 0.45f, 0.45f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.1f, 0.1f, 1.0f)); // Dark text like in wireframe
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 16.0f);
++        
++        if (ImGui::Button("Create New Projects", ImVec2(ImGui::GetContentRegionAvail().x - 10, 200))) {
++            showNewProjectModal = true;
++        }
+         
++        ImGui::Dummy(ImVec2(0, 15));
++
++        // 4. 3D and 2D Buttons
++        float halfWidth = (ImGui::GetContentRegionAvail().x - 20) / 2.0f;
++        ImGui::Button("3D", ImVec2(halfWidth, 150));
+         ImGui::SameLine();
+-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.2f, 0.8f, 1.0f));
+-        if (ImGui::Button("TEST SCENE", ImVec2(200, 50))) {
+-            LOG_INFO("Button [TEST SCENE] Clicked");
+-            currentState = AppState::EDITOR;
+-            showCursor = false;
++        ImGui::Button("2D", ImVec2(halfWidth, 150));
++        
++        ImGui::PopStyleVar(); // FrameRounding
++        ImGui::PopStyleColor(3); // Button, Hovered, Text
++
++        // Right Column
++        ImGui::TableSetColumnIndex(1);
++        
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.40f, 0.40f, 0.40f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.45f, 0.45f, 0.45f, 1.0f));
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.1f, 0.1f, 1.0f)); // Dark text
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
++        
++        // Banner Box
++        ImGui::Button("Banner gambar untuk what news dll", ImVec2(ImGui::GetContentRegionAvail().x - 20, 220));
++        
++        ImGui::Dummy(ImVec2(0, 20));
++
++        // YOUR Project Header
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.30f, 0.30f, 1.0f)); // Darker grey for header
++        ImGui::Button("YOUR Project", ImVec2(ImGui::GetContentRegionAvail().x - 20, 120));
++        ImGui::PopStyleColor(); // Restore grey
++
++        // Carousel Background
++        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
++        ImGui::BeginChild("Carousel", ImVec2(ImGui::GetContentRegionAvail().x - 20, 250), false, ImGuiWindowFlags_NoScrollbar);
++        
++        ImGui::Dummy(ImVec2(0, 15));
++
++        float availableWidth = ImGui::GetContentRegionAvail().x;
++        float arrowWidth = 40.0f;
++        float spacing = 15.0f;
++        // 3 Cards spacing logic
++        float cardWidth = (availableWidth - (arrowWidth * 2) - (spacing * 4)) / 3.0f;
++        
++        // Left Arrow
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // Invisible bg
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
++        ImGui::SetWindowFontScale(2.5f);
++        ImGui::Button("<", ImVec2(arrowWidth, 160));
++        ImGui::SetWindowFontScale(1.0f);
++        ImGui::PopStyleColor(2);
++        
++        ImGui::SameLine(0, spacing);
++
++        // 3 Cards
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.50f, 0.50f, 0.50f, 1.0f)); // Light grey
++        
++        if(ImGui::Button("Name:Projek 1\nLast Changed:", ImVec2(cardWidth, 160))) {
++            currentState = AppState::EDITOR; 
++            showCursor = false; 
++        }
++        ImGui::SameLine(0, spacing);
++        if(ImGui::Button("Name:Projek 2\nLast Changed:", ImVec2(cardWidth, 160))) {
++            currentState = AppState::EDITOR; 
++            showCursor = false; 
++        }
++        ImGui::SameLine(0, spacing);
++        if(ImGui::Button("Name:Projek 3\nLast Changed:", ImVec2(cardWidth, 160))) {
++            currentState = AppState::EDITOR; 
++            showCursor = false; 
+         }
++
+         ImGui::PopStyleColor();
++        ImGui::SameLine(0, spacing);
+ 
++        // Right Arrow
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // Invisible bg
++        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
++        ImGui::SetWindowFontScale(2.5f);
++        ImGui::Button(">", ImVec2(arrowWidth, 160));
++        ImGui::SetWindowFontScale(1.0f);
++        ImGui::PopStyleColor(2);
++        
++        ImGui::Dummy(ImVec2(0, 10));
++        
++        // Carousel Indicators (Circles)
++        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 150) / 2.0f);
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
++        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
++        ImGui::Button("##1", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##2", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##3", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##4", ImVec2(20, 20)); ImGui::SameLine();
++        ImGui::Button("##5", ImVec2(20, 20));
+         ImGui::PopStyleColor();
++        ImGui::PopStyleVar();
+ 
++        ImGui::EndChild();
++        ImGui::PopStyleColor(); // Carousel ChildBg
+ 
++        ImGui::PopStyleVar(); // FrameRounding
++        ImGui::PopStyleColor(3); // Button, Hovered, Text
+ 
+-        ImGui::PopStyleVar();
+-    } 
+-    else {
+-        ImGui::Dummy(ImVec2(0, 100));
+-        ImGui::SetCursorPosX(50);
+-        ImGui::TextDisabled("This section is under construction...");
++        ImGui::EndTable();
+     }
+-
++    
+     // --- CREATE PROJECT OVERLAY ---
+     // If flag is active, render the Create Form INSTEAD of using a Popup
+     if (showNewProjectModal) {
+         // [1] DIMMER BACKGROUND
+-        // Render a full-screen invisible window with a semi-transparent background to block input to the Hub
+         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->Pos);
+         ImGui::SetNextWindowSize(ImGui::GetMainViewport()->Size);
+         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0.7f));
+@@ -570,13 +787,10 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+         ImGui::SetNextWindowSize(ImVec2(600, 450));
+         
+-        // Styling for the Modal
+         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.14f, 1.0f));
+         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f); // Make input fields nicer
++        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f); 
+         
+-        // Use ImGui::Begin() to create a true floating window
+-        // Note: We use a unique name to ensure it's treated as a new window
+         ImGui::Begin("Create New Project", &showNewProjectModal, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking);
+         
+         ImGui::SetWindowFontScale(1.3f);
+@@ -591,7 +805,6 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         ImGui::Dummy(ImVec2(0, 5));
+         ImGui::PushItemWidth(-1);
+         
+-        // Ensure buffer is valid
+         if (projectNameBuffer != nullptr) {
+              ImGui::InputTextWithHint("##Name", "Enter project name...", projectNameBuffer, 128);
+         }
+@@ -604,7 +817,6 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         
+         ImGui::PushItemWidth(-120);
+         
+-        // Safer String Copy
+         char pathBuf[256] = {0}; 
+         snprintf(pathBuf, sizeof(pathBuf), "%s", selectedPath.c_str());
+         
+@@ -617,7 +829,6 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         
+         if (ImGui::Button("Browse...", ImVec2(100, 0))) {
+ #ifdef _WIN32
+-            // NATIVE WINDOWS FILE DIALOG
+             HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+             IFileOpenDialog *pFileOpen;
+             hr = CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_ALL, IID_IFileOpenDialog, reinterpret_cast<void**>(&pFileOpen));
+@@ -645,7 +856,7 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+                 pFileOpen->Release();
+             }
+ #else
+-            openFolderPopup = true; // Fallback to ImGui file browser on Linux/Mac
++            openFolderPopup = true;
+ #endif
+         }
+         
+@@ -655,15 +866,10 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         ImGui::Text("Project Template");
+         ImGui::Dummy(ImVec2(0, 10));
+         
+-        static int selectedTemplate = 0;
+-        ImGui::RadioButton("First Person", &selectedTemplate, 0); 
+-        ImGui::SameLine(200);
+-        ImGui::RadioButton("Third Person", &selectedTemplate, 1);
+-        ImGui::Dummy(ImVec2(0, 5));
+-        
+-        ImGui::RadioButton("Vehicle", &selectedTemplate, 2); 
++        static int selectedTemplate = 0; // 0 = 3D, 1 = 2D
++        ImGui::RadioButton("3D Project", &selectedTemplate, 0); 
+         ImGui::SameLine(200);
+-        ImGui::RadioButton("Blank", &selectedTemplate, 3);
++        ImGui::RadioButton("2D Project", &selectedTemplate, 1);
+         
+         ImGui::Dummy(ImVec2(0, 30));
+         ImGui::Separator();
+@@ -673,15 +879,13 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         ImGui::SetCursorPosX(ImGui::GetWindowWidth() - buttonWidth * 2 - 30);
+         
+         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.25f, 0.30f, 1.0f));
+-        
+         if (ImGui::Button("CANCEL", ImVec2(buttonWidth, 40))) {
+-            showNewProjectModal = false; // Just hide the overlay
++            showNewProjectModal = false;
+         }
+         ImGui::PopStyleColor();
+         
+         ImGui::SameLine();
+         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.65f, 1.00f, 1.0f));
+-        
+         if (ImGui::Button("CREATE", ImVec2(buttonWidth, 40))) {
+             if (std::string(projectNameBuffer).empty()) {
+                 // Warning logic...
+@@ -694,22 +898,15 @@ void EditorUI::RenderProjectHub(AppState& currentState, bool& showCursor) {
+         }
+         ImGui::PopStyleColor();
+         
+-        ImGui::End(); // End Create Project Window
+-        
+-        ImGui::PopStyleVar(); // Pop WindowRounding (Create Project)
+-        ImGui::PopStyleVar(); // Pop TitleBarRound (Create Project)
+-        ImGui::PopStyleColor(); // Pop WindowBg (Create Project)
++        ImGui::End();
++        ImGui::PopStyleVar(2);
++        ImGui::PopStyleColor();
+     }
+ 
+-
+-    // Old Modal Logic Removed
+-    
+     ImGui::EndChild();
+     ImGui::End();
++    ImGui::PopStyleColor();
+ }
+-
+-// ==================================================================================
+-//                          MODERN FOLDER BROWSER
+ // ==================================================================================
+ 
+ void EditorUI::RenderFolderBrowserModal() {

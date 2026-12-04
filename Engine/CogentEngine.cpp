@@ -341,9 +341,17 @@ void CogentEngine::mainLoop() {
             }
         }
 
-        editorUI.Update(currentState, showCursor, deltaTime, mainCamera, selectedObject, gameObjects, selectedObjectIndex, sceneDescriptorSet, [&](int meshID) {
-            spawnObject(meshID, glm::vec3(0, 0, 0)); 
+        AppState previousState = currentState;
+        editorUI.Update(currentState, projectMode, showCursor, deltaTime, mainCamera, selectedObject, gameObjects, selectedObjectIndex, sceneDescriptorSet, [&](int meshID) {
+            spawnObject(meshID, mainCamera.position + mainCamera.front * 5.0f); 
         }, &renderingViewportSize, { (float)swapchainExtent.width, (float)swapchainExtent.height });
+
+        // Transition Logic from PROJECT_MENU -> EDITOR
+        if (previousState == AppState::PROJECT_MENU && currentState == AppState::EDITOR) {
+            if (projectMode == ProjectMode::MODE_2D) {
+                mainCamera.set2DMode();
+            }
+        }
 
         LOG_INFO("MainLoop: EditorUI::Update returned");
 

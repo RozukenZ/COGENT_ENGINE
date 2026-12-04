@@ -6,6 +6,12 @@
 #include <array> 
 #include <string>
 #include <functional> // Required for std::hash
+#include <cstddef>    // offsetof
+
+enum class ProjectMode {
+    MODE_3D,
+    MODE_2D
+};
 
 // GLM Configuration
 #define GLM_FORCE_RADIANS
@@ -75,50 +81,54 @@ struct Vertex {
 // 2. UNIFORM BUFFER OBJECT (Camera Data)
 // Updated to support Animation (Time) and TAA (Previous Matrices)
 // ==========================================
+// NOTE: Layout is written out explicitly so it matches the GLSL std140 block
+// used by gbuffer/lighting/ssao/sss shaders byte-for-byte (352 bytes).
 struct CameraUBO {
-    // 1. Main Matrices
-    alignas(16) glm::mat4 view;       // Current View Matrix
-    alignas(16) glm::mat4 proj;       // Current Projection Matrix
+    // 1. Main Matrices                                   offset
+    glm::mat4 view;                                    //   0
+    glm::mat4 proj;                                    //  64
 
     // 2. Previous Matrices (Critical for TAA / Motion Blur)
-    alignas(16) glm::mat4 prevView;   
-    alignas(16) glm::mat4 prevProj;   
+    glm::mat4 prevView;                                // 128
+    glm::mat4 prevProj;                                // 192
 
     // 3. Position & Time Data
-    // Alignment trick: vec3 is 12 bytes. We add 'time' (4 bytes) right after
-    // to perfectly fit 16 bytes alignment. Efficient!
-    alignas(16) glm::vec3 viewPos;    // Eye Position (12 bytes)
-    float time;                       // Total time elapsed (4 bytes) -> Total 16 Bytes
+    glm::vec3 viewPos;                                 // 256
+    float time;                                        // 268
 
     // 4. Extra Data
-    alignas(16) float deltaTime;      // Time between frames (physics/anim speed)
-    float padding[3];                 // Padding to ensure structure alignment
+    float deltaTime;                                   // 272
+    float padding[3];                                  // 276
 
     // 5. Global Light Data (Sun)
-    alignas(16) glm::vec3 lightDirection;
-    alignas(16) glm::vec3 lightColor;
-    float lightIntensity;
-    float _pad5[3];
+    glm::vec3 lightDirection;                          // 288 (direction the light travels)
+    float _pad4;                                       // 300
+    glm::vec3 lightColor;                              // 304
+    float lightIntensity;                              // 316
     
     // 6. Cluster Info
-    alignas(16) glm::uvec4 gridDimensions;
-    alignas(8) glm::vec2 screenDimensions;
-    float zNear;
-    float zFar;
+    glm::uvec4 gridDimensions;                         // 320
+    glm::vec2 screenDimensions;                        // 336
+    float zNear;                                       // 344
+    float zFar;                                        // 348
 };
+static_assert(sizeof(CameraUBO) == 352, "CameraUBO must match the GLSL std140 layout");
+static_assert(offsetof(CameraUBO, lightDirection) == 288, "CameraUBO layout mismatch");
+static_assert(offsetof(CameraUBO, gridDimensions) == 320, "CameraUBO layout mismatch");
 
 // ==========================================
 // 3. PUSH CONSTANT (Per-Object Data)
 // ==========================================
 struct ObjectPushConstant {
-    glm::mat4 model;
-    glm::mat4 prevModel;
-    alignas(16) glm::vec4 color; // Default color (RGBA) -> Color Wheel control
-    int id; // Selection ID
-    float metallic;
-    float roughness;
-    int padding; // Padding for 16-byte alignment
+    glm::mat4 model = glm::mat4(1.0f);
+    glm::mat4 prevModel = glm::mat4(1.0f);
+    alignas(16) glm::vec4 color = glm::vec4(1.0f); // Albedo color (RGBA)
+    int id = -1; // Selection ID
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    float emissive = 0.0f; // Emission strength (HDR multiplier of albedo)
 };
+static_assert(sizeof(ObjectPushConstant) == 160, "ObjectPushConstant must stay 160 bytes");
 
 // ==========================================
 // 4. GLOBAL LIGHTING (Sun)
@@ -132,17 +142,36 @@ struct GlobalLightUBO {
 // ==========================================
 // 5. GAME OBJECT (Scene Representation)
 // ==========================================
+// Mesh IDs used by the engine's built-in primitive library
+enum PrimitiveMeshID : int {
+    MESH_CUBE = 0,     // unit cube  [-0.5, 0.5]^3
+    MESH_SPHERE = 1,   // radius 0.5
+    MESH_CAPSULE = 2,  // radius 0.5, height 2 (along local Z)
+    MESH_PLANE = 3,    // 10 x 10 quad on local XY (Z up)
+    MESH_COUNT = 4
+};
+
 struct GameObject {
-    std::string name;       // Name of the object (for editor)
-    glm::mat4 model;        // Transform model (position, rotation, scale)
-    glm::mat4 prevModel;    // Previous transform model for Motion Vectors
-    glm::vec4 color;        // Color for editor visualization
-    int id;                 // Unique ID for picking
-    int meshID;             // Added meshID to identify mesh type (0=Cube, 1=Sphere, etc.)
+    std::string name;                         // Name of the object (for editor)
+    glm::mat4 model = glm::mat4(1.0f);        // Transform model (position, rotation, scale)
+    glm::mat4 prevModel = glm::mat4(1.0f);    // Previous transform model for Motion Vectors
+    glm::vec4 color = glm::vec4(1.0f);        // Albedo color
+    int id = -1;                              // Unique ID for picking
+    int meshID = MESH_CUBE;                   // Mesh type (see PrimitiveMeshID)
     
     // PBR Properties
     float metallic = 0.0f;
     float roughness = 0.5f;
+    float emissive = 0.0f;                    // Self-illumination strength
+
+    // Point light component (object acts as a light source when enabled)
+    bool isLight = false;
+    glm::vec3 lightColor = glm::vec3(1.0f);
+    float lightIntensity = 20.0f;
+    float lightRange = 8.0f;
+
+    bool visible = true;
+    bool castShadows = true;
 
     // Bounding Volume (World Space) - Updated when model matrix changes
     // Using a simple struct or including Frustum header if safely forward declared.
@@ -158,6 +187,7 @@ struct GameObject {
         pc.id = id;
         pc.metallic = metallic;
         pc.roughness = roughness;
+        pc.emissive = emissive;
         return pc;
     }
     

@@ -21,6 +21,10 @@ public:
     // Camera options
     float movementSpeed;
     float mouseSensitivity;
+    
+    // 2D Options
+    bool isOrthographic;
+    float orthographicSize;
 
     Camera(glm::vec3 startPosition = glm::vec3(0.0f, 5.0f, 5.0f)) {
         position = startPosition;
@@ -29,6 +33,8 @@ public:
         pitch = -45.0f;
         movementSpeed = 2.5f;
         mouseSensitivity = 0.1f;
+        isOrthographic = false;
+        orthographicSize = 10.0f;
         updateCameraVectors();
     }
 
@@ -37,9 +43,24 @@ public:
     }
 
     glm::mat4 getProjectionMatrix(float aspectRatio = 1.777f) {
-        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspectRatio, 0.1f, 100.0f);
+        glm::mat4 proj;
+        if (isOrthographic) {
+            float halfWidth = orthographicSize * aspectRatio;
+            float halfHeight = orthographicSize;
+            proj = glm::ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, -100.0f, 100.0f);
+        } else {
+            proj = glm::perspective(glm::radians(45.0f), aspectRatio, 0.1f, 100.0f);
+        }
         proj[1][1] *= -1;
         return proj;
+    }
+    
+    void set2DMode() {
+        isOrthographic = true;
+        yaw = -90.0f;
+        pitch = 0.0f; // Look straight along Y
+        position = glm::vec3(0.0f, -20.0f, 0.0f); // Move back along Y, facing positive Y (since yaw = -90 and Z is up)
+        updateCameraVectors();
     }
 
     void processKeyboard(GLFWwindow* window, float deltaTime) {
