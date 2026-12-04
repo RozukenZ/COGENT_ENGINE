@@ -47,6 +47,25 @@ public:
                 << obj.lightColor.r << " " << obj.lightColor.g << " " << obj.lightColor.b << " "
                 << obj.lightIntensity << " " << obj.lightRange << "\n";
             out << "FLAGS " << (obj.visible ? 1 : 0) << " " << (obj.castShadows ? 1 : 0) << "\n";
+            out << "UUID " << obj.uuid << " " << obj.materialID << "\n";
+            out << "PHYSICS "
+                << (obj.physics.enabled ? 1 : 0) << " "
+                << static_cast<int>(obj.physics.motionType) << " "
+                << static_cast<int>(obj.physics.shapeType) << " "
+                << obj.physics.mass << " "
+                << obj.physics.friction << " "
+                << obj.physics.restitution << " "
+                << obj.physics.linearDamping << " "
+                << obj.physics.angularDamping << " "
+                << obj.physics.gravityFactor << " "
+                << (obj.physics.isSensor ? 1 : 0) << " "
+                << (obj.physics.lockRotation ? 1 : 0) << "\n";
+            if (!obj.meshAssetPath.empty()) {
+                out << "MESH_ASSET " << obj.meshAssetPath << "\n";
+            }
+            if (!obj.albedoTexPath.empty()) {
+                out << "ALBEDO_TEX " << obj.albedoTexPath << "\n";
+            }
         }
 
         out.close();
@@ -113,6 +132,27 @@ public:
                 ss >> vis >> shd;
                 current.visible = (vis != 0);
                 current.castShadows = (shd != 0);
+            } else if (tag == "UUID" && hasCurrent) {
+                ss >> current.uuid >> current.materialID;
+            } else if (tag == "PHYSICS" && hasCurrent) {
+                int en = 1, mt = 1, st = 0, sens = 0, lockR = 0;
+                ss >> en >> mt >> st
+                   >> current.physics.mass >> current.physics.friction >> current.physics.restitution
+                   >> current.physics.linearDamping >> current.physics.angularDamping >> current.physics.gravityFactor
+                   >> sens >> lockR;
+                current.physics.enabled = (en != 0);
+                current.physics.motionType = static_cast<PhysicsMotionType>(mt);
+                current.physics.shapeType  = static_cast<ColliderShapeType>(st);
+                current.physics.isSensor = (sens != 0);
+                current.physics.lockRotation = (lockR != 0);
+            } else if (tag == "MESH_ASSET" && hasCurrent) {
+                std::string p;
+                std::getline(ss >> std::ws, p);
+                current.meshAssetPath = p;
+            } else if (tag == "ALBEDO_TEX" && hasCurrent) {
+                std::string p;
+                std::getline(ss >> std::ws, p);
+                current.albedoTexPath = p;
             }
         }
         if (hasCurrent) loaded.push_back(current);

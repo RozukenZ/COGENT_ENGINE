@@ -62,6 +62,8 @@ struct EngineSettings {
     bool  showInfiniteGrid  = true;  // LIVE: toggles gridPipeline draw in GBuffer pass
     bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
     float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size
+    bool  smartGuidesEnabled   = true;  // LIVE: Canva-style magnetic guides & distance ruler
+    float smartGuideThreshold  = 0.18f; // LIVE: magnetic snap distance in meters
     bool  autoSaveEnabled   = true;
     int   autoSaveMinutes   = 5;
     int   undoLimit         = 50;    // LIVE: max Undo stack size
@@ -198,6 +200,8 @@ struct EngineSettings {
         out << "showInfiniteGrid=" << (showInfiniteGrid ? 1 : 0) << "\n";
         out << "gizmoSnap=" << (gizmoSnap ? 1 : 0) << "\n";
         out << "gizmoSnapStep=" << gizmoSnapStep << "\n";
+        out << "smartGuidesEnabled=" << (smartGuidesEnabled ? 1 : 0) << "\n";
+        out << "smartGuideThreshold=" << smartGuideThreshold << "\n";
         out << "uiFontScale=" << uiFontScale << "\n";
         out << "defaultProjectDir=" << defaultProjectDir << "\n";
         out << "defaultSceneFile=" << defaultSceneFile << "\n";
@@ -250,6 +254,8 @@ struct EngineSettings {
                 else if (k == "showInfiniteGrid") showInfiniteGrid = (std::stoi(v) != 0);
                 else if (k == "gizmoSnap") gizmoSnap = (std::stoi(v) != 0);
                 else if (k == "gizmoSnapStep") gizmoSnapStep = std::clamp(std::stof(v), 0.1f, 10.0f);
+                else if (k == "smartGuidesEnabled") smartGuidesEnabled = (std::stoi(v) != 0);
+                else if (k == "smartGuideThreshold") smartGuideThreshold = std::clamp(std::stof(v), 0.02f, 1.5f);
                 else if (k == "uiFontScale") uiFontScale = std::clamp(std::stof(v), 0.85f, 1.35f);
                 else if (k == "defaultProjectDir" && !v.empty()) defaultProjectDir = v;
                 else if (k == "defaultSceneFile" && !v.empty()) defaultSceneFile = v;

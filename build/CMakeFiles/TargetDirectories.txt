@@ -14,3 +14,5 @@ D:/MyProject/Backup_COGENT_ENGINE/build/CMakeFiles/test_analyzer.dir
 D:/MyProject/Backup_COGENT_ENGINE/build/CMakeFiles/test_has.dir
 D:/MyProject/Backup_COGENT_ENGINE/build/CMakeFiles/ALL_BUILD.dir
 D:/MyProject/Backup_COGENT_ENGINE/build/CMakeFiles/ZERO_CHECK.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/JoltPhysics/Build/CMakeFiles/Jolt.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/JoltPhysics/Build/CMakeFiles/ALL_BUILD.dir

@@ -9,8 +9,12 @@
 class Texture : public Cogent::Resources::StreamableResource {
 public:
     void load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const std::string& filepath);
+    bool loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const unsigned char* encodedData, size_t byteSize, const std::string& debugName);
     void createSolidColor(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255);
     void cleanup(VkDevice device);
+    bool isLoadedFromFallback() const { return isFallback; }
+    uint32_t getWidth() const { return width; }
+    uint32_t getHeight() const { return height; }
 
     // StreamableResource Implementation
     void loadCPU() override;

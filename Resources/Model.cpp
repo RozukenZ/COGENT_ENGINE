@@ -271,6 +271,15 @@ void Model::draw(VkCommandBuffer cmd) const {
     vkCmdDrawIndexed(cmd, indexCount, 1, 0, 0, 0);
 }
 
+void Model::drawInstanced(VkCommandBuffer cmd, uint32_t instanceCount, uint32_t firstInstance) const {
+    if (instanceCount == 0 || indexCount == 0) return;
+    VkBuffer vertexBuffers[] = {vertexBuffer};
+    VkDeviceSize offsets[] = {0};
+    vkCmdBindVertexBuffers(cmd, 0, 1, vertexBuffers, offsets);
+    vkCmdBindIndexBuffer(cmd, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd, indexCount, instanceCount, 0, 0, firstInstance);
+}
+
 void Model::cleanup(VkDevice device) {
     // [OLD BUG] Destroyed handles unconditionally without nulling them:
     // vkDestroyBuffer(device, indexBuffer, nullptr);

@@ -1,0 +1,504 @@
+#define NOMINMAX
+#include "AutoPositioning.hpp"
+#include "../UI/ThemeTokens.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+namespace Cogent::Editor::Tools {
+
+bool AutoPositioning::IsIndexSelected(int idx, const std::vector<int>& selectedIndices) {
+    return std::find(selectedIndices.begin(), selectedIndices.end(), idx) != selectedIndices.end();
+}
+
+void AutoPositioning::TranslateActor(GameObject& obj, const glm::vec3& delta) {
+    obj.model[3].x += delta.x;
+    obj.model[3].y += delta.y;
+    obj.model[3].z += delta.z;
+    obj.localModel = obj.model;
+    obj.aabbMin += delta;
+    obj.aabbMax += delta;
+}
+
+bool AutoPositioning::ProjectWorldToViewport(
+    const glm::vec3& worldPos,
+    const glm::mat4& viewProj,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize,
+    ImVec2& outScreenPos)
+{
+    glm::vec4 clip = viewProj * glm::vec4(worldPos, 1.0f);
+    if (clip.w <= 1e-4f) return false;
+    glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    if (ndc.z < 0.0f || ndc.z > 1.0f) return false;
+    // Camera::getProjectionMatrix already applies Vulkan Y-flip (ndc.y = -1 top, +1 bottom)
+    outScreenPos.x = vpOrigin.x + (ndc.x * 0.5f + 0.5f) * vpSize.x;
+    outScreenPos.y = vpOrigin.y + (ndc.y * 0.5f + 0.5f) * vpSize.y;
+    return true;
+}
+
+void AutoPositioning::DrawDashedLine(ImDrawList* dl, const ImVec2& a, const ImVec2& b, ImU32 col, float thickness, float dashLen, float gapLen) {
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1.0f) return;
+    float ux = dx / len;
+    float uy = dy / len;
+    float step = dashLen + gapLen;
+    for (float t = 0.0f; t < len; t += step) {
+        float tEnd = (std::min)(t + dashLen, len);
+        dl->AddLine(ImVec2(a.x + ux * t, a.y + uy * t),
+                    ImVec2(a.x + ux * tEnd, a.y + uy * tEnd),
+                    col, thickness);
+    }
+}
+
+SnapResult AutoPositioning::EvaluateMagneticSnap(
+    int activeIndex,
+    const std::vector<int>& selectedIndices,
+    std::vector<GameObject>& objects,
+    glm::mat4& activeModelMatrix,
+    float snapThreshold,
+    bool bypassSnap)
+{
+    SnapResult res{};
+    if (activeIndex < 0 || activeIndex >= static_cast<int>(objects.size())) return res;
+
+    const auto& activeObj = objects[activeIndex];
+    // Compute current moved AABB from previous AABB half-extent + new model translation
+    glm::vec3 prevCenter = (activeObj.aabbMin + activeObj.aabbMax) * 0.5f;
+    glm::vec3 halfExt    = (activeObj.aabbMax - activeObj.aabbMin) * 0.5f;
+    glm::vec3 posDelta   = glm::vec3(activeModelMatrix[3]) - glm::vec3(activeObj.model[3]);
+    glm::vec3 curCenter  = prevCenter + posDelta;
+    glm::vec3 curMin     = curCenter - halfExt;
+    glm::vec3 curMax     = curCenter + halfExt;
+
+    const char* axisNames[3] = { "X", "Y", "Z" };
+
+    float bestDist[3]  = { snapThreshold, snapThreshold, snapThreshold };
+    float bestDelta[3] = { 0.0f, 0.0f, 0.0f };
+    bool  foundAxis[3] = { false, false, false };
+    SmartGuideLine bestGuide[3];
+
+    // Nearest neighbor distance ruler tracking (horizontal X and Y)
+    float nearestGap = 12.0f;
+    bool hasRuler = false;
+    DistanceRuler bestRuler{};
+
+    for (int i = 0; i < static_cast<int>(objects.size()); ++i) {
+        if (i == activeIndex || IsIndexSelected(i, selectedIndices)) continue;
+        const auto& other = objects[i];
+        if (!other.visible) continue;
+
+        glm::vec3 oMin = other.aabbMin;
+        glm::vec3 oMax = other.aabbMax;
+        glm::vec3 oCenter = (oMin + oMax) * 0.5f;
+        glm::vec3 oSize = oMax - oMin;
+        bool isHugePlane = (oSize.x > 12.0f && oSize.y > 12.0f && oSize.z < 0.25f);
+
+        // Skip very distant objects for snappy performance
+        if (!isHugePlane && glm::length(oCenter - curCenter) > 35.0f) continue;
+
+        // Evaluate 5 alignment pairs per axis
+        for (int ax = 0; ax < 3; ++ax) {
+            if (isHugePlane && ax != 2) continue; // Only floor-snap Z on huge ground planes!
+
+            struct Candidate { float delta; float guideCoord; bool isFlush; const char* lbl; };
+            Candidate cands[5] = {
+                { oCenter[ax] - curCenter[ax], oCenter[ax], false, "Center" },
+                { oMin[ax]    - curMin[ax],    oMin[ax],    false, "Min"    },
+                { oMax[ax]    - curMax[ax],    oMax[ax],    false, "Max"    },
+                { oMax[ax]    - curMin[ax],    oMax[ax],    true,  "Flush"  },
+                { oMin[ax]    - curMax[ax],    oMin[ax],    true,  "Flush"  }
+            };
+
+            // For huge ground plane, only test resting ON TOP (oMax.z - curMin.z)
+            int startC = isHugePlane ? 3 : 0;
+            int endC   = isHugePlane ? 4 : 5;
+
+            for (int c = startC; c < endC; ++c) {
+                float d = std::abs(cands[c].delta);
+                if (d < bestDist[ax]) {
+                    bestDist[ax] = d;
+                    bestDelta[ax] = cands[c].delta;
+                    foundAxis[ax] = true;
+
+                    glm::vec3 pStart = curCenter;
+                    glm::vec3 pEnd   = oCenter;
+                    pStart[ax] = cands[c].guideCoord;
+                    pEnd[ax]   = cands[c].guideCoord;
+                    if (isHugePlane) {
+                        pStart = glm::vec3(curCenter.x - 1.5f, curCenter.y, oMax.z);
+                        pEnd   = glm::vec3(curCenter.x + 1.5f, curCenter.y, oMax.z);
+                    }
+
+                    SmartGuideLine g{};
+                    g.startWorld = pStart;
+                    g.endWorld   = pEnd;
+                    g.axis       = ax;
+                    g.isFlush    = cands[c].isFlush;
+                    g.badge      = isHugePlane ? "Floor Z" : (std::string(cands[c].lbl) + " " + axisNames[ax]);
+                    bestGuide[ax] = g;
+                }
+            }
+        }
+
+        // Compute Canva-style nearest gap distance ruler on X or Y
+        if (!isHugePlane) {
+            bool overlapY = (curMin.y <= oMax.y + 0.5f && curMax.y >= oMin.y - 0.5f);
+            bool overlapX = (curMin.x <= oMax.x + 0.5f && curMax.x >= oMin.x - 0.5f);
+            if (overlapY) {
+                float gapX = (curMin.x > oMax.x) ? (curMin.x - oMax.x) : ((oMin.x > curMax.x) ? (oMin.x - curMax.x) : -1.0f);
+                if (gapX > 0.05f && gapX < nearestGap) {
+                    nearestGap = gapX;
+                    hasRuler = true;
+                    float midY = (curCenter.y + oCenter.y) * 0.5f;
+                    float midZ = curCenter.z;
+                    bestRuler.axis = 0;
+                    bestRuler.distanceMeters = gapX;
+                    bestRuler.startWorld = glm::vec3((curMin.x > oMax.x) ? oMax.x : curMax.x, midY, midZ);
+                    bestRuler.endWorld   = glm::vec3((curMin.x > oMax.x) ? curMin.x : oMin.x, midY, midZ);
+                }
+            }
+            if (overlapX) {
+                float gapY = (curMin.y > oMax.y) ? (curMin.y - oMax.y) : ((oMin.y > curMax.y) ? (oMin.y - curMax.y) : -1.0f);
+                if (gapY > 0.05f && gapY < nearestGap) {
+                    nearestGap = gapY;
+                    hasRuler = true;
+                    float midX = (curCenter.x + oCenter.x) * 0.5f;
+                    float midZ = curCenter.z;
+                    bestRuler.axis = 1;
+                    bestRuler.distanceMeters = gapY;
+                    bestRuler.startWorld = glm::vec3(midX, (curMin.y > oMax.y) ? oMax.y : curMax.y, midZ);
+                    bestRuler.endWorld   = glm::vec3(midX, (curMin.y > oMax.y) ? curMin.y : oMin.y, midZ);
+                }
+            }
+        }
+    }
+
+    for (int ax = 0; ax < 3; ++ax) {
+        if (foundAxis[ax]) {
+            if (!bypassSnap) {
+                activeModelMatrix[3][ax] += bestDelta[ax];
+                res.appliedDelta[ax] = bestDelta[ax];
+                res.snappedAny = true;
+            }
+            res.guides.push_back(bestGuide[ax]);
+        }
+    }
+    if (hasRuler) {
+        res.rulers.push_back(bestRuler);
+    }
+    return res;
+}
+
+void AutoPositioning::DrawViewportOverlays(
+    ImDrawList* dl,
+    const SnapResult& snap,
+    const std::vector<int>& selectedIndices,
+    const std::vector<GameObject>& objects,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize)
+{
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+    namespace Theme = Cogent::Editor::Theme;
+    namespace C = Theme::Colors;
+
+    float aspect = vpSize.x / vpSize.y;
+    glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    // 1. Draw Hairline Gold 3D AABB wireframe around multi-selected actors (when >= 2 selected)
+    if (selectedIndices.size() >= 2) {
+        ImU32 boxCol = C::ToU32(ImVec4(0.83f, 0.69f, 0.22f, 0.72f));
+        static constexpr int edges[12][2] = {
+            {0,1},{1,2},{2,3},{3,0}, {4,5},{5,6},{6,7},{7,4}, {0,4},{1,5},{2,6},{3,7}
+        };
+        for (int idx : selectedIndices) {
+            if (idx < 0 || idx >= static_cast<int>(objects.size())) continue;
+            const auto& o = objects[idx];
+            glm::vec3 mn = o.aabbMin, mx = o.aabbMax;
+            glm::vec3 corners[8] = {
+                {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+                {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}
+            };
+            ImVec2 sc[8];
+            bool ok[8];
+            for (int k = 0; k < 8; ++k) ok[k] = ProjectWorldToViewport(corners[k], viewProj, vpOrigin, vpSize, sc[k]);
+            for (int e = 0; e < 12; ++e) {
+                if (ok[edges[e][0]] && ok[edges[e][1]]) {
+                    dl->AddLine(sc[edges[e][0]], sc[edges[e][1]], boxCol, 1.25f);
+                }
+            }
+        }
+    }
+
+    // 2. Draw Canva-style Smart Magnetic Guide Lines + Badges
+    for (const auto& g : snap.guides) {
+        ImVec2 pA, pB;
+        if (ProjectWorldToViewport(g.startWorld, viewProj, vpOrigin, vpSize, pA) &&
+            ProjectWorldToViewport(g.endWorld, viewProj, vpOrigin, vpSize, pB)) {
+            ImU32 lineCol = g.isFlush ? IM_COL32(56, 189, 248, 245) : C::ToU32(C::GoldHover);
+            DrawDashedLine(dl, pA, pB, lineCol, 1.8f, 7.0f, 4.0f);
+            dl->AddCircleFilled(pA, 3.5f, lineCol, 12);
+            dl->AddCircleFilled(pB, 3.5f, lineCol, 12);
+
+            ImVec2 mid((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f);
+            ImVec2 tSz = ImGui::CalcTextSize(g.badge.c_str());
+            ImVec2 b0(mid.x - tSz.x * 0.5f - 6.0f, mid.y - tSz.y * 0.5f - 3.0f);
+            ImVec2 b1(mid.x + tSz.x * 0.5f + 6.0f, mid.y + tSz.y * 0.5f + 3.0f);
+            dl->AddRectFilled(b0, b1, IM_COL32(11, 12, 14, 225), 4.0f);
+            dl->AddRect(b0, b1, lineCol, 4.0f, 0, 1.0f);
+            dl->AddText(ImVec2(b0.x + 6.0f, b0.y + 3.0f), lineCol, g.badge.c_str());
+        }
+    }
+
+    // 3. Draw Real-Time Distance Ruler Pills
+    for (const auto& r : snap.rulers) {
+        ImVec2 pA, pB;
+        if (ProjectWorldToViewport(r.startWorld, viewProj, vpOrigin, vpSize, pA) &&
+            ProjectWorldToViewport(r.endWorld, viewProj, vpOrigin, vpSize, pB)) {
+            ImU32 rulerCol = C::ToU32(C::GoldPrimary);
+            dl->AddLine(pA, pB, rulerCol, 1.4f);
+            dl->AddCircleFilled(pA, 2.5f, rulerCol, 8);
+            dl->AddCircleFilled(pB, 2.5f, rulerCol, 8);
+
+            char distLbl[32];
+            snprintf(distLbl, sizeof(distLbl), "%.2f m", r.distanceMeters);
+            ImVec2 mid((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f - 14.0f);
+            ImVec2 tSz = ImGui::CalcTextSize(distLbl);
+            ImVec2 b0(mid.x - tSz.x * 0.5f - 6.0f, mid.y - tSz.y * 0.5f - 2.0f);
+            ImVec2 b1(mid.x + tSz.x * 0.5f + 6.0f, mid.y + tSz.y * 0.5f + 2.0f);
+            dl->AddRectFilled(b0, b1, IM_COL32(14, 16, 20, 220), 4.0f);
+            dl->AddRect(b0, b1, C::ToU32(C::GoldBorderSoft), 4.0f, 0, 1.0f);
+            dl->AddText(ImVec2(b0.x + 6.0f, b0.y + 2.0f), C::ToU32(C::GoldHover), distLbl);
+        }
+    }
+
+    dl->PopClipRect();
+}
+
+void AutoPositioning::DrawPhysicsDebugBounds(
+    ImDrawList* dl,
+    const std::vector<GameObject>& objects,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize)
+{
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+
+    float aspect = vpSize.x / vpSize.y;
+    glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    static constexpr int edges[12][2] = {
+        {0,1},{1,2},{2,3},{3,0}, {4,5},{5,6},{6,7},{7,4}, {0,4},{1,5},{2,6},{3,7}
+    };
+
+    const size_t maxDraw = (std::min)(objects.size(), static_cast<size_t>(512));
+    for (size_t i = 0; i < maxDraw; ++i) {
+        const auto& o = objects[i];
+        if (!o.visible || !o.physics.enabled || o.isLight || o.meshID == MESH_EMPTY) continue;
+
+        ImU32 col = IM_COL32(82, 218, 255, 195); // Dynamic = Cyan
+        if (o.physics.isSensor) {
+            col = IM_COL32(248, 174, 58, 215);   // Sensor/Trigger = Warm Orange
+        } else if (o.physics.motionType == PhysicsMotionType::Static) {
+            col = IM_COL32(76, 212, 132, 185);   // Static = Emerald Green
+        } else if (o.physics.motionType == PhysicsMotionType::Kinematic) {
+            col = IM_COL32(198, 136, 255, 200);  // Kinematic = Violet
+        }
+
+        glm::vec3 mn = o.aabbMin;
+        glm::vec3 mx = o.aabbMax;
+        if (mx.z - mn.z < 0.02f) {
+            mn.z -= 0.10f; // Match Jolt plane slab thickness visually
+        }
+
+        glm::vec3 corners[8] = {
+            {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+            {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}
+        };
+        ImVec2 sc[8];
+        bool ok[8];
+        for (int k = 0; k < 8; ++k) ok[k] = ProjectWorldToViewport(corners[k], viewProj, vpOrigin, vpSize, sc[k]);
+        for (int e = 0; e < 12; ++e) {
+            if (ok[edges[e][0]] && ok[edges[e][1]]) {
+                dl->AddLine(sc[edges[e][0]], sc[edges[e][1]], col, 1.35f);
+            }
+        }
+    }
+
+    dl->PopClipRect();
+}
+
+bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
+    std::vector<int> valid;
+    for (int idx : selectedIndices) {
+        if (idx >= 0 && idx < static_cast<int>(objects.size())) valid.push_back(idx);
+    }
+    if (valid.size() < 2) return false;
+
+    int axis = 0;
+    int kind = 0; // 0=min, 1=center, 2=max
+    switch (mode) {
+        case AlignMode::MIN_X:    axis = 0; kind = 0; break;
+        case AlignMode::CENTER_X: axis = 0; kind = 1; break;
+        case AlignMode::MAX_X:    axis = 0; kind = 2; break;
+        case AlignMode::MIN_Y:    axis = 1; kind = 0; break;
+        case AlignMode::CENTER_Y: axis = 1; kind = 1; break;
+        case AlignMode::MAX_Y:    axis = 1; kind = 2; break;
+        case AlignMode::MIN_Z:    axis = 2; kind = 0; break;
+        case AlignMode::CENTER_Z: axis = 2; kind = 1; break;
+        case AlignMode::MAX_Z:    axis = 2; kind = 2; break;
+    }
+
+    float minV = std::numeric_limits<float>::max();
+    float maxV = std::numeric_limits<float>::lowest();
+    for (int idx : valid) {
+        minV = (std::min)(minV, objects[idx].aabbMin[axis]);
+        maxV = (std::max)(maxV, objects[idx].aabbMax[axis]);
+    }
+    float target = (kind == 0) ? minV : ((kind == 2) ? maxV : (minV + maxV) * 0.5f);
+
+    for (int idx : valid) {
+        auto& o = objects[idx];
+        float cur = (kind == 0) ? o.aabbMin[axis] : ((kind == 2) ? o.aabbMax[axis] : (o.aabbMin[axis] + o.aabbMax[axis]) * 0.5f);
+        glm::vec3 d(0.0f);
+        d[axis] = target - cur;
+        TranslateActor(o, d);
+    }
+    return true;
+}
+
+bool AutoPositioning::DistributeSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, int axis) {
+    axis = std::clamp(axis, 0, 2);
+    std::vector<int> valid;
+    for (int idx : selectedIndices) {
+        if (idx >= 0 && idx < static_cast<int>(objects.size())) valid.push_back(idx);
+    }
+    if (valid.size() < 3) return false;
+
+    std::sort(valid.begin(), valid.end(), [&](int a, int b) {
+        float ca = (objects[a].aabbMin[axis] + objects[a].aabbMax[axis]) * 0.5f;
+        float cb = (objects[b].aabbMin[axis] + objects[b].aabbMax[axis]) * 0.5f;
+        return ca < cb;
+    });
+
+    float firstMin = objects[valid.front()].aabbMin[axis];
+    float lastMax  = objects[valid.back()].aabbMax[axis];
+    float totalExtent = 0.0f;
+    for (int idx : valid) {
+        totalExtent += (objects[idx].aabbMax[axis] - objects[idx].aabbMin[axis]);
+    }
+    float totalSpan = lastMax - firstMin;
+    float gap = (totalSpan - totalExtent) / static_cast<float>(valid.size() - 1);
+
+    float cursor = objects[valid.front()].aabbMax[axis] + gap;
+    for (size_t i = 1; i + 1 < valid.size(); ++i) {
+        auto& o = objects[valid[i]];
+        float sz = o.aabbMax[axis] - o.aabbMin[axis];
+        glm::vec3 d(0.0f);
+        d[axis] = cursor - o.aabbMin[axis];
+        TranslateActor(o, d);
+        cursor += sz + gap;
+    }
+    return true;
+}
+
+bool AutoPositioning::DropToSurface(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects) {
+    bool movedAny = false;
+    for (int idx : selectedIndices) {
+        if (idx < 0 || idx >= static_cast<int>(objects.size())) continue;
+        auto& o = objects[idx];
+        glm::vec3 c = (o.aabbMin + o.aabbMax) * 0.5f;
+
+        float bestSurfaceZ = 0.0f; // Default floor Z=0
+        bool foundSurface = false;
+        for (int j = 0; j < static_cast<int>(objects.size()); ++j) {
+            if (j == idx || IsIndexSelected(j, selectedIndices)) continue;
+            const auto& other = objects[j];
+            if (!other.visible) continue;
+            if (c.x >= other.aabbMin.x && c.x <= other.aabbMax.x &&
+                c.y >= other.aabbMin.y && c.y <= other.aabbMax.y &&
+                other.aabbMax.z <= o.aabbMin.z + 0.05f) {
+                if (!foundSurface || other.aabbMax.z > bestSurfaceZ) {
+                    bestSurfaceZ = other.aabbMax.z;
+                    foundSurface = true;
+                }
+            }
+        }
+        float dz = bestSurfaceZ - o.aabbMin.z;
+        if (std::abs(dz) > 1e-4f) {
+            TranslateActor(o, glm::vec3(0.0f, 0.0f, dz));
+            movedAny = true;
+        }
+    }
+    return movedAny;
+}
+
+bool AutoPositioning::AutoGridArrange(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, float margin) {
+    std::vector<int> valid;
+    for (int idx : selectedIndices) {
+        if (idx >= 0 && idx < static_cast<int>(objects.size())) valid.push_back(idx);
+    }
+    if (valid.size() < 2) return false;
+
+    int cols = (std::max)(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(valid.size())))));
+    float maxCellX = 0.5f, maxCellY = 0.5f;
+    glm::vec3 groupCenter(0.0f);
+    float minFloorZ = std::numeric_limits<float>::max();
+
+    for (int idx : valid) {
+        const auto& o = objects[idx];
+        glm::vec3 sz = o.aabbMax - o.aabbMin;
+        maxCellX = (std::max)(maxCellX, sz.x);
+        maxCellY = (std::max)(maxCellY, sz.y);
+        groupCenter += (o.aabbMin + o.aabbMax) * 0.5f;
+        minFloorZ = (std::min)(minFloorZ, o.aabbMin.z);
+    }
+    groupCenter /= static_cast<float>(valid.size());
+
+    float stepX = maxCellX + margin;
+    float stepY = maxCellY + margin;
+    int rows = (static_cast<int>(valid.size()) + cols - 1) / cols;
+    float startX = groupCenter.x - (cols - 1) * stepX * 0.5f;
+    float startY = groupCenter.y - (rows - 1) * stepY * 0.5f;
+
+    for (size_t i = 0; i < valid.size(); ++i) {
+        int col = static_cast<int>(i) % cols;
+        int row = static_cast<int>(i) / cols;
+        auto& o = objects[valid[i]];
+        glm::vec3 curC = (o.aabbMin + o.aabbMax) * 0.5f;
+        glm::vec3 d(
+            (startX + col * stepX) - curC.x,
+            (startY + row * stepY) - curC.y,
+            minFloorZ - o.aabbMin.z
+        );
+        TranslateActor(o, d);
+    }
+    return true;
+}
+
+bool AutoPositioning::CenterOnOrigin(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects) {
+    std::vector<int> valid;
+    for (int idx : selectedIndices) {
+        if (idx >= 0 && idx < static_cast<int>(objects.size())) valid.push_back(idx);
+    }
+    if (valid.empty()) return false;
+
+    glm::vec3 avg(0.0f);
+    for (int idx : valid) avg += (objects[idx].aabbMin + objects[idx].aabbMax) * 0.5f;
+    avg /= static_cast<float>(valid.size());
+
+    for (int idx : valid) {
+        TranslateActor(objects[idx], glm::vec3(-avg.x, -avg.y, 0.0f));
+    }
+    return true;
+}
+
+} // namespace Cogent::Editor::Tools

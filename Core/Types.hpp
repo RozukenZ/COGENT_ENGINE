@@ -7,6 +7,27 @@
 #include <string>
 #include <functional> // Required for std::hash
 #include <cstddef>    // offsetof
+#include <cstdint>
+#include <atomic>
+#include <chrono>
+
+namespace Cogent::Core {
+    // Fast globally-unique 64-bit UUID generator (SplitMix64 + atomic counter)
+    inline uint64_t GenerateUUID() {
+        static std::atomic<uint64_t> counter{
+            static_cast<uint64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count()) ^ 0x9E3779B97F4A7C15ULL
+        };
+        uint64_t z = counter.fetch_add(1, std::memory_order_relaxed) + 0x9E3779B97F4A7C15ULL;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        z = z ^ (z >> 31);
+        return (z == 0) ? 1ULL : z;
+    }
+}
+
+// Phase 1 Scale-Up Constants (Bindless Textures + GPU Instancing)
+static constexpr uint32_t MAX_BINDLESS_TEXTURES = 64;
+static constexpr uint32_t MAX_GPU_INSTANCES     = 65536;
 
 enum class ProjectMode {
     MODE_3D,
@@ -21,6 +42,21 @@ enum class ProjectMode {
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp> // [FIX] Required for glm::value_ptr
 #include <glm/gtx/hash.hpp> // Automatically handles hash for vec2, vec3, etc.
+
+struct alignas(16) GPUInstanceData {
+    glm::mat4  model        = glm::mat4(1.0f); //   0..63
+    glm::mat4  prevModel    = glm::mat4(1.0f); //  64..127
+    glm::vec4  color        = glm::vec4(1.0f); // 128..143
+    glm::vec4  pbrParams    = glm::vec4(0.0f, 0.5f, 0.0f, 0.0f); // 144..159: x=metallic, y=roughness, z=emissive, w=float(objectId)
+    glm::uvec4 materialData = glm::uvec4(0u);  // 160..175: x=materialId, y=albedoTexIdx, z=normalTexIdx, w=flags
+};
+static_assert(sizeof(GPUInstanceData) == 176, "GPUInstanceData must match GLSL std430 layout (176 bytes)");
+
+struct DrawBatch {
+    int      meshID        = 0;
+    uint32_t firstInstance = 0;
+    uint32_t instanceCount = 0;
+};
 
 // ==========================================
 // 1. VERTEX STRUCT
@@ -147,15 +183,49 @@ struct GlobalLightUBO {
 // 5. GAME OBJECT (Scene Representation)
 // ==========================================
 // Mesh IDs used by the engine's built-in primitive library
+// [OLD CODE] enum PrimitiveMeshID : int { MESH_CUBE = 0, MESH_SPHERE = 1, MESH_CAPSULE = 2, MESH_PLANE = 3, MESH_COUNT = 4 };
 enum PrimitiveMeshID : int {
-    MESH_CUBE = 0,     // unit cube  [-0.5, 0.5]^3
-    MESH_SPHERE = 1,   // radius 0.5
-    MESH_CAPSULE = 2,  // radius 0.5, height 2 (along local Z)
-    MESH_PLANE = 3,    // 10 x 10 quad on local XY (Z up)
-    MESH_COUNT = 4
+    MESH_EMPTY    = -1, // Transform-only group/actor (no geometry drawn)
+    MESH_CUBE     = 0,  // unit cube  [-0.5, 0.5]^3
+    MESH_SPHERE   = 1,  // radius 0.5
+    MESH_CAPSULE  = 2,  // radius 0.5, height 2 (along local Z)
+    MESH_PLANE    = 3,  // 10 x 10 quad on local XY (Z up)
+    MESH_CYLINDER = 4,  // radius 0.5, height 1.5 (along local Z)
+    MESH_CONE     = 5,  // radius 0.5, height 1.4 (along local Z)
+    MESH_TORUS    = 6,  // majorR 0.55, minorR 0.20 (on XY plane, Z up)
+    MESH_COUNT    = 7
+};
+
+// [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
+enum class PhysicsMotionType : int {
+    Static    = 0,
+    Dynamic   = 1,
+    Kinematic = 2
+};
+
+enum class ColliderShapeType : int {
+    Box      = 0,
+    Sphere   = 1,
+    Capsule  = 2,
+    Cylinder = 3
+};
+
+struct PhysicsComponent {
+    bool              enabled        = true;
+    PhysicsMotionType motionType     = PhysicsMotionType::Dynamic;
+    ColliderShapeType shapeType      = ColliderShapeType::Box;
+    float             mass           = 1.0f;
+    float             friction       = 0.60f;
+    float             restitution    = 0.45f;
+    float             linearDamping  = 0.05f;
+    float             angularDamping = 0.05f;
+    float             gravityFactor  = 1.0f;
+    bool              isSensor       = false;
+    bool              lockRotation   = false;
 };
 
 struct GameObject {
+    uint64_t uuid = Cogent::Core::GenerateUUID(); // Globally unique persistent Actor ID (Save/Anim/Blueprint/Collab)
     std::string name;                         // Name of the object (for editor)
     glm::mat4 model = glm::mat4(1.0f);        // World-space transform model
     glm::mat4 localModel = glm::mat4(1.0f);   // Local-space transform (relative to parentId if >= 0)
@@ -163,7 +233,10 @@ struct GameObject {
     glm::vec4 color = glm::vec4(1.0f);        // Albedo color
     int id = -1;                              // Unique ID for picking
     int parentId = -1;                        // Scene Hierarchy parent object ID (-1 = root)
-    int meshID = MESH_CUBE;                   // Mesh type (see PrimitiveMeshID)
+    int meshID = MESH_CUBE;                   // Mesh type (see PrimitiveMeshID or AssetRegistry MeshHandle)
+    uint32_t materialID = 0;                  // AssetRegistry MaterialHandle (0 = Default PBR Material)
+    std::string meshAssetPath;                // Imported .fbx/.gltf/.glb/.obj source path (empty for built-in primitives)
+    std::string albedoTexPath;                // Imported texture path for SceneSerializer persistence
     
     // PBR Properties
     float metallic = 0.0f;
@@ -178,6 +251,9 @@ struct GameObject {
 
     bool visible = true;
     bool castShadows = true;
+
+    // [PHASE 4] RigidBody & Collider properties (simulated by Jolt Physics in Play Mode)
+    PhysicsComponent physics{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

@@ -14,6 +14,7 @@ public:
     void loadModel(VkDevice device, VkPhysicalDevice physDevice, const std::string& filepath);
     void loadModel(GraphicsDevice& graphicsDevice, const std::string& filepath);
     void draw(VkCommandBuffer cmd) const; 
+    void drawInstanced(VkCommandBuffer cmd, uint32_t instanceCount, uint32_t firstInstance) const;
     void cleanup(VkDevice device);
 
     // Fungsi load data manual (untuk Primitive Mesh)

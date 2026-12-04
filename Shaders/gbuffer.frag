@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_nonuniform_qualifier : require
 
 // INPUT FROM VERTEX SHADER
 layout(location = 0) in vec3 fragPos;
@@ -7,6 +8,8 @@ layout(location = 2) in vec3 fragNormal;
 layout(location = 3) in vec2 fragTexCoord;
 layout(location = 4) in vec4 currClipPos;
 layout(location = 5) in vec4 prevClipPos;
+layout(location = 6) in vec4 fragPbrParams;
+layout(location = 7) flat in uint fragAlbedoTexIdx;
 
 // OUTPUT TO G-BUFFER (Must match GBuffer attachment order: 0=Position, 1=Normal, 2=Albedo, 3=Material, 4=Velocity)
 layout(location = 0) out vec4 outPosition;
@@ -15,10 +18,11 @@ layout(location = 2) out vec4 outAlbedo;   // SRGB attachment: we write linear v
 layout(location = 3) out vec4 outMaterial;
 layout(location = 4) out vec4 outVelocity;
 
-// INPUT TEXTURE (SET 1)
-layout(set = 1, binding = 0) uniform sampler2D texSampler;
+// [PHASE 1] Bindless Material Texture Array (SET 1, Binding 0 — MAX_BINDLESS_TEXTURES = 64)
+layout(set = 1, binding = 0) uniform sampler2D texSamplers[64];
 
-// PUSH CONSTANT (Must match ObjectPushConstant in C++)
+/* [OLD CODE] Single global texture & push constants replaced by Bindless Texture Array + GPU Instancing:
+layout(set = 1, binding = 0) uniform sampler2D texSampler;
 layout(push_constant) uniform PushConstants {
     mat4 model;
     mat4 prevModel;
@@ -28,6 +32,7 @@ layout(push_constant) uniform PushConstants {
     float roughness;
     float emissive;
 } pc;
+*/
 
 void main() {
     // 1. POSITION: World-space position for Deferred Lighting (w = 1 marks geometry)
@@ -38,14 +43,15 @@ void main() {
     if (!gl_FrontFacing) N = -N;
     outNormal = vec4(N, 1.0);
 
-    // 3. ALBEDO: editor colors are authored in sRGB -> convert to linear
-    vec4 texColor = texture(texSampler, fragTexCoord);
+    // 3. ALBEDO: editor colors are authored in sRGB -> convert to linear & multiply by per-material texture
+    uint texIdx = min(fragAlbedoTexIdx, 63u);
+    vec4 texColor = texture(texSamplers[nonuniformEXT(texIdx)], fragTexCoord);
     vec3 albedo = pow(max(fragColor, vec3(0.0)), vec3(2.2)) * texColor.rgb;
     outAlbedo = vec4(clamp(albedo, 0.0, 1.0), 1.0);
     
     // 4. MATERIAL: R=Metallic, G=Roughness, B=AO, A=Emissive (0..32 packed)
-    outMaterial = vec4(clamp(pc.metallic, 0.0, 1.0), clamp(pc.roughness, 0.02, 1.0), 1.0,
-                       clamp(pc.emissive / 32.0, 0.0, 1.0));
+    outMaterial = vec4(clamp(fragPbrParams.x, 0.0, 1.0), clamp(fragPbrParams.y, 0.02, 1.0), 1.0,
+                       clamp(fragPbrParams.z / 32.0, 0.0, 1.0));
 
     // 5. VELOCITY: Screen space motion vector
     vec2 currNDC = currClipPos.xy / currClipPos.w;

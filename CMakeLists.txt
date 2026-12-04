@@ -20,6 +20,21 @@ execute_process(
 find_package(Vulkan REQUIRED)
 find_package(Threads REQUIRED)
 
+# [PHASE 4] Real Physics Engine — Jolt Physics v5.2.0 (MIT, Lock-Free Multi-Threaded)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+add_subdirectory(Vendor/JoltPhysics/Build)
+
 # Setup Path SDK Manual
 set(GLFW_INCLUDE_DIR "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include")
 set(GLFW_LIBRARY_DIR "D:/SDK/GLFW/glfw-3.4.bin.WIN64/lib-vc2022")
@@ -38,6 +53,9 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/LightingPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetImporter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Streaming/Streamer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VulkanUtils.hpp
@@ -52,6 +70,7 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/imgui/imgui_tables.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/imgui/imgui_widgets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/EditorUI.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/Tools/AutoPositioning.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/UIContext.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CommandPalette.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/DockingSystem.cpp
@@ -60,6 +79,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ImGuizmo/ImGuizmo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/RayTracer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Engine/CogentEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
@@ -106,13 +127,18 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry
     "${CMAKE_CURRENT_SOURCE_DIR}/RayTracing"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf"
 )
 
+# [OLD CODE] target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan "${GLFW_LIBRARY_DIR}/glfw3.lib")
 target_link_libraries(${PROJECT_NAME} PRIVATE 
     Vulkan::Vulkan 
     "${GLFW_LIBRARY_DIR}/glfw3.lib"
+    Jolt
 )
 
 add_executable(test_glfw test_glfw.cpp)

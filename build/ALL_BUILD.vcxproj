@@ -178,6 +178,10 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
       <Project>{BEFBFF79-33B7-3B41-B1D5-82971E56AA4A}</Project>
       <Name>COGENT_Engine</Name>
     </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\JoltPhysics\Build\Jolt.vcxproj">
+      <Project>{67A99411-DFC6-3761-A090-F5ED7405DD9F}</Project>
+      <Name>Jolt</Name>
+    </ProjectReference>
     <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\test_ai.vcxproj">
       <Project>{834A279B-F4D6-3698-A79F-06BF132D09AF}</Project>
       <Name>test_ai</Name>

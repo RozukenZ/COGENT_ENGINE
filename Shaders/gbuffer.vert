@@ -13,6 +13,8 @@ layout(location = 2) out vec3 fragNormal;
 layout(location = 3) out vec2 fragTexCoord;
 layout(location = 4) out vec4 currClipPos;
 layout(location = 5) out vec4 prevClipPos;
+layout(location = 6) out vec4 fragPbrParams;
+layout(location = 7) flat out uint fragAlbedoTexIdx;
 
 // UBO Camera (Set 0) - Must match C++ CameraUBO struct exactly
 layout(set = 0, binding = 0) uniform CameraUBO {
@@ -28,7 +30,20 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     float _pad3;
 } ubo;
 
-// Must match ObjectPushConstant in C++
+// [PHASE 1] GPU Instancing SSBO (Set 1, Binding 1) - Must match C++ GPUInstanceData (176 bytes)
+struct GPUInstanceData {
+    mat4  model;
+    mat4  prevModel;
+    vec4  color;
+    vec4  pbrParams;    // x=metallic, y=roughness, z=emissive, w=objectId
+    uvec4 materialData; // x=materialId, y=albedoTexIdx, z=normalTexIdx, w=flags
+};
+
+layout(std430, set = 1, binding = 1) readonly buffer InstanceSSBO {
+    GPUInstanceData instances[];
+} instanceBuf;
+
+/* [OLD CODE] Per-object push constants replaced by GPU Instancing SSBO:
 layout(push_constant) uniform PushConsts {
     mat4 model;
     mat4 prevModel;
@@ -38,16 +53,21 @@ layout(push_constant) uniform PushConsts {
     float roughness;
     float emissive;
 } push;
+*/
 
 void main() {
-    vec4 worldPos = push.model * vec4(inPosition, 1.0);
-    vec4 prevWorldPos = push.prevModel * vec4(inPosition, 1.0);
+    GPUInstanceData inst = instanceBuf.instances[gl_InstanceIndex];
+
+    vec4 worldPos = inst.model * vec4(inPosition, 1.0);
+    vec4 prevWorldPos = inst.prevModel * vec4(inPosition, 1.0);
     
     fragPos = worldPos.xyz;
-    fragColor = push.color.rgb * inColor; // Use push constant color * vertex color
+    fragColor = inst.color.rgb * inColor;
     // Inverse-transpose keeps normals correct under non-uniform scaling
-    fragNormal = transpose(inverse(mat3(push.model))) * inNormal;
+    fragNormal = transpose(inverse(mat3(inst.model))) * inNormal;
     fragTexCoord = inTexCoord;
+    fragPbrParams = inst.pbrParams;
+    fragAlbedoTexIdx = inst.materialData.y;
 
     // [OLD BUG] currClipPos used jittered ubo.proj while prevClipPos used unjittered ubo.prevProj,
     // causing non-zero motion vectors on stationary objects and TAA smearing!

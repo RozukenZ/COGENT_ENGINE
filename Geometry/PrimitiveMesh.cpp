@@ -228,3 +228,85 @@ void PrimitiveMesh::createCapsule(float radius, float height, int sectors, int s
         }
     }
 }
+
+// ==========================================
+// 6. CONE (Z-Up, apex at +height/2, base cap at -height/2)
+// ==========================================
+void PrimitiveMesh::createCone(float radius, float height, int sectors) {
+    vertices.clear(); indices.clear();
+    if (sectors < 3) sectors = 3;
+
+    float halfH = height * 0.5f;
+    float slopeLen = std::sqrt(radius * radius + height * height);
+    float nz = radius / slopeLen;
+    float nxy = height / slopeLen;
+
+    // Side surface
+    for (int i = 0; i <= sectors; ++i) {
+        float u = static_cast<float>(i) / static_cast<float>(sectors);
+        float theta = u * 2.0f * PI;
+        float ct = cosf(theta), st = sinf(theta);
+        glm::vec3 n = glm::normalize(glm::vec3(ct * nxy, st * nxy, nz));
+        // Apex vertex per sector for clean shading
+        vertices.push_back({{0.0f, 0.0f, halfH}, {1,1,1}, n, {u, 1.0f}});
+        vertices.push_back({{radius * ct, radius * st, -halfH}, {1,1,1}, n, {u, 0.0f}});
+    }
+    for (int i = 0; i < sectors; ++i) {
+        int apex = i * 2;
+        int b1   = i * 2 + 1;
+        int b2   = (i + 1) * 2 + 1;
+        indices.push_back(b1); indices.push_back(b2); indices.push_back(apex);
+    }
+
+    // Bottom cap (-Z normal, CCW from -Z)
+    int baseCenter = static_cast<int>(vertices.size());
+    vertices.push_back({{0.0f, 0.0f, -halfH}, {1,1,1}, {0,0,-1}, {0.5f, 0.5f}});
+    for (int i = 0; i <= sectors; ++i) {
+        float theta = static_cast<float>(i) / static_cast<float>(sectors) * 2.0f * PI;
+        float x = radius * cosf(theta), y = radius * sinf(theta);
+        vertices.push_back({{x, y, -halfH}, {1,1,1}, {0,0,-1}, {(x / radius + 1.0f) * 0.5f, (y / radius + 1.0f) * 0.5f}});
+    }
+    for (int i = 0; i < sectors; ++i) {
+        indices.push_back(baseCenter);
+        indices.push_back(baseCenter + 1 + i + 1);
+        indices.push_back(baseCenter + 1 + i);
+    }
+}
+
+// ==========================================
+// 7. TORUS (XY-plane ring, Z-up, CCW winding)
+// ==========================================
+void PrimitiveMesh::createTorus(float majorRadius, float minorRadius, int majorSegments, int minorSegments) {
+    vertices.clear(); indices.clear();
+    if (majorSegments < 6) majorSegments = 6;
+    if (minorSegments < 6) minorSegments = 6;
+
+    for (int i = 0; i <= majorSegments; ++i) {
+        float u = static_cast<float>(i) / static_cast<float>(majorSegments);
+        float theta = u * 2.0f * PI;
+        float ct = cosf(theta), st = sinf(theta);
+
+        for (int j = 0; j <= minorSegments; ++j) {
+            float v = static_cast<float>(j) / static_cast<float>(minorSegments);
+            float phi = v * 2.0f * PI;
+            float cp = cosf(phi), sp = sinf(phi);
+
+            float r = majorRadius + minorRadius * cp;
+            glm::vec3 pos(r * ct, r * st, minorRadius * sp);
+            glm::vec3 normal = glm::normalize(glm::vec3(cp * ct, cp * st, sp));
+            vertices.push_back({pos, {1,1,1}, normal, {u * 2.0f, v}});
+        }
+    }
+
+    int ringVerts = minorSegments + 1;
+    for (int i = 0; i < majorSegments; ++i) {
+        for (int j = 0; j < minorSegments; ++j) {
+            int a = i * ringVerts + j;
+            int b = (i + 1) * ringVerts + j;
+            int c = (i + 1) * ringVerts + (j + 1);
+            int d = i * ringVerts + (j + 1);
+            indices.push_back(a); indices.push_back(b); indices.push_back(c);
+            indices.push_back(a); indices.push_back(c); indices.push_back(d);
+        }
+    }
+}

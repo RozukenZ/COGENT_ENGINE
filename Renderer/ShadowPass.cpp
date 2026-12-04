@@ -8,7 +8,8 @@
 #include <cmath>
 #include <cstring>
 
-ShadowPass::ShadowPass(GraphicsDevice& device) : device(device) {
+ShadowPass::ShadowPass(GraphicsDevice& device, VkDescriptorSetLayout instanceDescLayout)
+    : device(device), instanceSetLayout(instanceDescLayout) {
     init();
 }
 
@@ -283,6 +284,10 @@ void ShadowPass::createPipeline() {
 
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    if (instanceSetLayout != VK_NULL_HANDLE) {
+        layoutInfo.setLayoutCount = 1;
+        layoutInfo.pSetLayouts = &instanceSetLayout;
+    }
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &pcRange;
 
@@ -378,6 +383,51 @@ void ShadowPass::execute(VkCommandBuffer cmd, const std::vector<GameObject>& obj
                 glm::mat4 lightSpaceModel = cascades[c].viewProjMatrix * obj.model;
                 vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &lightSpaceModel);
                 meshes[obj.meshID].draw(cmd);
+            }
+        }
+
+        vkCmdEndRenderPass(cmd);
+    }
+}
+
+void ShadowPass::executeInstanced(VkCommandBuffer cmd, VkDescriptorSet instanceDescSet, const std::vector<DrawBatch>& batches, const std::vector<Model>& meshes) {
+    VkViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = static_cast<float>(SHADOW_MAP_DIM);
+    viewport.height = static_cast<float>(SHADOW_MAP_DIM);
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+
+    VkRect2D scissor{};
+    scissor.offset = {0, 0};
+    scissor.extent = { static_cast<uint32_t>(SHADOW_MAP_DIM), static_cast<uint32_t>(SHADOW_MAP_DIM) };
+
+    VkClearValue clearDepth{};
+    clearDepth.depthStencil = { 1.0f, 0 };
+
+    for (int c = 0; c < CASCADE_COUNT; ++c) {
+        VkRenderPassBeginInfo rpInfo{};
+        rpInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        rpInfo.renderPass = renderPass;
+        rpInfo.framebuffer = cascades[c].framebuffer;
+        rpInfo.renderArea.offset = {0, 0};
+        rpInfo.renderArea.extent = { static_cast<uint32_t>(SHADOW_MAP_DIM), static_cast<uint32_t>(SHADOW_MAP_DIM) };
+        rpInfo.clearValueCount = 1;
+        rpInfo.pClearValues = &clearDepth;
+
+        vkCmdBeginRenderPass(cmd, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        if (instanceDescSet != VK_NULL_HANDLE && instanceSetLayout != VK_NULL_HANDLE) {
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &instanceDescSet, 0, nullptr);
+        }
+        vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &cascades[c].viewProjMatrix);
+
+        for (const auto& batch : batches) {
+            if (batch.meshID >= 0 && batch.meshID < static_cast<int>(meshes.size()) && batch.instanceCount > 0) {
+                meshes[batch.meshID].drawInstanced(cmd, batch.instanceCount, batch.firstInstance);
             }
         }
 

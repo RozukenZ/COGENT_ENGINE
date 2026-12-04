@@ -29,16 +29,23 @@ namespace Cogent::Core::ECS {
                 throw std::runtime_error("ComponentArray capacity (MAX_ENTITIES) exceeded.");
             }
 
-            size_t newIndex = size;
+            // [OLD CODE] Fixed-size static array wasted ~250MB+ RAM across component types:
+            // size_t newIndex = size;
+            // entityToIndexMap[entity] = newIndex;
+            // indexToEntityMap[newIndex] = entity;
+            // componentArray[newIndex] = component;
+            // ++size;
+            size_t newIndex = componentArray.size();
             entityToIndexMap[entity] = newIndex;
-            indexToEntityMap[newIndex] = entity;
-            componentArray[newIndex] = component;
-            ++size;
+            indexToEntityMap.push_back(entity);
+            componentArray.push_back(std::move(component));
+            size = componentArray.size();
         }
 
         void RemoveData(Entity entity) {
             if (entityToIndexMap.find(entity) == entityToIndexMap.end()) return;
 
+            /* [OLD CODE] Fixed-size array removal preserved:
             size_t indexOfRemovedEntity = entityToIndexMap[entity];
             size_t indexOfLastElement = size - 1;
             componentArray[indexOfRemovedEntity] = componentArray[indexOfLastElement];
@@ -50,11 +57,31 @@ namespace Cogent::Core::ECS {
             entityToIndexMap.erase(entity);
             indexToEntityMap.erase(indexOfLastElement);
             --size;
+            */
+            size_t indexOfRemovedEntity = entityToIndexMap[entity];
+            size_t indexOfLastElement = componentArray.size() - 1;
+
+            if (indexOfRemovedEntity != indexOfLastElement) {
+                componentArray[indexOfRemovedEntity] = std::move(componentArray[indexOfLastElement]);
+                Entity entityOfLastElement = indexToEntityMap[indexOfLastElement];
+                entityToIndexMap[entityOfLastElement] = indexOfRemovedEntity;
+                indexToEntityMap[indexOfRemovedEntity] = entityOfLastElement;
+            }
+
+            componentArray.pop_back();
+            indexToEntityMap.pop_back();
+            entityToIndexMap.erase(entity);
+            size = componentArray.size();
         }
 
         T& GetData(Entity entity) {
             return componentArray[entityToIndexMap.at(entity)];
         }
+
+        size_t GetCount() const { return componentArray.size(); }
+        std::vector<T>& GetDenseArray() { return componentArray; }
+        const std::vector<T>& GetDenseArray() const { return componentArray; }
+        const std::vector<Entity>& GetEntities() const { return indexToEntityMap; }
 
         bool HasData(Entity entity) const {
             return entityToIndexMap.find(entity) != entityToIndexMap.end();
@@ -67,9 +94,13 @@ namespace Cogent::Core::ECS {
         }
 
     private:
-        T componentArray[MAX_ENTITIES];
+        // [OLD CODE] Static 100k-slot allocation replaced by dynamic contiguous sparse-set vectors:
+        // T componentArray[MAX_ENTITIES];
+        // std::unordered_map<Entity, size_t> entityToIndexMap;
+        // std::unordered_map<size_t, Entity> indexToEntityMap;
+        std::vector<T> componentArray;
         std::unordered_map<Entity, size_t> entityToIndexMap;
-        std::unordered_map<size_t, Entity> indexToEntityMap;
+        std::vector<Entity> indexToEntityMap;
         size_t size = 0;
     };
 
