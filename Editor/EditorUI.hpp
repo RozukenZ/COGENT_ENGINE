@@ -15,6 +15,7 @@
 #include "UI/UIContext.hpp"
 #include "UI/PropertyInspector.hpp"
 #include "UI/NodeCanvas.hpp"
+#include "UI/ThemeTokens.hpp"
 
 enum class AppState {
     LOADING,
@@ -51,8 +52,14 @@ private:
     void Redo(std::vector<GameObject>& objects, int& selectedIndex);
     int PickObjectByRay(const glm::vec3& rayOrigin, const glm::vec3& rayDir, const std::vector<GameObject>& objects) const;
     void RenderConsole(); // [New]
+    void RenderContentBrowser(std::function<void(int)> onSpawn);
     void RenderFolderBrowserModal(); 
     void RenderSettingsPanel(); // [New] for Engine Settings
+    void RenderBuildExportModal();
+    void RenderAssetImporterModal();
+    void RenderUnsavedChangesModal();
+    void RenderToasts(float deltaTime);
+    void PushToast(const std::string& title, const std::string& detail = "", int kind = 0, float progress = -1.0f);
 
     VkDescriptorPool imguiPool = VK_NULL_HANDLE;
     float loadingProgress = 0.0f;
@@ -69,7 +76,46 @@ private:
     bool showNewProjectModal = false; // Hanya flag visual
     bool openNewProjectPopup = false; // Trigger untuk OpenPopup
     char projectNameBuffer[128] = "MyNewGame";
+    char hubSearchBuffer[128] = "";
+    bool showHeroBanner = true;
+    int selectedProjectCard = 0;
     int selectedHubTab = 0; 
+    int newProjectCategory = 0;   // 0=3D Games, 1=2D Games, 2=Open World, 3=Blueprint Starter
+    int newProjectTemplate = 1;   // 0=First Person, 1=Third Person, 2=Isometric RPG, 3=Blank Scene
+    int newProjectRenderer = 0;   // 0=Deferred Vulkan, 1=Forward+ Vulkan
+    int newProjectPhysics  = 0;   // 0=Windows x64, 1=Linux x64, 2=Android
+
+    // Scene Editor / Viewport Tab & Content Browser UI State
+    int activeCenterTab = 0;      // 0 = 3D Viewport, 1 = Blueprint Graph (PlayerController.bp)
+    bool isPaused = false;
+    char contentSearchBuffer[128] = "";
+    int selectedContentFolder = 0;
+    int selectedContentAsset = -1;
+
+    // Additional Standardized Modals (Reference #5)
+    bool showBuildExportModal = false;
+    bool showAssetImporterModal = false;
+    bool showUnsavedChangesModal = false;
+    bool pendingExitAfterSavePrompt = false;
+    bool sceneDirty = false;
+    int  buildPlatformIdx = 0;
+    bool buildCompressTex = true;
+    bool buildGenMipmaps = true;
+    bool buildStripDebug = true;
+    int  buildTargetQuality = 2;
+    int  buildApiIdx = 0;
+    float buildProgress = 0.87f;
+
+    // Toast Notification Queue (Reference #6)
+    struct EditorToast {
+        std::string title;
+        std::string detail;
+        int kind = 0;          // 0=Success, 1=Progress, 2=Warning
+        float progress = -1.0f;
+        float lifetime = 3.5f;
+        float age = 0.0f;
+    };
+    std::vector<EditorToast> toasts;
     
     // File Browser State
     bool showFolderBrowser = false; // Flag visual

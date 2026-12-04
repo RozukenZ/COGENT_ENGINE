@@ -151,10 +151,8 @@ void CogentEngine::initResources() {
     createDescriptorSets();
     
     LOG_INFO("Loading Default White Texture...");
-    // [OLD BUG] textures/white.png was a stock image with a thick black border & watermark ("GRAMACO STONE SOURCE"),
-    // drawing ugly black outlines around every cube face and black seam lines across every sphere!
-    // whiteTexture.load(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), "textures/white.png");
-    whiteTexture.createSolidColor(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), 255, 255, 255, 255);
+    // Assuming texture path is relative to executable
+    whiteTexture.load(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), "textures/white.png"); 
     
     createTextureDescriptors();
 
