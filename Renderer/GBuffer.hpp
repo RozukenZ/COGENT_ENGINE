@@ -58,9 +58,11 @@ public:
     VkDescriptorSet getDescriptorSet() const { return descriptorSet; }
 
     void init(); // Made public for explicit initialization
+    void cleanup(); // [FIX] Made public so CogentEngine::cleanup() can destroy GBuffer before graphicsDevice.cleanup()
 
 private:
-    void cleanup();
+    // [OLD BUG] cleanup() was private so it only ran in ~GBuffer() AFTER vkDestroyDevice():
+    // void cleanup();
     void createAttachment(VkFormat format, VkImageUsageFlags usage, FramebufferAttachment& attachment);
 
     GraphicsDevice& device;

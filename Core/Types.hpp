@@ -98,7 +98,11 @@ struct CameraUBO {
 
     // 4. Extra Data
     float deltaTime;                                   // 272
-    float padding[3];                                  // 276
+    // [OLD BUG] Unused padding; now carries TAA jitter offset so gbuffer.vert outputs exact unjittered motion vectors:
+    // float padding[3];                               // 276
+    float jitterX;                                     // 276
+    float jitterY;                                     // 280
+    float _pad3;                                       // 284
 
     // 5. Global Light Data (Sun)
     glm::vec3 lightDirection;                          // 288 (direction the light travels)
@@ -153,10 +157,12 @@ enum PrimitiveMeshID : int {
 
 struct GameObject {
     std::string name;                         // Name of the object (for editor)
-    glm::mat4 model = glm::mat4(1.0f);        // Transform model (position, rotation, scale)
-    glm::mat4 prevModel = glm::mat4(1.0f);    // Previous transform model for Motion Vectors
+    glm::mat4 model = glm::mat4(1.0f);        // World-space transform model
+    glm::mat4 localModel = glm::mat4(1.0f);   // Local-space transform (relative to parentId if >= 0)
+    glm::mat4 prevModel = glm::mat4(1.0f);    // Previous world transform model for Motion Vectors
     glm::vec4 color = glm::vec4(1.0f);        // Albedo color
     int id = -1;                              // Unique ID for picking
+    int parentId = -1;                        // Scene Hierarchy parent object ID (-1 = root)
     int meshID = MESH_CUBE;                   // Mesh type (see PrimitiveMeshID)
     
     // PBR Properties
@@ -173,11 +179,23 @@ struct GameObject {
     bool visible = true;
     bool castShadows = true;
 
-    // Bounding Volume (World Space) - Updated when model matrix changes
-    // Using a simple struct or including Frustum header if safely forward declared.
-    // To avoid header cycles, we define struct here or use glm::vec3 min/max directly.
+    // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
     glm::vec3 aabbMax = glm::vec3(1.0f);
+
+    void updateWorldAABB(const glm::vec3& localMin, const glm::vec3& localMax) {
+        // Arvo's fast transformed AABB method (exact for arbitrary rotation + non-uniform scale)
+        glm::vec3 localCenter = (localMin + localMax) * 0.5f;
+        glm::vec3 localExtent = (localMax - localMin) * 0.5f;
+        glm::vec3 worldCenter = glm::vec3(model * glm::vec4(localCenter, 1.0f));
+        glm::vec3 worldExtent(
+            std::abs(model[0][0]) * localExtent.x + std::abs(model[1][0]) * localExtent.y + std::abs(model[2][0]) * localExtent.z,
+            std::abs(model[0][1]) * localExtent.x + std::abs(model[1][1]) * localExtent.y + std::abs(model[2][1]) * localExtent.z,
+            std::abs(model[0][2]) * localExtent.x + std::abs(model[1][2]) * localExtent.y + std::abs(model[2][2]) * localExtent.z
+        );
+        aabbMin = worldCenter - worldExtent;
+        aabbMax = worldCenter + worldExtent;
+    }
 
     ObjectPushConstant getPushConstant() const {
         ObjectPushConstant pc{};

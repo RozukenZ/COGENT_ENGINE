@@ -7,6 +7,49 @@
 
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
+#include <cstring>
+
+static const std::vector<const char*> kValidationLayers = {
+    "VK_LAYER_KHRONOS_validation"
+};
+
+static VKAPI_ATTR VkBool32 VKAPI_CALL vulkanDebugCallback(
+    VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+    VkDebugUtilsMessageTypeFlagsEXT /*messageType*/,
+    const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+    void* /*pUserData*/)
+{
+    if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+        LOG_ERROR(std::string("[VULKAN VALIDATION] ") + pCallbackData->pMessage);
+    } else if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+        LOG_WARN(std::string("[VULKAN VALIDATION] ") + pCallbackData->pMessage);
+    }
+    return VK_FALSE;
+}
+
+static VkResult CreateDebugUtilsMessengerEXT(
+    VkInstance instance,
+    const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkDebugUtilsMessengerEXT* pDebugMessenger)
+{
+    auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
+    if (func != nullptr) {
+        return func(instance, pCreateInfo, pAllocator, pDebugMessenger);
+    }
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
+}
+
+static void DestroyDebugUtilsMessengerEXT(
+    VkInstance instance,
+    VkDebugUtilsMessengerEXT debugMessenger,
+    const VkAllocationCallbacks* pAllocator)
+{
+    auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
+    if (func != nullptr) {
+        func(instance, debugMessenger, pAllocator);
+    }
+}
 
 QueueFamilyIndices GraphicsDevice::findQueueFamilies(VkPhysicalDevice device, VkSurfaceKHR surface) {
     QueueFamilyIndices indices;
@@ -139,6 +182,7 @@ void GraphicsDevice::init(VkSurfaceKHR surface) {
 GraphicsDevice::GraphicsDevice(bool enableValidation) : enableValidationLayers(enableValidation) {
     LOG_INFO("GraphicsDevice constructor called.");
     createInstance();
+    setupDebugMessenger();
     LOG_INFO("Vulkan Instance Created.");
 }
 
@@ -160,9 +204,53 @@ void GraphicsDevice::cleanup() {
         vkDestroyDevice(device, nullptr);
         device = VK_NULL_HANDLE;
     }
+    if (debugMessenger != VK_NULL_HANDLE && instance != VK_NULL_HANDLE) {
+        DestroyDebugUtilsMessengerEXT(instance, debugMessenger, nullptr);
+        debugMessenger = VK_NULL_HANDLE;
+    }
     if (instance != VK_NULL_HANDLE) {
         vkDestroyInstance(instance, nullptr);
         instance = VK_NULL_HANDLE;
+    }
+}
+
+bool GraphicsDevice::checkValidationLayerSupport() {
+    uint32_t layerCount = 0;
+    vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+    std::vector<VkLayerProperties> availableLayers(layerCount);
+    vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data());
+
+    for (const char* layerName : kValidationLayers) {
+        bool found = false;
+        for (const auto& layerProperties : availableLayers) {
+            if (strcmp(layerName, layerProperties.layerName) == 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+void GraphicsDevice::setupDebugMessenger() {
+    if (!validationLayersActive || instance == VK_NULL_HANDLE) return;
+
+    VkDebugUtilsMessengerCreateInfoEXT createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+    createInfo.messageSeverity =
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    createInfo.messageType =
+        VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    createInfo.pfnUserCallback = vulkanDebugCallback;
+
+    if (CreateDebugUtilsMessengerEXT(instance, &createInfo, nullptr, &debugMessenger) != VK_SUCCESS) {
+        LOG_WARN("Failed to set up Vulkan debug messenger.");
+    } else {
+        LOG_INFO("Vulkan Validation Layers & Debug Messenger ACTIVE.");
     }
 }
 
@@ -175,18 +263,47 @@ void GraphicsDevice::createInstance() {
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.apiVersion = VK_API_VERSION_1_3;
 
-    // Bypass glfwGetRequiredInstanceExtensions
-    LOG_INFO("Bypassing glfwGetRequiredInstanceExtensions...");
-    std::vector<const char*> extensions = {
-        "VK_KHR_surface",
-        "VK_KHR_win32_surface"
-    };
+    // [OLD BUG] enableValidationLayers was completely ignored; validation layers were never enabled!
+    // LOG_INFO("Bypassing glfwGetRequiredInstanceExtensions...");
+    // std::vector<const char*> extensions = {
+    //     "VK_KHR_surface",
+    //     "VK_KHR_win32_surface"
+    // };
+    // VkInstanceCreateInfo createInfo{};
+    // createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    // createInfo.pApplicationInfo = &appInfo;
+    // createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    // createInfo.ppEnabledExtensionNames = extensions.data();
+
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    std::vector<const char*> extensions;
+    if (glfwExtensions && glfwExtensionCount > 0) {
+        extensions.assign(glfwExtensions, glfwExtensions + glfwExtensionCount);
+    } else {
+        extensions = { "VK_KHR_surface", "VK_KHR_win32_surface" };
+    }
+
+    validationLayersActive = enableValidationLayers && checkValidationLayerSupport();
+    if (enableValidationLayers && !validationLayersActive) {
+        LOG_WARN("Vulkan validation layers requested but VK_LAYER_KHRONOS_validation not available.");
+    }
+    if (validationLayersActive) {
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    }
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     createInfo.pApplicationInfo = &appInfo;
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
+
+    if (validationLayersActive) {
+        createInfo.enabledLayerCount = static_cast<uint32_t>(kValidationLayers.size());
+        createInfo.ppEnabledLayerNames = kValidationLayers.data();
+    } else {
+        createInfo.enabledLayerCount = 0;
+    }
 
     LOG_INFO("Calling vkCreateInstance...");
     if (vkCreateInstance(&createInfo, nullptr, &instance) != VK_SUCCESS) {
@@ -264,8 +381,14 @@ void GraphicsDevice::createLogicalDevice(VkSurfaceKHR surface) {
         queueCreateInfos.push_back(queueCreateInfo);
     }
 
+    // [OLD BUG] Enabled samplerAnisotropy without checking physical device support:
+    // VkPhysicalDeviceFeatures deviceFeatures{};
+    // deviceFeatures.samplerAnisotropy = VK_TRUE;
+    VkPhysicalDeviceFeatures supportedFeatures{};
+    vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
+
     VkPhysicalDeviceFeatures deviceFeatures{};
-    deviceFeatures.samplerAnisotropy = VK_TRUE; 
+    deviceFeatures.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;

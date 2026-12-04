@@ -23,6 +23,9 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     vec3 viewPos; 
     float time;
     float deltaTime;
+    float jitterX;
+    float jitterY;
+    float _pad3;
 } ubo;
 
 // Must match ObjectPushConstant in C++
@@ -46,8 +49,17 @@ void main() {
     fragNormal = transpose(inverse(mat3(push.model))) * inNormal;
     fragTexCoord = inTexCoord;
 
-    currClipPos = ubo.proj * ubo.view * worldPos;
+    // [OLD BUG] currClipPos used jittered ubo.proj while prevClipPos used unjittered ubo.prevProj,
+    // causing non-zero motion vectors on stationary objects and TAA smearing!
+    // currClipPos = ubo.proj * ubo.view * worldPos;
+    // prevClipPos = ubo.prevProj * ubo.prevView * prevWorldPos;
+    // gl_Position = currClipPos;
+    vec4 viewPos = ubo.view * worldPos;
+    vec4 jitteredClip = ubo.proj * viewPos;
+    gl_Position = jitteredClip;
+
+    // Remove projection jitter from currClipPos so static geometry has exact (0,0) motion vector
+    currClipPos = jitteredClip;
+    currClipPos.xy -= vec2(ubo.jitterX, ubo.jitterY) * viewPos.z;
     prevClipPos = ubo.prevProj * ubo.prevView * prevWorldPos;
-    
-    gl_Position = currClipPos;
 }

@@ -116,50 +116,53 @@ void PrimitiveMesh::createTriangle() {
 }
 
 // ==========================================
-// 4. CYLINDER
+// 4. CYLINDER (Z-Up to match Camera & Sphere)
 // ==========================================
 void PrimitiveMesh::createCylinder(float radius, float height, int segments) {
     vertices.clear(); indices.clear();
     
-    // 1. Generate Body Vertices
+    // [OLD BUG] Previously generated along Y-axis ({x, +-height/2, z}) while engine is Z-up!
+    // 1. Generate Body Vertices (aligned along Z axis)
     for (int i = 0; i <= segments; i++) {
         float theta = (float)i / (float)segments * 2.0f * PI;
         float x = radius * cosf(theta);
-        float z = radius * sinf(theta);
+        float y = radius * sinf(theta);
         float u = (float)i / (float)segments;
-        glm::vec3 normal = glm::normalize(glm::vec3(x, 0.0f, z));
+        glm::vec3 normal = glm::normalize(glm::vec3(x, y, 0.0f));
 
-        vertices.push_back({{x, height/2, z}, {1,1,1}, normal, {u, 0.0f}});
-        vertices.push_back({{x, -height/2, z}, {1,1,1}, normal, {u, 1.0f}});
+        // Old Y-up: vertices.push_back({{x, height/2, z}, {1,1,1}, normal, {u, 0.0f}});
+        // Old Y-up: vertices.push_back({{x, -height/2, z}, {1,1,1}, normal, {u, 1.0f}});
+        vertices.push_back({{x, y,  height/2}, {1,1,1}, normal, {u, 0.0f}});
+        vertices.push_back({{x, y, -height/2}, {1,1,1}, normal, {u, 1.0f}});
     }
 
-    // Indices Body
+    // Indices Body (CCW looking from outside)
     for (int i = 0; i < segments; i++) {
         int top1 = i * 2;
         int bottom1 = i * 2 + 1;
         int top2 = (i + 1) * 2;
         int bottom2 = (i + 1) * 2 + 1;
 
-        indices.push_back(bottom1); indices.push_back(top1); indices.push_back(top2);
-        indices.push_back(bottom1); indices.push_back(top2); indices.push_back(bottom2);
+        indices.push_back(bottom1); indices.push_back(bottom2); indices.push_back(top2);
+        indices.push_back(bottom1); indices.push_back(top2); indices.push_back(top1);
     }
 
-    // 2. Caps
+    // 2. Caps (+Z top, -Z bottom)
     int baseIndex = (int)vertices.size();
-    vertices.push_back({{0, height/2, 0}, {1,1,1}, {0,1,0}, {0.5f, 0.5f}}); // Top Center
-    vertices.push_back({{0, -height/2, 0}, {1,1,1}, {0,-1,0}, {0.5f, 0.5f}}); // Bottom Center
+    vertices.push_back({{0, 0,  height/2}, {1,1,1}, {0,0,1}, {0.5f, 0.5f}});  // Top Center
+    vertices.push_back({{0, 0, -height/2}, {1,1,1}, {0,0,-1}, {0.5f, 0.5f}}); // Bottom Center
     int topCenterIdx = baseIndex;
     int botCenterIdx = baseIndex + 1;
 
     for (int i = 0; i <= segments; i++) {
         float theta = (float)i / (float)segments * 2.0f * PI;
         float x = radius * cosf(theta);
-        float z = radius * sinf(theta);
+        float y = radius * sinf(theta);
         float u = (x / radius + 1) * 0.5f;
-        float v = (z / radius + 1) * 0.5f;
+        float v = (y / radius + 1) * 0.5f;
 
-        vertices.push_back({{x, height/2, z}, {1,1,1}, {0,1,0}, {u, v}});
-        vertices.push_back({{x, -height/2, z}, {1,1,1}, {0,-1,0}, {u, v}});
+        vertices.push_back({{x, y,  height/2}, {1,1,1}, {0,0,1}, {u, v}});
+        vertices.push_back({{x, y, -height/2}, {1,1,1}, {0,0,-1}, {u, v}});
     }
 
     int circleStart = baseIndex + 2;
@@ -169,15 +172,15 @@ void PrimitiveMesh::createCylinder(float radius, float height, int segments) {
         int currentBot = circleStart + i * 2 + 1;
         int nextBot = circleStart + (i + 1) * 2 + 1;
 
-        // Top Cap
-        indices.push_back(topCenterIdx); indices.push_back(nextTop); indices.push_back(currentTop);
-        // Bottom Cap
-        indices.push_back(botCenterIdx); indices.push_back(currentBot); indices.push_back(nextBot);
+        // Top Cap (+Z normal, CCW from +Z)
+        indices.push_back(topCenterIdx); indices.push_back(currentTop); indices.push_back(nextTop);
+        // Bottom Cap (-Z normal, CCW from -Z)
+        indices.push_back(botCenterIdx); indices.push_back(nextBot); indices.push_back(currentBot);
     }
 }
 
 // ==========================================
-// 5. CAPSULE
+// 5. CAPSULE (Z-Up to match Camera, Sphere & Types.hpp)
 // ==========================================
 void PrimitiveMesh::createCapsule(float radius, float height, int sectors, int stacks) {
     vertices.clear(); indices.clear();
@@ -188,22 +191,26 @@ void PrimitiveMesh::createCapsule(float radius, float height, int sectors, int s
     float halfH = cylinderHeight * 0.5f;
     int halfStacks = stacks / 2;
 
+    // [OLD BUG] Previously aligned along Y-axis ({x, finalY, z}) contradicting Z-up world & Types.hpp comment:
+    // float yOffset = (i <= halfStacks) ? -halfH : halfH;
+    // float y = radius * -cosf(phi); float finalY = y + yOffset;
+    // vertices.push_back({{x, finalY, z}, {1,1,1}, normal, {u, v}});
     for(int i = 0; i <= stacks; ++i) {
-        float phi = (float)i / stacks * PI; 
-        float yOffset = (i <= halfStacks) ? -halfH : halfH;
+        float phi = (float)i / stacks * PI; // 0 (top pole +Z) -> PI (bottom pole -Z)
+        float zOffset = (i <= halfStacks) ? halfH : -halfH;
         float xy = radius * sinf(phi);
-        float y = radius * -cosf(phi);
-        float finalY = y + yOffset;
+        float z = radius * cosf(phi);
+        float finalZ = z + zOffset;
 
         for(int j = 0; j <= sectors; ++j) {
             float theta = j * 2 * PI / sectors;
             float x = xy * cosf(theta);
-            float z = xy * sinf(theta);
+            float y = xy * sinf(theta);
             glm::vec3 normal = glm::normalize(glm::vec3(x, y, z));
             float u = (float)j / sectors;
             float v = (float)i / stacks;
 
-            vertices.push_back({{x, finalY, z}, {1,1,1}, normal, {u, v}});
+            vertices.push_back({{x, y, finalZ}, {1,1,1}, normal, {u, v}});
         }
     }
 

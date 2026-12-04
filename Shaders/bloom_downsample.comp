@@ -41,12 +41,22 @@ void main() {
     downsample += (B+D+F+H) * 0.0625;
     downsample += (J+K+L+M) * 0.125;
 
-    // Apply threshold on first pass (if threshold > 0)
+    // Apply soft-knee threshold on first pass (if threshold > 0)
+    // [OLD BUG] Hard binary threshold caused harsh bloom popping and leaked normal sunlit highlights:
+    // if (pc.threshold > 0.0) {
+    //     float brightness = dot(downsample, vec3(0.2126, 0.7152, 0.0722));
+    //     if (brightness < pc.threshold) {
+    //         downsample = vec3(0.0);
+    //     }
+    // }
     if (pc.threshold > 0.0) {
-        float brightness = dot(downsample, vec3(0.2126, 0.7152, 0.0722));
-        if (brightness < pc.threshold) {
-            downsample = vec3(0.0);
-        }
+        float brightness = max(downsample.r, max(downsample.g, downsample.b));
+        float knee = pc.threshold * 0.5;
+        float soft = brightness - pc.threshold + knee;
+        soft = clamp(soft, 0.0, 2.0 * knee);
+        soft = (soft * soft) / max(4.0 * knee, 0.0001);
+        float contribution = max(soft, brightness - pc.threshold) / max(brightness, 0.0001);
+        downsample *= max(contribution, 0.0);
     }
 
     imageStore(dstImage, coord, vec4(downsample, 1.0));

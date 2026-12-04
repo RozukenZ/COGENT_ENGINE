@@ -22,11 +22,12 @@ public:
     VkImage getSSAOOutputImage() const { return ssaoBlurImage; }
     VkImageView getSSAOOutputView() const { return ssaoBlurView; }
     
-    // Updates descriptors with GBuffer views
+    // Updates descriptors with GBuffer views (supports 1 or 2 frames-in-flight UBOs)
     void updateDescriptorSets(VkImageView positionView, VkImageView normalView, VkBuffer globalUbo);
+    void updateDescriptorSets(VkImageView positionView, VkImageView normalView, VkBuffer globalUbo0, VkBuffer globalUbo1);
 
     // Execute SSAO Passes
-    void executeSSAO(VkCommandBuffer cmd);
+    void executeSSAO(VkCommandBuffer cmd, uint32_t frameIndex = 0);
     void executeSSAOBlur(VkCommandBuffer cmd);
 
 private:
@@ -72,7 +73,9 @@ private:
     VkDescriptorSetLayout blurDescriptorLayout = VK_NULL_HANDLE;
     
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-    VkDescriptorSet ssaoDescriptorSet = VK_NULL_HANDLE;
+    // [OLD BUG] Single ssaoDescriptorSet prevented safe 2-frames-in-flight UBO double buffering:
+    // VkDescriptorSet ssaoDescriptorSet = VK_NULL_HANDLE;
+    VkDescriptorSet ssaoDescriptorSets[2] = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     VkDescriptorSet blurDescriptorSet = VK_NULL_HANDLE;
 
     VkSampler noiseSampler = VK_NULL_HANDLE;

@@ -24,6 +24,10 @@ namespace Cogent::Core::ECS {
             if (entityToIndexMap.find(entity) != entityToIndexMap.end()) {
                 throw std::runtime_error("Component added to same entity more than once.");
             }
+            // [FIX] Bounds check against MAX_ENTITIES to prevent fixed-array buffer overflow
+            if (size >= MAX_ENTITIES) {
+                throw std::runtime_error("ComponentArray capacity (MAX_ENTITIES) exceeded.");
+            }
 
             size_t newIndex = size;
             entityToIndexMap[entity] = newIndex;
@@ -50,6 +54,10 @@ namespace Cogent::Core::ECS {
 
         T& GetData(Entity entity) {
             return componentArray[entityToIndexMap.at(entity)];
+        }
+
+        bool HasData(Entity entity) const {
+            return entityToIndexMap.find(entity) != entityToIndexMap.end();
         }
 
         void EntityDestroyed(Entity entity) override {
@@ -106,11 +114,9 @@ namespace Cogent::Core::ECS {
             if (componentArrays.find(typeName) == componentArrays.end()) return false;
             
             auto array = std::static_pointer_cast<ComponentArray<T>>(componentArrays[typeName]);
-            // Workaround since we didn't expose HasEntity in ComponentArray, we'll try/catch or add HasEntity.
-            // For simplicity in DOD, assume true if we reach here via query, but let's add HasData internally.
-            // Actually, best to just track components per entity using a bitmask (Signature) later.
-            // For now, we assume user tracks it.
-            return true; // Simplified for now
+            // [OLD BUG] Always returned true regardless of whether entity actually had component T:
+            // return true; // Simplified for now
+            return array->HasData(entity);
         }
 
     private:

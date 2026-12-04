@@ -3,28 +3,45 @@
 #include <vector>
 #include <string>
 #include "../Core/Types.hpp" // [FIX] Untuk struct Vertex
+#include "../Core/Graphics/GraphicsDevice.hpp"
 #include "PrimitiveMesh.hpp" // [OPSIONAL] Jika loadFromMesh butuh PrimitiveMesh
 
-// Forward declaration biar tidak circular dependency
 // Forward declaration biar tidak circular dependency
 struct PrimitiveMesh; 
 
 class Model {
 public:
     void loadModel(VkDevice device, VkPhysicalDevice physDevice, const std::string& filepath);
-    void draw(VkCommandBuffer cmd); 
+    void loadModel(GraphicsDevice& graphicsDevice, const std::string& filepath);
+    void draw(VkCommandBuffer cmd) const; 
     void cleanup(VkDevice device);
 
     // Fungsi load data manual (untuk Primitive Mesh)
-    // Note: Kita ganti parameternya jadi vector langsung biar lebih fleksibel dan tidak wajib include PrimitiveMesh.hpp di sini
+    // Legacy overload (HOST_VISIBLE fallback when GraphicsDevice is unavailable)
     void loadFromMesh(VkDevice device, VkPhysicalDevice physDevice, const std::vector<Vertex>& inVertices, const std::vector<uint32_t>& inIndices) {
         this->vertices = inVertices;
         this->indices = inIndices;
+        computeLocalAABB();
         createVertexBuffer(device, physDevice);
         createIndexBuffer(device, physDevice);
     }
 
+    // [FIX] Fast DEVICE_LOCAL VRAM overload using staging buffer + vkCmdCopyBuffer
+    void loadFromMesh(GraphicsDevice& graphicsDevice, const std::vector<Vertex>& inVertices, const std::vector<uint32_t>& inIndices) {
+        this->vertices = inVertices;
+        this->indices = inIndices;
+        computeLocalAABB();
+        createVertexBuffer(graphicsDevice);
+        createIndexBuffer(graphicsDevice);
+    }
+
+    glm::vec3 getLocalAabbMin() const { return localAabbMin; }
+    glm::vec3 getLocalAabbMax() const { return localAabbMax; }
+
 private:
+    void computeLocalAABB();
+    glm::vec3 localAabbMin = glm::vec3(-0.5f);
+    glm::vec3 localAabbMax = glm::vec3(0.5f);
     // Data CPU
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
@@ -43,7 +60,10 @@ private:
     void createBuffer(VkDevice device, VkPhysicalDevice physDevice, VkDeviceSize size, 
                       VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, 
                       VkBuffer& buffer, VkDeviceMemory& bufferMemory);
+    void copyBuffer(GraphicsDevice& graphicsDevice, VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size);
                       
     void createVertexBuffer(VkDevice device, VkPhysicalDevice physicalDevice);
     void createIndexBuffer(VkDevice device, VkPhysicalDevice physicalDevice);
+    void createVertexBuffer(GraphicsDevice& graphicsDevice);
+    void createIndexBuffer(GraphicsDevice& graphicsDevice);
 };

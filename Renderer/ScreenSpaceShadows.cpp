@@ -11,13 +11,23 @@ ScreenSpaceShadows::ScreenSpaceShadows(GraphicsDevice& device, VkExtent2D extent
 }
 
 ScreenSpaceShadows::~ScreenSpaceShadows() {
-    vkDestroyImageView(device.getDevice(), imageView, nullptr);
-    vkDestroyImage(device.getDevice(), image, nullptr);
-    vkFreeMemory(device.getDevice(), memory, nullptr);
+    // [OLD BUG] Leaked descriptorPool and crashed if VkDevice was already destroyed:
+    // vkDestroyImageView(device.getDevice(), imageView, nullptr);
+    // vkDestroyImage(device.getDevice(), image, nullptr);
+    // vkFreeMemory(device.getDevice(), memory, nullptr);
+    // vkDestroyPipeline(device.getDevice(), pipeline, nullptr);
+    // vkDestroyPipelineLayout(device.getDevice(), pipelineLayout, nullptr);
+    // vkDestroyDescriptorSetLayout(device.getDevice(), descriptorSetLayout, nullptr);
+    VkDevice dev = device.getDevice();
+    if (dev == VK_NULL_HANDLE) return;
+    if (imageView != VK_NULL_HANDLE) vkDestroyImageView(dev, imageView, nullptr);
+    if (image != VK_NULL_HANDLE) vkDestroyImage(dev, image, nullptr);
+    if (memory != VK_NULL_HANDLE) vkFreeMemory(dev, memory, nullptr);
     
-    vkDestroyPipeline(device.getDevice(), pipeline, nullptr);
-    vkDestroyPipelineLayout(device.getDevice(), pipelineLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device.getDevice(), descriptorSetLayout, nullptr);
+    if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, pipeline, nullptr);
+    if (pipelineLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, pipelineLayout, nullptr);
+    if (descriptorPool != VK_NULL_HANDLE) vkDestroyDescriptorPool(dev, descriptorPool, nullptr);
+    if (descriptorSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, descriptorSetLayout, nullptr);
 }
 
 void ScreenSpaceShadows::init() {
@@ -99,24 +109,28 @@ void ScreenSpaceShadows::createResources() {
 }
 
 void ScreenSpaceShadows::createDescriptorSetLayout() {
-    // Inputs:
-    // 0: G-Buffer Depth (Sampled)
-    // 1: Output Image (Storage)
-    // 2: Global UBO (Camera Info)
-    
+    // [OLD BUG] Bindings 0 and 1 were swapped relative to Shaders/sss.comp (binding 0 = outShadowMask, binding 1 = depthSampler):
+    // bindings[0].binding = 0;
+    // bindings[0].descriptorCount = 1;
+    // bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    // bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    // bindings[1].binding = 1;
+    // bindings[1].descriptorCount = 1;
+    // bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    // bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
     
-    bindings[0].binding = 0;
+    bindings[0].binding = 0; // Output Shadow Mask (Storage Image) - matches sss.comp binding 0
     bindings[0].descriptorCount = 1;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     
-    bindings[1].binding = 1;
+    bindings[1].binding = 1; // G-Buffer Depth (Combined Image Sampler) - matches sss.comp binding 1
     bindings[1].descriptorCount = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
-    bindings[2].binding = 2;
+    bindings[2].binding = 2; // Global UBO (optional)
     bindings[2].descriptorCount = 1;
     bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[2].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -159,19 +173,26 @@ void ScreenSpaceShadows::updateDescriptorSets(VkImageView depthView, VkSampler d
     bufferInfo.offset = 0;
     bufferInfo.range = VK_WHOLE_SIZE;
 
+    // [OLD BUG] dstBinding 0 and 1 were swapped relative to sss.comp:
+    // writes[0].dstBinding = 0; // Depth
+    // writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    // writes[0].pImageInfo = &depthInfo;
+    // writes[1].dstBinding = 1; // Output
+    // writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    // writes[1].pImageInfo = &outputInfo;
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].dstSet = descriptorSet;
-    writes[0].dstBinding = 0; // Depth
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; 
+    writes[0].dstBinding = 0; // Output Shadow Mask
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     writes[0].descriptorCount = 1;
-    writes[0].pImageInfo = &depthInfo;
+    writes[0].pImageInfo = &outputInfo;
 
     writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[1].dstSet = descriptorSet;
-    writes[1].dstBinding = 1; // Output
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    writes[1].dstBinding = 1; // Depth Sampler
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     writes[1].descriptorCount = 1;
-    writes[1].pImageInfo = &outputInfo;
+    writes[1].pImageInfo = &depthInfo;
 
     writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[2].dstSet = descriptorSet;

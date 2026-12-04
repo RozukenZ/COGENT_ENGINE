@@ -54,17 +54,28 @@ namespace Cogent::Core {
             std::string message = ss.str();
             std::string formatted = FormatMessage(level, message);
 
-            // Print to Console
+            // [OLD BUG] Using std::endl + _logFile.flush() on every INFO log caused massive synchronous disk I/O stalls per frame:
+            // if (level == LogLevel::ERR || level == LogLevel::FATAL) {
+            //     std::cerr << formatted << std::endl;
+            // } else {
+            //     std::cout << formatted << std::endl;
+            // }
+            // if (_logFile.is_open()) {
+            //     _logFile << formatted << std::endl;
+            //     _logFile.flush();
+            // }
             if (level == LogLevel::ERR || level == LogLevel::FATAL) {
-                std::cerr << formatted << std::endl;
+                std::cerr << formatted << '\n' << std::flush;
             } else {
-                std::cout << formatted << std::endl;
+                std::cout << formatted << '\n';
             }
 
-            // Write to File
+            // Write to File (only force disk flush on WARN/ERR/FATAL)
             if (_logFile.is_open()) {
-                _logFile << formatted << std::endl;
-                _logFile.flush();
+                _logFile << formatted << '\n';
+                if (level != LogLevel::INFO) {
+                    _logFile.flush();
+                }
             }
 
             // Invoke Callbacks (e.g. for Editor Console)
@@ -81,6 +92,12 @@ namespace Cogent::Core {
         void AddCallback(std::function<void(const std::string&)> callback) {
             std::lock_guard<std::mutex> lock(_mutex);
             _callbacks.push_back(callback);
+        }
+
+        // [FIX] Allow EditorUI to unregister its [this] callback before destruction (prevents UAF on exit)
+        void ClearCallbacks() {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _callbacks.clear();
         }
 
     private:
@@ -111,7 +128,10 @@ namespace Cogent::Core {
 
         #ifdef _WIN32
         static LONG WINAPI TopLevelExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo) {
-            Logger::Get().Log(LogLevel::FATAL, "CRASH DETECTED! Exception Code: 0x", std::hex, pExceptionInfo->ExceptionRecord->ExceptionCode);
+            // [OLD BUG] Log(LogLevel::FATAL, ...) called abort() BEFORE GenerateDump() could execute!
+            // Logger::Get().Log(LogLevel::FATAL, "CRASH DETECTED! Exception Code: 0x", std::hex, pExceptionInfo->ExceptionRecord->ExceptionCode);
+            // Logger::Get().GenerateDump(pExceptionInfo);
+            Logger::Get().Log(LogLevel::ERR, "CRASH DETECTED! Exception Code: 0x", std::hex, pExceptionInfo->ExceptionRecord->ExceptionCode);
             Logger::Get().GenerateDump(pExceptionInfo);
             return EXCEPTION_CONTINUE_SEARCH;
         }

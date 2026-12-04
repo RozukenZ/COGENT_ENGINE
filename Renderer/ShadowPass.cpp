@@ -1,31 +1,54 @@
+#define GLM_FORCE_RADIANS
+#define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include "ShadowPass.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include "../Core/VulkanUtils.hpp"
+#include "../Core/EmbeddedShaders.hpp"
 #include <stdexcept>
+#include <cmath>
+#include <cstring>
 
 ShadowPass::ShadowPass(GraphicsDevice& device) : device(device) {
     init();
 }
 
 ShadowPass::~ShadowPass() {
-    vkDestroyDescriptorSetLayout(device.getDevice(), descriptorSetLayout, nullptr);
-    vkDestroySampler(device.getDevice(), sampler, nullptr);
-    vkDestroyImageView(device.getDevice(), shadowImageView, nullptr);
-    vkDestroyImage(device.getDevice(), shadowImage, nullptr);
-    vkFreeMemory(device.getDevice(), shadowMemory, nullptr);
-    
-    for (auto& cascade : cascades) {
-        vkDestroyImageView(device.getDevice(), cascade.view, nullptr);
-        vkDestroyFramebuffer(device.getDevice(), cascade.framebuffer, nullptr);
+    VkDevice dev = device.getDevice();
+    if (dev == VK_NULL_HANDLE) return;
+
+    // [OLD BUG] Destroyed shadowImage BEFORE cascades[i].view & cascades[i].framebuffer!
+    // vkDestroyImage(device.getDevice(), shadowImage, nullptr);
+    // for (auto& cascade : cascades) {
+    //     vkDestroyImageView(device.getDevice(), cascade.view, nullptr);
+    //     vkDestroyFramebuffer(device.getDevice(), cascade.framebuffer, nullptr);
+    // }
+    if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, pipeline, nullptr);
+    if (pipelineLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, pipelineLayout, nullptr);
+
+    for (uint32_t f = 0; f < MAX_FRAMES; ++f) {
+        if (shadowUboBuffers[f] != VK_NULL_HANDLE) vkDestroyBuffer(dev, shadowUboBuffers[f], nullptr);
+        if (shadowUboMemories[f] != VK_NULL_HANDLE) vkFreeMemory(dev, shadowUboMemories[f], nullptr);
     }
-    
-    vkDestroyRenderPass(device.getDevice(), renderPass, nullptr);
+
+    for (auto& cascade : cascades) {
+        if (cascade.framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(dev, cascade.framebuffer, nullptr);
+        if (cascade.view != VK_NULL_HANDLE) vkDestroyImageView(dev, cascade.view, nullptr);
+    }
+
+    if (descriptorSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, descriptorSetLayout, nullptr);
+    if (sampler != VK_NULL_HANDLE) vkDestroySampler(dev, sampler, nullptr);
+    if (shadowImageView != VK_NULL_HANDLE) vkDestroyImageView(dev, shadowImageView, nullptr);
+    if (shadowImage != VK_NULL_HANDLE) vkDestroyImage(dev, shadowImage, nullptr);
+    if (shadowMemory != VK_NULL_HANDLE) vkFreeMemory(dev, shadowMemory, nullptr);
+    if (renderPass != VK_NULL_HANDLE) vkDestroyRenderPass(dev, renderPass, nullptr);
 }
 
 void ShadowPass::init() {
     createRenderPass();
     createResources();
     createDescriptorSetLayout();
+    createPipeline();
+    createUniformBuffers();
 }
 
 void ShadowPass::createRenderPass() {
@@ -191,211 +214,257 @@ void ShadowPass::createDescriptorSetLayout() {
     vkCreateDescriptorSetLayout(device.getDevice(), &info, nullptr, &descriptorSetLayout);
 }
 
-void ShadowPass::updateCascades(const glm::mat4& cameraView, const glm::mat4& cameraProj, const glm::vec3& lightDir) {
-    float cascadeSplits[CASCADE_COUNT];
+void ShadowPass::createPipeline() {
+    auto vertCode = EmbeddedShaders::GetShader("shadow.vert.spv");
+    VkShaderModule vertModule = VulkanUtils::createShaderModule(device.getDevice(), vertCode);
 
-    float nearClip = 0.1f;
-    float farClip = 1000.0f;
-    float clipRange = farClip - nearClip;
+    VkPipelineShaderStageCreateInfo vertStage{};
+    vertStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertStage.module = vertModule;
+    vertStage.pName = "main";
 
-    float minZ = nearClip;
-    float maxZ = nearClip + clipRange;
+    auto bindingDesc = Vertex::getBindingDescription();
+    auto attrDescs = Vertex::getAttributeDescriptions();
 
-    float range = maxZ - minZ;
-    float ratio = maxZ / minZ;
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &bindingDesc;
+    vertexInput.vertexAttributeDescriptionCount = static_cast<uint32_t>(attrDescs.size());
+    vertexInput.pVertexAttributeDescriptions = attrDescs.data();
 
-    // Calculate split depths based on practical split scheme (mix of uniform and log)
-    // For simplicity, using a hardcoded logarithmic-ish blend or pure log
-    // Standard approach: lambda * log + (1-lambda) * uniform
-    float lambda = 0.95f; 
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-    for (uint32_t i = 0; i < CASCADE_COUNT; i++) {
-        float p = (i + 1) / static_cast<float>(CASCADE_COUNT);
-        float log = minZ * std::pow(ratio, p);
-        float uniform = minZ + range * p;
-        float d = lambda * log + (1 - lambda) * uniform;
-        cascadeSplits[i] = (d - nearClip) / clipRange; // Normalize to 0..1 range if needed, or keep View Space Z
-        
-        // Actually, let's store View Space Z split for the shader
-        cascades[i].splitDepth = d; 
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.scissorCount = 1;
+
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = VK_CULL_MODE_NONE; // Two-sided shadow casters prevent thin-plane leaks
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rasterizer.depthBiasEnable = VK_TRUE;
+    rasterizer.depthBiasConstantFactor = 1.5f;
+    rasterizer.depthBiasSlopeFactor = 2.0f;
+
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineDepthStencilStateCreateInfo depthStencil{};
+    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencil.depthTestEnable = VK_TRUE;
+    depthStencil.depthWriteEnable = VK_TRUE;
+    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+
+    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    colorBlending.attachmentCount = 0;
+
+    std::array<VkDynamicState, 2> dynamicStates = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
+    dynamicState.pDynamicStates = dynamicStates.data();
+
+    VkPushConstantRange pcRange{};
+    pcRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    pcRange.offset = 0;
+    pcRange.size = sizeof(glm::mat4);
+
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &pcRange;
+
+    if (vkCreatePipelineLayout(device.getDevice(), &layoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
+        vkDestroyShaderModule(device.getDevice(), vertModule, nullptr);
+        throw std::runtime_error("Failed to create Shadow Pipeline Layout!");
     }
 
-    // Calculate Ortho Matrices
-    float lastSplitDist = 0.0f;
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipelineInfo.stageCount = 1;
+    pipelineInfo.pStages = &vertStage;
+    pipelineInfo.pVertexInputState = &vertexInput;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pDepthStencilState = &depthStencil;
+    pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.pDynamicState = &dynamicState;
+    pipelineInfo.layout = pipelineLayout;
+    pipelineInfo.renderPass = renderPass;
+    pipelineInfo.subpass = 0;
 
-    for (uint32_t i = 0; i < CASCADE_COUNT; i++) {
-        float splitDist = cascades[i].splitDepth;
+    if (vkCreateGraphicsPipelines(device.getDevice(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline) != VK_SUCCESS) {
+        vkDestroyShaderModule(device.getDevice(), vertModule, nullptr);
+        throw std::runtime_error("Failed to create Shadow Graphics Pipeline!");
+    }
 
-        // Frustum corners in World Space
+    vkDestroyShaderModule(device.getDevice(), vertModule, nullptr);
+}
+
+void ShadowPass::createUniformBuffers() {
+    VkDevice dev = device.getDevice();
+    VkDeviceSize size = sizeof(ShadowUBO);
+    for (uint32_t f = 0; f < MAX_FRAMES; ++f) {
+        VkBufferCreateInfo bufInfo{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bufInfo.size = size;
+        bufInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(dev, &bufInfo, nullptr, &shadowUboBuffers[f]) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create Shadow UBO buffer!");
+        }
+
+        VkMemoryRequirements memReqs{};
+        vkGetBufferMemoryRequirements(dev, shadowUboBuffers[f], &memReqs);
+
+        VkMemoryAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        allocInfo.allocationSize = memReqs.size;
+        allocInfo.memoryTypeIndex = device.findMemoryType(memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (vkAllocateMemory(dev, &allocInfo, nullptr, &shadowUboMemories[f]) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to allocate Shadow UBO memory!");
+        }
+        vkBindBufferMemory(dev, shadowUboBuffers[f], shadowUboMemories[f], 0);
+        vkMapMemory(dev, shadowUboMemories[f], 0, size, 0, &shadowUboMapped[f]);
+    }
+}
+
+void ShadowPass::execute(VkCommandBuffer cmd, const std::vector<GameObject>& objects, const std::vector<Model>& meshes) {
+    VkViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = static_cast<float>(SHADOW_MAP_DIM);
+    viewport.height = static_cast<float>(SHADOW_MAP_DIM);
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+
+    VkRect2D scissor{};
+    scissor.offset = {0, 0};
+    scissor.extent = { static_cast<uint32_t>(SHADOW_MAP_DIM), static_cast<uint32_t>(SHADOW_MAP_DIM) };
+
+    VkClearValue clearDepth{};
+    clearDepth.depthStencil = { 1.0f, 0 };
+
+    for (int c = 0; c < CASCADE_COUNT; ++c) {
+        VkRenderPassBeginInfo rpInfo{};
+        rpInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        rpInfo.renderPass = renderPass;
+        rpInfo.framebuffer = cascades[c].framebuffer;
+        rpInfo.renderArea.offset = {0, 0};
+        rpInfo.renderArea.extent = { static_cast<uint32_t>(SHADOW_MAP_DIM), static_cast<uint32_t>(SHADOW_MAP_DIM) };
+        rpInfo.clearValueCount = 1;
+        rpInfo.pClearValues = &clearDepth;
+
+        vkCmdBeginRenderPass(cmd, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+
+        for (const auto& obj : objects) {
+            if (!obj.visible || !obj.castShadows || obj.isLight) continue;
+            if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
+                glm::mat4 lightSpaceModel = cascades[c].viewProjMatrix * obj.model;
+                vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &lightSpaceModel);
+                meshes[obj.meshID].draw(cmd);
+            }
+        }
+
+        vkCmdEndRenderPass(cmd);
+    }
+}
+
+void ShadowPass::updateCascades(const glm::mat4& cameraView, const glm::mat4& cameraProj, const glm::vec3& lightDir, uint32_t frameIndex) {
+    // [OLD BUG] Hardcoded farClip=1000 (Camera is 100), used Y-up (0,1,0) in Z-up engine,
+    // passed negative right-handed minZCS/maxZCS directly into glm::ortho, and built lightView 4 redundant times:
+    // float farClip = 1000.0f;
+    // lightView = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f) + glm::normalize(lightDir), glm::vec3(0.0f, 1.0f, 0.0f));
+    // glm::mat4 lightProj = glm::ortho(minX, maxX, minY, maxY, minZCS - 100.0f, maxZCS + 100.0f);
+
+    const float nearClip = 0.1f;
+    const float farClip = 100.0f;
+    const float clipRange = farClip - nearClip;
+    const float ratio = farClip / nearClip;
+    const float lambda = 0.85f;
+
+    float splitNormalized[CASCADE_COUNT];
+    for (int i = 0; i < CASCADE_COUNT; ++i) {
+        float p = static_cast<float>(i + 1) / static_cast<float>(CASCADE_COUNT);
+        float logSplit = nearClip * std::pow(ratio, p);
+        float uniformSplit = nearClip + clipRange * p;
+        float d = lambda * logSplit + (1.0f - lambda) * uniformSplit;
+        cascades[i].splitDepth = d;
+        splitNormalized[i] = (d - nearClip) / clipRange;
+    }
+
+    const glm::vec3 dir = glm::normalize(lightDir); // direction light travels
+    const glm::vec3 upAxis = (std::abs(dir.z) > 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+    const glm::mat4 invCam = glm::inverse(cameraProj * cameraView);
+
+    float lastSplitNorm = 0.0f;
+    for (int i = 0; i < CASCADE_COUNT; ++i) {
         glm::vec3 frustumCorners[8] = {
-            {-1.0f,  1.0f, 0.0f},
-            { 1.0f,  1.0f, 0.0f},
-            { 1.0f, -1.0f, 0.0f},
-            {-1.0f, -1.0f, 0.0f},
-
-            {-1.0f,  1.0f, 1.0f},
-            { 1.0f,  1.0f, 1.0f},
-            { 1.0f, -1.0f, 1.0f},
-            {-1.0f, -1.0f, 1.0f},
+            {-1.0f,  1.0f, 0.0f}, { 1.0f,  1.0f, 0.0f}, { 1.0f, -1.0f, 0.0f}, {-1.0f, -1.0f, 0.0f},
+            {-1.0f,  1.0f, 1.0f}, { 1.0f,  1.0f, 1.0f}, { 1.0f, -1.0f, 1.0f}, {-1.0f, -1.0f, 1.0f}
         };
 
-        // Project frustum corners into World Space
-        glm::mat4 invCam = glm::inverse(cameraProj * cameraView);
-        for (uint32_t j = 0; j < 8; j++) {
+        for (int j = 0; j < 8; ++j) {
             glm::vec4 invCorner = invCam * glm::vec4(frustumCorners[j], 1.0f);
-            frustumCorners[j] = invCorner / invCorner.w;
+            frustumCorners[j] = glm::vec3(invCorner) / invCorner.w;
         }
 
-        // We need the corners for the CURRENT cascade slice.
-        // The inverse projection gave us the FULL frustum corners.
-        // We need to interpolate these corners based on splitDist.
-        // Corner 0-3 are Near Plane, 4-7 are Far Plane.
-
-        for (uint32_t j = 0; j < 4; j++) {
-            glm::vec3 dist = frustumCorners[j + 4] - frustumCorners[j];
-            
-            // cascades[i].splitDepth is View Space Z positive? 
-            // Standard perspective projection usually maps near to 0, far to 1 in Z. 
-            // My calculation above produced View Space Z. 
-            // Need to normalized it?
-            // Wait, invCam takes NDC (-1..1 XY, 0..1 Z) to World.
-            // Split Distance calculation above returns View Space Z (e.g. 10.0, 50.0).
-            // We need to convert that to 0..1 range or directly interpolate logic.
-            
-            // Normalized split distance (0..1)
-            float splitDistNormalized = (splitDist - nearClip) / clipRange;
-            float lastSplitDistNormalized = (lastSplitDist - nearClip) / clipRange;
-            if (i == 0) lastSplitDistNormalized = 0.0f; // Force near plane start
-
-            frustumCorners[j + 4] = frustumCorners[j] + (dist * splitDistNormalized);
-            frustumCorners[j] = frustumCorners[j] + (dist * lastSplitDistNormalized);
+        for (int j = 0; j < 4; ++j) {
+            glm::vec3 ray = frustumCorners[j + 4] - frustumCorners[j];
+            glm::vec3 nearCorner = frustumCorners[j] + ray * lastSplitNorm;
+            glm::vec3 farCorner  = frustumCorners[j] + ray * splitNormalized[i];
+            frustumCorners[j] = nearCorner;
+            frustumCorners[j + 4] = farCorner;
         }
 
-        // Calculate center of this frustum slice
-        glm::vec3 center = glm::vec3(0.0f);
-        for (uint32_t j = 0; j < 8; j++) {
-            center += frustumCorners[j];
-        }
+        glm::vec3 center(0.0f);
+        for (int j = 0; j < 8; ++j) center += frustumCorners[j];
         center /= 8.0f;
 
-        // Create Light View Matrix
-        // Looking at center from light direction
-        // Radius to ensure we cover everything while rotating
         float radius = 0.0f;
-        for (uint32_t j = 0; j < 8; j++) {
-            float distance = glm::length(frustumCorners[j] - center);
-            radius = glm::max(radius, distance);
+        for (int j = 0; j < 8; ++j) {
+            radius = std::max(radius, glm::length(frustumCorners[j] - center));
         }
         radius = std::ceil(radius * 16.0f) / 16.0f;
 
-        glm::vec3 maxExtents = glm::vec3(radius);
-        glm::vec3 minExtents = -maxExtents;
+        // Texel snapping in light space to eliminate cascade swimming
+        glm::mat4 baseView = glm::lookAt(center - dir * (radius * 2.0f), center, upAxis);
+        glm::vec4 originLS = baseView * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        float texelSize = (radius * 2.0f) / static_cast<float>(SHADOW_MAP_DIM);
+        glm::vec2 snappedXY = glm::floor(glm::vec2(originLS.x, originLS.y) / texelSize) * texelSize;
+        glm::vec2 offsetXY = snappedXY - glm::vec2(originLS.x, originLS.y);
 
-        // Light Matrix
-        // Ideally we snap the center to texel units to avoid shimmering
-        
-        // Simple View Matrix first
-        // Position light far away
-        glm::vec3 lightPos = center - glm::normalize(lightDir) * -minExtents.z;
-        glm::mat4 lightView = glm::lookAt(center - glm::normalize(lightDir) * radius, center, glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::mat4 lightProj = glm::ortho(-radius, radius, -radius, radius, 0.1f, radius * 4.0f);
+        lightProj[1][1] *= -1.0f; // Vulkan Y-flip
+        lightProj[3][0] += offsetXY.x * (2.0f / (radius * 2.0f));
+        lightProj[3][1] -= offsetXY.y * (2.0f / (radius * 2.0f));
 
-        // Let's refine for stable cascades
-        // 1. Project center to light space
-        // 2. Snap to texel size
-        // 3. Move center back
-        
-        // Texel size in world units
-        float texelsPerUnit = SHADOW_MAP_DIM / (radius * 2.0f);
-        glm::mat4 scaleMatrix = glm::scale(glm::mat4(1.0f), glm::vec3(texelsPerUnit));
-        
-        // We can just build the ortho matrix directly with snapped sizing
-        // But the shimmering happens because the projection moves sub-texel.
-        
-        // Alternative: Build light view looking at (0,0,0), then ortho bounding box logic.
-        // Let's stick to standard "Look At Center" but Snap Center.
-        
-        // Simplified Stable Cascade:
-        // Create view matrix
-        lightView = glm::lookAt(glm::vec3(0.0f), glm::normalize(lightDir), glm::vec3(0.0f, 1.0f, 0.0f)); // Look at origin from light
-        
-        // Transform frustum corners to Light Space
-        float minX = std::numeric_limits<float>::max();
-        float maxX = std::numeric_limits<float>::lowest();
-        float minY = std::numeric_limits<float>::max();
-        float maxY = std::numeric_limits<float>::lowest();
-        float minZCS = std::numeric_limits<float>::max();
-        float maxZCS = std::numeric_limits<float>::lowest();
-        
-        for (uint32_t j = 0; j < 8; j++) {
-            glm::vec4 trf = lightView * glm::vec4(frustumCorners[j], 1.0f);
-            minX = std::min(minX, trf.x);
-            maxX = std::max(maxX, trf.x);
-            minY = std::min(minY, trf.y);
-            maxY = std::max(maxY, trf.y);
-            minZCS = std::min(minZCS, trf.z);
-            maxZCS = std::max(maxZCS, trf.z);
-        }
+        cascades[i].viewProjMatrix = lightProj * baseView;
+        lastSplitNorm = splitNormalized[i];
+    }
 
-        // Snap min/max to texel size
-        // Pixel size in world units 
-        // We assume the ortho width/height will be (maxX - minX) etc.
-        // To stabilize, we fix the width/height to the worst case (diagonal of frustum) or just snap the bounds.
-        // Let's snap bounds.
-        
-        float unitPerTexel = (maxX - minX) / SHADOW_MAP_DIM; // This changes as frustum changes size?
-        // Better: Use sphere radius for constant size
-        // Use 'radius' calculated before (bounding sphere of frustum slice)
-        
-        texelsPerUnit = SHADOW_MAP_DIM / (radius * 2.0f); // Fix resolution density
-        
-        // Re-calculate view based on snapped center
-        // Or just apply snap to the projection bounds?
-        
-        // Let's use the Bounding Sphere approach for absolute stability dealing with rotation
-        // Center has been calculated.
-        
-        lightView = glm::lookAt(center - glm::normalize(lightDir) * radius, center, glm::vec3(0.0f, 1.0f, 0.0f));
-        
-        // Shadow Matrix
-        // P * V
-        
-        // Quantize the view origin to texels?
-        // Only needed if the light/camera moves.
-        // Let's do Bounding Box approach with snapping.
-        
-        // Recalculate light view based on simple direction
-        lightView = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f) + glm::normalize(lightDir), glm::vec3(0.0f, 1.0f, 0.0f));
-        
-        // Find AABB in Light Space
-        minX = std::numeric_limits<float>::max(); maxX = std::numeric_limits<float>::lowest();
-        minY = std::numeric_limits<float>::max(); maxY = std::numeric_limits<float>::lowest();
-        minZCS = std::numeric_limits<float>::max(); maxZCS = std::numeric_limits<float>::lowest();
-        
-        for (uint32_t j = 0; j < 8; j++) {
-             glm::vec4 v = lightView * glm::vec4(frustumCorners[j], 1.0f);
-             minX = std::min(minX, v.x); maxX = std::max(maxX, v.x);
-             minY = std::min(minY, v.y); maxY = std::max(maxY, v.y);
-             minZCS = std::min(minZCS, v.z); maxZCS = std::max(maxZCS, v.z);
-        }
-        
-        // Snap
-        float worldUnitsPerTexel = (maxX - minX) / SHADOW_MAP_DIM;
-        minX = std::floor(minX / worldUnitsPerTexel) * worldUnitsPerTexel;
-        maxX = std::floor(maxX / worldUnitsPerTexel) * worldUnitsPerTexel;
-        minY = std::floor(minY / worldUnitsPerTexel) * worldUnitsPerTexel;
-        maxY = std::floor(maxY / worldUnitsPerTexel) * worldUnitsPerTexel;
-
-        // Ortho
-        // Z range needs to cover casters in front of the frustum too
-        float zMult = 10.0f;
-        if (minZCS < 0) minZCS *= zMult; else minZCS /= zMult;
-        if (maxZCS < 0) maxZCS /= zMult; else maxZCS *= zMult;
-        
-        glm::mat4 lightProj = glm::ortho(minX, maxX, minY, maxY, minZCS - 100.0f, maxZCS + 100.0f); // Add buffer
-        lightProj[1][1] *= -1; // Vulkan flip Y
-
-        cascades[i].viewProjMatrix = lightProj * lightView;
-
-        lastSplitDist = splitDist;
+    ShadowUBO ubo{};
+    for (int i = 0; i < CASCADE_COUNT; ++i) {
+        ubo.cascadeViewProj[i] = cascades[i].viewProjMatrix;
+    }
+    ubo.cascadeSplits = glm::vec4(cascades[0].splitDepth, cascades[1].splitDepth, cascades[2].splitDepth, 0.0015f);
+    uint32_t f = frameIndex % MAX_FRAMES;
+    if (shadowUboMapped[f]) {
+        std::memcpy(shadowUboMapped[f], &ubo, sizeof(ShadowUBO));
     }
 }

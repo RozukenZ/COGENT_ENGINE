@@ -37,6 +37,7 @@ public:
     VkPipeline buildComputePipeline(const std::string& name, VkPipelineShaderStageCreateInfo computeShaderStage, VkPipelineLayout layout);
     
     VkPipeline getPipeline(const std::string& name);
+    void invalidate(const std::string& name);
 
 private:
     VkDevice device = VK_NULL_HANDLE;

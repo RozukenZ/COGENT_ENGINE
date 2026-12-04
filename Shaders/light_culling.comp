@@ -69,11 +69,28 @@ void main() {
     float zSliceNear = ubo.zNear * pow(ubo.zFar / ubo.zNear, float(gl_WorkGroupID.z) / float(ubo.gridDimensions.z));
     float zSliceFar  = ubo.zNear * pow(ubo.zFar / ubo.zNear, float(gl_WorkGroupID.z + 1) / float(ubo.gridDimensions.z));
     
-    // Project corners to view space
-    vec3 v0 = screenToView(minScreen, 1.0); // using 1.0 is wrong, depth is non-linear. 
-    // This is a simplified placeholder bounding box logic.
-    // In a real implementation, you construct frustum planes for the cluster.
-    
+    // Project tile corners to view space rays & intersect with z = -zSliceNear and z = -zSliceFar planes
+    // [OLD BUG] Ignored XY bounds (added every Z-matching light to all 8160 tiles -> >120x buffer overflow)
+    // and checked positive lightPosView.z instead of right-handed negative view Z:
+    // vec3 v0 = screenToView(minScreen, 1.0);
+    // bool intersects = (lightPosView.z - radius < zSliceFar) && (lightPosView.z + radius > zSliceNear);
+    vec3 rayMinMin = screenToView(minScreen, 1.0);
+    vec3 rayMaxMax = screenToView(maxScreen, 1.0);
+    vec3 rayMinMax = screenToView(vec2(minScreen.x, maxScreen.y), 1.0);
+    vec3 rayMaxMin = screenToView(vec2(maxScreen.x, minScreen.y), 1.0);
+
+    vec3 c0 = rayMinMin * (-zSliceNear / min(rayMinMin.z, -1e-4));
+    vec3 c1 = rayMaxMax * (-zSliceNear / min(rayMaxMax.z, -1e-4));
+    vec3 c2 = rayMinMax * (-zSliceNear / min(rayMinMax.z, -1e-4));
+    vec3 c3 = rayMaxMin * (-zSliceNear / min(rayMaxMin.z, -1e-4));
+    vec3 c4 = rayMinMin * (-zSliceFar  / min(rayMinMin.z, -1e-4));
+    vec3 c5 = rayMaxMax * (-zSliceFar  / min(rayMaxMax.z, -1e-4));
+    vec3 c6 = rayMinMax * (-zSliceFar  / min(rayMinMax.z, -1e-4));
+    vec3 c7 = rayMaxMin * (-zSliceFar  / min(rayMaxMin.z, -1e-4));
+
+    vec3 aabbMin = min(min(min(c0, c1), min(c2, c3)), min(min(c4, c5), min(c6, c7)));
+    vec3 aabbMax = max(max(max(c0, c1), max(c2, c3)), max(max(c4, c5), max(c6, c7)));
+
     uint threadCount = gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z;
     uint passCount = (ubo.gridDimensions.w + threadCount - 1) / threadCount;
 
@@ -84,9 +101,10 @@ void main() {
             vec3 lightPosView = (ubo.viewMatrix * vec4(light.positionAndRadius.xyz, 1.0)).xyz;
             float radius = light.positionAndRadius.w;
             
-            // Simplified intersection: just checking z slice for now as a placeholder
-            // A full implementation requires intersecting the view-space sphere with the 6 frustum planes
-            bool intersects = (lightPosView.z - radius < zSliceFar) && (lightPosView.z + radius > zSliceNear);
+            // Sphere vs Cluster AABB intersection in view space (handles negative right-handed Z + XY tiles)
+            vec3 closest = clamp(lightPosView, aabbMin, aabbMax);
+            vec3 diff = lightPosView - closest;
+            bool intersects = dot(diff, diff) <= (radius * radius);
             
             if (intersects) {
                 uint offset = atomicAdd(visibleLightCount, 1);
@@ -99,15 +117,20 @@ void main() {
     
     barrier();
     
+    uint clampedCount = min(visibleLightCount, 1024u);
     if (gl_LocalInvocationIndex == 0) {
-        startIndexOffset = atomicAdd(globalIndexCount, visibleLightCount);
+        // [OLD BUG] Did not clamp visibleLightCount to 1024 before atomicAdd/write loop:
+        // startIndexOffset = atomicAdd(globalIndexCount, visibleLightCount);
+        // grids[clusterIndex].offset = startIndexOffset;
+        // grids[clusterIndex].count = visibleLightCount;
+        startIndexOffset = atomicAdd(globalIndexCount, clampedCount);
         grids[clusterIndex].offset = startIndexOffset;
-        grids[clusterIndex].count = visibleLightCount;
+        grids[clusterIndex].count = clampedCount;
     }
     
     barrier();
     
-    for (uint i = gl_LocalInvocationIndex; i < visibleLightCount; i += threadCount) {
+    for (uint i = gl_LocalInvocationIndex; i < clampedCount; i += threadCount) {
         globalIndices[startIndexOffset + i] = visibleLightIndices[i];
     }
 }

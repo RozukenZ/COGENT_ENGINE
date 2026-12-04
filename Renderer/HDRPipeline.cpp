@@ -17,34 +17,49 @@ HDRPipeline::~HDRPipeline() {
 }
 
 void HDRPipeline::cleanupResources() {
-    if (hdrRenderPass) vkDestroyRenderPass(m_device.getDevice(), hdrRenderPass, nullptr);
-    if (hdrFramebuffer) vkDestroyFramebuffer(m_device.getDevice(), hdrFramebuffer, nullptr);
-    if (hdrView) vkDestroyImageView(m_device.getDevice(), hdrView, nullptr);
-    if (hdrImage) vmaDestroyImage(m_device.getAllocator(), hdrImage, hdrAlloc);
+    if (m_device.getDevice() == VK_NULL_HANDLE) return;
+    VkDevice dev = m_device.getDevice();
+    VmaAllocator alloc = m_device.getAllocator();
 
-    if (tonemapRenderPass) vkDestroyRenderPass(m_device.getDevice(), tonemapRenderPass, nullptr);
-    if (tonemapFramebuffer) vkDestroyFramebuffer(m_device.getDevice(), tonemapFramebuffer, nullptr);
-    if (tonemappedView) vkDestroyImageView(m_device.getDevice(), tonemappedView, nullptr);
-    if (tonemappedImage) vmaDestroyImage(m_device.getAllocator(), tonemappedImage, tonemappedAlloc);
+    // [OLD BUG] Did not null handles after destruction -> resize() + ~HDRPipeline() caused double-free crash:
+    // if (hdrRenderPass) vkDestroyRenderPass(m_device.getDevice(), hdrRenderPass, nullptr);
+    // ...
+    if (hdrRenderPass) { vkDestroyRenderPass(dev, hdrRenderPass, nullptr); hdrRenderPass = VK_NULL_HANDLE; }
+    if (hdrFramebuffer) { vkDestroyFramebuffer(dev, hdrFramebuffer, nullptr); hdrFramebuffer = VK_NULL_HANDLE; }
+    if (hdrView) { vkDestroyImageView(dev, hdrView, nullptr); hdrView = VK_NULL_HANDLE; }
+    if (hdrImage) { vmaDestroyImage(alloc, hdrImage, hdrAlloc); hdrImage = VK_NULL_HANDLE; hdrAlloc = VK_NULL_HANDLE; }
 
+    if (tonemapRenderPass) { vkDestroyRenderPass(dev, tonemapRenderPass, nullptr); tonemapRenderPass = VK_NULL_HANDLE; }
+    if (tonemapFramebuffer) { vkDestroyFramebuffer(dev, tonemapFramebuffer, nullptr); tonemapFramebuffer = VK_NULL_HANDLE; }
+    if (tonemappedView) { vkDestroyImageView(dev, tonemappedView, nullptr); tonemappedView = VK_NULL_HANDLE; }
+    if (tonemappedImage) { vmaDestroyImage(alloc, tonemappedImage, tonemappedAlloc); tonemappedImage = VK_NULL_HANDLE; tonemappedAlloc = VK_NULL_HANDLE; }
 
     for (auto view : bloomMipViews) {
-        if (view) vkDestroyImageView(m_device.getDevice(), view, nullptr);
+        if (view) vkDestroyImageView(dev, view, nullptr);
     }
     bloomMipViews.clear();
+    bloomDownsampleSets.clear();
+    bloomUpsampleSets.clear();
+    tonemapDescriptorSet = VK_NULL_HANDLE;
     
-    if (bloomView) vkDestroyImageView(m_device.getDevice(), bloomView, nullptr);
-    if (bloomImage) vmaDestroyImage(m_device.getAllocator(), bloomImage, bloomAlloc);
+    if (bloomView) { vkDestroyImageView(dev, bloomView, nullptr); bloomView = VK_NULL_HANDLE; }
+    if (bloomImage) { vmaDestroyImage(alloc, bloomImage, bloomAlloc); bloomImage = VK_NULL_HANDLE; bloomAlloc = VK_NULL_HANDLE; }
 
-    if (linearSampler) vkDestroySampler(m_device.getDevice(), linearSampler, nullptr);
+    if (linearSampler) { vkDestroySampler(dev, linearSampler, nullptr); linearSampler = VK_NULL_HANDLE; }
 
-    if (descriptorPool) vkDestroyDescriptorPool(m_device.getDevice(), descriptorPool, nullptr);
-    if (bloomDescriptorLayout) vkDestroyDescriptorSetLayout(m_device.getDevice(), bloomDescriptorLayout, nullptr);
-    if (tonemapDescriptorLayout) vkDestroyDescriptorSetLayout(m_device.getDevice(), tonemapDescriptorLayout, nullptr);
-    if (bloomPipelineLayout) vkDestroyPipelineLayout(m_device.getDevice(), bloomPipelineLayout, nullptr);
-    if (tonemapPipelineLayout) vkDestroyPipelineLayout(m_device.getDevice(), tonemapPipelineLayout, nullptr);
-    
-    // Pipelines are managed by PipelineCache
+    if (descriptorPool) { vkDestroyDescriptorPool(dev, descriptorPool, nullptr); descriptorPool = VK_NULL_HANDLE; }
+    if (bloomDescriptorLayout) { vkDestroyDescriptorSetLayout(dev, bloomDescriptorLayout, nullptr); bloomDescriptorLayout = VK_NULL_HANDLE; }
+    if (tonemapDescriptorLayout) { vkDestroyDescriptorSetLayout(dev, tonemapDescriptorLayout, nullptr); tonemapDescriptorLayout = VK_NULL_HANDLE; }
+    if (bloomPipelineLayout) { vkDestroyPipelineLayout(dev, bloomPipelineLayout, nullptr); bloomPipelineLayout = VK_NULL_HANDLE; }
+    if (tonemapPipelineLayout) { vkDestroyPipelineLayout(dev, tonemapPipelineLayout, nullptr); tonemapPipelineLayout = VK_NULL_HANDLE; }
+
+    // [FIX] Invalidate cached pipelines referencing the destroyed layouts/renderPass so resize() rebuilds cleanly
+    m_pipelineCache.invalidate("BloomDownsample");
+    m_pipelineCache.invalidate("BloomUpsample");
+    m_pipelineCache.invalidate("Tonemap");
+    bloomDownsamplePipeline = VK_NULL_HANDLE;
+    bloomUpsamplePipeline = VK_NULL_HANDLE;
+    tonemapPipeline = VK_NULL_HANDLE;
 }
 
 void HDRPipeline::init(VkExtent2D extent, VkRenderPass swapchainRenderPass) {
@@ -57,8 +72,17 @@ void HDRPipeline::init(VkExtent2D extent, VkRenderPass swapchainRenderPass) {
 }
 
 void HDRPipeline::resize(VkExtent2D newExtent) {
+    // [OLD BUG] Only called cleanupResources() without recreating any images, framebuffers, or descriptor sets!
+    // cleanupResources();
+    // // Re-create resources (pipeline caches will reuse pipelines)
+    if (newExtent.width == 0 || newExtent.height == 0) return;
     cleanupResources();
-    // Re-create resources (pipeline caches will reuse pipelines)
+    m_extent = newExtent;
+    createHDRTarget(newExtent);
+    createBloomResources(newExtent);
+    createTonemapTarget(newExtent);
+    createPipelines();
+    createDescriptorSets();
 }
 
 void HDRPipeline::createHDRTarget(VkExtent2D extent) {
@@ -159,8 +183,11 @@ void HDRPipeline::createHDRTarget(VkExtent2D extent) {
 
 void HDRPipeline::createBloomResources(VkExtent2D extent) {
     VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
-    bloomMipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(extent.width, extent.height)))) - 1; // leave 1 pixel at smallest
-    if (bloomMipLevels < 2) bloomMipLevels = 2; // minimum
+    // [OLD BUG] Computed 9 mip levels down to 1x1 pixel, flooding the entire viewport with additive bloom whiteout:
+    // bloomMipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(extent.width, extent.height)))) - 1; // leave 1 pixel at smallest
+    // if (bloomMipLevels < 2) bloomMipLevels = 2; // minimum
+    bloomMipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(extent.width, extent.height)))) - 1;
+    bloomMipLevels = std::clamp(bloomMipLevels, 2u, 6u);
 
     VkImageCreateInfo imageInfo{};
     imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -216,7 +243,9 @@ void HDRPipeline::createBloomResources(VkExtent2D extent) {
 }
 
 void HDRPipeline::createTonemapTarget(VkExtent2D extent) {
-    VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    // [OLD BUG] Used UNORM while tonemap.frag manually applied pow(1/2.2), then ImGui drew to SRGB swapchain -> DOUBLE GAMMA!
+    // VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
 
     // Image
     VkImageCreateInfo imageInfo{};
@@ -596,18 +625,28 @@ void HDRPipeline::executeBloom(VkCommandBuffer cmd) {
     };
 
     // Transition all bloom mips to GENERAL
-    for(uint32_t i=0; i<bloomMipLevels; i++) {
-        imageBarrier(cmd, bloomImage, i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    // [OLD BUG] Used srcStage TOP_OF_PIPE_BIT (WAR hazard against previous frame's tonemap fragment read):
+    // for(uint32_t i=0; i<bloomMipLevels; i++) {
+    //     imageBarrier(cmd, bloomImage, i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    // }
+    for (uint32_t i = 0; i < bloomMipLevels; i++) {
+        imageBarrier(cmd, bloomImage, i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
 
-    uint32_t mipWidth = m_extent.width / 2;
-    uint32_t mipHeight = m_extent.height / 2;
+    uint32_t srcWidth = m_extent.width;
+    uint32_t srcHeight = m_extent.height;
+    uint32_t mipWidth = std::max(1u, m_extent.width / 2);
+    uint32_t mipHeight = std::max(1u, m_extent.height / 2);
 
     for (uint32_t i = 0; i < bloomMipLevels; i++) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomPipelineLayout, 0, 1, &bloomDownsampleSets[i], 0, nullptr);
         
-        float invRes[4] = {1.0f / mipWidth, 1.0f / mipHeight, 0.0f, 0.0f}; // First float2 is inv resolution, maybe use [2] for threshold on first pass
-        if (i == 0) invRes[2] = 1.0f; // threshold for pass 0
+        // [OLD BUG] Passed 1/dstMip instead of 1/srcMip (2x too large sampling footprint in bloom_downsample.comp):
+        // float invRes[4] = {1.0f / mipWidth, 1.0f / mipHeight, 0.0f, 0.0f};
+        float invRes[4] = {1.0f / static_cast<float>(srcWidth), 1.0f / static_cast<float>(srcHeight), 0.0f, 0.0f};
+        // [OLD BUG] Threshold 1.0 caused normal sunlit diffuse/specular surfaces to trigger bloom glare:
+        // if (i == 0) invRes[2] = 1.0f; // threshold for pass 0
+        if (i == 0) invRes[2] = 1.6f; // threshold for pass 0 (only genuine HDR emissive/specular peaks bloom)
         vkCmdPushConstants(cmd, bloomPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float)*4, invRes);
         
         vkCmdDispatch(cmd, (mipWidth + 7)/8, (mipHeight + 7)/8, 1);
@@ -615,6 +654,8 @@ void HDRPipeline::executeBloom(VkCommandBuffer cmd) {
         // Transition current mip to READ_ONLY for next pass
         imageBarrier(cmd, bloomImage, i, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
+        srcWidth = mipWidth;
+        srcHeight = mipHeight;
         mipWidth = std::max(1u, mipWidth / 2);
         mipHeight = std::max(1u, mipHeight / 2);
     }
@@ -626,8 +667,9 @@ void HDRPipeline::executeBloom(VkCommandBuffer cmd) {
         mipWidth = std::max(1u, (m_extent.width / 2) >> targetMip);
         mipHeight = std::max(1u, (m_extent.height / 2) >> targetMip);
 
-        // Transition target to GENERAL for writing (it was READ_ONLY from downsample)
-        imageBarrier(cmd, bloomImage, targetMip, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        // [OLD BUG] Missing VK_ACCESS_SHADER_READ_BIT needed for imageLoad(dstImage, coord) in bloom_upsample.comp:
+        // imageBarrier(cmd, bloomImage, targetMip, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        imageBarrier(cmd, bloomImage, targetMip, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomPipelineLayout, 0, 1, &bloomUpsampleSets[targetMip], 0, nullptr);
         
@@ -636,8 +678,10 @@ void HDRPipeline::executeBloom(VkCommandBuffer cmd) {
         
         vkCmdDispatch(cmd, (mipWidth + 7)/8, (mipHeight + 7)/8, 1);
 
-        // Transition target back to READ_ONLY
-        imageBarrier(cmd, bloomImage, targetMip, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        // [OLD BUG] dstStage only had COMPUTE_SHADER_BIT, missing FRAGMENT_SHADER_BIT for tonemap.frag sampling mip 0:
+        // imageBarrier(cmd, bloomImage, targetMip, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        VkPipelineStageFlags dstStage = (targetMip == 0) ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        imageBarrier(cmd, bloomImage, targetMip, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, dstStage);
     }
 }
 

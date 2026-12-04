@@ -43,17 +43,29 @@ public:
 
 private:
     void createInstance();
+    void setupDebugMessenger();
+    bool checkValidationLayerSupport();
     void pickPhysicalDevice(VkSurfaceKHR surface);
     void createLogicalDevice(VkSurfaceKHR surface);
     void createCommandPool();
 
-    VkInstance instance;
+    // [OLD BUG] Uninitialized Vulkan handles caused crash in cleanup() if init() failed partway:
+    // VkInstance instance;
+    // VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    // VkDevice device;
+    // VkQueue graphicsQueue;
+    // VkQueue presentQueue;
+    // VkCommandPool commandPool;
+    // VmaAllocator allocator;
+    VkInstance instance = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT debugMessenger = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkDevice device;
-    VkQueue graphicsQueue;
-    VkQueue presentQueue;
-    VkCommandPool commandPool;
-    VmaAllocator allocator;
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue graphicsQueue = VK_NULL_HANDLE;
+    VkQueue presentQueue = VK_NULL_HANDLE;
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VmaAllocator allocator = VK_NULL_HANDLE;
 
     bool enableValidationLayers;
+    bool validationLayersActive = false;
 };

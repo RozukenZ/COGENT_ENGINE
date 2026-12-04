@@ -1,0 +1,126 @@
+#pragma once
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "../Core/Types.hpp"
+#include "../Core/Camera.hpp"
+#include "../Core/Logger.hpp"
+
+namespace Cogent::SceneIO {
+
+class SceneSerializer {
+public:
+    static bool Save(const std::string& filepath,
+                     const std::vector<GameObject>& objects,
+                     const Camera& camera,
+                     const glm::vec4& bgColor) {
+        std::ofstream out(filepath, std::ios::out | std::ios::trunc);
+        if (!out.is_open()) {
+            LOG_ERROR("SceneSerializer: Failed to open file for writing: " + filepath);
+            return false;
+        }
+
+        out << "COGENT_SCENE_V1\n";
+        out << "CAMERA "
+            << camera.position.x << " " << camera.position.y << " " << camera.position.z << " "
+            << camera.yaw << " " << camera.pitch << "\n";
+        out << "BGCOLOR " << bgColor.x << " " << bgColor.y << " " << bgColor.z << " " << bgColor.w << "\n";
+        out << "OBJECT_COUNT " << objects.size() << "\n";
+
+        for (const auto& obj : objects) {
+            // Escape spaces in name with underscores for simple token parsing
+            std::string safeName = obj.name;
+            for (char& c : safeName) {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') c = '_';
+            }
+            if (safeName.empty()) safeName = "Object";
+
+            out << "OBJECT " << obj.id << " " << obj.parentId << " " << obj.meshID << " " << safeName << "\n";
+            out << "MATRIX";
+            const float* m = glm::value_ptr(obj.model);
+            for (int i = 0; i < 16; ++i) out << " " << m[i];
+            out << "\n";
+            out << "COLOR " << obj.color.r << " " << obj.color.g << " " << obj.color.b << " " << obj.color.a << "\n";
+            out << "PBR " << obj.metallic << " " << obj.roughness << " " << obj.emissive << "\n";
+            out << "LIGHT " << (obj.isLight ? 1 : 0) << " "
+                << obj.lightColor.r << " " << obj.lightColor.g << " " << obj.lightColor.b << " "
+                << obj.lightIntensity << " " << obj.lightRange << "\n";
+            out << "FLAGS " << (obj.visible ? 1 : 0) << " " << (obj.castShadows ? 1 : 0) << "\n";
+        }
+
+        out.close();
+        LOG_INFO("SceneSerializer: Saved " + std::to_string(objects.size()) + " objects to " + filepath);
+        return true;
+    }
+
+    static bool Load(const std::string& filepath,
+                     std::vector<GameObject>& objects,
+                     Camera& camera,
+                     glm::vec4& bgColor) {
+        std::ifstream in(filepath);
+        if (!in.is_open()) {
+            LOG_WARN("SceneSerializer: Scene file not found: " + filepath);
+            return false;
+        }
+
+        std::string header;
+        if (!std::getline(in, header) || header.rfind("COGENT_SCENE_V1", 0) != 0) {
+            LOG_ERROR("SceneSerializer: Invalid scene header in " + filepath);
+            return false;
+        }
+
+        std::vector<GameObject> loaded;
+        GameObject current{};
+        bool hasCurrent = false;
+
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty()) continue;
+            std::istringstream ss(line);
+            std::string tag;
+            ss >> tag;
+
+            if (tag == "CAMERA") {
+                ss >> camera.position.x >> camera.position.y >> camera.position.z >> camera.yaw >> camera.pitch;
+                camera.processMouseMovement(0.0f, 0.0f); // Refresh basis vectors
+            } else if (tag == "BGCOLOR") {
+                ss >> bgColor.x >> bgColor.y >> bgColor.z >> bgColor.w;
+            } else if (tag == "OBJECT") {
+                if (hasCurrent) loaded.push_back(current);
+                current = GameObject{};
+                hasCurrent = true;
+                ss >> current.id >> current.parentId >> current.meshID >> current.name;
+                for (char& c : current.name) {
+                    if (c == '_') c = ' ';
+                }
+            } else if (tag == "MATRIX" && hasCurrent) {
+                float* m = glm::value_ptr(current.model);
+                for (int i = 0; i < 16; ++i) ss >> m[i];
+                current.localModel = current.model;
+                current.prevModel = current.model;
+            } else if (tag == "COLOR" && hasCurrent) {
+                ss >> current.color.r >> current.color.g >> current.color.b >> current.color.a;
+            } else if (tag == "PBR" && hasCurrent) {
+                ss >> current.metallic >> current.roughness >> current.emissive;
+            } else if (tag == "LIGHT" && hasCurrent) {
+                int lightFlag = 0;
+                ss >> lightFlag >> current.lightColor.r >> current.lightColor.g >> current.lightColor.b
+                   >> current.lightIntensity >> current.lightRange;
+                current.isLight = (lightFlag != 0);
+            } else if (tag == "FLAGS" && hasCurrent) {
+                int vis = 1, shd = 1;
+                ss >> vis >> shd;
+                current.visible = (vis != 0);
+                current.castShadows = (shd != 0);
+            }
+        }
+        if (hasCurrent) loaded.push_back(current);
+
+        objects = std::move(loaded);
+        LOG_INFO("SceneSerializer: Loaded " + std::to_string(objects.size()) + " objects from " + filepath);
+        return true;
+    }
+};
+
+} // namespace Cogent::SceneIO

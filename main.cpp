@@ -8,7 +8,16 @@
 #include <windows.h>
 #endif
 
-int main() {
+#include <cstring>
+
+int main(int argc, char** argv) {
+    bool startInEditor = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--editor") == 0) {
+            startInEditor = true;
+        }
+    }
+
     // 1. Init Logging
     // Use relative path to build directory or where executable runs
     LOG_INIT("cogent_log.txt");
@@ -25,7 +34,7 @@ int main() {
 
     try {
         LOG_INFO("Creating CogentEngine instance...");
-        CogentEngine* app = new CogentEngine();
+        CogentEngine* app = new CogentEngine(startInEditor);
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;
