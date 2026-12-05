@@ -46,6 +46,12 @@ public:
             out << "LIGHT " << (obj.isLight ? 1 : 0) << " "
                 << obj.lightColor.r << " " << obj.lightColor.g << " " << obj.lightColor.b << " "
                 << obj.lightIntensity << " " << obj.lightRange << "\n";
+            if (obj.isLight) {
+                out << "LIGHT_EXT " << obj.lightType << " "
+                    << obj.lightInnerAngle << " " << obj.lightOuterAngle << " "
+                    << obj.lightAreaWidth << " " << obj.lightAreaHeight << " "
+                    << obj.lightTemperatureK << "\n";
+            }
             out << "FLAGS " << (obj.visible ? 1 : 0) << " " << (obj.castShadows ? 1 : 0) << "\n";
             out << "UUID " << obj.uuid << " " << obj.materialID << "\n";
             out << "PHYSICS "
@@ -146,6 +152,9 @@ public:
                 ss >> lightFlag >> current.lightColor.r >> current.lightColor.g >> current.lightColor.b
                    >> current.lightIntensity >> current.lightRange;
                 current.isLight = (lightFlag != 0);
+            } else if (tag == "LIGHT_EXT" && hasCurrent) {
+                ss >> current.lightType >> current.lightInnerAngle >> current.lightOuterAngle
+                   >> current.lightAreaWidth >> current.lightAreaHeight >> current.lightTemperatureK;
             } else if (tag == "FLAGS" && hasCurrent) {
                 int vis = 1, shd = 1;
                 ss >> vis >> shd;

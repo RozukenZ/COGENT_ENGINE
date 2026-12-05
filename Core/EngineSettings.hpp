@@ -52,6 +52,16 @@ struct EngineSettings {
     float exposure        = 1.0f;  // LIVE: tonemap push constant exposure
     float sunIntensity    = 2.5f;  // LIVE: CameraUBO directional sun intensity
 
+    // [PHASE B - v0.4.2] Live Editable Atmosphere, Sky Gradient & Distance Fog
+    float skyZenith[3]     = { 0.06f, 0.11f, 0.22f };
+    float skyHorizon[3]    = { 0.24f, 0.30f, 0.38f };
+    float skyGround[3]     = { 0.05f, 0.055f, 0.065f };
+    float ambientIntensity = 1.0f;
+    bool  enableFog        = false;
+    float fogColor[3]      = { 0.18f, 0.22f, 0.28f };
+    float fogDensity       = 0.016f;
+    float fogStart         = 10.0f;
+
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
     float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity

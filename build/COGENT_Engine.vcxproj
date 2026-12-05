@@ -398,6 +398,7 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Vendor\ufbx\ufbx.c" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Resources\Streaming\Streamer.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Core\Types.hpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Core\Version.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Core\CPakArchive.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Core\CPakArchive.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Optimization\PlayAutoOptimizer.cpp" />
@@ -433,6 +434,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\VFXPanel.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\CollabPanel.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\CollabPanel.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\LearnShowcasePanel.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\LearnShowcasePanel.hpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabProtocol.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.hpp" />

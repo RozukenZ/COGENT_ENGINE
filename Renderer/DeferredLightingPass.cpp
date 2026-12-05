@@ -226,6 +226,14 @@ void DeferredLightingPass::createPipeline(VkRenderPass renderPass) {
     pipelineLayoutInfo.setLayoutCount = static_cast<uint32_t>(setLayouts.size());
     pipelineLayoutInfo.pSetLayouts = setLayouts.data(); 
 
+    // [PHASE B - v0.4.2] 64-byte Push Constant for Live Sky/Ambient/Fog Atmosphere
+    VkPushConstantRange atmoRange{};
+    atmoRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    atmoRange.offset = 0;
+    atmoRange.size = sizeof(AtmospherePushConstant);
+    pipelineLayoutInfo.pushConstantRangeCount = 1;
+    pipelineLayoutInfo.pPushConstantRanges = &atmoRange;
+
     if (vkCreatePipelineLayout(device.getDevice(), &pipelineLayoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
         throw std::runtime_error("Failed to create Lighting Pipeline Layout!");
     }
@@ -255,12 +263,17 @@ void DeferredLightingPass::createPipeline(VkRenderPass renderPass) {
     vkDestroyShaderModule(device.getDevice(), vertModule, nullptr);
 }
 
-void DeferredLightingPass::execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex) {
+// [OLD CODE] void DeferredLightingPass::execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex) {
+void DeferredLightingPass::execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex, const AtmospherePushConstant* atmosphere) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &sceneGlobalDescSet, 0, nullptr);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &descriptorSets[frameIndex % MAX_FRAMES], 0, nullptr);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 2, 1, &clusterDescSet, 0, nullptr);
+
+    AtmospherePushConstant defaultAtmo{};
+    const AtmospherePushConstant& pc = atmosphere ? *atmosphere : defaultAtmo;
+    vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(AtmospherePushConstant), &pc);
     
     vkCmdDraw(cmd, 3, 1, 0, 0); 
 }

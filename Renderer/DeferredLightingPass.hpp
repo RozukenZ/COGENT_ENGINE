@@ -4,6 +4,16 @@
 #include <string>
 #include "../Core/Graphics/GraphicsDevice.hpp"
 #include "GBuffer.hpp"
+#include <glm/glm.hpp>
+
+// [PHASE B - v0.4.2] 64-byte Push Constant for Live Editable Sky, Ambient & Exponential Distance Fog
+struct AtmospherePushConstant {
+    glm::vec4 skyZenithAndFogDensity = glm::vec4(0.06f, 0.11f, 0.22f, 0.016f); // rgb=zenith, w=fogDensity
+    glm::vec4 skyHorizonAndAmbient   = glm::vec4(0.24f, 0.30f, 0.38f, 1.0f);   // rgb=horizon, w=ambientStrength
+    glm::vec4 groundAndFogStart      = glm::vec4(0.05f, 0.055f, 0.065f, 10.0f); // rgb=ground, w=fogStartDist
+    glm::vec4 fogColorAndEnabled     = glm::vec4(0.18f, 0.22f, 0.28f, 0.0f);   // rgb=fogColor, w=fogEnabled(0/1)
+};
+static_assert(sizeof(AtmospherePushConstant) == 64, "AtmospherePushConstant must be 64 bytes");
 
 class DeferredLightingPass {
 public:
@@ -21,7 +31,8 @@ public:
                               VkImageView shadowMapView, VkSampler shadowSampler,
                               VkBuffer shadowUbo0, VkBuffer shadowUbo1);
 
-    void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0);
+    // [OLD CODE] void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0);
+    void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0, const AtmospherePushConstant* atmosphere = nullptr);
 
 private:
     void createDescriptorSetLayout();

@@ -21,6 +21,7 @@ int main(int argc, char** argv) {
     bool stressTestVFX = false;
     bool testCollab = false;
     bool testBuild = false;
+    bool testLearn = false;
     std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--editor") == 0) {
@@ -52,6 +53,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--testbuild") == 0) {
             startInEditor = true;
             testBuild = true;
+        } else if (std::strcmp(argv[i], "--testlearn") == 0) {
+            startInEditor = true;
+            testLearn = true;
         } else if (std::strcmp(argv[i], "--import") == 0 && i + 1 < argc) {
             startInEditor = true;
             initialImports.push_back(argv[++i]);
@@ -84,7 +88,8 @@ int main(int argc, char** argv) {
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab);
-        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild);
+        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn);
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;

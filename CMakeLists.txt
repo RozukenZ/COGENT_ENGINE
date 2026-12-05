@@ -68,6 +68,7 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Streaming/Streamer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
@@ -103,6 +104,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/LearnShowcasePanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/LearnShowcasePanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.hpp

@@ -1,5 +1,6 @@
 #include "CogentRuntime.hpp"
 #include "../Core/Logger.hpp"
+#include "../Core/Version.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -21,7 +22,8 @@ int main(int argc, char** argv) {
     }
 
     LOG_INIT("cogent_runtime_log.txt");
-    LOG_INFO("COGENT STANDALONE RUNTIME v3.0 STARTED (Zero-Editor Shipping Mode)");
+    // [OLD CODE] LOG_INFO("COGENT STANDALONE RUNTIME v3.0 STARTED (Zero-Editor Shipping Mode)");
+    LOG_INFO(std::string("COGENT STANDALONE RUNTIME ") + COGENT_VERSION_TAG + " STARTED (Zero-Editor Shipping Mode)");
 
     if (!glfwInit()) {
         LOG_ERROR("COGENT_Runtime: Failed to initialize GLFW.");

@@ -17,10 +17,26 @@ layout(set = 1, binding = 7) uniform ShadowUBO {
 } shadowUbo;
 
 // Clustered Lighting SSBOs (Set 2 from LightCulling)
+// [OLD CODE] 32-byte Point-only light struct:
+// struct PointLight {
+//     vec4 positionAndRadius;
+//     vec4 colorAndIntensity;
+// };
+// [PHASE B - v0.4.2] Unified 64-byte SceneLight (0=Directional, 1=Point, 2=Spot, 3=Area)
 struct PointLight {
     vec4 positionAndRadius;
     vec4 colorAndIntensity;
+    vec4 directionAndType;
+    vec4 spotAndAreaParams;
 };
+
+// [PHASE B - v0.4.2] 64-byte Atmosphere & Fog Push Constant
+layout(push_constant) uniform AtmospherePC {
+    vec4 skyZenithAndFogDensity; // rgb=zenith, w=fogDensity
+    vec4 skyHorizonAndAmbient;   // rgb=horizon, w=ambientStrength
+    vec4 groundAndFogStart;      // rgb=ground, w=fogStart
+    vec4 fogColorAndEnabled;     // rgb=fogColor, w=fogEnabled
+} atmo;
 
 struct LightGrid {
     uint offset;
@@ -156,11 +172,15 @@ void main() {
         vec4 worldFar = invVP * vec4(ndc, 1.0, 1.0);
         vec3 rayDir = normalize(worldFar.xyz / worldFar.w - ubo.viewPos);
 
-        // Z-up procedural atmospheric sky gradient
+        // [OLD CODE] Hardcoded sky gradient colors:
+        // vec3 zenithCol  = vec3(0.06, 0.11, 0.22);
+        // vec3 horizonCol = vec3(0.24, 0.30, 0.38);
+        // vec3 groundCol  = vec3(0.05, 0.055, 0.065);
+        // Z-up procedural atmospheric sky gradient driven live by Atmosphere Push Constant
         float up = clamp(rayDir.z, -1.0, 1.0);
-        vec3 zenithCol  = vec3(0.06, 0.11, 0.22);
-        vec3 horizonCol = vec3(0.24, 0.30, 0.38);
-        vec3 groundCol  = vec3(0.05, 0.055, 0.065);
+        vec3 zenithCol  = atmo.skyZenithAndFogDensity.rgb;
+        vec3 horizonCol = atmo.skyHorizonAndAmbient.rgb;
+        vec3 groundCol  = atmo.groundAndFogStart.rgb;
         vec3 skyCol = (up >= 0.0)
             ? mix(horizonCol, zenithCol, pow(up, 0.55))
             : mix(horizonCol * 0.45, groundCol, clamp(-up * 4.0, 0.0, 1.0));
@@ -168,7 +188,7 @@ void main() {
         // Subtle warm directional sun halo in sky
         vec3 sunDir = normalize(-ubo.lightDirection);
         float sunDot = max(dot(rayDir, sunDir), 0.0);
-        skyCol += ubo.lightColor * (pow(sunDot, 128.0) * 1.4 + pow(sunDot, 12.0) * 0.12);
+        skyCol += ubo.lightColor * (pow(sunDot, 128.0) * 1.4 + pow(sunDot, 12.0) * 0.12) * clamp(ubo.lightIntensity * 0.4, 0.0, 2.0);
 
         outColor = vec4(skyCol, 1.0);
         return;
@@ -249,33 +269,104 @@ void main() {
         for (uint i = 0; i < safeCount; ++i) {
             uint lightIndex = globalIndices[grid.offset + i];
             PointLight light = lights[lightIndex];
-            
-            vec3 plL = light.positionAndRadius.xyz - WorldPos;
-            float dist = length(plL);
-            float radius = max(light.positionAndRadius.w, 0.001);
-            
-            if (dist < radius && dist > 0.0001) {
-                plL = plL / dist;
-                vec3 plH = normalize(V + plL);
-                
-                float atten = clamp(1.0 - (dist * dist) / (radius * radius), 0.0, 1.0);
-                atten *= atten;
-                
+            int lType = int(light.directionAndType.w + 0.5);
+
+            vec3 plL = vec3(0.0);
+            vec3 plSpecL = vec3(0.0);
+            float atten = 0.0;
+
+            if (lType == 0) {
+                // Extra Directional Light (e.g. Moon / Studio Rim Fill)
+                plL = normalize(-light.directionAndType.xyz);
+                plSpecL = plL;
+                atten = 1.0;
+            } else if (lType == 1) {
+                // Omnidirectional Point Light
+                vec3 toL = light.positionAndRadius.xyz - WorldPos;
+                float dist = length(toL);
+                float radius = max(light.positionAndRadius.w, 0.001);
+                if (dist < radius && dist > 0.0001) {
+                    plL = toL / dist;
+                    plSpecL = plL;
+                    float w = clamp(1.0 - (dist * dist) / (radius * radius), 0.0, 1.0);
+                    atten = w * w;
+                }
+            } else if (lType == 2) {
+                // Spot Light (Smooth Inner/Outer Cone Falloff)
+                vec3 toL = light.positionAndRadius.xyz - WorldPos;
+                float dist = length(toL);
+                float radius = max(light.positionAndRadius.w, 0.001);
+                if (dist < radius && dist > 0.0001) {
+                    plL = toL / dist;
+                    plSpecL = plL;
+                    vec3 spotDir = normalize(light.directionAndType.xyz);
+                    float cosTheta = dot(-plL, spotDir);
+                    float cosInner = light.spotAndAreaParams.x;
+                    float cosOuter = light.spotAndAreaParams.y;
+                    float coneFactor = clamp((cosTheta - cosOuter) / max(cosInner - cosOuter, 0.001), 0.0, 1.0);
+                    coneFactor = coneFactor * coneFactor * (3.0 - 2.0 * coneFactor);
+                    float w = clamp(1.0 - (dist * dist) / (radius * radius), 0.0, 1.0);
+                    atten = w * w * coneFactor;
+                }
+            } else if (lType == 3) {
+                // Area / Rectangular Softbox Light (Representative-Point Specular + Broad Soft Diffuse)
+                vec3 lPos = light.positionAndRadius.xyz;
+                vec3 lDir = normalize(light.directionAndType.xyz);
+                float radius = max(light.positionAndRadius.w, 0.001);
+                float halfW = max(light.spotAndAreaParams.z * 0.5, 0.05);
+                float halfH = max(light.spotAndAreaParams.w * 0.5, 0.05);
+
+                vec3 upRef = (abs(lDir.z) < 0.95) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+                vec3 lRight = normalize(cross(upRef, lDir));
+                vec3 lUp    = normalize(cross(lDir, lRight));
+
+                vec3 toCenter = lPos - WorldPos;
+                float frontSide = dot(-toCenter, lDir);
+                if (frontSide > 0.0) {
+                    // Closest point on rectangle to WorldPos for soft diffuse
+                    vec3 rel = WorldPos - lPos;
+                    float cx = clamp(dot(rel, lRight), -halfW, halfW);
+                    float cy = clamp(dot(rel, lUp),    -halfH, halfH);
+                    vec3 closestPt = lPos + lRight * cx + lUp * cy;
+                    vec3 toClosest = closestPt - WorldPos;
+                    float dist = length(toClosest);
+                    if (dist < radius && dist > 0.0001) {
+                        plL = toClosest / dist;
+                        // Representative point along reflection ray R for authentic rectangular specular!
+                        vec3 reflRay = reflect(-V, N);
+                        float denom = dot(reflRay, lDir);
+                        vec3 specPt = closestPt;
+                        if (abs(denom) > 0.001) {
+                            float tPlane = dot(lPos - WorldPos, lDir) / denom;
+                            if (tPlane > 0.0) {
+                                vec3 hitPlane = WorldPos + reflRay * tPlane;
+                                vec3 hitRel = hitPlane - lPos;
+                                float sx = clamp(dot(hitRel, lRight), -halfW, halfW);
+                                float sy = clamp(dot(hitRel, lUp),    -halfH, halfH);
+                                specPt = lPos + lRight * sx + lUp * sy;
+                            }
+                        }
+                        plSpecL = normalize(specPt - WorldPos);
+                        float w = clamp(1.0 - (dist * dist) / (radius * radius), 0.0, 1.0);
+                        atten = w * w;
+                    }
+                }
+            }
+
+            if (atten > 0.0001) {
+                vec3 plH = normalize(V + plSpecL);
                 vec3 plRadiance = light.colorAndIntensity.xyz * light.colorAndIntensity.w * atten;
-                
-                // Cook-Torrance BRDF
-                float plNDF = DistributionGGX(N, plH, roughness);   
-                float plG   = GeometrySmith(N, V, plL, roughness);      
-                vec3 plF    = fresnelSchlick(max(dot(plH, V), 0.0), F0);       
-                
+
+                float plNDF = DistributionGGX(N, plH, roughness);
+                float plG   = GeometrySmith(N, V, plSpecL, roughness);
+                vec3 plF    = fresnelSchlick(max(dot(plH, V), 0.0), F0);
+
                 vec3 plNumerator    = plNDF * plG * plF;
-                float plDenominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, plL), 0.0) + 0.0001;
+                float plDenominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, plSpecL), 0.0) + 0.0001;
                 vec3 plSpecular     = plNumerator / plDenominator;
-                
+
                 vec3 plkS = plF;
-                vec3 plkD = vec3(1.0) - plkS;
-                plkD *= 1.0 - metallic;	
-                
+                vec3 plkD = (vec3(1.0) - plkS) * (1.0 - metallic);
                 float plNdotL = max(dot(N, plL), 0.0);
                 Lo += (plkD * Albedo / PI + plSpecular) * plRadiance * plNdotL;
             }
@@ -291,23 +382,33 @@ void main() {
     // vec3 skyFill = mix(vec3(0.06, 0.06, 0.07), vec3(0.18, 0.22, 0.28), hemi);
     // vec3 ambient = skyFill * Albedo * (1.0 - metallic * 0.5) * ao * ssao;
     float hemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 skyFill = mix(vec3(0.05, 0.055, 0.065), vec3(0.18, 0.23, 0.32), hemi);
+    // [OLD CODE] vec3 skyFill = mix(vec3(0.05, 0.055, 0.065), vec3(0.18, 0.23, 0.32), hemi);
+    float ambScale = max(atmo.skyHorizonAndAmbient.w, 0.0);
+    vec3 skyFill = mix(atmo.groundAndFogStart.rgb, atmo.skyHorizonAndAmbient.rgb * 0.85, hemi) * ambScale;
     vec3 kS_amb = fresnelSchlick(max(dot(N, V), 0.0), F0);
     vec3 kD_amb = (1.0 - kS_amb) * (1.0 - metallic);
     vec3 ambientDiffuse = kD_amb * skyFill * Albedo * ao * ssao;
 
-    // Procedural hemisphere environment reflection so metallic/smooth PBR objects have rich highlights
+    // Procedural hemisphere environment reflection synced to live Sky colors
     vec3 R = reflect(-V, N);
     float reflHemi = clamp(R.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 envRefl = mix(vec3(0.06, 0.065, 0.075), vec3(0.32, 0.40, 0.55), pow(reflHemi, 0.7));
+    // [OLD CODE] vec3 envRefl = mix(vec3(0.06, 0.065, 0.075), vec3(0.32, 0.40, 0.55), pow(reflHemi, 0.7));
+    vec3 envRefl = mix(atmo.groundAndFogStart.rgb * 1.2, atmo.skyHorizonAndAmbient.rgb * 1.35 + atmo.skyZenithAndFogDensity.rgb * 0.6, pow(reflHemi, 0.7)) * ambScale;
     float envSun = pow(max(dot(R, L), 0.0), mix(64.0, 4.0, roughness));
-    envRefl += ubo.lightColor * envSun * (1.0 - roughness) * 0.45;
+    envRefl += ubo.lightColor * envSun * (1.0 - roughness) * 0.45 * clamp(ubo.lightIntensity * 0.4, 0.0, 2.0);
     vec3 ambientSpec = kS_amb * envRefl * (1.0 - roughness * 0.75) * ao * ssao;
 
     vec3 ambient = ambientDiffuse + ambientSpec;
     vec3 emissive = Albedo * emissiveStrength;
     
     vec3 color = ambient + Lo + emissive;
+
+    // [PHASE B - v0.4.2] Optional Exponential Distance Fog
+    if (atmo.fogColorAndEnabled.w > 0.5) {
+        float camDist = max(length(WorldPos - ubo.viewPos) - atmo.groundAndFogStart.w, 0.0);
+        float fogFactor = 1.0 - exp(-camDist * atmo.skyZenithAndFogDensity.w);
+        color = mix(color, atmo.fogColorAndEnabled.rgb, clamp(fogFactor, 0.0, 0.96));
+    }
     
     outColor = vec4(color, 1.0);
 }

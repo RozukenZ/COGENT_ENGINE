@@ -2,9 +2,17 @@
 
 layout(local_size_x = 16, local_size_y = 9, local_size_z = 1) in;
 
+// [OLD CODE] 32-byte Point-only light struct:
+// struct PointLight {
+//     vec4 positionAndRadius; // xyz: position, w: radius
+//     vec4 colorAndIntensity; // xyz: color, w: intensity
+// };
+// [PHASE B - v0.4.2] Unified 64-byte SceneLight (0=Directional, 1=Point, 2=Spot, 3=Area)
 struct PointLight {
-    vec4 positionAndRadius; // xyz: position, w: radius
+    vec4 positionAndRadius; // xyz: position, w: radius/range
     vec4 colorAndIntensity; // xyz: color, w: intensity
+    vec4 directionAndType;  // xyz: normalized travel dir, w: lightType (0..3)
+    vec4 spotAndAreaParams; // x: cosInner, y: cosOuter, z: areaWidth, w: areaHeight
 };
 
 layout(std140, set = 0, binding = 0) readonly buffer LightBuffer {
@@ -98,13 +106,19 @@ void main() {
         uint lightIndex = i * threadCount + gl_LocalInvocationIndex;
         if (lightIndex < ubo.gridDimensions.w) {
             PointLight light = lights[lightIndex];
-            vec3 lightPosView = (ubo.viewMatrix * vec4(light.positionAndRadius.xyz, 1.0)).xyz;
-            float radius = light.positionAndRadius.w;
-            
-            // Sphere vs Cluster AABB intersection in view space (handles negative right-handed Z + XY tiles)
-            vec3 closest = clamp(lightPosView, aabbMin, aabbMax);
-            vec3 diff = lightPosView - closest;
-            bool intersects = dot(diff, diff) <= (radius * radius);
+            int lType = int(light.directionAndType.w + 0.5);
+            bool intersects = false;
+            if (lType == 0) {
+                // Extra Directional lights illuminate all clusters
+                intersects = true;
+            } else {
+                vec3 lightPosView = (ubo.viewMatrix * vec4(light.positionAndRadius.xyz, 1.0)).xyz;
+                float radius = light.positionAndRadius.w;
+                // Sphere vs Cluster AABB intersection in view space (handles negative right-handed Z + XY tiles)
+                vec3 closest = clamp(lightPosView, aabbMin, aabbMax);
+                vec3 diff = lightPosView - closest;
+                intersects = dot(diff, diff) <= (radius * radius);
+            }
             
             if (intersects) {
                 uint offset = atomicAdd(visibleLightCount, 1);
