@@ -122,6 +122,14 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
     scriptEditor.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
         PushToast(title, detail, kind);
     };
+    // [PHASE 7] Animation Screen Toast Bridge
+    animationPanel.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
+        PushToast(title, detail, kind);
+    };
+    // [PHASE 8] Spatial Audio Screen Toast Bridge
+    audioPanel.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
+        PushToast(title, detail, kind);
+    };
     nodeCanvas.onInspectLuau = [this]() {
         std::string luauCode = Cogent::Scripting::BlueprintToLuau::Transpile(nodeCanvas);
         std::string stem = fs::path(nodeCanvas.GetGraphName()).stem().string();
@@ -1828,6 +1836,8 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderDockWindow("Scene Hierarchy", dock_left);
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
         ImGui::DockBuilderDockWindow("Content Browser", dock_down);
+        ImGui::DockBuilderDockWindow("Animation Timeline", dock_down);
+        ImGui::DockBuilderDockWindow("Audio Mixer", dock_down);
         ImGui::DockBuilderDockWindow("Console", dock_down);
 
         ImGui::DockBuilderFinish(dockspace_id);
@@ -1989,6 +1999,14 @@ void EditorUI::RenderFolderBrowserModal() {
                 activeCenterTab = 2;
                 ImGui::SetWindowFocus("Script Editor (.luau)");
             }
+            if (ImGui::MenuItem("Animation Timeline (Dope Sheet / Curves)")) {
+                settings.panelAnimation = true;
+                ImGui::SetWindowFocus("Animation Timeline");
+            }
+            if (ImGui::MenuItem("Spatial Audio Mixer (miniaudio 3D)")) {
+                settings.panelAudio = true;
+                ImGui::SetWindowFocus("Audio Mixer");
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Quick Command Palette", "Ctrl+K")) {
                 showCommandPalette = true;
@@ -2049,6 +2067,12 @@ void EditorUI::RenderFolderBrowserModal() {
             }
             if (ImGui::MenuItem("Console", nullptr, &settings.panelConsole)) {
                 if (settings.panelConsole) ImGui::SetWindowFocus("Console");
+            }
+            if (ImGui::MenuItem("Animation Timeline", nullptr, &settings.panelAnimation)) {
+                if (settings.panelAnimation) ImGui::SetWindowFocus("Animation Timeline");
+            }
+            if (ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio)) {
+                if (settings.panelAudio) ImGui::SetWindowFocus("Audio Mixer");
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Reset Dock Layout")) {
@@ -2277,6 +2301,10 @@ void EditorUI::RenderFolderBrowserModal() {
                     PushToast("Surface Auto-Drop (G)", "Aligned cleanly to surface below", 0);
                 }
             }
+            if (ImGui::IsKeyPressed(ImGuiKey_K) && animationController && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+                int cnt = animationController->recordActorTransformAndColor(gameObjects[selectedIndex], animationController->currentTime, true, true, true, false);
+                PushToast("Keyframe Recorded (K)", gameObjects[selectedIndex].name + " (" + std::to_string(cnt) + " tracks)", 0);
+            }
         }
 
         // Get Window Size for Aspect Ratio
@@ -2457,6 +2485,16 @@ void EditorUI::RenderFolderBrowserModal() {
                 Cogent::Editor::Tools::AutoPositioning::DrawPhysicsDebugBounds(
                     ImGui::GetWindowDrawList(),
                     gameObjects,
+                    camera,
+                    viewportOrigin,
+                    imgSize
+                );
+            }
+            // [PHASE 8] Draw 3D Spatial Audio min/max range rings for selected AudioSource actor
+            if (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && gameObjects[selectedIndex].audio.enabled) {
+                Cogent::Editor::Tools::AutoPositioning::DrawAudioSourceGizmo(
+                    ImGui::GetWindowDrawList(),
+                    gameObjects[selectedIndex],
                     camera,
                     viewportOrigin,
                     imgSize
@@ -3009,6 +3047,79 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE 8] 3D Spatial Audio Source Component (miniaudio)
+            if (ImGui::CollapsingHeader("Audio Source (3D Spatial)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextColored(C::TextSecondary, "Enable Audio");
+                ImGui::SameLine(120.0f);
+                if (Theme::GoldToggleSwitch("##AudEnSw", &curObj.audio.enabled)) sceneDirty = true;
+
+                if (curObj.audio.enabled) {
+                    ImGui::PushItemWidth(-1.0f);
+                    std::string clipPreview = curObj.audio.clipPath.empty() ? "(Select Clip)" : fs::path(curObj.audio.clipPath).filename().string();
+                    ImGui::TextColored(C::TextSecondary, "Audio Clip");
+                    if (ImGui::BeginCombo("##ActorAudClip", clipPreview.c_str())) {
+                        try {
+                            if (fs::exists("AudioAssets") && fs::is_directory("AudioAssets")) {
+                                for (const auto& e : fs::directory_iterator("AudioAssets")) {
+                                    if (!e.is_regular_file()) continue;
+                                    std::string rel = "AudioAssets/" + e.path().filename().string();
+                                    if (ImGui::Selectable(rel.c_str(), curObj.audio.clipPath == rel)) {
+                                        curObj.audio.clipPath = rel;
+                                        sceneDirty = true;
+                                    }
+                                }
+                            }
+                        } catch (...) {}
+                        ImGui::EndCombo();
+                    }
+
+                    const char* busNames[] = { "Master", "SFX", "Music", "UI" };
+                    int bIdx = static_cast<int>(curObj.audio.bus);
+                    ImGui::TextColored(C::TextSecondary, "Mixer Bus");
+                    if (ImGui::Combo("##ActorAudBus", &bIdx, busNames, 4)) {
+                        curObj.audio.bus = static_cast<AudioBusType>(bIdx);
+                        sceneDirty = true;
+                    }
+
+                    ImGui::TextColored(C::TextSecondary, "Volume");
+                    if (Theme::GoldSliderFloat("AudVol", &curObj.audio.volume, 0.0f, 1.5f, "%.2f")) sceneDirty = true;
+
+                    ImGui::TextColored(C::TextSecondary, "Pitch");
+                    if (Theme::GoldSliderFloat("AudPitch", &curObj.audio.pitch, 0.25f, 2.5f, "%.2f")) sceneDirty = true;
+
+                    ImGui::PopItemWidth();
+
+                    ImGui::TextColored(C::TextSecondary, "Loop");
+                    ImGui::SameLine(120.0f);
+                    if (Theme::GoldToggleSwitch("##AudLoopSw", &curObj.audio.loop)) sceneDirty = true;
+
+                    ImGui::TextColored(C::TextSecondary, "Play On Awake");
+                    ImGui::SameLine(120.0f);
+                    if (Theme::GoldToggleSwitch("##AudAwakeSw", &curObj.audio.playOnAwake)) sceneDirty = true;
+
+                    ImGui::TextColored(C::TextSecondary, "3D Spatialization");
+                    ImGui::SameLine(120.0f);
+                    if (Theme::GoldToggleSwitch("##Aud3DSw", &curObj.audio.spatial3D)) sceneDirty = true;
+
+                    if (curObj.audio.spatial3D) {
+                        ImGui::PushItemWidth(-1.0f);
+                        ImGui::TextColored(C::TextSecondary, "Min / Max Distance (m)");
+                        if (Theme::GoldSliderFloat("AudMinD", &curObj.audio.minDistance, 0.2f, 15.0f, "Min %.1fm")) sceneDirty = true;
+                        if (Theme::GoldSliderFloat("AudMaxD", &curObj.audio.maxDistance, 2.0f, 80.0f, "Max %.1fm")) sceneDirty = true;
+                        ImGui::PopItemWidth();
+                    }
+
+                    if (audioEngine && !curObj.audio.clipPath.empty()) {
+                        ImGui::Dummy(ImVec2(0, 3));
+                        if (Theme::GoldOutlineButton("Audition Clip", ImVec2(-1.0f, 24.0f), false)) {
+                            audioEngine->playOneShot(curObj.audio.clipPath, curObj.audio.bus, curObj.audio.volume, curObj.audio.spatial3D, glm::vec3(curObj.model[3]));
+                        }
+                    }
+                }
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
             /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
@@ -3041,6 +3152,12 @@ void EditorUI::RenderFolderBrowserModal() {
                 if (ImGui::MenuItem("Point Light")) {
                     curObj.isLight = true;
                     sceneDirty = true;
+                }
+                if (ImGui::MenuItem("Audio Source (3D Spatial)")) {
+                    curObj.audio.enabled = true;
+                    if (curObj.audio.clipPath.empty()) curObj.audio.clipPath = "AudioAssets/PulseBeacon_3D.wav";
+                    sceneDirty = true;
+                    PushToast("Component Added", "3D AudioSource attached to " + curObj.name, 0);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Import Mesh / Material Asset...")) {
@@ -3078,6 +3195,12 @@ void EditorUI::RenderFolderBrowserModal() {
     }
     if (settings.panelConsole) {
         RenderConsole();
+    }
+    if (settings.panelAnimation && animationController) {
+        animationPanel.RenderImGui(*animationController, gameObjects, selectedIndex, selectedObject, camera, isPlaying);
+    }
+    if (settings.panelAudio && audioEngine) {
+        audioPanel.RenderImGui(*audioEngine, settings, gameObjects, selectedIndex);
     }
 
     // 8. Custom Blueprint Scripting View & Luau Script Editor (Docked in Central Tab alongside 3D Viewport!)
@@ -4014,11 +4137,16 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
                 if (settings.audioMute || settings.masterVolume <= 0.01f) {
                     PushToast("Audio Muted", "Unmute or raise Master Volume to hear test tone", 2);
                 } else {
+                    if (audioEngine && audioEngine->isInitialized()) {
+                        audioEngine->playOneShot("AudioAssets/GoldChime_SFX.wav", AudioBusType::UI, settings.uiVolume, false);
+                    }
+                    /* [OLD CODE] Legacy Win32 PC speaker Beep fallback:
 #ifdef _WIN32
                     DWORD freq = static_cast<DWORD>(660.0f + settings.masterVolume * 320.0f);
                     Beep(freq, 95);
 #endif
-                    PushToast("Audio Test Played", "Output device verified (880 Hz cue)", 0);
+                    */
+                    PushToast("Audio Test Played", "Studio GoldChime via miniaudio WASAPI", 0);
                 }
             }
         }

@@ -22,6 +22,12 @@ struct LuauExecContext {
     float                          elapsedTime  = 0.0f;
     std::function<void(const std::string&, const std::string&, int)> onToast;
     std::function<void(int, glm::vec3)> onSpawnPrimitive;
+    // [PHASE 7] Animation State Machine Bridge callable from Luau: Anim.play(clip, blend) / Anim.stop() / Anim.setTime(t)
+    std::function<bool(const std::string&, float)> onPlayAnim;
+    std::function<void()>                          onStopAnim;
+    std::function<void(float)>                     onSetAnimTime;
+    // [PHASE 8] Spatial Audio Bridge callable from Luau: Audio.play(clip, vol, [x, y, z])
+    std::function<bool(const std::string&, float, bool, glm::vec3)> onPlayAudio;
 };
 
 // pImpl-isolated Sandboxed Luau Bytecode VM Runtime (Phase 6)

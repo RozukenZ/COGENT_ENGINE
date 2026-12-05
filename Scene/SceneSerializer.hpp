@@ -72,6 +72,19 @@ public:
             if (!obj.scriptPath.empty()) {
                 out << "SCRIPT " << obj.scriptPath << "\n";
             }
+            if (obj.audio.enabled || !obj.audio.clipPath.empty()) {
+                out << "AUDIO "
+                    << (obj.audio.enabled ? 1 : 0) << " "
+                    << static_cast<int>(obj.audio.bus) << " "
+                    << obj.audio.volume << " "
+                    << obj.audio.pitch << " "
+                    << (obj.audio.loop ? 1 : 0) << " "
+                    << (obj.audio.playOnAwake ? 1 : 0) << " "
+                    << (obj.audio.spatial3D ? 1 : 0) << " "
+                    << obj.audio.minDistance << " "
+                    << obj.audio.maxDistance << " "
+                    << (obj.audio.clipPath.empty() ? "-" : obj.audio.clipPath) << "\n";
+            }
         }
 
         out.close();
@@ -167,6 +180,18 @@ public:
                 std::string p;
                 std::getline(ss >> std::ws, p);
                 current.scriptPath = p;
+            } else if (tag == "AUDIO" && hasCurrent) {
+                int en = 0, b = 1, lp = 1, aw = 1, sp = 1;
+                std::string cp;
+                ss >> en >> b >> current.audio.volume >> current.audio.pitch >> lp >> aw >> sp
+                   >> current.audio.minDistance >> current.audio.maxDistance;
+                std::getline(ss >> std::ws, cp);
+                current.audio.enabled     = (en != 0);
+                current.audio.bus         = static_cast<AudioBusType>(b);
+                current.audio.loop        = (lp != 0);
+                current.audio.playOnAwake = (aw != 0);
+                current.audio.spatial3D   = (sp != 0);
+                if (cp != "-") current.audio.clipPath = cp;
             }
         }
         if (hasCurrent) loaded.push_back(current);

@@ -1,69 +1,72 @@
-[2026-12-05 09:31:22] [INFO] COGENT ENGINE STARTED
-[2026-12-05 09:31:22] [INFO] Bootstrapping System...
-[2026-12-05 09:31:22] [INFO] Bootstrapping System...
-[2026-12-05 09:31:22] [INFO] Creating CogentEngine instance...
-[2026-12-05 09:31:22] [INFO] GraphicsDevice constructor called.
-[2026-12-05 09:31:22] [INFO] Calling vkCreateInstance...
-[2026-12-05 09:31:22] [INFO] vkCreateInstance returned successfully.
-[2026-12-05 09:31:22] [INFO] Vulkan Instance Created.
-[2026-12-05 09:31:22] [INFO] CogentEngine constructor executed.
-[2026-12-05 09:31:22] [INFO] CogentEngine instance created. Running app...
-[2026-12-05 09:31:22] [INFO] Job System Initialized
-[2026-12-05 09:31:22] [INFO] Checking GPU: Intel(R) UHD Graphics
-[2026-12-05 09:31:22] [INFO]   - Suitable!
-[2026-12-05 09:31:22] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
-[2026-12-05 09:31:22] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-05 09:31:22] [INFO]   - Suitable!
-[2026-12-05 09:31:22] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
-[2026-12-05 09:31:22] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-05 09:31:23] [INFO] Initializing G-Buffer...
-[2026-12-05 09:31:23] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 09:31:23] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-05 09:31:23] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 09:31:23] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-05 09:31:23] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 09:31:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 09:31:23] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 09:31:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 09:31:23] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 09:31:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 09:31:23] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 09:31:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 09:31:23] [INFO] ResourceManager initialized.
-[2026-12-05 09:31:23] [INFO] Loading Default White Texture...
-[2026-12-05 09:31:23] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
-[2026-12-05 09:31:23] [INFO] Building Graphics Pipeline...
-[2026-12-05 09:31:23] [INFO] Generating Primitive Meshes...
-[2026-12-05 09:31:23] [INFO] Resources Initialized Successfully!
-[2026-12-05 09:31:23] [INFO] Initializing ImGui Editor UI...
-[2026-12-05 09:31:23] [INFO] Initializing Ray Tracer...
-[2026-12-05 09:31:23] [INFO] Spawning Demo Scene...
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-05 09:31:23] [INFO] Spawned Object: Plane 0
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-05 09:31:23] [INFO] Spawned Object: Cube 1
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 09:31:23] [INFO] Spawned Object: Sphere 2
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 09:31:23] [INFO] Spawned Object: Sphere 3
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 09:31:23] [INFO] Spawned Object: Sphere 4
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 09:31:23] [INFO] Spawned Object: Sphere 5
-[2026-12-05 09:31:23] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
-[2026-12-05 09:31:23] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
-[2026-12-05 09:31:23] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-05 09:31:23] [INFO] Spawned Object: Plane 0
-[2026-12-05 09:31:23] [INFO] Phase 6 Stress Test Spawned: 1,000 Luau Actors (999 .luau + 1 Blueprint-to-Luau Transpiled).
-[2026-12-05 09:31:23] [INFO] --- DIAGNOSTIC CHECK ---
-[2026-12-05 09:31:23] [INFO] --- ALL SYSTEMS GO ---
-[2026-12-05 09:31:23] [INFO] Jolt Physics Simulation Started: 2 bodies (1 dynamic, 1 static/kinematic).
-[2026-12-05 09:31:23] [INFO] LuauRuntime: Started 1000 sandboxed script/blueprint instance(s).
-[2026-12-05 09:31:23] [INFO] [STRESS-LUAU] FPS=3 | Actors=1000 | ScriptMs=0.612 | CompileMs=0.086 | Errors=0
-[2026-12-05 09:31:24] [INFO] [STRESS-LUAU] FPS=108 | Actors=1000 | ScriptMs=0.861 | CompileMs=0.086 | Errors=0
-[2026-12-05 09:31:25] [INFO] [STRESS-LUAU] FPS=108 | Actors=1000 | ScriptMs=0.695 | CompileMs=0.086 | Errors=0
-[2026-12-05 09:31:26] [INFO] [STRESS-LUAU] FPS=109 | Actors=1000 | ScriptMs=1.093 | CompileMs=0.086 | Errors=0
-[2026-12-05 09:31:27] [INFO] Cleaning up resources...
-[2026-12-05 09:31:27] [INFO] Luau VM shutdown cleanly.
-[2026-12-05 09:31:27] [INFO] Jolt Physics shutdown cleanly.
-[2026-12-05 09:31:27] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY
+[2026-12-05 09:58:34] [INFO] COGENT ENGINE STARTED
+[2026-12-05 09:58:34] [INFO] Bootstrapping System...
+[2026-12-05 09:58:34] [INFO] Bootstrapping System...
+[2026-12-05 09:58:34] [INFO] Creating CogentEngine instance...
+[2026-12-05 09:58:34] [INFO] GraphicsDevice constructor called.
+[2026-12-05 09:58:35] [INFO] Calling vkCreateInstance...
+[2026-12-05 09:58:35] [INFO] vkCreateInstance returned successfully.
+[2026-12-05 09:58:35] [INFO] Vulkan Instance Created.
+[2026-12-05 09:58:35] [INFO] CogentEngine constructor executed.
+[2026-12-05 09:58:35] [INFO] CogentEngine instance created. Running app...
+[2026-12-05 09:58:35] [INFO] Job System Initialized
+[2026-12-05 09:58:35] [INFO] Checking GPU: Intel(R) UHD Graphics
+[2026-12-05 09:58:35] [INFO]   - Suitable!
+[2026-12-05 09:58:35] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
+[2026-12-05 09:58:35] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-05 09:58:35] [INFO]   - Suitable!
+[2026-12-05 09:58:35] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
+[2026-12-05 09:58:35] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-05 09:58:36] [INFO] Initializing G-Buffer...
+[2026-12-05 09:58:36] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-05 09:58:36] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-05 09:58:36] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-05 09:58:36] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-05 09:58:36] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-05 09:58:36] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-05 09:58:36] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-05 09:58:36] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-05 09:58:36] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-05 09:58:36] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-05 09:58:36] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-05 09:58:36] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-05 09:58:36] [INFO] ResourceManager initialized.
+[2026-12-05 09:58:36] [INFO] Loading Default White Texture...
+[2026-12-05 09:58:36] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
+[2026-12-05 09:58:36] [INFO] Building Graphics Pipeline...
+[2026-12-05 09:58:36] [INFO] Generating Primitive Meshes...
+[2026-12-05 09:58:36] [INFO] Resources Initialized Successfully!
+[2026-12-05 09:58:36] [INFO] Initializing ImGui Editor UI...
+[2026-12-05 09:58:36] [INFO] Initializing Ray Tracer...
+[2026-12-05 09:58:36] [INFO] Spawning Demo Scene...
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-05 09:58:36] [INFO] Spawned Object: Plane 0
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-05 09:58:36] [INFO] Spawned Object: Cube 1
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 2
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 3
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 4
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 5
+[2026-12-05 09:58:36] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
+[2026-12-05 09:58:36] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
+[2026-12-05 09:58:36] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
+[2026-12-05 09:58:36] [INFO] [TEST-AUDIO] WAVEFORM & ENGINE PASS: Backend=WASAPI | Dur=4.000000s | Peaks=96 | MaxPeak=1.000000
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 6
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 7
+[2026-12-05 09:58:36] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-05 09:58:36] [INFO] Spawned Object: Sphere 8
+[2026-12-05 09:58:36] [INFO] --- DIAGNOSTIC CHECK ---
+[2026-12-05 09:58:36] [INFO] --- ALL SYSTEMS GO ---
+[2026-12-05 09:58:36] [INFO] Jolt Physics Simulation Started: 3 bodies (2 dynamic, 1 static/kinematic).
+[2026-12-05 09:58:36] [INFO] AudioEngine: Started 4 Play-Mode 3D audio source(s).
+[2026-12-05 09:58:36] [INFO] [TEST-AUDIO] LIVE 3D MIX PASS: Voices=4 | MasterVU=0.09 | SFX_VU=0.30 | MusicVU=0.35 | Spatial3D=1
+[2026-12-05 09:58:38] [INFO] Cleaning up resources...
+[2026-12-05 09:58:38] [INFO] miniaudio Audio Engine shutdown cleanly.
+[2026-12-05 09:58:38] [INFO] Luau VM shutdown cleanly.
+[2026-12-05 09:58:38] [INFO] Jolt Physics shutdown cleanly.
+[2026-12-05 09:58:39] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY

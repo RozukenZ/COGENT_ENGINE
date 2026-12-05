@@ -89,6 +89,14 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/BlueprintRegistry.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintToLuau.cpp
@@ -148,6 +156,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/RayTracing"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
     "${CMAKE_CURRENT_SOURCE_DIR}/Scripting"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/miniaudio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx"

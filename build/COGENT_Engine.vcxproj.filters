@@ -82,6 +82,18 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\ScriptEditorPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AnimationPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AudioPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\AnimationClip.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -187,6 +199,18 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\ScriptEditorPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AnimationPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AudioPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\AnimationClip.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.hpp">

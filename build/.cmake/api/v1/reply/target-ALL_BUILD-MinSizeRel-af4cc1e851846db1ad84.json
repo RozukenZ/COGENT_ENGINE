@@ -1,0 +1,113 @@
+{
+	"backtrace" : 0,
+	"backtraceGraph" : 
+	{
+		"commands" : [],
+		"files" : 
+		[
+			"Vendor/luau/CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			}
+		]
+	},
+	"codemodelVersion" : 
+	{
+		"major" : 2,
+		"minor" : 9
+	},
+	"dependencies" : 
+	[
+		{
+			"id" : "Luau.Common::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Require::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Ast::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Inliner::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Config::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Analysis::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "isocline::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df"
+		}
+	],
+	"id" : "ALL_BUILD::@2dd8898b6a17c2d98310",
+	"isGeneratorProvided" : true,
+	"name" : "ALL_BUILD",
+	"orderDependencies" : 
+	[
+		{
+			"id" : "Luau.Common::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Require::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Ast::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Inliner::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Config::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Analysis::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "isocline::@2dd8898b6a17c2d98310"
+		}
+	],
+	"paths" : 
+	{
+		"build" : "Vendor/luau",
+		"source" : "Vendor/luau"
+	},
+	"sources" : [],
+	"type" : "UTILITY"
+}

@@ -45,7 +45,9 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -56,9 +58,11 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithStress5k(stressTest5k),
       startWithStressPhys(stressTestPhys),
       startWithTestBP(testBlueprint),
-      startWithStressLuau(stressTestLuau)
+      startWithStressLuau(stressTestLuau),
+      startWithTestAnim(testAnimation),
+      startWithTestAudio(testAudio)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -441,6 +445,14 @@ void CogentEngine::initResources() {
         return luauRuntime.validateSource(src, "@" + path, outErr, &outMs);
     };
 
+    // [PHASE 7] Connect Animation Screen Controller
+    editorUI.animationController = &animationController;
+
+    // [PHASE 8] Initialize miniaudio 3D Spatial Audio Engine & 4 Mixing Buses
+    uint32_t sr = (editorUI.settings.audioSampleRate == 0) ? 44100u : ((editorUI.settings.audioSampleRate == 2) ? 96000u : 48000u);
+    audioEngine.init(sr);
+    editorUI.audioEngine = &audioEngine;
+
     if (startWithStress5k) {
         spawnStressTest5000();
     } else if (startWithStressPhys) {
@@ -449,6 +461,10 @@ void CogentEngine::initResources() {
         runBlueprintPhase5SelfTest();
     } else if (startWithStressLuau) {
         spawnStressTestLuau1000();
+    } else if (startWithTestAnim) {
+        runAnimationPhase7SelfTest();
+    } else if (startWithTestAudio) {
+        runAudioPhase8SelfTest();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1064,6 +1080,113 @@ void CogentEngine::spawnStressTestLuau1000() {
     LOG_INFO("Phase 6 Stress Test Spawned: 1,000 Luau Actors (999 .luau + 1 Blueprint-to-Luau Transpiled).");
 }
 
+void CogentEngine::runAnimationPhase7SelfTest() {
+    using namespace Cogent::Animation;
+
+    AnimationClip clip{};
+    clip.name        = "_test_anim";
+    clip.duration    = 2.0f;
+    clip.fps         = 30.0f;
+    clip.loop        = true;
+    clip.playOnStart = true;
+
+    const GameObject* cube = (gameObjects.size() > 1) ? &gameObjects[1] : &gameObjects[0];
+    if (cube) {
+        auto& posTr = clip.getOrCreateTrack(cube->uuid, cube->name, AnimPropertyType::Position);
+        posTr.setOrInsertKeyframe(0.0f, glm::vec4(0.0f, 0.0f, 0.5f, 1.0f), KeyInterpMode::EaseInOut);
+        posTr.setOrInsertKeyframe(1.0f, glm::vec4(0.0f, 0.0f, 2.5f, 1.0f), KeyInterpMode::CubicBezier, 0.2f, 0.2f);
+        posTr.setOrInsertKeyframe(2.0f, glm::vec4(0.0f, 0.0f, 0.5f, 1.0f), KeyInterpMode::EaseInOut);
+
+        auto& rotTr = clip.getOrCreateTrack(cube->uuid, cube->name, AnimPropertyType::Rotation);
+        rotTr.setOrInsertKeyframe(0.0f, glm::vec4(0.0f, 0.0f, 0.0f, 0.0f), KeyInterpMode::Linear);
+        rotTr.setOrInsertKeyframe(1.0f, glm::vec4(0.0f, 0.0f, 180.0f, 0.0f), KeyInterpMode::Linear);
+        rotTr.setOrInsertKeyframe(2.0f, glm::vec4(0.0f, 0.0f, 360.0f, 0.0f), KeyInterpMode::Linear);
+
+        auto& colTr = clip.getOrCreateTrack(cube->uuid, cube->name, AnimPropertyType::Color);
+        colTr.setOrInsertKeyframe(0.0f, glm::vec4(0.84f, 0.68f, 0.22f, 1.0f), KeyInterpMode::EaseInOut);
+        colTr.setOrInsertKeyframe(2.0f, glm::vec4(0.20f, 0.78f, 0.95f, 1.0f), KeyInterpMode::EaseInOut);
+    }
+    auto& fovTr = clip.getOrCreateTrack(0, "Main Camera", AnimPropertyType::CameraFOV);
+    fovTr.setOrInsertKeyframe(0.0f, glm::vec4(45.0f, 0, 0, 0), KeyInterpMode::Step);
+    fovTr.setOrInsertKeyframe(1.0f, glm::vec4(60.0f, 0, 0, 0), KeyInterpMode::Step);
+
+    const std::string path = "Animations/_test_anim.canim";
+    bool savedOk = clip.saveToFile(path);
+
+    AnimationClip reloaded{};
+    bool loadedOk = reloaded.loadFromFile(path);
+
+    bool trackCountOk = (reloaded.tracks.size() == 4);
+    float evalPosMid  = (reloaded.tracks.size() > 0) ? reloaded.tracks[0].evaluate(1.0f).z : 0.0f;
+    float evalRotHalf = (reloaded.tracks.size() > 1) ? reloaded.tracks[1].evaluate(0.5f).z : 0.0f;
+    float evalFovStep = (reloaded.tracks.size() > 3) ? reloaded.tracks[3].evaluate(0.5f).x : 0.0f;
+
+    bool mathOk = (std::abs(evalPosMid - 2.5f) < 0.01f)
+               && (std::abs(evalRotHalf - 90.0f) < 0.01f)
+               && (std::abs(evalFovStep - 45.0f) < 0.01f);
+
+    if (savedOk && loadedOk && trackCountOk && mathOk) {
+        LOG_INFO("[TEST-ANIM] ROUNDTRIP & CURVE PASS: 4 Tracks (Step/Linear/EaseInOut/CubicBezier) saved & verified at " + path);
+    } else {
+        LOG_ERROR("[TEST-ANIM] ROUNDTRIP FAIL: saved=" + std::to_string(savedOk) + " loaded=" + std::to_string(loadedOk)
+            + " tracks=" + std::to_string(reloaded.tracks.size())
+            + " posMid=" + std::to_string(evalPosMid) + " rotHalf=" + std::to_string(evalRotHalf));
+    }
+
+    animationController.getActiveClip() = std::move(reloaded);
+    animationController.setTime(0.0f);
+    animationController.isPlaying = true;
+}
+
+void CogentEngine::runAudioPhase8SelfTest() {
+    // 1. Verify waveform decoding on generated studio WAV
+    auto wf = audioEngine.extractWaveformPeaks("AudioAssets/AmbientPad_Music.wav", 96);
+    float maxPk = 0.0f;
+    for (float p : wf.peaks) maxPk = (std::max)(maxPk, p);
+    if (audioEngine.isInitialized() && wf.valid && wf.peaks.size() == 96 && maxPk > 0.5f) {
+        LOG_INFO("[TEST-AUDIO] WAVEFORM & ENGINE PASS: Backend=" + audioEngine.getBackendName()
+            + " | Dur=" + std::to_string(wf.durationSec) + "s | Peaks=96 | MaxPeak=" + std::to_string(maxPk));
+    } else {
+        LOG_ERROR("[TEST-AUDIO] WAVEFORM/ENGINE FAIL: init=" + std::to_string(audioEngine.isInitialized())
+            + " valid=" + std::to_string(wf.valid));
+    }
+
+    // 2. Attach 1 Music track + 3 Spatial 3D SFX beacons positioned around the scene
+    if (gameObjects.size() > 1) {
+        gameObjects[1].audio.enabled     = true;
+        gameObjects[1].audio.clipPath    = "AudioAssets/AmbientPad_Music.wav";
+        gameObjects[1].audio.bus         = AudioBusType::Music;
+        gameObjects[1].audio.volume      = 0.65f;
+        gameObjects[1].audio.loop        = true;
+        gameObjects[1].audio.playOnAwake = true;
+        gameObjects[1].audio.spatial3D   = false;
+    }
+
+    const glm::vec3 beaconPos[3] = { {-4.0f, 0.0f, 1.0f}, {4.0f, 0.0f, 1.0f}, {0.0f, 4.5f, 1.0f} };
+    const char* beaconClips[3]   = { "AudioAssets/PulseBeacon_3D.wav", "AudioAssets/GoldChime_SFX.wav", "AudioAssets/PulseBeacon_3D.wav" };
+    for (int i = 0; i < 3; ++i) {
+        spawnObject(MESH_SPHERE, beaconPos[i]);
+        auto& b = gameObjects.back();
+        b.name = "SpatialAudioBeacon_" + std::to_string(i + 1);
+        b.color = glm::vec4(0.84f, 0.68f, 0.22f, 1.0f);
+        b.emissive = 1.8f;
+        b.physics.enabled = false;
+        b.audio.enabled     = true;
+        b.audio.clipPath    = beaconClips[i];
+        b.audio.bus         = AudioBusType::SFX;
+        b.audio.volume      = 0.80f;
+        b.audio.loop        = true;
+        b.audio.playOnAwake = true;
+        b.audio.spatial3D   = true;
+        b.audio.minDistance = 1.5f;
+        b.audio.maxDistance = 16.0f;
+    }
+
+    // Also keep audio volume gentle during automated test
+    editorUI.settings.masterVolume = 0.25f;
+    editorUI.isPlaying = true;
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1393,6 +1516,12 @@ void CogentEngine::mainLoop() {
         luauCtx.elapsedTime  = currentFrame;
         luauCtx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };
         luauCtx.onSpawnPrimitive = [this](int meshId, glm::vec3 pos) { spawnObject(meshId, pos); };
+        luauCtx.onPlayAnim   = [this](const std::string& name, float blend) { return animationController.playClipByName(name, blend); };
+        luauCtx.onStopAnim   = [this]() { animationController.stopPlayback(); };
+        luauCtx.onSetAnimTime = [this](float t) { animationController.setTime(t); };
+        luauCtx.onPlayAudio  = [this](const std::string& clip, float vol, bool sp, glm::vec3 pos) {
+            return audioEngine.playOneShot(clip, AudioBusType::SFX, vol, sp, pos);
+        };
 
         const bool playOrPaused = (currentState == AppState::EDITOR) && (editorUI.isPlaying || editorUI.isPlayPaused());
         if (playOrPaused && !physicsSimActive && !gameObjects.empty()) {
@@ -1408,10 +1537,17 @@ void CogentEngine::mainLoop() {
             // [OLD CODE] Phase 5 direct C++ Blueprint interpreter (now unified into Phase 6 Blueprint-to-Luau Bytecode VM!):
             // blueprintRuntime.beginPlay(gameObjects, editorUI.GetNodeCanvas(), bpCtx);
             luauRuntime.beginPlay(gameObjects, editorUI.GetNodeCanvas(), luauCtx);
+            audioEngine.beginPlay(gameObjects, cfg);
+            if (animationController.getActiveClip().playOnStart && !animationController.getActiveClip().tracks.empty()) {
+                animationController.setTime(0.0f);
+                animationController.isPlaying = true;
+            }
             physicsSimActive = true;
         } else if (!playOrPaused && physicsSimActive) {
             // [OLD CODE] blueprintRuntime.endPlay();
             luauRuntime.endPlay();
+            audioEngine.endPlay();
+            animationController.stopPlayback();
             if (physicsWorld) {
                 physicsWorld->endSimulation();
             }
@@ -1463,6 +1599,10 @@ void CogentEngine::mainLoop() {
             // [OLD CODE] blueprintRuntime.tick(bpCtx, frameCols);
             // [PHASE 6] Execute ALL .luau scripts & Blueprint-to-Luau transpiled graphs inside Sandboxed Luau VM!
             luauRuntime.tick(luauCtx, frameCols);
+            // [PHASE 7] Advance keyframed Animation Clips / Cross-Fade State Machine during Play Mode
+            if (animationController.isPlaying) {
+                animationController.update(deltaTime, gameObjects, mainCamera);
+            }
             editorUI.lastLuauActorCount = luauRuntime.getActiveActorCount();
             editorUI.lastLuauTickMs     = luauRuntime.getLastTickMs();
             editorUI.lastLuauErrorCount = luauRuntime.getTotalErrors();
@@ -1507,6 +1647,39 @@ void CogentEngine::mainLoop() {
             */
         } else if (!playOrPaused) {
             playVelZ.clear();
+            // [PHASE 7] Live Edit-Mode Timeline Preview Playback (when user clicks '>' inside Animation Timeline)
+            if (currentState == AppState::EDITOR && animationController.isPlaying && !gameObjects.empty()) {
+                animationController.update(deltaTime, gameObjects, mainCamera);
+                if (startWithTestAnim && !animSelfTestLogged && animationController.currentTime >= 0.45f) {
+                    animSelfTestLogged = true;
+                    float cz = (gameObjects.size() > 1) ? gameObjects[1].model[3].z : 0.0f;
+                    char aBuf[192];
+                    snprintf(aBuf, sizeof(aBuf), "[TEST-ANIM] LIVE PLAY PASS: Time=%.2fs | CubeZ=%.3f | CamFOV=%.1f | Tracks=%zu",
+                        animationController.currentTime, cz, mainCamera.fovDegrees, animationController.getActiveClip().tracks.size());
+                    LOG_INFO(std::string(aBuf));
+                }
+            }
+        }
+
+        // [PHASE 8] Live 3D Spatial Audio Listener, Bus Mixer Gains & Peak VU Meter Update
+        audioEngine.update(deltaTime, gameObjects, mainCamera, cfg);
+        if (startWithTestAudio && physicsSimActive) {
+            // Smoothly orbit listener camera around the 3 spatial beacons for live HRTF panning verification
+            float ang = currentFrame * 1.4f;
+            mainCamera.position = glm::vec3(std::cos(ang) * 6.0f, std::sin(ang) * 6.0f, 2.5f);
+            mainCamera.yaw = glm::degrees(std::atan2(-mainCamera.position.y, -mainCamera.position.x));
+            mainCamera.processMouseMovement(0.0f, 0.0f);
+            if (!audioSelfTestLogged && audioEngine.getActiveVoiceCount() >= 4 && audioEngine.getBusState(0).peakLevel > 0.05f) {
+                audioSelfTestLogged = true;
+                char auBuf[220];
+                snprintf(auBuf, sizeof(auBuf), "[TEST-AUDIO] LIVE 3D MIX PASS: Voices=%zu | MasterVU=%.2f | SFX_VU=%.2f | MusicVU=%.2f | Spatial3D=%d",
+                    audioEngine.getActiveVoiceCount(),
+                    audioEngine.getBusState(0).peakLevel,
+                    audioEngine.getBusState(1).peakLevel,
+                    audioEngine.getBusState(2).peakLevel,
+                    cfg.spatialAudio3D ? 1 : 0);
+                LOG_INFO(std::string(auBuf));
+            }
         }
 
         glfwPollEvents();
@@ -1613,7 +1786,8 @@ void CogentEngine::cleanup() {
         vkDeviceWaitIdle(dev);
     }
     
-    // [NEW] Shutdown Luau VM, Jolt Physics & Job System
+    // [NEW] Shutdown Audio Engine, Luau VM, Jolt Physics & Job System
+    audioEngine.shutdown();
     luauRuntime.shutdown();
     if (physicsWorld) {
         physicsWorld->shutdown();
