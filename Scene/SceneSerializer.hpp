@@ -66,6 +66,12 @@ public:
             if (!obj.albedoTexPath.empty()) {
                 out << "ALBEDO_TEX " << obj.albedoTexPath << "\n";
             }
+            if (!obj.blueprintPath.empty()) {
+                out << "BLUEPRINT " << obj.blueprintPath << "\n";
+            }
+            if (!obj.scriptPath.empty()) {
+                out << "SCRIPT " << obj.scriptPath << "\n";
+            }
         }
 
         out.close();
@@ -153,6 +159,14 @@ public:
                 std::string p;
                 std::getline(ss >> std::ws, p);
                 current.albedoTexPath = p;
+            } else if (tag == "BLUEPRINT" && hasCurrent) {
+                std::string p;
+                std::getline(ss >> std::ws, p);
+                current.blueprintPath = p;
+            } else if (tag == "SCRIPT" && hasCurrent) {
+                std::string p;
+                std::getline(ss >> std::ws, p);
+                current.scriptPath = p;
             }
         }
         if (hasCurrent) loaded.push_back(current);

@@ -1,0 +1,79 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <memory>
+#include <functional>
+#include <cstdint>
+#include <glm/glm.hpp>
+#include "../../Core/Types.hpp"
+#include "../../Editor/UI/NodeCanvas.hpp"
+#include "../../Physics/PhysicsWorld.hpp"
+
+struct GLFWwindow;
+
+namespace Cogent::Scripting {
+
+struct LuauExecContext {
+    GLFWwindow*                    window       = nullptr;
+    std::vector<GameObject>*       gameObjects  = nullptr;
+    Cogent::Physics::PhysicsWorld* physicsWorld = nullptr;
+    float                          deltaTime    = 0.0f;
+    float                          elapsedTime  = 0.0f;
+    std::function<void(const std::string&, const std::string&, int)> onToast;
+    std::function<void(int, glm::vec3)> onSpawnPrimitive;
+};
+
+// pImpl-isolated Sandboxed Luau Bytecode VM Runtime (Phase 6)
+// Runs BOTH hand-written .luau scripts AND Blueprint-to-Luau transpiled graphs at native bytecode speed.
+class LuauRuntime {
+public:
+    LuauRuntime();
+    ~LuauRuntime();
+
+    LuauRuntime(const LuauRuntime&) = delete;
+    LuauRuntime& operator=(const LuauRuntime&) = delete;
+
+    void init();
+    void shutdown();
+
+    // Validates syntax & compiles Luau source to bytecode (used by Script Editor & Blueprint Studio Compile)
+    bool validateSource(const std::string& source, const std::string& chunkName, std::string& outError, float* outCompileMs = nullptr);
+
+    // Compiles & binds all actors carrying scriptPath (.luau) or blueprintPath (transpiled to Luau!) on Play start
+    void beginPlay(
+        const std::vector<GameObject>& objects,
+        const Cogent::Editor::UI::NodeCanvas& activeEditorCanvas,
+        LuauExecContext& ctx
+    );
+
+    // Instant <5ms Hot-Reload of a .luau file while Play Mode is active
+    bool hotReloadScript(
+        const std::string& scriptPath,
+        const std::string& newSource,
+        LuauExecContext& ctx,
+        std::string* outError = nullptr
+    );
+
+    // Executes onTick(self, dt, time) + onCollision(...) for all bound actors
+    void tick(
+        LuauExecContext& ctx,
+        const std::vector<Cogent::Physics::CollisionEvent>& collisions
+    );
+
+    void endPlay();
+
+    // Live Telemetry
+    size_t   getActiveActorCount() const;
+    float    getLastTickMs() const;
+    float    getLastCompileMs() const;
+    uint64_t getTotalTicksExecuted() const;
+    uint64_t getTotalErrors() const;
+    const std::string& getLastError() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+} // namespace Cogent::Scripting

@@ -14,6 +14,7 @@
 #include "../Core/Camera.hpp"
 #include "../Core/Logger.hpp"
 #include "../Scene/SceneSerializer.hpp"
+#include "../Scripting/BlueprintToLuau.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -111,7 +112,29 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
     LoadProjectsList();
     sceneFilePath = settings.defaultSceneFile;
 
-    // Default Blueprint Graph (Reference #4: Event Tick / Input Axis -> Branch -> Move Character -> Trigger VFX)
+    // [PHASE 5] Wire NodeCanvas save/load/compile notifications to Obsidian/Gold Toast queue
+    nodeCanvas.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
+        PushToast(title, detail, kind);
+    };
+
+    // [PHASE 6] Built-in Luau Script Editor & Blueprint-to-Luau Transpiler Bridge
+    scriptEditor.Init();
+    scriptEditor.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
+        PushToast(title, detail, kind);
+    };
+    nodeCanvas.onInspectLuau = [this]() {
+        std::string luauCode = Cogent::Scripting::BlueprintToLuau::Transpile(nodeCanvas);
+        std::string stem = fs::path(nodeCanvas.GetGraphName()).stem().string();
+        if (stem.empty()) stem = "BlueprintScript";
+        std::string outPath = "Scripts/" + stem + "_Generated.luau";
+        scriptEditor.LoadCodeBuffer(outPath, luauCode, true);
+        settings.panelScriptEditor = true;
+        activeCenterTab = 2;
+        ImGui::SetWindowFocus("Script Editor (.luau)");
+        PushToast("Blueprint -> Luau Transpiled", outPath + " ready in Script Editor", 0);
+    };
+
+    // Default Blueprint Graph (Executable PlayerController.bp via BlueprintRegistry)
     LoadBlueprintPreset(0);
 }
 
@@ -1801,6 +1824,7 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderDockWindow("Toolbar", dock_toolbar);
         ImGui::DockBuilderDockWindow("3D Viewport", dock_main_id);
         ImGui::DockBuilderDockWindow("PlayerController.bp", dock_main_id);
+        ImGui::DockBuilderDockWindow("Script Editor (.luau)", dock_main_id);
         ImGui::DockBuilderDockWindow("Scene Hierarchy", dock_left);
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
         ImGui::DockBuilderDockWindow("Content Browser", dock_down);
@@ -1960,6 +1984,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 activeCenterTab = 1;
                 ImGui::SetWindowFocus("PlayerController.bp");
             }
+            if (ImGui::MenuItem("Script Editor (.luau)", nullptr, activeCenterTab == 2)) {
+                settings.panelScriptEditor = true;
+                activeCenterTab = 2;
+                ImGui::SetWindowFocus("Script Editor (.luau)");
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Quick Command Palette", "Ctrl+K")) {
                 showCommandPalette = true;
@@ -1978,7 +2007,9 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Test Unsaved Changes Dialog")) showUnsavedChangesModal = true;
             ImGui::Separator();
             if (ImGui::MenuItem("Compile Blueprint")) {
-                PushToast("Blueprint Compiled", "PlayerController.bp  (0.4s)", 0);
+                std::string bpMsg;
+                bool ok = nodeCanvas.CompileAndValidate(&bpMsg);
+                PushToast(ok ? "Blueprint Compiled" : "Blueprint Error", nodeCanvas.GetGraphName() + " — " + bpMsg, ok ? 0 : 2);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Stress Test: Spawn 5,000 Instanced Objects")) {
@@ -1988,6 +2019,10 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Stress Test: 200 RigidBody Physics Tower")) {
                 requestSpawnStressPhys = true;
                 PushToast("Jolt Physics Stress Test", "Spawning 200 RigidBodies + Play...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: 1,000 Luau Scripted Actors")) {
+                requestSpawnStressLuau = true;
+                PushToast("Luau VM Stress Test", "Spawning 1,000 Luau scripted actors + Play...", 0);
             }
             if (ImGui::MenuItem("Reset to Demo Scene (Template)")) {
                 settings.pendingTemplateLoad = 4; // PBR Material Lab
@@ -1999,6 +2034,9 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("3D Viewport")) ImGui::SetWindowFocus("3D Viewport");
             if (ImGui::MenuItem("Blueprint Graph", nullptr, &settings.panelBlueprint)) {
                 if (settings.panelBlueprint) ImGui::SetWindowFocus("PlayerController.bp");
+            }
+            if (ImGui::MenuItem("Script Editor (.luau)", nullptr, &settings.panelScriptEditor)) {
+                if (settings.panelScriptEditor) ImGui::SetWindowFocus("Script Editor (.luau)");
             }
             if (ImGui::MenuItem("Scene Hierarchy", nullptr, &settings.panelHierarchy)) {
                 if (settings.panelHierarchy) ImGui::SetWindowFocus("Scene Hierarchy");
@@ -2173,16 +2211,22 @@ void EditorUI::RenderFolderBrowserModal() {
             isPaused = false;
         }
 
-        // Right: Blueprint Switch + Build + Camera Telemetry
-        float rightGroupW = 340.0f;
+        // Right: Blueprint + Luau Switch + Build + Camera Telemetry
+        float rightGroupW = 406.0f;
         if (tbWidth - rightGroupW > ImGui::GetCursorPosX() + 20.0f) {
             ImGui::SameLine(tbWidth - rightGroupW);
         } else {
             ImGui::SameLine(0.0f, 16.0f);
         }
-        if (Theme::GoldOutlineButton("Blueprint", ImVec2(80.0f, btnH), activeCenterTab == 1)) {
+        if (Theme::GoldOutlineButton("Blueprint", ImVec2(76.0f, btnH), activeCenterTab == 1)) {
             activeCenterTab = 1;
             ImGui::SetWindowFocus("PlayerController.bp");
+        }
+        ImGui::SameLine(0.0f, 5.0f);
+        if (Theme::GoldOutlineButton("Luau", ImVec2(54.0f, btnH), activeCenterTab == 2)) {
+            settings.panelScriptEditor = true;
+            activeCenterTab = 2;
+            ImGui::SetWindowFocus("Script Editor (.luau)");
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (Theme::SecondaryButton("Build", ImVec2(56.0f, btnH))) {
@@ -2263,10 +2307,12 @@ void EditorUI::RenderFolderBrowserModal() {
                 float msHud  = deltaTime * 1000.0f;
                 ImVec2 hudMin(imgMin.x + 12.0f, imgMin.y + 12.0f);
                 bool showPhysHud = (lastPhysicsBodyCount > 0);
-                ImVec2 hudMax(hudMin.x + 178.0f, hudMin.y + (showPhysHud ? 98.0f : 80.0f));
+                bool showLuauHud = (lastLuauActorCount > 0);
+                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f);
+                ImVec2 hudMax(hudMin.x + 190.0f, hudMin.y + hudH);
                 vdl->AddRectFilled(hudMin, hudMax, IM_COL32(11, 12, 14, 175), 4.0f);
                 vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 4.0f);
-                char line1[48], line2[48], line3[48], line4[48], line5[64];
+                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64];
                 snprintf(line1, sizeof(line1), "FPS  : %.0f", fpsHud);
                 snprintf(line2, sizeof(line2), "MS   : %.2f", msHud);
                 snprintf(line3, sizeof(line3), "OBJ  : %zu / %zu", visibleObjectCount, gameObjects.size());
@@ -2276,9 +2322,15 @@ void EditorUI::RenderFolderBrowserModal() {
                 vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 25.0f), C::ToU32(C::TextSecondary), line2);
                 vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 42.0f), C::ToU32(C::TextSecondary), line3);
                 vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 59.0f), C::ToU32(C::GoldPrimary), line4);
+                float nextY = hudMin.y + 76.0f;
                 if (showPhysHud) {
                     snprintf(line5, sizeof(line5), "JOLT : %u (%.2fms)", lastPhysicsBodyCount, lastPhysicsStepMs);
-                    vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 76.0f), IM_COL32(82, 218, 255, 255), line5);
+                    vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(82, 218, 255, 255), line5);
+                    nextY += 17.0f;
+                }
+                if (showLuauHud) {
+                    snprintf(line6, sizeof(line6), "LUAU : %zu (%.2fms)", lastLuauActorCount, lastLuauTickMs);
+                    vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(118, 232, 158, 255), line6);
                 }
             }
 
@@ -2861,10 +2913,142 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE 5] Blueprint Script Component (Per-Actor .bp Assignment & Live Execution)
+            if (ImGui::CollapsingHeader("Blueprint Script", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextColored(C::TextSecondary, "Assigned Graph");
+                std::string bpPreview = curObj.blueprintPath.empty() ? "(None)" : curObj.blueprintPath;
+                ImGui::PushItemWidth(-1.0f);
+                if (ImGui::BeginCombo("##ActorBPCombo", bpPreview.c_str())) {
+                    if (ImGui::Selectable("(None)", curObj.blueprintPath.empty())) {
+                        curObj.blueprintPath.clear();
+                        sceneDirty = true;
+                    }
+                    if (ImGui::Selectable("<ACTIVE> (Live Blueprint Studio)", curObj.blueprintPath == "<ACTIVE>")) {
+                        curObj.blueprintPath = "<ACTIVE>";
+                        sceneDirty = true;
+                    }
+                    try {
+                        if (fs::exists("Blueprints") && fs::is_directory("Blueprints")) {
+                            for (const auto& e : fs::directory_iterator("Blueprints")) {
+                                if (e.is_regular_file() && e.path().extension() == ".bp") {
+                                    std::string rel = "Blueprints/" + e.path().filename().string();
+                                    bool sel = (curObj.blueprintPath == rel || curObj.blueprintPath == e.path().filename().string());
+                                    if (ImGui::Selectable(rel.c_str(), sel)) {
+                                        curObj.blueprintPath = rel;
+                                        sceneDirty = true;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (...) {}
+                    ImGui::EndCombo();
+                }
+                ImGui::PopItemWidth();
+
+                ImGui::Dummy(ImVec2(0, 3));
+                if (Theme::GoldOutlineButton("Use Active BP", ImVec2(106.0f, 24.0f), curObj.blueprintPath == "<ACTIVE>")) {
+                    curObj.blueprintPath = "<ACTIVE>";
+                    sceneDirty = true;
+                    PushToast("Blueprint Attached", curObj.name + " <- " + nodeCanvas.GetGraphName(), 0);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Theme::SecondaryButton("Edit Graph", ImVec2(82.0f, 24.0f))) {
+                    if (!curObj.blueprintPath.empty() && curObj.blueprintPath != "<ACTIVE>" && fs::exists(curObj.blueprintPath)) {
+                        nodeCanvas.LoadFromFile(curObj.blueprintPath);
+                    }
+                    activeCenterTab = 1;
+                    ImGui::SetWindowFocus("PlayerController.bp");
+                }
+            }
+
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE 6] Luau High-Performance Script Component
+            if (ImGui::CollapsingHeader("Luau Script (.luau)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextColored(C::TextSecondary, "Script File");
+                std::string scPreview = curObj.scriptPath.empty() ? "(None)" : curObj.scriptPath;
+                ImGui::PushItemWidth(-1.0f);
+                if (ImGui::BeginCombo("##ActorLuauCombo", scPreview.c_str())) {
+                    if (ImGui::Selectable("(None)", curObj.scriptPath.empty())) {
+                        curObj.scriptPath.clear();
+                        sceneDirty = true;
+                    }
+                    try {
+                        if (fs::exists("Scripts") && fs::is_directory("Scripts")) {
+                            for (const auto& e : fs::directory_iterator("Scripts")) {
+                                if (e.is_regular_file() && (e.path().extension() == ".luau" || e.path().extension() == ".lua")) {
+                                    std::string rel = "Scripts/" + e.path().filename().string();
+                                    bool sel = (curObj.scriptPath == rel || curObj.scriptPath == e.path().filename().string());
+                                    if (ImGui::Selectable(rel.c_str(), sel)) {
+                                        curObj.scriptPath = rel;
+                                        sceneDirty = true;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (...) {}
+                    ImGui::EndCombo();
+                }
+                ImGui::PopItemWidth();
+
+                ImGui::Dummy(ImVec2(0, 3));
+                if (Theme::GoldOutlineButton("Edit in Luau", ImVec2(106.0f, 24.0f), !curObj.scriptPath.empty())) {
+                    if (!curObj.scriptPath.empty() && fs::exists(curObj.scriptPath)) {
+                        scriptEditor.OpenFile(curObj.scriptPath);
+                    }
+                    settings.panelScriptEditor = true;
+                    activeCenterTab = 2;
+                    ImGui::SetWindowFocus("Script Editor (.luau)");
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Theme::SecondaryButton("Clear##ClrLuau", ImVec2(64.0f, 24.0f))) {
+                    curObj.scriptPath.clear();
+                    sceneDirty = true;
+                }
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
+            /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
                 showAssetImporterModal = true;
             }
+            */
+            if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
+                ImGui::OpenPopup("##AddComponentPopup");
+            }
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, C::ModalBg);
+            ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+            if (ImGui::BeginPopup("##AddComponentPopup")) {
+                ImGui::TextColored(C::GoldPrimary, "ADD COMPONENT");
+                ImGui::Separator();
+                if (ImGui::MenuItem("Blueprint Script (Active Studio Graph)")) {
+                    curObj.blueprintPath = "<ACTIVE>";
+                    sceneDirty = true;
+                    PushToast("Component Added", "Blueprint Script attached to " + curObj.name, 0);
+                }
+                if (ImGui::MenuItem("Luau Script (Scripts/PatrolDemo.luau)")) {
+                    curObj.scriptPath = "Scripts/PatrolDemo.luau";
+                    sceneDirty = true;
+                    PushToast("Component Added", "Luau Script attached to " + curObj.name, 0);
+                }
+                if (ImGui::MenuItem("Physics RigidBody (Jolt)")) {
+                    curObj.physics.enabled = true;
+                    sceneDirty = true;
+                    PushToast("Component Added", "Jolt RigidBody enabled", 0);
+                }
+                if (ImGui::MenuItem("Point Light")) {
+                    curObj.isLight = true;
+                    sceneDirty = true;
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Import Mesh / Material Asset...")) {
+                    showAssetImporterModal = true;
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::PopStyleColor(2);
         } else {
             ImGui::TextColored(C::TextMuted, "No actor selected.");
             ImGui::Dummy(ImVec2(0, 14));
@@ -2896,9 +3080,12 @@ void EditorUI::RenderFolderBrowserModal() {
         RenderConsole();
     }
 
-    // 8. Custom Blueprint Scripting View (Docked in Central Tab alongside 3D Viewport!)
+    // 8. Custom Blueprint Scripting View & Luau Script Editor (Docked in Central Tab alongside 3D Viewport!)
     if (settings.panelBlueprint) {
         nodeCanvas.RenderImGui();
+    }
+    if (settings.panelScriptEditor) {
+        scriptEditor.RenderImGui();
     }
 
     // Ensure 3D Viewport tab is selected by default on initial Editor launch (user can click PlayerController.bp tab anytime)
@@ -4373,7 +4560,33 @@ void EditorUI::LoadBlueprintPreset(int presetIdx) {
         pin(n2, "Message", PinType::INPUT, DataType::STRING);
         nodeCanvas.ConnectPins(p1Out, p2In);
     } else {
-        // Default Preset 0: PlayerController.bp (Reference #4)
+        // Default Preset 0: Executable PlayerController.bp (built via BlueprintRegistry v2!)
+        // [OLD BUG] Cached raw EditorNode* across multiple CreateNodeFromRegistry() calls (vector reallocation invalidated pointers!):
+        // auto* nTick  = nodeCanvas.CreateNodeFromRegistry("event.tick", { 40.0f, 70.0f });
+        // auto* nRot   = nodeCanvas.CreateNodeFromRegistry("transform.rotate", { 310.0f, 70.0f });
+        nodeCanvas.SetGraphName("PlayerController.bp");
+        uint32_t idTick  = 0, idRot = 0, idKey = 0, idImp = 0, idPrint = 0;
+        if (auto* n = nodeCanvas.CreateNodeFromRegistry("event.tick",          {  40.0f,  70.0f })) idTick  = n->id;
+        if (auto* n = nodeCanvas.CreateNodeFromRegistry("transform.rotate",    { 310.0f,  70.0f })) { n->inputs[1].defaultVec3[2] = 45.0f; idRot = n->id; }
+        if (auto* n = nodeCanvas.CreateNodeFromRegistry("event.key_pressed",   {  40.0f, 250.0f })) { n->inputs[0].defaultString = "SPACE"; idKey = n->id; }
+        if (auto* n = nodeCanvas.CreateNodeFromRegistry("physics.add_impulse", { 310.0f, 250.0f })) { n->inputs[1].defaultVec3[2] = 7.5f; idImp = n->id; }
+        if (auto* n = nodeCanvas.CreateNodeFromRegistry("debug.print",         { 580.0f, 250.0f })) { n->inputs[1].defaultString = "Jump Impulse Fired!"; idPrint = n->id; }
+
+        auto* nTick  = nodeCanvas.FindNode(idTick);
+        auto* nRot   = nodeCanvas.FindNode(idRot);
+        auto* nKey   = nodeCanvas.FindNode(idKey);
+        auto* nImp   = nodeCanvas.FindNode(idImp);
+        auto* nPrint = nodeCanvas.FindNode(idPrint);
+        if (nTick && nRot) {
+            nodeCanvas.ConnectPins(nTick->outputs[0].id, nRot->inputs[0].id); // Exec
+            nodeCanvas.ConnectPins(nTick->outputs[1].id, nRot->inputs[2].id); // DeltaTime -> Scale
+        }
+        if (nKey && nImp && nPrint) {
+            nodeCanvas.ConnectPins(nKey->outputs[0].id, nImp->inputs[0].id);
+            nodeCanvas.ConnectPins(nImp->outputs[0].id, nPrint->inputs[0].id);
+        }
+        nodeCanvas.CompileAndValidate();
+        /* [OLD CODE] Legacy non-executable mock preset:
         nodeCanvas.SetGraphName("PlayerController.bp");
         uint32_t n1 = nodeCanvas.CreateNode("Event Tick",        { 60.0f, 100.0f }).id;
         uint32_t p1Out = pin(n1, "Exec", PinType::OUTPUT, DataType::EXEC);
@@ -4402,6 +4615,7 @@ void EditorUI::LoadBlueprintPreset(int presetIdx) {
         nodeCanvas.ConnectPins(p3Out, p4In);
         nodeCanvas.ConnectPins(p2Vec, p4Dir);
         nodeCanvas.ConnectPins(p4Out, p5In);
+        */
     }
 }
 

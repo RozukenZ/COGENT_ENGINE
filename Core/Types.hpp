@@ -255,6 +255,12 @@ struct GameObject {
     // [PHASE 4] RigidBody & Collider properties (simulated by Jolt Physics in Play Mode)
     PhysicsComponent physics{};
 
+    // [PHASE 5] Assigned Visual Blueprint Script (.bp path or "<ACTIVE>" for live Blueprint Studio graph)
+    std::string blueprintPath;
+
+    // [PHASE 6] Assigned High-Performance Luau Script (.luau path, e.g. "Scripts/PatrolDemo.luau")
+    std::string scriptPath;
+
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
     glm::vec3 aabbMax = glm::vec3(1.0f);

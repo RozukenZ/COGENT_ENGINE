@@ -35,6 +35,16 @@ set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
 set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
 add_subdirectory(Vendor/JoltPhysics/Build)
 
+# [PHASE 6] High-Performance Scripting Engine — Luau (MIT, Sandboxed Bytecode VM)
+set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
+set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
+set(LUAU_STATIC_CRT OFF CACHE BOOL "" FORCE)
+set(LUAU_EXTERN_C OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+add_subdirectory(Vendor/luau)
+
 # Setup Path SDK Manual
 set(GLFW_INCLUDE_DIR "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include")
 set(GLFW_LIBRARY_DIR "D:/SDK/GLFW/glfw-3.4.bin.WIN64/lib-vc2022")
@@ -76,6 +86,15 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/DockingSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/PropertyInspector.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NodeCanvas.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/BlueprintRegistry.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintToLuau.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintToLuau.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/Luau/LuauRuntime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/Luau/LuauRuntime.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ImGuizmo/ImGuizmo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.hpp
@@ -128,6 +147,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry
     "${CMAKE_CURRENT_SOURCE_DIR}/RayTracing"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scripting"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx"
@@ -135,10 +155,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 # [OLD CODE] target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan "${GLFW_LIBRARY_DIR}/glfw3.lib")
+# [OLD CODE] target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan "${GLFW_LIBRARY_DIR}/glfw3.lib" Jolt)
 target_link_libraries(${PROJECT_NAME} PRIVATE 
     Vulkan::Vulkan 
     "${GLFW_LIBRARY_DIR}/glfw3.lib"
     Jolt
+    Luau.Compiler
+    Luau.VM
 )
 
 add_executable(test_glfw test_glfw.cpp)

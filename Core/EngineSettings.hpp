@@ -78,6 +78,7 @@ struct EngineSettings {
     bool  panelContentBrowser     = true;
     bool  panelConsole            = true;
     bool  panelBlueprint          = true;
+    bool  panelScriptEditor       = true;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO
