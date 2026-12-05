@@ -413,6 +413,7 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Resources\Texture.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Resources\AssetRegistry.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.cpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Optimization\PlayAutoOptimizer.cpp" />

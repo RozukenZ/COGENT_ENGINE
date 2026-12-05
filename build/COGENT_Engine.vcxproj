@@ -456,6 +456,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Vendor\ImGuizmo\ImGuizmo.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\RayTracing\RayTracer.cpp" />

@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -248,6 +249,44 @@ JPH::ShapeRefC BuildShapeForObject(const GameObject& obj, const MeshLocalBounds&
                 baseShape = res.Get();
                 needsZUpRotation = true;
             }
+            break;
+        }
+        case ColliderShapeType::Mesh: {
+            // [PHASE D - v0.5.1] Exact seam-free Jolt MeshShape for Stitched Surfaces & Terrain!
+            if (bounds.vertices && bounds.indices && bounds.indices->size() >= 3) {
+                JPH::VertexList jVerts;
+                jVerts.reserve(bounds.vertices->size());
+                for (const auto& v : *bounds.vertices) {
+                    jVerts.push_back(JPH::Float3(v.pos.x * scale.x, v.pos.y * scale.y, v.pos.z * scale.z));
+                }
+                JPH::IndexedTriangleList jTris;
+                const size_t triCount = bounds.indices->size() / 3;
+                jTris.reserve(triCount);
+                for (size_t t = 0; t < triCount; ++t) {
+                    uint32_t i0 = (*bounds.indices)[t * 3 + 0];
+                    uint32_t i1 = (*bounds.indices)[t * 3 + 1];
+                    uint32_t i2 = (*bounds.indices)[t * 3 + 2];
+                    if (i0 < jVerts.size() && i1 < jVerts.size() && i2 < jVerts.size()) {
+                        jTris.push_back(JPH::IndexedTriangle(i0, i1, i2));
+                    }
+                }
+                if (!jTris.empty()) {
+                    JPH::MeshShapeSettings ms(jVerts, jTris);
+                    auto res = ms.Create();
+                    if (res.IsValid()) {
+                        return res.Get(); // Already in scaled local coordinates; skip redundant offset!
+                    }
+                }
+            }
+            // Fallback to Box if mesh data unavailable
+            JPH::Vec3 he(
+                std::max(0.05f, scaledHalf.x),
+                std::max(0.05f, scaledHalf.y),
+                std::max(0.05f, scaledHalf.z)
+            );
+            JPH::BoxShapeSettings bs(he);
+            auto res = bs.Create();
+            if (res.IsValid()) baseShape = res.Get();
             break;
         }
         case ColliderShapeType::Box:

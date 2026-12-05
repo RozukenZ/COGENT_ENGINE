@@ -136,6 +136,9 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -286,6 +289,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.hpp">

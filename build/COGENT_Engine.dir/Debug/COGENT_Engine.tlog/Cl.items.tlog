@@ -43,6 +43,7 @@ D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintToLuau.cpp;D:\MyProject\Bac
 D:\MyProject\Backup_COGENT_ENGINE\Scripting\Luau\LuauRuntime.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\LuauRuntime.obj
 D:\MyProject\Backup_COGENT_ENGINE\Vendor\ImGuizmo\ImGuizmo.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\ImGuizmo.obj
 D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\PrimitiveMesh.obj
+D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\SmartSurfaceStitcher.obj
 D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\PhysicsWorld.obj
 D:\MyProject\Backup_COGENT_ENGINE\RayTracing\RayTracer.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\RayTracer.obj
 D:\MyProject\Backup_COGENT_ENGINE\Engine\CogentEngine.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\CogentEngine.obj

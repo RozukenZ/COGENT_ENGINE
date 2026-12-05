@@ -38,6 +38,8 @@ public:
 
     glm::vec3 getLocalAabbMin() const { return localAabbMin; }
     glm::vec3 getLocalAabbMax() const { return localAabbMax; }
+    const std::vector<Vertex>& getVertices() const { return vertices; }
+    const std::vector<uint32_t>& getIndices() const { return indices; }
 
 private:
     void computeLocalAABB();

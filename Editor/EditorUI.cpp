@@ -1911,6 +1911,32 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Camera Marker"))       spawnSpecial(MESH_CONE,   "Camera Rig",  false, false);
             if (ImGui::MenuItem("Trigger Volume"))      spawnSpecial(MESH_CUBE,   "Trigger Volume", false, true);
             ImGui::Separator();
+            auto spawnSurfaceTile = [&](SurfaceTagType st, const char* label, const glm::vec4& col, float met, float rough) {
+                PushUndoState(gameObjects);
+                if (onSpawn) onSpawn(MESH_CUBE);
+                if (!gameObjects.empty()) {
+                    auto& o = gameObjects.back();
+                    o.name = std::string(label) + " " + std::to_string(o.id);
+                    o.color = col;
+                    o.metallic = met;
+                    o.roughness = rough;
+                    o.surface.tag = st;
+                    o.surface.autoStitch = true;
+                    o.surface.autoCollider = true;
+                    o.physics.motionType = PhysicsMotionType::Static;
+                    if (st == SurfaceTagType::Water) {
+                        o.reflection.enabled = true;
+                        o.reflection.intensity = 1.2f;
+                        o.physics.isSensor = true;
+                    }
+                    sceneDirty = true;
+                    PushToast("Smart Surface Added", o.name + " (click Stitch to merge)", 0);
+                }
+            };
+            if (ImGui::MenuItem("Smart Ground Block (Auto-Stitch)")) spawnSurfaceTile(SurfaceTagType::Ground, "Ground Tile", glm::vec4(0.30f, 0.46f, 0.28f, 1.0f), 0.04f, 0.80f);
+            if (ImGui::MenuItem("Smart Water Block (Auto-Reflect)")) spawnSurfaceTile(SurfaceTagType::Water,  "Water Tile",  glm::vec4(0.10f, 0.48f, 0.72f, 1.0f), 0.88f, 0.05f);
+            if (ImGui::MenuItem("Smart Wall Block (Auto-Stitch)"))   spawnSurfaceTile(SurfaceTagType::Wall,   "Wall Block",  glm::vec4(0.42f, 0.40f, 0.38f, 1.0f), 0.06f, 0.85f);
+            ImGui::Separator();
             if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .glb / .obj)...")) showAssetImporterModal = true;
             if (ImGui::MenuItem("Import Texture (.png / .jpg / .tga)..."))          showAssetImporterModal = true;
             ImGui::EndMenu();
@@ -1996,6 +2022,17 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Stress Test: Real-Time RT Mirror Hall (Universal LBVH)")) {
                 requestSpawnStressRT = true;
                 PushToast("Universal RT Stress Test", "Spawning Mirror Hall + Off-Screen LBVH Props...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: Smart Surface Auto-Stitch (160 Blocks)")) {
+                requestSpawnStressSurface = true;
+                PushToast("Smart Surface Stress Test", "Stitching 100 Ground + 36 Water + 24 Wall + Jolt Drop...", 0);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Smart Surface: Stitch All Tagged Groups")) {
+                requestRebuildSurfaces = true;
+            }
+            if (ImGui::MenuItem("Smart Surface: Unstitch Source Tiles")) {
+                requestUnstitchSurfaces = true;
             }
             if (ImGui::MenuItem("Self-Test: LAN P2P + Internet Relay Collaboration")) {
                 requestRunCollabSelfTest = true;
@@ -3129,7 +3166,8 @@ void EditorUI::RenderFolderBrowserModal() {
                         sceneDirty = true;
                     }
 
-                    const char* shapeLabels[] = { "Box Collider", "Sphere Collider", "Capsule Collider", "Cylinder Collider" };
+                    // [OLD CODE] const char* shapeLabels[] = { "Box Collider", "Sphere Collider", "Capsule Collider", "Cylinder Collider" };
+                    const char* shapeLabels[] = { "Box Collider", "Sphere Collider", "Capsule Collider", "Cylinder Collider", "Mesh Collider (Auto-Stitched)" };
                     int sIdx = static_cast<int>(curObj.physics.shapeType);
                     ImGui::TextColored(C::TextSecondary, "Collider Shape");
                     if (ImGui::Combo("##PhysShape", &sIdx, shapeLabels, IM_ARRAYSIZE(shapeLabels))) {
@@ -3400,6 +3438,67 @@ void EditorUI::RenderFolderBrowserModal() {
                     rtTelemetry.halfWidth, rtTelemetry.halfHeight);
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch & Auto-Collider)
+            if (ImGui::CollapsingHeader("Smart Surface Tag (Ground/Water)", curObj.surface.tag != SurfaceTagType::None ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::PushItemWidth(-1.0f);
+                const char* tagLabels[] = {
+                    "None (Standard Actor)",
+                    "Ground (Solid + Auto-Stitch + Mesh Collider)",
+                    "Water (Sensor + Auto-Stitch + RT Reflect)",
+                    "Wall (Solid + Auto-Stitch + Mesh Collider)"
+                };
+                int tIdx = static_cast<int>(curObj.surface.tag);
+                ImGui::TextColored(C::TextSecondary, "Surface Tag");
+                if (ImGui::Combo("##SurfTag", &tIdx, tagLabels, IM_ARRAYSIZE(tagLabels))) {
+                    curObj.surface.tag = static_cast<SurfaceTagType>(tIdx);
+                    if (curObj.surface.tag != SurfaceTagType::None) {
+                        curObj.physics.motionType = PhysicsMotionType::Static;
+                        if (curObj.surface.tag == SurfaceTagType::Water) {
+                            curObj.reflection.enabled = true;
+                            curObj.physics.isSensor = true;
+                        }
+                    }
+                    sceneDirty = true;
+                }
+
+                if (curObj.surface.tag != SurfaceTagType::None) {
+                    ImGui::TextColored(C::TextSecondary, "Stitch Group ID");
+                    if (ImGui::InputInt("##SurfGrp", &curObj.surface.groupId)) {
+                        curObj.surface.groupId = std::max(0, curObj.surface.groupId);
+                        sceneDirty = true;
+                    }
+                    ImGui::TextColored(C::TextSecondary, "Bridge Tolerance (m)");
+                    if (Theme::GoldSliderFloat("SurfTol", &curObj.surface.stitchTolerance, 0.05f, 1.50f, "%.2f m")) sceneDirty = true;
+                }
+                ImGui::PopItemWidth();
+
+                if (curObj.surface.tag != SurfaceTagType::None) {
+                    ImGui::TextColored(C::TextSecondary, "Auto-Stitch & Cull");
+                    ImGui::SameLine(136.0f);
+                    if (Theme::GoldToggleSwitch("##SurfStitchSw", &curObj.surface.autoStitch)) sceneDirty = true;
+
+                    ImGui::TextColored(C::TextSecondary, "Auto Jolt Collider");
+                    ImGui::SameLine(136.0f);
+                    if (Theme::GoldToggleSwitch("##SurfColSw", &curObj.surface.autoCollider)) sceneDirty = true;
+
+                    ImGui::Dummy(ImVec2(0, 4));
+                    if (Theme::GoldOutlineButton("Stitch Surface Now", ImVec2(126.0f, 24.0f), false)) {
+                        requestRebuildSurfaces = true;
+                    }
+                    ImGui::SameLine(0, 6);
+                    if (Theme::SecondaryButton("Unstitch", ImVec2(76.0f, 24.0f))) {
+                        requestUnstitchSurfaces = true;
+                    }
+                }
+                if (surfaceStats.mergedChunks > 0) {
+                    ImGui::TextColored(C::TextMuted, "Stitched: %u chunks | Culled -%.0f%% (%u faces) | Bridges: %u (%.2fms)",
+                        surfaceStats.mergedChunks, surfaceStats.cullRatioPct,
+                        surfaceStats.culledFaces, surfaceStats.bridgeFacesAdded, surfaceStats.stitchTimeMs);
+                }
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
             /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
@@ -3451,6 +3550,26 @@ void EditorUI::RenderFolderBrowserModal() {
                     settings.rayTracing = true;
                     sceneDirty = true;
                     PushToast("Component Added", "Universal RT Reflection attached to " + curObj.name, 0);
+                }
+                if (ImGui::MenuItem("Smart Surface Tag: Ground (Auto-Stitch)")) {
+                    curObj.surface.tag = SurfaceTagType::Ground;
+                    curObj.physics.motionType = PhysicsMotionType::Static;
+                    sceneDirty = true;
+                    PushToast("Smart Surface Tagged", curObj.name + " -> Ground", 0);
+                }
+                if (ImGui::MenuItem("Smart Surface Tag: Water (Auto-Reflect)")) {
+                    curObj.surface.tag = SurfaceTagType::Water;
+                    curObj.reflection.enabled = true;
+                    curObj.physics.motionType = PhysicsMotionType::Static;
+                    curObj.physics.isSensor = true;
+                    sceneDirty = true;
+                    PushToast("Smart Surface Tagged", curObj.name + " -> Water", 0);
+                }
+                if (ImGui::MenuItem("Smart Surface Tag: Wall (Auto-Stitch)")) {
+                    curObj.surface.tag = SurfaceTagType::Wall;
+                    curObj.physics.motionType = PhysicsMotionType::Static;
+                    sceneDirty = true;
+                    PushToast("Smart Surface Tagged", curObj.name + " -> Wall", 0);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Import Mesh / Material Asset...")) {

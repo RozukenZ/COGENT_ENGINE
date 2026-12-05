@@ -27,6 +27,7 @@
 #include "UI/LearnShowcasePanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
+#include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
 #include "../Tools/BuildCooker.hpp"
 
@@ -105,6 +106,12 @@ public:
     // [PHASE C - v0.5.0] Universal Low-Spec Ray-Traced Reflection Telemetry & Stress Test Trigger
     bool requestSpawnStressRT = false;
     Cogent::Renderer::RT::ReflectionTelemetry rtTelemetry{};
+
+    // [PHASE D - v0.5.1] Smart Surface Tag Auto-Stitch, Hidden-Face Culling & Auto-Collider Controls
+    bool requestRebuildSurfaces = false;
+    bool requestUnstitchSurfaces = false;
+    bool requestSpawnStressSurface = false;
+    Cogent::Geometry::SurfaceStitchStats surfaceStats{};
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;

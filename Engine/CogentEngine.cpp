@@ -53,7 +53,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -72,9 +73,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestBuild(testBuild),
       startWithTestLearn(testLearn),
       startWithTestLights(testLights),
-      startWithTestRT(testRT)
+      startWithTestRT(testRT),
+      startWithTestSurface(testSurface)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -576,6 +578,8 @@ void CogentEngine::initResources() {
         spawnStressTestLights();
     } else if (startWithTestRT) {
         spawnStressTestRT();
+    } else if (startWithTestSurface) {
+        spawnStressTestSurface();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -2057,6 +2061,133 @@ void CogentEngine::spawnStressTestRT() {
     LOG_INFO("Phase C Universal Low-Spec RT Mirror Hall Spawned: 6 Mirror Actors + 12 Orbit/Off-Screen LBVH Props.");
 }
 
+void CogentEngine::spawnStressTestSurface() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // 1. 100 Modular GROUND Blocks (10x10 stepped terrace with intentional 0.22m gap at row 5 to test Auto-Bridging + Hidden-Face Culling!)
+    for (int gy = 0; gy < 10; ++gy) {
+        for (int gx = 0; gx < 10; ++gx) {
+            float wx = (static_cast<float>(gx) - 4.5f) * 1.0f;
+            float wy = (static_cast<float>(gy) - 4.5f) * 1.0f + ((gy >= 5) ? 0.22f : 0.0f); // 0.22m bridge seam!
+            float wz = (gy >= 5) ? 0.35f : 0.0f; // +0.35m terrace step!
+            spawnObject(MESH_CUBE, glm::vec3(wx, wy, wz));
+            auto& b = gameObjects.back();
+            b.name = "GroundTile_" + std::to_string(gx) + "_" + std::to_string(gy);
+            b.color = (gy >= 5) ? glm::vec4(0.32f, 0.50f, 0.28f, 1.0f) : glm::vec4(0.28f, 0.42f, 0.26f, 1.0f);
+            b.roughness = 0.80f;
+            b.metallic = 0.04f;
+            b.surface.tag = SurfaceTagType::Ground;
+            b.surface.groupId = 0;
+            b.surface.autoStitch = true;
+            b.surface.autoCollider = true;
+            b.surface.stitchTolerance = 0.35f;
+            b.physics.motionType = PhysicsMotionType::Static;
+        }
+    }
+
+    // 2. 36 Modular WATER Blocks (6x6 touching pool -> stitches into 1 RT-reflective Water surface + Jolt Sensor!)
+    for (int wy = 0; wy < 6; ++wy) {
+        for (int wx = 0; wx < 6; ++wx) {
+            float px = (static_cast<float>(wx) - 2.5f) * 1.0f;
+            float py = 6.5f + static_cast<float>(wy) * 1.0f;
+            spawnObject(MESH_CUBE, glm::vec3(px, py, -0.05f));
+            auto& w = gameObjects.back();
+            w.name = "WaterTile_" + std::to_string(wx) + "_" + std::to_string(wy);
+            w.color = glm::vec4(0.10f, 0.48f, 0.72f, 1.0f);
+            w.roughness = 0.05f;
+            w.metallic = 0.86f;
+            w.surface.tag = SurfaceTagType::Water;
+            w.surface.groupId = 0;
+            w.surface.autoStitch = true;
+            w.surface.autoCollider = true;
+            w.surface.stitchTolerance = 0.25f;
+            w.physics.motionType = PhysicsMotionType::Static;
+        }
+    }
+
+    // 3. 24 Modular WALL Blocks (perimeter stone wall around upper terrace)
+    for (int i = 0; i < 10; ++i) {
+        for (int h = 0; h < 2; ++h) {
+            float wx = (static_cast<float>(i) - 4.5f) * 1.0f;
+            spawnObject(MESH_CUBE, glm::vec3(wx, 5.22f, 0.85f + h * 1.0f));
+            auto& wl = gameObjects.back();
+            wl.name = "WallBlock_" + std::to_string(i) + "_" + std::to_string(h);
+            wl.color = glm::vec4(0.42f, 0.40f, 0.38f, 1.0f);
+            wl.roughness = 0.85f;
+            wl.metallic = 0.06f;
+            wl.surface.tag = SurfaceTagType::Wall;
+            wl.surface.groupId = 0;
+            wl.surface.autoStitch = true;
+            wl.surface.autoCollider = true;
+            wl.physics.motionType = PhysicsMotionType::Static;
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        spawnObject(MESH_CUBE, glm::vec3(-4.5f, 1.22f + i * 1.0f, 0.85f));
+        auto& wl = gameObjects.back();
+        wl.name = "SideWall_" + std::to_string(i);
+        wl.color = glm::vec4(0.42f, 0.40f, 0.38f, 1.0f);
+        wl.roughness = 0.85f;
+        wl.metallic = 0.06f;
+        wl.surface.tag = SurfaceTagType::Wall;
+        wl.surface.groupId = 0;
+        wl.surface.autoStitch = true;
+        wl.surface.autoCollider = true;
+        wl.physics.motionType = PhysicsMotionType::Static;
+    }
+
+    // 4. Execute Smart Surface Auto-Stitcher (culls hidden interior faces, generates ramp bridges & Jolt MeshShape colliders!)
+    updateSceneHierarchyAndAABBs();
+    editorUI.surfaceStats = surfaceStitcher.RebuildAll(graphicsDevice, gameObjects, meshes);
+
+    // 5. Drop 20 Dynamic Jolt Physics Spheres (14 onto stitched ground/ramp bridges + 6 into stitched water sensor!)
+    for (int i = 0; i < 20; ++i) {
+        bool overWater = (i >= 14);
+        float sx = overWater ? ((static_cast<float>(i - 14) - 2.5f) * 0.8f) : ((static_cast<float>(i % 7) - 3.0f) * 1.15f);
+        float sy = overWater ? 8.8f : ((i < 7) ? -1.5f : 0.62f); // Row 2 drops directly onto the auto-generated bridge seam!
+        float sz = 3.5f + (i % 4) * 0.6f;
+        spawnObject(MESH_SPHERE, glm::vec3(sx, sy, sz));
+        auto& sp = gameObjects.back();
+        sp.name = overWater ? ("WaterTestBall_" + std::to_string(i - 13)) : ("GroundTestBall_" + std::to_string(i + 1));
+        sp.color = overWater ? glm::vec4(0.20f, 0.90f, 1.0f, 1.0f) : glm::vec4(0.95f, 0.65f, 0.18f, 1.0f);
+        sp.metallic = 0.65f;
+        sp.roughness = 0.22f;
+        sp.model = glm::translate(glm::mat4(1.0f), glm::vec3(sx, sy, sz)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.45f));
+        sp.localModel = sp.model;
+        sp.prevModel = sp.model;
+        sp.physics.enabled = true;
+        sp.physics.motionType = PhysicsMotionType::Dynamic;
+        sp.physics.shapeType = ColliderShapeType::Sphere;
+        sp.physics.restitution = 0.35f;
+    }
+
+    // 6. Editable Directional Sun
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 10.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.88f);
+        sun.lightIntensity = 2.8f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(35.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(32.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 10.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    editorUI.settings.rayTracing = true;
+    editorUI.isPlaying = true; // Auto-start Jolt Physics to prove balls land on auto-generated MeshShape colliders & trigger Water sensor!
+    mainCamera.position = glm::vec3(0.0f, -10.5f, 6.2f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -24.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = -1;
+    LOG_INFO("Phase D Smart Surface Stress Scene Ready: 160 Modular Tiles Stitched + 20 Dynamic Jolt Spheres Dropping.");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -2319,6 +2450,25 @@ void CogentEngine::mainLoop() {
             editorUI.requestSpawnStressRT = false;
             spawnStressTestRT();
         }
+        if (editorUI.requestRebuildSurfaces) {
+            editorUI.requestRebuildSurfaces = false;
+            updateSceneHierarchyAndAABBs();
+            editorUI.surfaceStats = surfaceStitcher.RebuildAll(graphicsDevice, gameObjects, meshes);
+            editorUI.NotifyToast("Smart Surface Stitched",
+                std::to_string(editorUI.surfaceStats.mergedChunks) + " chunks | -"
+                + std::to_string(static_cast<int>(editorUI.surfaceStats.cullRatioPct)) + "% hidden faces | "
+                + std::to_string(editorUI.surfaceStats.bridgeFacesAdded) + " bridge faces", 0);
+        }
+        if (editorUI.requestUnstitchSurfaces) {
+            editorUI.requestUnstitchSurfaces = false;
+            surfaceStitcher.UnstitchAll(graphicsDevice, gameObjects, meshes);
+            editorUI.surfaceStats = surfaceStitcher.GetStats();
+            editorUI.NotifyToast("Surfaces Unstitched", "Source tiles restored for editing", 0);
+        }
+        if (editorUI.requestSpawnStressSurface) {
+            editorUI.requestSpawnStressSurface = false;
+            spawnStressTestSurface();
+        }
         if (reflectionPass) {
             editorUI.rtTelemetry = reflectionPass->getTelemetry();
         }
@@ -2549,8 +2699,10 @@ void CogentEngine::mainLoop() {
             if (cfg.enablePhysicsInPlay && physicsWorld) {
                 std::vector<Cogent::Physics::MeshLocalBounds> bounds(meshes.size());
                 for (size_t m = 0; m < meshes.size(); ++m) {
-                    bounds[m].min = meshes[m].getLocalAabbMin();
-                    bounds[m].max = meshes[m].getLocalAabbMax();
+                    bounds[m].min      = meshes[m].getLocalAabbMin();
+                    bounds[m].max      = meshes[m].getLocalAabbMax();
+                    bounds[m].vertices = &meshes[m].getVertices();
+                    bounds[m].indices  = &meshes[m].getIndices();
                 }
                 physicsWorld->beginSimulation(gameObjects, bounds, cfg);
             }
@@ -2616,6 +2768,41 @@ void CogentEngine::mainLoop() {
                 editorUI.lastPhysicsDynamicCount = physicsWorld->getDynamicBodyCount();
                 editorUI.lastPhysicsStepMs       = physicsWorld->getLastStepMs();
                 editorUI.lastPhysicsCollisions   = physicsWorld->getTotalCollisionCount();
+
+                if (startWithTestSurface) {
+                    static uint64_t surfSolidHits = 0;
+                    static uint64_t surfSensorHits = 0;
+                    static float surfLogAccum = 0.0f;
+                    static uint32_t surfFrames = 0;
+                    for (const auto& ev : frameCols) {
+                        if (ev.isSensor) surfSensorHits++;
+                        else surfSolidHits++;
+                    }
+                    surfLogAccum += deltaTime;
+                    surfFrames++;
+                    if (surfLogAccum >= 1.0f) {
+                        float minGroundBallZ = 999.0f;
+                        for (const auto& o : gameObjects) {
+                            if (o.name.rfind("GroundTestBall_", 0) == 0) {
+                                minGroundBallZ = (std::min)(minGroundBallZ, o.model[3].z);
+                            }
+                        }
+                        const auto& st = surfaceStitcher.GetStats();
+                        char sb[320];
+                        snprintf(sb, sizeof(sb),
+                            "[TEST-SURFACE] FPS=%d | SrcTiles=%u -> Chunks=%u | Culled=%u/%u (-%.1f%%) | Bridges=%u | AutoColl=%u | StitchMs=%.2f | Bodies=%u | SolidHits=%llu | WaterSensorHits=%llu | MinGroundBallZ=%.2f",
+                            static_cast<int>(static_cast<float>(surfFrames) / surfLogAccum),
+                            st.sourceActors, st.mergedChunks, st.culledFaces, st.rawFaces, st.cullRatioPct,
+                            st.bridgeFacesAdded, st.autoCollidersGenerated, st.stitchTimeMs,
+                            physicsWorld->getActiveBodyCount(),
+                            static_cast<unsigned long long>(surfSolidHits),
+                            static_cast<unsigned long long>(surfSensorHits),
+                            minGroundBallZ);
+                        LOG_INFO(std::string(sb));
+                        surfLogAccum = 0.0f;
+                        surfFrames = 0;
+                    }
+                }
             }
 
             // [OLD CODE] blueprintRuntime.tick(bpCtx, frameCols);

@@ -577,14 +577,19 @@ void CogentRuntime::initResources() {
         m_vfxSystem->requestBurst();
     }
 
+    // [PHASE D - v0.5.1] Auto-Stitch Smart Surface Tags (Ground/Water/Wall) before building Jolt Auto-Colliders!
+    m_surfaceStitcher.RebuildAll(m_graphicsDevice, m_gameObjects, m_meshes);
+
     // Jolt Physics v5.2.0
     m_physics = std::make_unique<Cogent::Physics::PhysicsWorld>();
     m_physics->init();
     {
         std::vector<Cogent::Physics::MeshLocalBounds> bounds(m_meshes.size());
         for (size_t m = 0; m < m_meshes.size(); ++m) {
-            bounds[m].min = m_meshes[m].getLocalAabbMin();
-            bounds[m].max = m_meshes[m].getLocalAabbMax();
+            bounds[m].min      = m_meshes[m].getLocalAabbMin();
+            bounds[m].max      = m_meshes[m].getLocalAabbMax();
+            bounds[m].vertices = &m_meshes[m].getVertices();
+            bounds[m].indices  = &m_meshes[m].getIndices();
         }
         m_physics->beginSimulation(m_gameObjects, bounds, m_settings);
     }
