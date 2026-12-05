@@ -521,6 +521,126 @@ void AutoPositioning::DrawCollaboratorPresence(
     dl->PopClipRect();
 }
 
+void AutoPositioning::DrawLightGizmos(
+    ImDrawList* dl,
+    const std::vector<GameObject>& objects,
+    int selectedIndex,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize)
+{
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+
+    float aspect = vpSize.x / vpSize.y;
+    glm::mat4 view = camera.getViewMatrix();
+    glm::mat4 proj = camera.getProjectionMatrix(aspect);
+    proj[1][1] *= -1.0f;
+    glm::mat4 viewProj = proj * view;
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    for (int idx = 0; idx < static_cast<int>(objects.size()); ++idx) {
+        const auto& obj = objects[idx];
+        if (!obj.isLight || !obj.visible) continue;
+        const bool isSel = (idx == selectedIndex);
+        // Always show Directional/Spot/Area gizmos (subtle when unselected, vivid gold/colored when selected); Point range only when selected
+        if (obj.lightType == 1 && !isSel) continue;
+
+        glm::vec3 pos = glm::vec3(obj.model[3]);
+        glm::vec3 dir = obj.getLightDirection();
+        glm::vec3 upRef = (std::fabs(dir.z) < 0.95f) ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+        glm::vec3 right = glm::normalize(glm::cross(upRef, dir));
+        glm::vec3 up    = glm::normalize(glm::cross(dir, right));
+
+        const int alpha = isSel ? 235 : 110;
+        const ImU32 col = IM_COL32(
+            static_cast<int>(std::clamp(obj.lightColor.r, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(obj.lightColor.g, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(obj.lightColor.b, 0.0f, 1.0f) * 255.0f),
+            alpha);
+
+        if (obj.lightType == 0) {
+            // Directional Light: Sun circle + 4 parallel direction rays
+            ImVec2 sPos, sTip;
+            if (ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sPos)) {
+                dl->AddCircle(sPos, isSel ? 10.0f : 7.0f, col, 16, 1.8f);
+                dl->AddCircleFilled(sPos, 3.5f, col, 12);
+                if (isSel) dl->AddText(ImVec2(sPos.x + 12.0f, sPos.y - 7.0f), col, "SUN / DIR");
+            }
+            const float rayLen = isSel ? 2.6f : 1.5f;
+            if (ProjectWorldToViewport(pos + dir * rayLen, viewProj, vpOrigin, vpSize, sTip) &&
+                ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sPos)) {
+                dl->AddLine(sPos, sTip, col, isSel ? 2.2f : 1.4f);
+            }
+            const glm::vec3 offs[4] = { right * 0.4f, -right * 0.4f, up * 0.4f, -up * 0.4f };
+            for (const auto& o : offs) {
+                ImVec2 a, b;
+                if (ProjectWorldToViewport(pos + o, viewProj, vpOrigin, vpSize, a) &&
+                    ProjectWorldToViewport(pos + o + dir * (rayLen * 0.85f), viewProj, vpOrigin, vpSize, b)) {
+                    dl->AddLine(a, b, col, 1.2f);
+                }
+            }
+        } else if (obj.lightType == 1) {
+            // Point Light: Horizon + vertical radius rings when selected
+            const float r = std::min(obj.lightRange, 25.0f);
+            const int segs = 32;
+            for (int plane = 0; plane < 2; ++plane) {
+                ImVec2 prev{}; bool prevOk = false;
+                for (int s = 0; s <= segs; ++s) {
+                    float a = 6.2831853f * static_cast<float>(s) / static_cast<float>(segs);
+                    glm::vec3 pt = (plane == 0)
+                        ? (pos + glm::vec3(std::cos(a) * r, std::sin(a) * r, 0.0f))
+                        : (pos + glm::vec3(std::cos(a) * r, 0.0f, std::sin(a) * r));
+                    ImVec2 sp; bool ok = ProjectWorldToViewport(pt, viewProj, vpOrigin, vpSize, sp);
+                    if (s > 0 && ok && prevOk) dl->AddLine(prev, sp, col, 1.2f);
+                    prev = sp; prevOk = ok;
+                }
+            }
+        } else if (obj.lightType == 2) {
+            // Spot Light: 3D wireframe cone matching lightOuterAngle
+            float coneLen = std::min(obj.lightRange, isSel ? 8.0f : 3.5f);
+            float outerRad = glm::radians(std::clamp(obj.lightOuterAngle, 2.0f, 82.0f));
+            float baseR = coneLen * std::tan(outerRad);
+            glm::vec3 baseC = pos + dir * coneLen;
+
+            ImVec2 sApex; bool okApex = ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sApex);
+            const int segs = 24;
+            ImVec2 prev{}; bool prevOk = false;
+            for (int s = 0; s <= segs; ++s) {
+                float a = 6.2831853f * static_cast<float>(s) / static_cast<float>(segs);
+                glm::vec3 rim = baseC + (right * std::cos(a) + up * std::sin(a)) * baseR;
+                ImVec2 sp; bool ok = ProjectWorldToViewport(rim, viewProj, vpOrigin, vpSize, sp);
+                if (s > 0 && ok && prevOk) dl->AddLine(prev, sp, col, isSel ? 1.6f : 1.1f);
+                if ((s % 6 == 0) && okApex && ok) dl->AddLine(sApex, sp, col, isSel ? 1.5f : 1.0f);
+                prev = sp; prevOk = ok;
+            }
+        } else if (obj.lightType == 3) {
+            // Area / Rect Light: 3D wireframe rectangle matching lightAreaWidth x lightAreaHeight + normal arrow
+            float hw = obj.lightAreaWidth * 0.5f;
+            float hh = obj.lightAreaHeight * 0.5f;
+            glm::vec3 c[4] = {
+                pos - right * hw - up * hh,
+                pos + right * hw - up * hh,
+                pos + right * hw + up * hh,
+                pos - right * hw + up * hh
+            };
+            ImVec2 sc[4]; bool ok[4];
+            for (int i = 0; i < 4; ++i) ok[i] = ProjectWorldToViewport(c[i], viewProj, vpOrigin, vpSize, sc[i]);
+            for (int i = 0; i < 4; ++i) {
+                int n = (i + 1) % 4;
+                if (ok[i] && ok[n]) dl->AddLine(sc[i], sc[n], col, isSel ? 2.0f : 1.3f);
+            }
+            ImVec2 sC, sN;
+            if (ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sC) &&
+                ProjectWorldToViewport(pos + dir * 1.4f, viewProj, vpOrigin, vpSize, sN)) {
+                dl->AddLine(sC, sN, col, 1.8f);
+            }
+        }
+    }
+
+    dl->PopClipRect();
+}
+
 bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
     std::vector<int> valid;
     for (int idx : selectedIndices) {

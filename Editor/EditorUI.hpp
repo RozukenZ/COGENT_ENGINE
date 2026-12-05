@@ -98,6 +98,9 @@ public:
     bool requestResetLearnDemo  = false;
     bool showLearnShowcaseModal = false;
 
+    // [PHASE B - v0.4.2] Multi-Type Lighting Studio Stress Test Trigger
+    bool requestSpawnStressLights = false;
+
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
     std::vector<std::string> pendingImportPaths;

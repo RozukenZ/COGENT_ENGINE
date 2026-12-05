@@ -1,37 +1,36 @@
-[2026-12-05 11:02:44] [INFO] COGENT STANDALONE RUNTIME v3.0 STARTED (Zero-Editor Shipping Mode)
-[2026-12-05 11:02:44] [INFO] GraphicsDevice constructor called.
-[2026-12-05 11:02:44] [INFO] Calling vkCreateInstance...
-[2026-12-05 11:02:44] [INFO] vkCreateInstance returned successfully.
-[2026-12-05 11:02:44] [INFO] Vulkan Instance Created.
-[2026-12-05 11:02:44] [INFO] Checking GPU: Intel(R) UHD Graphics
-[2026-12-05 11:02:44] [INFO]   - Suitable!
-[2026-12-05 11:02:44] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
-[2026-12-05 11:02:44] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-05 11:02:44] [INFO]   - Suitable!
-[2026-12-05 11:02:44] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
-[2026-12-05 11:02:44] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-05 11:02:45] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-05 11:02:45] [INFO] GBuffer: Image created. MemReqs Size: 13107200
-[2026-12-05 11:02:45] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-05 11:02:45] [INFO] GBuffer: Image created. MemReqs Size: 13107200
-[2026-12-05 11:02:45] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-05 11:02:45] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-05 11:02:45] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-05 11:02:45] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-05 11:02:45] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-05 11:02:45] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-05 11:02:45] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-05 11:02:45] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-05 11:02:45] [INFO] [COGENT_Runtime] Mounted game.cpak: game.cpak (4 entries)
-[2026-12-05 11:02:45] [INFO] SceneSerializer: Loaded 6 objects from _rt_scene.tmp
-[2026-12-05 11:02:45] [INFO] [COGENT_Runtime] Loaded 6 actors from game.cpak/scene.cogent
-[2026-12-05 11:02:45] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
-[2026-12-05 11:02:45] [INFO] GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: 65536 particles, 5.24 MB VRAM).
-[2026-12-05 11:02:45] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
-[2026-12-05 11:02:45] [INFO] Jolt Physics Simulation Started: 3 bodies (1 dynamic, 2 static/kinematic).
-[2026-12-05 11:02:45] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
-[2026-12-05 11:02:45] [INFO] [COGENT_Runtime] Luau.VM AOT Bytecode Loaded: 1 compiled actor scripts (0 source files).
-[2026-12-05 11:02:48] [INFO] [RUNTIME-BENCH] PASS | AvgFPS=291.9 | FrameMs=3.43 | DrawCalls=6 | Actors=6 | AOTScripts=1 | VFX=10000 | OptTier=Ultra | PakEntries=4
-[2026-12-05 11:02:48] [INFO] miniaudio Audio Engine shutdown cleanly.
-[2026-12-05 11:02:48] [INFO] Jolt Physics shutdown cleanly.
-[2026-12-05 11:02:49] [INFO] COGENT STANDALONE RUNTIME SHUTDOWN GRACEFULLY
+[2026-12-05 12:22:06] [INFO] COGENT STANDALONE RUNTIME v0.4.2-alpha STARTED (Zero-Editor Shipping Mode)
+[2026-12-05 12:22:06] [INFO] GraphicsDevice constructor called.
+[2026-12-05 12:22:07] [INFO] Calling vkCreateInstance...
+[2026-12-05 12:22:07] [INFO] vkCreateInstance returned successfully.
+[2026-12-05 12:22:07] [INFO] Vulkan Instance Created.
+[2026-12-05 12:22:07] [INFO] Checking GPU: Intel(R) UHD Graphics
+[2026-12-05 12:22:07] [INFO]   - Suitable!
+[2026-12-05 12:22:07] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
+[2026-12-05 12:22:07] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-05 12:22:07] [INFO]   - Suitable!
+[2026-12-05 12:22:07] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
+[2026-12-05 12:22:07] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-05 12:22:07] [INFO] GBuffer: Creating Attachment with size 1600x900
+[2026-12-05 12:22:07] [INFO] GBuffer: Image created. MemReqs Size: 13107200
+[2026-12-05 12:22:07] [INFO] GBuffer: Creating Attachment with size 1600x900
+[2026-12-05 12:22:07] [INFO] GBuffer: Image created. MemReqs Size: 13107200
+[2026-12-05 12:22:07] [INFO] GBuffer: Creating Attachment with size 1600x900
+[2026-12-05 12:22:07] [INFO] GBuffer: Image created. MemReqs Size: 6553600
+[2026-12-05 12:22:07] [INFO] GBuffer: Creating Attachment with size 1600x900
+[2026-12-05 12:22:07] [INFO] GBuffer: Image created. MemReqs Size: 6553600
+[2026-12-05 12:22:07] [INFO] GBuffer: Creating Attachment with size 1600x900
+[2026-12-05 12:22:07] [INFO] GBuffer: Image created. MemReqs Size: 6553600
+[2026-12-05 12:22:07] [INFO] GBuffer: Creating Attachment with size 1600x900
+[2026-12-05 12:22:07] [INFO] GBuffer: Image created. MemReqs Size: 6553600
+[2026-12-05 12:22:07] [INFO] [COGENT_Runtime] Mounted game.cpak: game.cpak (4 entries)
+[2026-12-05 12:22:07] [INFO] SceneSerializer: Loaded 7 objects from _rt_scene.tmp
+[2026-12-05 12:22:07] [INFO] [COGENT_Runtime] Loaded 7 actors from game.cpak/scene.cogent
+[2026-12-05 12:22:07] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
+[2026-12-05 12:22:08] [INFO] GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: 65536 particles, 5.24 MB VRAM).
+[2026-12-05 12:22:08] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
+[2026-12-05 12:22:08] [INFO] Jolt Physics Simulation Started: 3 bodies (1 dynamic, 2 static/kinematic).
+[2026-12-05 12:22:08] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
+[2026-12-05 12:22:08] [INFO] [COGENT_Runtime] Luau.VM AOT Bytecode Loaded: 1 compiled actor scripts (0 source files).
+[2026-12-05 12:22:09] [INFO] miniaudio Audio Engine shutdown cleanly.
+[2026-12-05 12:22:09] [INFO] Jolt Physics shutdown cleanly.
+[2026-12-05 12:22:09] [INFO] COGENT STANDALONE RUNTIME SHUTDOWN GRACEFULLY

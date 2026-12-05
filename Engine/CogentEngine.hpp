@@ -80,7 +80,8 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false);
     void run();
 
 private:
@@ -142,6 +143,7 @@ private:
     void resetToCleanDemoScene();
     void launchLearnDemo(Cogent::Editor::UI::LearnDemoId demoId);
     void runLearnShowcasePhaseASelfTest();
+    void spawnStressTestLights();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -267,6 +269,8 @@ private:
     bool startWithTestCollab = false;
     bool startWithTestBuild = false;
     bool startWithTestLearn = false;
+    bool startWithTestLights = false;
+    glm::vec3 activeSunDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot
     std::unique_ptr<Cogent::Physics::PhysicsWorld> physicsWorld;

@@ -51,7 +51,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -68,9 +69,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithStressVFX(stressTestVFX),
       startWithTestCollab(testCollab),
       startWithTestBuild(testBuild),
-      startWithTestLearn(testLearn)
+      startWithTestLearn(testLearn),
+      startWithTestLights(testLights)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -419,6 +421,7 @@ void CogentEngine::initResources() {
     gameObjects.back().color = glm::vec4(1.0f, 0.58f, 0.20f, 1.0f);
     gameObjects.back().emissive = 2.2f;
     gameObjects.back().isLight = true;
+    gameObjects.back().lightType = 1;
     gameObjects.back().physics.enabled = false;
     gameObjects.back().lightColor = glm::vec3(1.0f, 0.58f, 0.20f);
     gameObjects.back().lightIntensity = 5.5f;
@@ -426,6 +429,26 @@ void CogentEngine::initResources() {
     gameObjects.back().model = glm::scale(gameObjects.back().model, glm::vec3(0.18f));
     gameObjects.back().localModel = gameObjects.back().model;
     gameObjects.back().prevModel = gameObjects.back().model;
+
+    // 6. [PHASE B - v0.4.2] Editable Primary Directional Sun Actor (rotatable via ImGuizmo [2], drives CSM & SSS!)
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 6.2f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true;
+        sun.lightType = 0; // Directional
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.5f;
+        sun.lightRange = 500.0f;
+        sun.castShadows = false;
+        sun.physics.enabled = false;
+        // Aim local -Z along default Z-up sun direction (0.45, 0.35, -0.82)
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 0, 1));
+        rot = glm::rotate(rot, glm::radians(-34.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 6.2f)) * rot;
+        sun.localModel = sun.model;
+        sun.prevModel = sun.model;
+    }
 
     // Select Center Cube by default and sync selectedObject properly
     selectedObjectIndex = 1;
@@ -523,6 +546,8 @@ void CogentEngine::initResources() {
         runBuildAndOptimizerPhase11SelfTest();
     } else if (startWithTestLearn) {
         runLearnShowcasePhaseASelfTest();
+    } else if (startWithTestLights) {
+        spawnStressTestLights();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1639,10 +1664,29 @@ void CogentEngine::resetToCleanDemoScene() {
     gameObjects.back().color = glm::vec4(1.0f, 0.58f, 0.20f, 1.0f);
     gameObjects.back().emissive = 2.2f;
     gameObjects.back().isLight = true;
+    gameObjects.back().lightType = 1;
     gameObjects.back().physics.enabled = false;
     gameObjects.back().lightColor = glm::vec3(1.0f, 0.58f, 0.20f);
     gameObjects.back().lightIntensity = 5.5f;
     gameObjects.back().lightRange = 9.0f;
+
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 6.2f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true;
+        sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.5f;
+        sun.lightRange = 500.0f;
+        sun.castShadows = false;
+        sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 0, 1));
+        rot = glm::rotate(rot, glm::radians(-34.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 6.2f)) * rot;
+        sun.localModel = sun.model;
+        sun.prevModel = sun.model;
+    }
 
     mainCamera.position = glm::vec3(0.0f, -6.5f, 3.0f);
     mainCamera.yaw = 90.0f;
@@ -1727,7 +1771,8 @@ void CogentEngine::runLearnShowcasePhaseASelfTest() {
         peakObjects = (std::max)(peakObjects, gameObjects.size());
         // Verify clean teardown between every single demo!
         resetToCleanDemoScene();
-        if (gameObjects.size() != 6 || editorUI.isPlaying || (vfxSystem && vfxSystem->getConfig().enabled)) {
+        // [OLD CODE] if (gameObjects.size() != 6 || editorUI.isPlaying || (vfxSystem && vfxSystem->getConfig().enabled)) {
+        if (gameObjects.size() != 7 || editorUI.isPlaying || (vfxSystem && vfxSystem->getConfig().enabled)) {
             allResetsClean = false;
         }
     }
@@ -1736,7 +1781,7 @@ void CogentEngine::runLearnShowcasePhaseASelfTest() {
     char buf[300];
     snprintf(buf, sizeof(buf),
         "[TEST-LEARN] %s: Version=%s | DemosCycled=%d/9 | PeakObjects=%zu | PostResetObjects=%zu | CleanResets=%d | CycleTimeMs=%.1f",
-        (demosLaunched == 9 && allResetsClean && gameObjects.size() == 6) ? "PASS" : "FAIL",
+        (demosLaunched == 9 && allResetsClean && gameObjects.size() == 7) ? "PASS" : "FAIL",
         COGENT_VERSION_TAG,
         demosLaunched,
         peakObjects,
@@ -1744,6 +1789,130 @@ void CogentEngine::runLearnShowcasePhaseASelfTest() {
         allResetsClean ? 1 : 0,
         totalMs);
     LOG_INFO(std::string(buf));
+}
+
+void CogentEngine::spawnStressTestLights() {
+    resetToCleanDemoScene();
+    // Remove default 3 point lights so we build a pure deterministic 39-light studio (1 Dir + 4 Spot + 2 Area + 32 Point)
+    gameObjects.erase(std::remove_if(gameObjects.begin(), gameObjects.end(),
+        [](const GameObject& g) { return g.isLight && g.lightType == 1; }), gameObjects.end());
+
+    // Add extra glossy chrome/metallic PBR showcases to make Area softboxes & Spot cones shine!
+    for (int i = 0; i < 4; ++i) {
+        float ang = glm::radians(i * 90.0f + 45.0f);
+        spawnObject(MESH_TORUS, glm::vec3(std::cos(ang) * 2.4f, std::sin(ang) * 2.4f, 0.9f));
+        auto& t = gameObjects.back();
+        t.name = "PBR Torus " + std::to_string(i + 1);
+        t.color = glm::vec4(0.90f, 0.88f, 0.85f, 1.0f);
+        t.metallic = 0.92f;
+        t.roughness = 0.14f;
+        t.physics.enabled = false;
+    }
+
+    // 4 Colored Spot Lights aiming inward toward origin
+    const glm::vec3 spotColors[4] = {
+        {1.0f, 0.80f, 0.25f}, // Gold
+        {0.20f, 0.88f, 1.0f}, // Cyan
+        {1.0f, 0.25f, 0.65f}, // Magenta
+        {0.28f, 0.95f, 0.45f} // Emerald
+    };
+    for (int i = 0; i < 4; ++i) {
+        float a = glm::radians(i * 90.0f);
+        glm::vec3 pos(std::cos(a) * 4.2f, std::sin(a) * 4.2f, 3.6f);
+        glm::vec3 dir = glm::normalize(glm::vec3(0.0f, 0.0f, 0.4f) - pos);
+        glm::vec3 zAxis = -dir; // getLightDirection() returns -model[2]
+        glm::vec3 xAxis = glm::normalize(glm::cross(glm::vec3(0, 0, 1), zAxis));
+        glm::vec3 yAxis = glm::cross(zAxis, xAxis);
+        glm::mat4 m(1.0f);
+        m[0] = glm::vec4(xAxis, 0.0f);
+        m[1] = glm::vec4(yAxis, 0.0f);
+        m[2] = glm::vec4(zAxis, 0.0f);
+        m[3] = glm::vec4(pos, 1.0f);
+
+        spawnObject(MESH_CONE, pos);
+        auto& sp = gameObjects.back();
+        sp.name = "Spot Light " + std::to_string(i + 1);
+        sp.isLight = true;
+        sp.lightType = 2; // Spot
+        sp.lightColor = spotColors[i];
+        sp.lightIntensity = 14.0f;
+        sp.lightRange = 14.0f;
+        sp.lightInnerAngle = 18.0f;
+        sp.lightOuterAngle = 34.0f;
+        sp.color = glm::vec4(spotColors[i], 1.0f);
+        sp.emissive = 2.4f;
+        sp.castShadows = false;
+        sp.physics.enabled = false;
+        sp.model = m * glm::scale(glm::mat4(1.0f), glm::vec3(0.25f));
+        sp.localModel = sp.model;
+        sp.prevModel = sp.model;
+    }
+
+    // 2 Studio Area / Rect Softbox Lights (Overhead Warm + Side Cool)
+    for (int i = 0; i < 2; ++i) {
+        glm::vec3 pos = (i == 0) ? glm::vec3(0.0f, 0.0f, 4.4f) : glm::vec3(-4.5f, 0.0f, 2.2f);
+        glm::vec3 dir = glm::normalize(glm::vec3(0.0f, 0.0f, 0.6f) - pos);
+        glm::vec3 zAxis = -dir;
+        glm::vec3 upRef = (std::fabs(zAxis.z) < 0.95f) ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+        glm::vec3 xAxis = glm::normalize(glm::cross(upRef, zAxis));
+        glm::vec3 yAxis = glm::cross(zAxis, xAxis);
+        glm::mat4 m(1.0f);
+        m[0] = glm::vec4(xAxis, 0.0f);
+        m[1] = glm::vec4(yAxis, 0.0f);
+        m[2] = glm::vec4(zAxis, 0.0f);
+        m[3] = glm::vec4(pos, 1.0f);
+
+        spawnObject(MESH_CUBE, pos);
+        auto& ar = gameObjects.back();
+        ar.name = (i == 0) ? "Area Softbox (Overhead)" : "Area Softbox (Fill)";
+        ar.isLight = true;
+        ar.lightType = 3; // Area
+        ar.lightColor = (i == 0) ? glm::vec3(1.0f, 0.92f, 0.78f) : glm::vec3(0.65f, 0.82f, 1.0f);
+        ar.lightIntensity = 10.0f;
+        ar.lightRange = 16.0f;
+        ar.lightAreaWidth = 3.2f;
+        ar.lightAreaHeight = 1.6f;
+        ar.color = glm::vec4(ar.lightColor, 1.0f);
+        ar.emissive = 2.0f;
+        ar.castShadows = false;
+        ar.physics.enabled = false;
+        ar.model = m * glm::scale(glm::mat4(1.0f), glm::vec3(0.4f, 0.2f, 0.05f));
+        ar.localModel = ar.model;
+        ar.prevModel = ar.model;
+    }
+
+    // 32 Clustered Point Lights arranged in a ring
+    for (int i = 0; i < 32; ++i) {
+        float a = 6.2831853f * static_cast<float>(i) / 32.0f;
+        float r = (i % 2 == 0) ? 5.6f : 7.2f;
+        float z = 0.8f + (i % 3) * 0.65f;
+        glm::vec3 pos(std::cos(a) * r, std::sin(a) * r, z);
+        glm::vec3 col(
+            0.5f + 0.5f * std::sin(a),
+            0.5f + 0.5f * std::sin(a + 2.094f),
+            0.5f + 0.5f * std::sin(a + 4.188f));
+
+        spawnObject(MESH_SPHERE, pos);
+        auto& pl = gameObjects.back();
+        pl.name = "ClusterPoint_" + std::to_string(i + 1);
+        pl.isLight = true;
+        pl.lightType = 1; // Point
+        pl.lightColor = col;
+        pl.lightIntensity = 4.5f;
+        pl.lightRange = 6.5f;
+        pl.color = glm::vec4(col, 1.0f);
+        pl.emissive = 2.2f;
+        pl.castShadows = false;
+        pl.physics.enabled = false;
+        pl.model = glm::translate(glm::mat4(1.0f), pos) * glm::scale(glm::mat4(1.0f), glm::vec3(0.14f));
+        pl.localModel = pl.model;
+        pl.prevModel = pl.model;
+    }
+
+    editorUI.settings.enableFog = true;
+    editorUI.settings.fogDensity = 0.014f;
+    selectedObjectIndex = 0;
+    LOG_INFO("Phase B Multi-Type Lighting Studio Spawned: 1 Directional + 4 Spot + 2 Area + 32 Point = 39 Lights + Distance Fog.");
 }
 
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
@@ -1998,6 +2167,47 @@ void CogentEngine::mainLoop() {
             editorUI.requestResetLearnDemo = false;
             resetToCleanDemoScene();
             editorUI.NotifyToast("Scene Reset", "Clean PBR Demo Scene restored", 0);
+        }
+        if (editorUI.requestSpawnStressLights) {
+            editorUI.requestSpawnStressLights = false;
+            spawnStressTestLights();
+        }
+        if (startWithTestLights) {
+            // Smoothly orbit the primary Directional Sun during --testlights to prove live CSM+SSS tracking!
+            for (auto& o : gameObjects) {
+                if (o.isLight && o.lightType == 0) {
+                    float yawDeg = static_cast<float>(glfwGetTime()) * 25.0f;
+                    glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(yawDeg), glm::vec3(0, 0, 1));
+                    rot = glm::rotate(rot, glm::radians(-35.0f), glm::vec3(0, 1, 0));
+                    o.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 6.2f)) * rot;
+                    o.localModel = o.model;
+                    break;
+                }
+            }
+            static float lightLogAccum = 0.0f;
+            static uint32_t lightFrames = 0;
+            lightLogAccum += deltaTime;
+            lightFrames++;
+            if (lightLogAccum >= 1.0f) {
+                int cDir = 0, cPt = 0, cSp = 0, cAr = 0;
+                for (const auto& o : gameObjects) {
+                    if (!o.isLight || !o.visible) continue;
+                    if (o.lightType == 0) cDir++;
+                    else if (o.lightType == 1) cPt++;
+                    else if (o.lightType == 2) cSp++;
+                    else if (o.lightType == 3) cAr++;
+                }
+                char lb[256];
+                snprintf(lb, sizeof(lb), "[TEST-LIGHTS] FPS=%d | Dir=%d | Spot=%d | Area=%d | Point=%d | TotalLights=%d | SunDir=(%.2f,%.2f,%.2f) | Fog=%d | Draws=%u",
+                    static_cast<int>(static_cast<float>(lightFrames) / lightLogAccum),
+                    cDir, cSp, cAr, cPt, cDir + cSp + cAr + cPt,
+                    activeSunDirection.x, activeSunDirection.y, activeSunDirection.z,
+                    editorUI.settings.enableFog ? 1 : 0,
+                    lastGbufferDrawCalls + lastShadowDrawCalls);
+                LOG_INFO(std::string(lb));
+                lightLogAccum = 0.0f;
+                lightFrames = 0;
+            }
         }
         playAutoOptimizer.Tick(deltaTime,
                                static_cast<uint32_t>(gameObjects.size()),
@@ -3016,26 +3226,40 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     ubo.jitterY = jitter.y;
     ubo._pad3 = 0.0f;
 
-    // Directional Sun in Z-up world (shining downward -Z and slightly angled)
-    // [OLD BUG] Sun vector (0.5, -1.0, -0.5) was Y-up angled; updated for Z-up world so top faces are clearly lit:
-    // ubo.lightDirection = glm::normalize(glm::vec3(0.5f, -1.0f, -0.5f));
+    // [OLD CODE] Hardcoded Sun Direction & Point-Only Lights:
+    // ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
+    // ubo.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+    // ubo.lightIntensity = editorUI.settings.sunIntensity;
+    // std::vector<PointLight> activeLights;
+    // for (const auto& obj : gameObjects) { ... }
+
+    // [PHASE B - v0.4.2] Dynamic Primary Directional Light Actor + Unified 64-Byte Multi-Type SceneLights
     ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
-    ubo.lightColor = glm::vec3(1.0f, 0.96f, 0.90f); // Warm Sun
-    // [OLD BUG] Hardcoded sun intensity; now driven live by EngineSettings::sunIntensity:
-    // ubo.lightIntensity = 2.5f;
+    ubo.lightColor     = glm::vec3(1.0f, 0.96f, 0.90f);
     ubo.lightIntensity = editorUI.settings.sunIntensity;
-    
-    // Collect active point lights from scene FIRST so gridDimensions.w matches actual count!
-    std::vector<PointLight> activeLights;
+
+    std::vector<SceneLight> activeLights;
     activeLights.reserve(gameObjects.size());
+    bool foundPrimaryDir = false;
     for (const auto& obj : gameObjects) {
-        if (obj.isLight && obj.visible) {
-            PointLight pl{};
-            pl.positionAndRadius = glm::vec4(obj.model[3].x, obj.model[3].y, obj.model[3].z, obj.lightRange);
-            pl.colorAndIntensity = glm::vec4(obj.lightColor, obj.lightIntensity);
-            activeLights.push_back(pl);
+        if (!obj.isLight || !obj.visible) continue;
+        if (obj.lightType == 0 && !foundPrimaryDir) {
+            foundPrimaryDir = true;
+            ubo.lightDirection = obj.getLightDirection();
+            ubo.lightColor     = obj.lightColor;
+            ubo.lightIntensity = obj.lightIntensity;
+            continue;
         }
+        SceneLight sl{};
+        sl.positionAndRadius = glm::vec4(obj.model[3].x, obj.model[3].y, obj.model[3].z, (std::max)(0.5f, obj.lightRange));
+        sl.colorAndIntensity = glm::vec4(obj.lightColor, obj.lightIntensity);
+        sl.directionAndType  = glm::vec4(obj.getLightDirection(), static_cast<float>(obj.lightType));
+        float cIn  = std::cos(glm::radians(std::clamp(obj.lightInnerAngle, 1.0f, 88.0f)));
+        float cOut = std::cos(glm::radians(std::clamp((std::max)(obj.lightOuterAngle, obj.lightInnerAngle + 1.0f), 2.0f, 89.0f)));
+        sl.spotAndAreaParams = glm::vec4(cIn, cOut, obj.lightAreaWidth, obj.lightAreaHeight);
+        activeLights.push_back(sl);
     }
+    activeSunDirection = ubo.lightDirection;
 
     // Cluster Info
     // [OLD BUG] Set gridDimensions.w = 0 BEFORE building dummyLights, so point light culling ran 0 lights!
@@ -3397,8 +3621,9 @@ void CogentEngine::buildRenderGraph() {
             // That caused SSS rays to march INTO the floor and self-shadow every surface!
             // glm::vec4 lightDir = glm::vec4(normalize(glm::vec3(0.5f, -1.0f, 0.2f)), 0.0f);
             // glm::vec4 lightDir = glm::vec4(glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f)), 0.0f);
+            // [OLD CODE] glm::vec4 dirToLight = glm::vec4(-glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f)), 0.0f);
             float aspect = renderingViewportSize.y > 0 ? (renderingViewportSize.x / renderingViewportSize.y) : 1.777f;
-            glm::vec4 dirToLight = glm::vec4(-glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f)), 0.0f);
+            glm::vec4 dirToLight = glm::vec4(-activeSunDirection, 0.0f);
             screenSpaceShadows->execute(cmd, mainCamera.getViewMatrix(), mainCamera.getProjectionMatrix(aspect), dirToLight);
         }
     };
@@ -3488,7 +3713,13 @@ void CogentEngine::buildRenderGraph() {
         vkCmdSetScissor(cmd, 0, 1, &scissorFullscreen);
 
         if (deferredLightingPass) {
-            deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame);
+            AtmospherePushConstant atmo{};
+            atmo.skyZenithAndFogDensity = glm::vec4(editorUI.settings.skyZenith[0], editorUI.settings.skyZenith[1], editorUI.settings.skyZenith[2], editorUI.settings.fogDensity);
+            atmo.skyHorizonAndAmbient   = glm::vec4(editorUI.settings.skyHorizon[0], editorUI.settings.skyHorizon[1], editorUI.settings.skyHorizon[2], editorUI.settings.ambientIntensity);
+            atmo.groundAndFogStart      = glm::vec4(editorUI.settings.skyGround[0], editorUI.settings.skyGround[1], editorUI.settings.skyGround[2], editorUI.settings.fogStart);
+            atmo.fogColorAndEnabled     = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], editorUI.settings.enableFog ? 1.0f : 0.0f);
+            // [OLD CODE] deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame);
+            deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame, &atmo);
         }
         // [PHASE 9] Draw GPU Compute Particles additively directly into HDR_Color BEFORE TAA/Bloom/Tonemap!
         if (vfxSystem && vfxSystem->getActiveParticleCount() > 0) {

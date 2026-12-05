@@ -7,7 +7,7 @@
   "playOnStart": true,
   "tracks": [
     {
-      "actorUuid": 15462391863403846884,
+      "actorUuid": 8239928083982537827,
       "actorName": "Center Cube",
       "property": 0,
       "muted": false,
@@ -18,7 +18,7 @@
       ]
     },
     {
-      "actorUuid": 15462391863403846884,
+      "actorUuid": 8239928083982537827,
       "actorName": "Center Cube",
       "property": 1,
       "muted": false,
@@ -29,7 +29,7 @@
       ]
     },
     {
-      "actorUuid": 15462391863403846884,
+      "actorUuid": 8239928083982537827,
       "actorName": "Center Cube",
       "property": 3,
       "muted": false,
