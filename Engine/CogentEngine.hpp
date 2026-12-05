@@ -54,6 +54,7 @@
 #include "../Animation/AnimationClip.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Renderer/VFX/VFXSystem.hpp"
+#include "../Network/CollabSession.hpp"
 
 // Forward Declarations
 class Scene;
@@ -73,7 +74,8 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false);
     void run();
 
 private:
@@ -129,6 +131,7 @@ private:
     void runAnimationPhase7SelfTest();
     void runAudioPhase8SelfTest();
     void spawnStressTestVFX50k();
+    void runCollabPhase10SelfTest();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -251,6 +254,7 @@ private:
     bool startWithTestAnim = false;
     bool startWithTestAudio = false;
     bool startWithStressVFX = false;
+    bool startWithTestCollab = false;
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot
     std::unique_ptr<Cogent::Physics::PhysicsWorld> physicsWorld;
@@ -262,6 +266,8 @@ private:
     Cogent::Scripting::LuauRuntime            luauRuntime;
     Cogent::Animation::AnimationController    animationController;
     Cogent::Audio::AudioEngine                audioEngine;
+    Cogent::Network::CollabSession            collabSession;
+    std::unique_ptr<Cogent::Network::CollabSession> collabTestPeer; // Optional live peer during --testcollab
     bool bpSelfTestLogged = false;
     bool animSelfTestLogged = false;
     bool audioSelfTestLogged = false;

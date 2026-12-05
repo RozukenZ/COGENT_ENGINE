@@ -91,6 +91,15 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\VFXPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\CollabPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Tools\CogentRelayServer\RelayServer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\VFX\VFXSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -214,6 +223,18 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\VFXPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\CollabPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabProtocol.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Tools\CogentRelayServer\RelayServer.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\VFX\VFXSystem.hpp">

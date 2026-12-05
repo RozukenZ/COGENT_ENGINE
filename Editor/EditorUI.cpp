@@ -1843,6 +1843,7 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderDockWindow("Animation Timeline", dock_down);
         ImGui::DockBuilderDockWindow("Audio Mixer", dock_down);
         ImGui::DockBuilderDockWindow("VFX Studio", dock_down);
+        ImGui::DockBuilderDockWindow("Collab Studio", dock_down);
         ImGui::DockBuilderDockWindow("Console", dock_down);
 
         ImGui::DockBuilderFinish(dockspace_id);
@@ -2016,6 +2017,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelVFX = true;
                 ImGui::SetWindowFocus("VFX Studio");
             }
+            if (ImGui::MenuItem("Real-Time Collab Studio (LAN + Relay)")) {
+                settings.panelCollab = true;
+                ImGui::SetWindowFocus("Collab Studio");
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Quick Command Palette", "Ctrl+K")) {
                 showCommandPalette = true;
@@ -2056,6 +2061,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelVFX = true;
                 PushToast("GPU VFX Stress Test", "Launching 50,000 Vulkan Compute HDR particles...", 0);
             }
+            if (ImGui::MenuItem("Self-Test: LAN P2P + Internet Relay Collaboration")) {
+                requestRunCollabSelfTest = true;
+                settings.panelCollab = true;
+                PushToast("Collab Self-Test", "Verifying LAN P2P & Internet Relay sync...", 0);
+            }
             if (ImGui::MenuItem("Reset to Demo Scene (Template)")) {
                 settings.pendingTemplateLoad = 4; // PBR Material Lab
                 PushToast("Scene Reset", "Loaded PBR Material Lab", 0);
@@ -2090,6 +2100,9 @@ void EditorUI::RenderFolderBrowserModal() {
             }
             if (ImGui::MenuItem("VFX Studio", nullptr, &settings.panelVFX)) {
                 if (settings.panelVFX) ImGui::SetWindowFocus("VFX Studio");
+            }
+            if (ImGui::MenuItem("Collab Studio", nullptr, &settings.panelCollab)) {
+                if (settings.panelCollab) ImGui::SetWindowFocus("Collab Studio");
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Reset Dock Layout")) {
@@ -2252,8 +2265,9 @@ void EditorUI::RenderFolderBrowserModal() {
             isPaused = false;
         }
 
-        // Right: Blueprint + Luau Switch + Build + Camera Telemetry
-        float rightGroupW = 406.0f;
+        // Right: Blueprint + Luau + Collab Pill + Build + Camera Telemetry
+        // [OLD CODE] float rightGroupW = 406.0f;
+        float rightGroupW = 496.0f;
         if (tbWidth - rightGroupW > ImGui::GetCursorPosX() + 20.0f) {
             ImGui::SameLine(tbWidth - rightGroupW);
         } else {
@@ -2268,6 +2282,20 @@ void EditorUI::RenderFolderBrowserModal() {
             settings.panelScriptEditor = true;
             activeCenterTab = 2;
             ImGui::SetWindowFocus("Script Editor (.luau)");
+        }
+        ImGui::SameLine(0.0f, 5.0f);
+        {
+            bool collabOnline = (collabSession && collabSession->IsConnected());
+            char collabBtnLbl[48];
+            if (collabOnline) {
+                snprintf(collabBtnLbl, sizeof(collabBtnLbl), "Live (%d)", collabSession->GetOnlinePeerCount());
+            } else {
+                snprintf(collabBtnLbl, sizeof(collabBtnLbl), "Collab");
+            }
+            if (Theme::GoldOutlineButton(collabBtnLbl, ImVec2(78.0f, btnH), collabOnline)) {
+                settings.panelCollab = true;
+                ImGui::SetWindowFocus("Collab Studio");
+            }
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (Theme::SecondaryButton("Build", ImVec2(56.0f, btnH))) {
@@ -2355,11 +2383,13 @@ void EditorUI::RenderFolderBrowserModal() {
                 bool showLuauHud = (lastLuauActorCount > 0);
                 uint32_t vfxCnt  = (vfxSystem) ? vfxSystem->getActiveParticleCount() : 0u;
                 bool showVfxHud  = (vfxCnt > 0);
-                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f);
+                bool showNetHud  = (collabSession && collabSession->IsConnected());
+                // [OLD CODE] float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f);
+                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f) + (showNetHud ? 18.0f : 0.0f);
                 ImVec2 hudMax(hudMin.x + 190.0f, hudMin.y + hudH);
                 vdl->AddRectFilled(hudMin, hudMax, IM_COL32(11, 12, 14, 175), 4.0f);
                 vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 4.0f);
-                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64], line7[64];
+                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64], line7[64], line8[64];
                 snprintf(line1, sizeof(line1), "FPS  : %.0f", fpsHud);
                 snprintf(line2, sizeof(line2), "MS   : %.2f", msHud);
                 snprintf(line3, sizeof(line3), "OBJ  : %zu / %zu", visibleObjectCount, gameObjects.size());
@@ -2383,6 +2413,12 @@ void EditorUI::RenderFolderBrowserModal() {
                 if (showVfxHud) {
                     snprintf(line7, sizeof(line7), "VFX  : %u GPU", vfxCnt);
                     vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(252, 190, 72, 255), line7);
+                    nextY += 17.0f;
+                }
+                if (showNetHud) {
+                    auto ns = collabSession->GetStats();
+                    snprintf(line8, sizeof(line8), "NET  : %dp %.1fms", collabSession->GetOnlinePeerCount(), ns.rttMs);
+                    vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(126, 238, 178, 255), line8);
                 }
             }
 
@@ -2409,7 +2445,11 @@ void EditorUI::RenderFolderBrowserModal() {
         ImVec2 viewportOrigin = imgMin;
 
         bool gizmoActive = false;
-        if (showCursor && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+        bool remoteLockedSelected = (collabSession && collabSession->IsConnected() &&
+                                     selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+                                     collabSession->IsActorLockedByRemote(gameObjects[selectedIndex].uuid));
+        // [OLD CODE] if (showCursor && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+        if (showCursor && !remoteLockedSelected && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
             ImGuizmo::SetOrthographic(camera.isOrthographic);
             ImGuizmo::SetDrawlist();
             ImGuizmo::Enable(true);
@@ -2519,6 +2559,18 @@ void EditorUI::RenderFolderBrowserModal() {
                 Cogent::Editor::Tools::AutoPositioning::DrawAudioSourceGizmo(
                     ImGui::GetWindowDrawList(),
                     gameObjects[selectedIndex],
+                    camera,
+                    viewportOrigin,
+                    imgSize
+                );
+            }
+            // [PHASE 10] Draw Remote Collaborators' 3D Camera Frustums & Actor Soft-Lock Badges
+            if (collabSession && collabSession->IsConnected()) {
+                Cogent::Editor::Tools::AutoPositioning::DrawCollaboratorPresence(
+                    ImGui::GetWindowDrawList(),
+                    collabSession->GetPeers(),
+                    collabSession->GetActiveLocks(),
+                    gameObjects,
                     camera,
                     viewportOrigin,
                     imgSize
@@ -3228,6 +3280,17 @@ void EditorUI::RenderFolderBrowserModal() {
     }
     if (settings.panelVFX && vfxSystem) {
         vfxPanel.RenderImGui(*vfxSystem, gameObjects, selectedIndex);
+    }
+    if (settings.panelCollab && collabSession) {
+        collabPanel.Render(
+            &settings.panelCollab,
+            collabSession,
+            settings,
+            gameObjects,
+            camera,
+            [this]() { requestRunCollabSelfTest = true; },
+            [this](const std::string& title, const std::string& detail, int kind) { PushToast(title, detail, kind); }
+        );
     }
 
     // 8. Custom Blueprint Scripting View & Luau Script Editor (Docked in Central Tab alongside 3D Viewport!)

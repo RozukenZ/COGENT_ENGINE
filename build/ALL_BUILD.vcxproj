@@ -178,6 +178,10 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
       <Project>{BEFBFF79-33B7-3B41-B1D5-82971E56AA4A}</Project>
       <Name>COGENT_Engine</Name>
     </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\CogentRelayServer.vcxproj">
+      <Project>{0E7D20D7-C475-3AD2-8FB8-0CAE63F98F88}</Project>
+      <Name>CogentRelayServer</Name>
+    </ProjectReference>
     <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\JoltPhysics\Build\Jolt.vcxproj">
       <Project>{67A99411-DFC6-3761-A090-F5ED7405DD9F}</Project>
       <Name>Jolt</Name>
