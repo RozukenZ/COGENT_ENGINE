@@ -264,11 +264,30 @@ struct GameObject {
     float roughness = 0.5f;
     float emissive = 0.0f;                    // Self-illumination strength
 
-    // Point light component (object acts as a light source when enabled)
+    // [OLD CODE] Point-only light component:
+    // bool isLight = false;
+    // glm::vec3 lightColor = glm::vec3(1.0f);
+    // float lightIntensity = 20.0f;
+    // float lightRange = 8.0f;
+
+    // [PHASE B - v0.4.2] Multi-Type Editable Light Component (Directional / Point / Spot / Area)
     bool isLight = false;
+    int  lightType = 1; // 0=Directional (Sun/Moon), 1=Point, 2=Spot, 3=Area/Rect
     glm::vec3 lightColor = glm::vec3(1.0f);
     float lightIntensity = 20.0f;
     float lightRange = 8.0f;
+    float lightInnerAngle = 22.0f;    // Spot inner cone half-angle (degrees)
+    float lightOuterAngle = 38.0f;    // Spot outer cone half-angle (degrees)
+    float lightAreaWidth  = 2.0f;     // Area/Rect light width (meters)
+    float lightAreaHeight = 1.0f;     // Area/Rect light height (meters)
+    float lightTemperatureK = 6500.0f; // Kelvin reference for quick color presets
+
+    glm::vec3 getLightDirection() const {
+        // Local -Z axis rotated by actor transform so rotating via ImGuizmo [2] aims Directional/Spot/Area lights!
+        glm::vec3 d = -glm::vec3(model[2]);
+        float len = glm::length(d);
+        return (len > 1e-5f) ? (d / len) : glm::vec3(0.0f, 0.0f, -1.0f);
+    }
 
     bool visible = true;
     bool castShadows = true;

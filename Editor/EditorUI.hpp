@@ -11,6 +11,7 @@
 #include <mutex>
 #include <filesystem>
 #include "../Core/Types.hpp"
+#include "../Core/Version.hpp"
 #include "../Core/Camera.hpp"
 #include "../Core/EngineSettings.hpp"
 #include "../Resources/AssetRegistry.hpp"
@@ -23,6 +24,7 @@
 #include "UI/AudioPanel.hpp"
 #include "UI/VFXPanel.hpp"
 #include "UI/CollabPanel.hpp"
+#include "UI/LearnShowcasePanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
 #include "../Tools/BuildCooker.hpp"
@@ -89,6 +91,12 @@ public:
     bool requestBuildAndExport = false;
     bool requestRunBuildSelfTest = false;
     Cogent::Tools::BuildCookReport lastBuildReport;
+
+    // [PHASE A - v0.4.1] Interactive Learn & Live Showcase Launcher
+    Cogent::Editor::UI::LearnDemoId pendingLearnDemoLaunch = Cogent::Editor::UI::LearnDemoId::None;
+    Cogent::Editor::UI::LearnDemoId activeLearnDemo        = Cogent::Editor::UI::LearnDemoId::None;
+    bool requestResetLearnDemo  = false;
+    bool showLearnShowcaseModal = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -231,6 +239,7 @@ private:
     Cogent::Editor::UI::AudioPanel audioPanel;
     Cogent::Editor::UI::VFXPanel vfxPanel;
     Cogent::Editor::UI::CollabPanel collabPanel;
+    Cogent::Editor::UI::LearnShowcasePanel learnPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

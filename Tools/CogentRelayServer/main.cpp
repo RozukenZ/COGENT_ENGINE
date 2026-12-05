@@ -1,4 +1,5 @@
 #include "RelayServer.hpp"
+#include "../../Core/Version.hpp"
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -30,7 +31,8 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "=========================================================\n";
-    std::cout << "  COGENT Engine v3.0 - Internet Collaboration Relay\n";
+    // [OLD CODE] std::cout << "  COGENT Engine v3.0 - Internet Collaboration Relay\n";
+    std::cout << "  " << COGENT_VERSION_NAME << " - Internet Collaboration Relay\n";
     std::cout << "  Listening on TCP 0.0.0.0:" << port << "\n";
     std::cout << "  Expose via VPS port " << port << ", ngrok tcp " << port << ", or Cloudflare\n";
     std::cout << "  Press Ctrl+C to stop cleanly.\n";

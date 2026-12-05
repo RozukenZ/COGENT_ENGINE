@@ -417,7 +417,8 @@ void EditorUI::RenderLoadingScreen(AppState& currentState) {
     ImGui::TextColored(C::TextPrimary, "%s", title);
     if (Theme::GetFonts().display) ImGui::PopFont();
 
-    const char* subtitle = "v2.0  |  Obsidian Core  |  Vulkan Deferred & Blueprint Runtime";
+    // [OLD CODE] const char* subtitle = "v2.0  |  Obsidian Core  |  Vulkan Deferred & Blueprint Runtime";
+    const char* subtitle = COGENT_VERSION_TAG "  |  Obsidian Core  |  Vulkan Deferred & Blueprint Runtime";
     float subW = ImGui::CalcTextSize(subtitle).x;
     ImGui::SetCursorScreenPos(ImVec2(center.x - subW * 0.5f, center.y - 34.0f));
     ImGui::TextColored(C::TextSecondary, "%s", subtitle);
@@ -558,7 +559,8 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
         }
         ImGui::SetCursorPosX(22.0f);
         if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
-        ImGui::TextColored(C::TextMuted, "COGENT Engine v2.0  |  Vulkan");
+        // [OLD CODE] ImGui::TextColored(C::TextMuted, "COGENT Engine v2.0  |  Vulkan");
+        ImGui::TextColored(C::TextMuted, "%s  |  Vulkan", COGENT_VERSION_NAME);
         if (Theme::GetFonts().caption) ImGui::PopFont();
     }
     ImGui::EndChild();
@@ -637,7 +639,8 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
 
                 ImGui::SetCursorScreenPos(ImVec2(bMin.x + 28.0f, bMin.y + 24.0f));
                 if (Theme::GetFonts().display) ImGui::PushFont(Theme::GetFonts().display);
-                ImGui::TextColored(C::GoldPrimary, "Engine v2.0");
+                // [OLD CODE] ImGui::TextColored(C::GoldPrimary, "Engine v2.0");
+                ImGui::TextColored(C::GoldPrimary, "Engine %s", COGENT_VERSION_TAG);
                 ImGui::SameLine();
                 ImGui::TextColored(C::TextPrimary, "— Custom Blueprint Core");
                 if (Theme::GetFonts().display) ImGui::PopFont();
@@ -1122,170 +1125,42 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 }
             }
             // ================================================================
-            // TAB 4: LEARN (Interactive Engine Documentation & Quickstart Guides!)
+            // TAB 4: LEARN (Interactive Live Showcase Demos + Quickstart Guides!)
             // ================================================================
             else if (selectedHubTab == 4) {
+                /* [OLD CODE] Static 6-guide inline block replaced by LearnShowcasePanel (which preserves all 6 guides + adds 9 live 1-click showcase demos!):
                 if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
                 ImGui::TextColored(C::TextPrimary, "Learn COGENT Engine");
                 if (Theme::GetFonts().heading) ImGui::PopFont();
                 ImGui::TextColored(C::TextSecondary, "Interactive guides, keyboard shortcuts, and Vulkan PBR architecture reference.");
-                ImGui::Dummy(ImVec2(0.0f, 12.0f));
-
-                struct LearnGuide {
-                    const char* title;
-                    const char* tag;
-                    const char* summary;
-                    const char* body;
-                    int actionType; // 0=Editor3D, 1=Blueprint, 2=PBR Lab, 3=Settings
-                };
-                const LearnGuide guides[] = {
-                    {
-                        "1. Viewport Navigation & Camera",
-                        "ESSENTIALS",
-                        "Master 3D camera flight, orbiting, panning, and zoom speed tuning.",
-                        "CONTROLS IN 3D VIEWPORT:\n"
-                        "  * W / A / S / D  or  Arrow Keys  -- Move forward, back, strafe left & right\n"
-                        "  * E / Space                      -- Fly Up (+Z)\n"
-                        "  * Q / C / Z                      -- Fly Down (-Z)\n"
-                        "  * Hold Shift                     -- Sprint 2.5x speed\n"
-                        "  * Right-Mouse Drag (RMB)         -- Rotate camera look (Yaw / Pitch)\n"
-                        "  * Middle-Mouse Drag (MMB)        -- Pan camera\n"
-                        "  * Mouse Wheel                    -- Dolly Zoom\n"
-                        "  * F11                            -- Toggle Borderless Fullscreen anytime!\n\n"
-                        "TIP: Adjust Camera Speed, Mouse Sensitivity, FOV (30-110 deg), and Invert Y live under Settings -> Editor.",
-                        0
+                ... (original guides 1..6 preserved inside Editor/UI/LearnShowcasePanel.cpp) ...
+                */
+                learnPanel.RenderContent(
+                    true,
+                    activeLearnDemo,
+                    [&](Cogent::Editor::UI::LearnDemoId id) {
+                        pendingLearnDemoLaunch = id;
+                        projectMode = ProjectMode::MODE_3D;
+                        currentState = AppState::EDITOR;
+                        showCursor = true;
                     },
-                    {
-                        "2. Transform Gizmos, Picking & Hierarchy",
-                        "WORKFLOW",
-                        "Select actors via raycast picking, manipulate transforms, and organize parent-child trees.",
-                        "SCENE MANIPULATION:\n"
-                        "  * Left-Click on any 3D actor     -- Raycast AABB Mouse Picking\n"
-                        "  * [1] Move  |  [2] Rotate  |  [3] Scale -- Switch active ImGuizmo mode\n"
-                        "  * Tab                            -- Toggle World / Local coordinate space\n"
-                        "  * Ctrl+D / Del                   -- Duplicate / Delete selected actor\n"
-                        "  * Ctrl+Z / Ctrl+Y                -- 50-level Undo / Redo\n"
-                        "  * Inspector -> Parent Dropdown   -- Attach child objects to any parent actor\n\n"
-                        "TIP: Enable Grid Snapping under Settings -> Editor -> Gizmo Snap for architectural alignment.",
-                        0
-                    },
-                    {
-                        "3. PBR Materials, CSM Shadows & Lighting",
-                        "RENDERING",
-                        "Understand Cook-Torrance PBR, 3-Cascade Soft Shadows, SSAO, and Clustered Point Lights.",
-                        "DEFERRED VULKAN PBR PIPELINE:\n"
-                        "  * Albedo, Metallic, Roughness, Emissive are edited live in the Inspector with a real-time Material Preview Sphere.\n"
-                        "  * Directional Sun casts 3-Cascade 2048x2048 Hardware PCF soft shadows + Screen-Space contact shadows.\n"
-                        "  * Any actor can become a Clustered Point Light (up to 1024 lights in 16x16x24 frustum clusters).\n"
-                        "  * ACES Filmic Tonemapping + Soft-Knee Bloom preserve HDR highlights cleanly.\n\n"
-                        "TIP: Try the 'PBR Material Lab' template to compare Metallic/Roughness materials side-by-side.",
-                        2
-                    },
-                    {
-                        "4. Custom Visual Blueprint Scripting (NVS)",
-                        "SCRIPTING",
-                        "Author gameplay logic with drag-and-drop nodes, gold EXEC wires, and typed data wires.",
-                        "USING THE BLUEPRINT GRAPH:\n"
-                        "  * Switch between '3D Viewport' and 'PlayerController.bp' directly from the central tab bar or Toolbar.\n"
-                        "  * Right-Mouse Drag pans the infinite Obsidian dot-grid canvas.\n"
-                        "  * Left-Click selects a node (highlighted in Hairline Metallic Gold) and reveals details in Node Inspector.\n"
-                        "  * Drag any node to reposition; gold Bezier wires indicate Execution Flow (EXEC) and colored wires indicate Data.\n"
-                        "  * Click '+ Node' to spawn new nodes and 'Compile' to validate the graph.",
-                        1
-                    },
-                    {
-                        "5. Scene Persistence & Quick Command Palette",
-                        "PRODUCTIVITY",
-                        "Save/Load scenes, trigger commands in milliseconds, and package builds.",
-                        "POWER USER SHORTCUTS:\n"
-                        "  * Ctrl+S / Ctrl+O                -- Save / Load scene.cogent (all actors, PBR, lights, hierarchy & camera)\n"
-                        "  * Ctrl+K  or  Ctrl+Shift+P       -- Open Quick Command Palette with fuzzy search\n"
-                        "  * Right-Click in 3D Viewport     -- Quick Spawn Actor context menu\n"
-                        "  * Double-Click Content Browser   -- Spawn mesh primitives or open Blueprints\n"
-                        "  * Tools -> Build & Export        -- Package project settings & export scene manifest.",
-                        0
-                    },
-                    {
-                        "6. Display Modes, VSync & Performance Tuning",
-                        "OPTIMIZATION",
-                        "Configure Fullscreen, VSync, FPS Cap, TAA, Bloom, and Vulkan diagnostics.",
-                        "LIVE GRAPHICS & ENGINE SETTINGS:\n"
-                        "  * Display Mode: Switch live between Windowed, Borderless Fullscreen, and Exclusive Fullscreen (or press F11).\n"
-                        "  * VSync Toggle: Immediately switches swapchain present mode (FIFO vs Mailbox/Immediate).\n"
-                        "  * Max FPS Cap, Exposure, Sun Intensity, Bloom, Shadows, TAA, and Infinite Grid update in real time.\n"
-                        "  * Click 'Apply & Save' inside Engine Settings to persist your setup to engine_settings.cfg.",
-                        3
-                    }
-                };
-
-                const float paneH = std::max(380.0f, ImGui::GetContentRegionAvail().y - 12.0f);
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
-                ImGui::BeginChild("##LearnList", ImVec2(300.0f, paneH), true);
-                {
-                    ImDrawList* ldl = ImGui::GetWindowDrawList();
-                    for (int g = 0; g < IM_ARRAYSIZE(guides); ++g) {
-                        bool sel = (selectedLearnGuide == g);
-                        ImVec2 r0 = ImGui::GetCursorScreenPos();
-                        float rw = ImGui::GetContentRegionAvail().x;
-                        ImVec2 r1(r0.x + rw, r0.y + 52.0f);
-                        ImGui::PushID(g + 5000);
-                        if (ImGui::InvisibleButton("##GuideRow", ImVec2(rw, 52.0f))) selectedLearnGuide = g;
-                        bool hov = ImGui::IsItemHovered();
-                        ImGui::PopID();
-                        if (sel) {
-                            ldl->AddRectFilled(r0, r1, C::ToU32(C::GoldSubtle), 4.0f);
-                            Theme::DrawGoldLeftBar(ldl, r0, r1, 2.5f);
-                        } else if (hov) {
-                            ldl->AddRectFilled(r0, r1, C::ToU32(C::HoverNeutral), 4.0f);
-                        }
-                        ldl->AddText(ImVec2(r0.x + 12.0f, r0.y + 8.0f), sel ? C::ToU32(C::GoldHover) : C::ToU32(C::TextPrimary), guides[g].title);
-                        ldl->AddText(ImVec2(r0.x + 12.0f, r0.y + 28.0f), C::ToU32(C::TextMuted), guides[g].tag);
-                        ImGui::Dummy(ImVec2(0.0f, 4.0f));
-                    }
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleColor();
-
-                ImGui::SameLine(0.0f, 16.0f);
-
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, C::ModalBg);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 20.0f));
-                ImGui::BeginChild("##LearnReader", ImVec2(0.0f, paneH), true);
-                {
-                    const auto& g = guides[std::clamp(selectedLearnGuide, 0, (int)IM_ARRAYSIZE(guides) - 1)];
-                    ImVec2 rMin = ImGui::GetWindowPos();
-                    ImVec2 rMax(rMin.x + ImGui::GetWindowWidth(), rMin.y + ImGui::GetWindowHeight());
-                    Theme::DrawHairlineGoldTop(ImGui::GetWindowDrawList(), rMin, rMax, 1.5f);
-
-                    ImGui::TextColored(C::GoldPrimary, "%s", g.tag);
-                    if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
-                    ImGui::TextColored(C::TextPrimary, "%s", g.title);
-                    if (Theme::GetFonts().heading) ImGui::PopFont();
-                    ImGui::TextColored(C::TextSecondary, "%s", g.summary);
-                    ImGui::Dummy(ImVec2(0.0f, 8.0f));
-                    ImGui::Separator();
-                    ImGui::Dummy(ImVec2(0.0f, 12.0f));
-
-                    if (Theme::GetFonts().mono) ImGui::PushFont(Theme::GetFonts().mono);
-                    ImGui::TextWrapped("%s", g.body);
-                    if (Theme::GetFonts().mono) ImGui::PopFont();
-
-                    ImGui::Dummy(ImVec2(0.0f, 22.0f));
-                    if (Theme::GoldCTAButton("Try Now in Engine", ImVec2(170.0f, 34.0f))) {
-                        if (g.actionType == 3) {
+                    [&](int actionType) {
+                        if (actionType == 3) {
                             selectedHubTab = 5;
                             selectedSettingsTab = 0;
                         } else {
-                            if (g.actionType == 2) settings.pendingTemplateLoad = 4; // PBR Lab
-                            if (g.actionType == 1) { activeCenterTab = 1; ImGui::SetWindowFocus("PlayerController.bp"); }
+                            if (actionType == 2) settings.pendingTemplateLoad = 4; // PBR Lab
+                            if (actionType == 1) { activeCenterTab = 1; ImGui::SetWindowFocus("PlayerController.bp"); }
                             currentState = AppState::EDITOR;
                             showCursor = true;
                         }
+                    },
+                    [&]() {
+                        requestResetLearnDemo = true;
+                        currentState = AppState::EDITOR;
+                        showCursor = true;
                     }
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleVar();
-                ImGui::PopStyleColor();
+                );
             }
             // ================================================================
             // TAB 5: SETTINGS (Full 10-Category Engine Settings Embedded in Hub!)
@@ -1869,7 +1744,8 @@ void EditorUI::RenderFolderBrowserModal() {
         if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
         ImGui::TextColored(C::GoldPrimary, "COGENT");
         if (Theme::GetFonts().semibold) ImGui::PopFont();
-        ImGui::TextColored(C::TextSecondary, "v2.0");
+        // [OLD CODE] ImGui::TextColored(C::TextSecondary, "v2.0");
+        ImGui::TextColored(C::TextSecondary, "%s", COGENT_VERSION_TAG);
         ImGui::Spacing();
         ImGui::Separator();
 
@@ -2021,6 +1897,9 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelCollab = true;
                 ImGui::SetWindowFocus("Collab Studio");
             }
+            if (ImGui::MenuItem("Learn & Live Showcase (9 Interactive Demos)")) {
+                showLearnShowcaseModal = true;
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Quick Command Palette", "Ctrl+K")) {
                 showCommandPalette = true;
@@ -2035,6 +1914,7 @@ void EditorUI::RenderFolderBrowserModal() {
         }
         if (ImGui::BeginMenu("Tools")) {
             if (ImGui::MenuItem("Build & Export...")) showBuildExportModal = true;
+            if (ImGui::MenuItem("Learn & Live Showcase (9 Demos)...")) showLearnShowcaseModal = true;
             if (ImGui::MenuItem("Asset & Material Importer...")) showAssetImporterModal = true;
             if (ImGui::MenuItem("Test Unsaved Changes Dialog")) showUnsavedChangesModal = true;
             ImGui::Separator();
@@ -2277,14 +2157,18 @@ void EditorUI::RenderFolderBrowserModal() {
             isPaused = false;
         }
 
-        // Right: Blueprint + Luau + Collab Pill + Build + Camera Telemetry
-        // [OLD CODE] float rightGroupW = 406.0f;
-        float rightGroupW = 496.0f;
+        // Right: Learn + Blueprint + Luau + Collab Pill + Build + Camera Telemetry
+        // [OLD CODE] float rightGroupW = 496.0f;
+        float rightGroupW = 558.0f;
         if (tbWidth - rightGroupW > ImGui::GetCursorPosX() + 20.0f) {
             ImGui::SameLine(tbWidth - rightGroupW);
         } else {
             ImGui::SameLine(0.0f, 16.0f);
         }
+        if (Theme::GoldOutlineButton("Learn", ImVec2(56.0f, btnH), showLearnShowcaseModal || activeLearnDemo != Cogent::Editor::UI::LearnDemoId::None)) {
+            showLearnShowcaseModal = !showLearnShowcaseModal;
+        }
+        ImGui::SameLine(0.0f, 5.0f);
         if (Theme::GoldOutlineButton("Blueprint", ImVec2(76.0f, btnH), activeCenterTab == 1)) {
             activeCenterTab = 1;
             ImGui::SetWindowFocus("PlayerController.bp");
@@ -2456,6 +2340,21 @@ void EditorUI::RenderFolderBrowserModal() {
                 drawAxis(glm::vec3(1, 0, 0), IM_COL32(215, 78, 78, 255), "X");
                 drawAxis(glm::vec3(0, 1, 0), IM_COL32(92, 196, 122, 255), "Y");
                 drawAxis(glm::vec3(0, 0, 1), IM_COL32(95, 158, 232, 255), "Z");
+            }
+
+            // [PHASE A - v0.4.1] Active Live Showcase Demo Banner (Top-Center)
+            if (activeLearnDemo != Cogent::Editor::UI::LearnDemoId::None && imgSize.x > 420.0f) {
+                const auto& spec = Cogent::Editor::UI::LearnShowcasePanel::GetDemoSpec(activeLearnDemo);
+                char bannerTxt[160];
+                snprintf(bannerTxt, sizeof(bannerTxt), "SHOWCASE: %s  |  %s", spec.title, spec.badgeMetric);
+                ImVec2 tsz = ImGui::CalcTextSize(bannerTxt);
+                float bx = imgMin.x + (imgSize.x - tsz.x) * 0.5f;
+                float by = imgMin.y + 12.0f;
+                ImVec2 p0(bx - 12.0f, by);
+                ImVec2 p1(bx + tsz.x + 12.0f, by + tsz.y + 10.0f);
+                vdl->AddRectFilled(p0, p1, IM_COL32(16, 15, 12, 215), 5.0f);
+                vdl->AddRect(p0, p1, C::ToU32(C::GoldPrimary), 5.0f, 0, 1.3f);
+                vdl->AddText(ImVec2(bx, by + 5.0f), C::ToU32(C::GoldHover), bannerTxt);
             }
         }
 
@@ -3308,6 +3207,26 @@ void EditorUI::RenderFolderBrowserModal() {
             camera,
             [this]() { requestRunCollabSelfTest = true; },
             [this](const std::string& title, const std::string& detail, int kind) { PushToast(title, detail, kind); }
+        );
+    }
+    if (showLearnShowcaseModal) {
+        learnPanel.RenderEditorWindow(
+            &showLearnShowcaseModal,
+            activeLearnDemo,
+            [this](Cogent::Editor::UI::LearnDemoId id) {
+                pendingLearnDemoLaunch = id;
+                showLearnShowcaseModal = false;
+            },
+            [this](int actionType) {
+                if (actionType == 3) showSettings = true;
+                else if (actionType == 2) settings.pendingTemplateLoad = 4;
+                else if (actionType == 1) { activeCenterTab = 1; ImGui::SetWindowFocus("PlayerController.bp"); }
+                showLearnShowcaseModal = false;
+            },
+            [this]() {
+                requestResetLearnDemo = true;
+                showLearnShowcaseModal = false;
+            }
         );
     }
 
@@ -4914,7 +4833,8 @@ void EditorUI::RenderBuildExportModal() {
         Theme::DrawHairlineGoldTop(dl, wMin, wMax, 1.5f);
 
         if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
-        ImGui::TextColored(C::TextSecondary, "COGENT Engine v2.0");
+        // [OLD CODE] ImGui::TextColored(C::TextSecondary, "COGENT Engine v2.0");
+        ImGui::TextColored(C::TextSecondary, "%s", COGENT_VERSION_NAME);
         if (Theme::GetFonts().caption) ImGui::PopFont();
         if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
         ImGui::TextColored(C::TextPrimary, "Build & Export Settings");

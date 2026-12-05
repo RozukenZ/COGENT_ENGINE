@@ -6,10 +6,22 @@
 #include "../Core/Graphics/DescriptorManager.hpp"
 #include "../Core/Graphics/PipelineCache.hpp"
 
+// [OLD CODE] 32-byte Point-only light struct:
+// struct PointLight {
+//     glm::vec4 positionAndRadius;
+//     glm::vec4 colorAndIntensity;
+// };
+
+// [PHASE B - v0.4.2] Unified 64-byte Multi-Type SceneLight (std140 matches light_culling.comp & lighting.frag)
+// directionAndType.w: 0 = Directional, 1 = Point, 2 = Spot, 3 = Area/Rect
 struct PointLight {
-    glm::vec4 positionAndRadius;
-    glm::vec4 colorAndIntensity;
+    glm::vec4 positionAndRadius = glm::vec4(0.0f, 0.0f, 0.0f, 10.0f);
+    glm::vec4 colorAndIntensity = glm::vec4(1.0f, 1.0f, 1.0f, 5.0f);
+    glm::vec4 directionAndType  = glm::vec4(0.0f, 0.0f, -1.0f, 1.0f);
+    glm::vec4 spotAndAreaParams = glm::vec4(0.92f, 0.78f, 2.0f, 1.0f); // x=cosInner, y=cosOuter, z=areaW, w=areaH
 };
+static_assert(sizeof(PointLight) == 64, "SceneLight/PointLight must stay 64 bytes std140");
+using SceneLight = PointLight;
 
 struct LightGrid {
     uint32_t offset;

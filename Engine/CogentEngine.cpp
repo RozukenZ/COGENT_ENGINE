@@ -50,7 +50,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -66,9 +67,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestAudio(testAudio),
       startWithStressVFX(stressTestVFX),
       startWithTestCollab(testCollab),
-      startWithTestBuild(testBuild)
+      startWithTestBuild(testBuild),
+      startWithTestLearn(testLearn)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -130,7 +132,8 @@ void CogentEngine::initWindow() {
     // [OLD BUG] Window was locked non-resizable:
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    window = glfwCreateWindow(WIDTH, HEIGHT, "COGENT Engine (Phase 0: Foundation)", nullptr, nullptr);
+    // [OLD CODE] window = glfwCreateWindow(WIDTH, HEIGHT, "COGENT Engine (Phase 0: Foundation)", nullptr, nullptr);
+    window = glfwCreateWindow(WIDTH, HEIGHT, COGENT_VERSION_FULL, nullptr, nullptr);
     if (!window) {
         throw std::runtime_error("FATAL: Failed to create GLFW Window! Check if GPU drivers support Vulkan.");
     }
@@ -518,6 +521,8 @@ void CogentEngine::initResources() {
         runCollabPhase10SelfTest();
     } else if (startWithTestBuild) {
         runBuildAndOptimizerPhase11SelfTest();
+    } else if (startWithTestLearn) {
+        runLearnShowcasePhaseASelfTest();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1560,6 +1565,187 @@ void CogentEngine::runBuildAndOptimizerPhase11SelfTest() {
     LOG_INFO(std::string(bBuf));
 }
 
+void CogentEngine::resetToCleanDemoScene() {
+    // Cleanly stop active simulation & transient demo state so switching Learn demos never leaks RAM or piles up objects
+    if (physicsSimActive) {
+        playAutoOptimizer.EndPlaySession(editorUI.settings);
+        luauRuntime.endPlay();
+        audioEngine.endPlay();
+        animationController.stopPlayback();
+        if (physicsWorld) physicsWorld->endSimulation();
+        physicsSimActive = false;
+    }
+    editorUI.isPlaying = false;
+    playModeSnapshot.clear();
+
+    if (collabTestPeer) {
+        collabTestPeer->Disconnect();
+        collabTestPeer.reset();
+    }
+    if (collabSession.IsConnected()) {
+        collabSession.Disconnect();
+    }
+    if (vfxSystem) {
+        vfxSystem->getConfig().enabled = false;
+        vfxSystem->getConfig().attachedActorIdx = -1;
+    }
+
+    // Reload clean 6-actor default PBR scene
+    gameObjects.clear();
+    visibleObjects.clear();
+    selectedObjectIndex = -1;
+
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    gameObjects.back().name = "Ground Plane";
+    gameObjects.back().color = glm::vec4(0.18f, 0.19f, 0.22f, 1.0f);
+    gameObjects.back().roughness = 0.72f;
+    gameObjects.back().metallic = 0.10f;
+    gameObjects.back().physics.motionType = PhysicsMotionType::Static;
+
+    spawnObject(MESH_CUBE, glm::vec3(0.0f, 0.0f, 0.55f));
+    gameObjects.back().name = "Center Cube";
+    gameObjects.back().color = glm::vec4(0.84f, 0.68f, 0.22f, 1.0f);
+    gameObjects.back().roughness = 0.30f;
+    gameObjects.back().metallic = 0.75f;
+
+    spawnObject(MESH_SPHERE, glm::vec3(-1.9f, 0.4f, 0.55f));
+    gameObjects.back().name = "Metallic Sphere";
+    gameObjects.back().color = glm::vec4(0.92f, 0.72f, 0.32f, 1.0f);
+    gameObjects.back().roughness = 0.22f;
+    gameObjects.back().metallic = 0.88f;
+
+    spawnObject(MESH_SPHERE, glm::vec3(2.2f, -0.6f, 1.3f));
+    gameObjects.back().name = "Orbiting Light";
+    gameObjects.back().color = glm::vec4(1.0f, 0.96f, 0.88f, 1.0f);
+    gameObjects.back().emissive = 2.6f;
+    gameObjects.back().isLight = true;
+    gameObjects.back().physics.enabled = false;
+    gameObjects.back().lightColor = glm::vec3(1.0f, 0.96f, 0.88f);
+    gameObjects.back().lightIntensity = 6.5f;
+    gameObjects.back().lightRange = 9.0f;
+
+    spawnObject(MESH_SPHERE, glm::vec3(-2.6f, 2.5f, 1.9f));
+    gameObjects.back().name = "Point Light (Blue)";
+    gameObjects.back().color = glm::vec4(0.30f, 0.55f, 1.0f, 1.0f);
+    gameObjects.back().emissive = 2.2f;
+    gameObjects.back().isLight = true;
+    gameObjects.back().physics.enabled = false;
+    gameObjects.back().lightColor = glm::vec3(0.30f, 0.55f, 1.0f);
+    gameObjects.back().lightIntensity = 5.5f;
+    gameObjects.back().lightRange = 9.0f;
+
+    spawnObject(MESH_SPHERE, glm::vec3(2.6f, 2.2f, 1.9f));
+    gameObjects.back().name = "Point Light (Orange)";
+    gameObjects.back().color = glm::vec4(1.0f, 0.58f, 0.20f, 1.0f);
+    gameObjects.back().emissive = 2.2f;
+    gameObjects.back().isLight = true;
+    gameObjects.back().physics.enabled = false;
+    gameObjects.back().lightColor = glm::vec3(1.0f, 0.58f, 0.20f);
+    gameObjects.back().lightIntensity = 5.5f;
+    gameObjects.back().lightRange = 9.0f;
+
+    mainCamera.position = glm::vec3(0.0f, -6.5f, 3.0f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -18.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = 1;
+    editorUI.activeLearnDemo = Cogent::Editor::UI::LearnDemoId::None;
+}
+
+void CogentEngine::launchLearnDemo(Cogent::Editor::UI::LearnDemoId demoId) {
+    using Demo = Cogent::Editor::UI::LearnDemoId;
+    resetToCleanDemoScene();
+    editorUI.activeLearnDemo = demoId;
+
+    const auto& spec = Cogent::Editor::UI::LearnShowcasePanel::GetDemoSpec(demoId);
+    switch (demoId) {
+        case Demo::GPUInstancing5K:
+            spawnStressTest5000();
+            break;
+        case Demo::JoltPhysicsTower200:
+            spawnStressTestPhysics200();
+            break;
+        case Demo::BlueprintStudioV2:
+            runBlueprintPhase5SelfTest();
+            editorUI.settings.panelBlueprint = true;
+            break;
+        case Demo::LuauVM1000Actors:
+            spawnStressTestLuau1000();
+            editorUI.settings.panelScriptEditor = true;
+            break;
+        case Demo::AnimationStudio:
+            runAnimationPhase7SelfTest();
+            editorUI.settings.panelAnimation = true;
+            break;
+        case Demo::SpatialAudio3D:
+            runAudioPhase8SelfTest();
+            editorUI.settings.panelAudio = true;
+            break;
+        case Demo::GPUComputeVFX50K:
+            spawnStressTestVFX50k();
+            editorUI.settings.panelVFX = true;
+            break;
+        case Demo::RealTimeCollab:
+            runCollabPhase10SelfTest();
+            editorUI.settings.panelCollab = true;
+            break;
+        case Demo::BuildCookerRuntime:
+            runBuildAndOptimizerPhase11SelfTest();
+            break;
+        default:
+            break;
+    }
+
+    editorUI.NotifyToast("Live Showcase Launched", std::string(spec.title) + " (" + spec.badgeMetric + ")", 0);
+    LOG_INFO(std::string("[LEARN-SHOWCASE] Launched Demo: ") + spec.title);
+}
+
+void CogentEngine::runLearnShowcasePhaseASelfTest() {
+    LOG_INFO("[TEST-LEARN] Starting Phase A (v0.4.1-alpha) Learn Showcase 9-Demo Cycling Stress Test...");
+    using Demo = Cogent::Editor::UI::LearnDemoId;
+
+    auto t0 = std::chrono::steady_clock::now();
+    int demosLaunched = 0;
+    size_t peakObjects = 0;
+    bool allResetsClean = true;
+
+    const Demo order[9] = {
+        Demo::GPUInstancing5K,
+        Demo::JoltPhysicsTower200,
+        Demo::BlueprintStudioV2,
+        Demo::LuauVM1000Actors,
+        Demo::AnimationStudio,
+        Demo::SpatialAudio3D,
+        Demo::GPUComputeVFX50K,
+        Demo::RealTimeCollab,
+        Demo::BuildCookerRuntime
+    };
+
+    for (Demo d : order) {
+        launchLearnDemo(d);
+        demosLaunched++;
+        peakObjects = (std::max)(peakObjects, gameObjects.size());
+        // Verify clean teardown between every single demo!
+        resetToCleanDemoScene();
+        if (gameObjects.size() != 6 || editorUI.isPlaying || (vfxSystem && vfxSystem->getConfig().enabled)) {
+            allResetsClean = false;
+        }
+    }
+
+    double totalMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    char buf[300];
+    snprintf(buf, sizeof(buf),
+        "[TEST-LEARN] %s: Version=%s | DemosCycled=%d/9 | PeakObjects=%zu | PostResetObjects=%zu | CleanResets=%d | CycleTimeMs=%.1f",
+        (demosLaunched == 9 && allResetsClean && gameObjects.size() == 6) ? "PASS" : "FAIL",
+        COGENT_VERSION_TAG,
+        demosLaunched,
+        peakObjects,
+        gameObjects.size(),
+        allResetsClean ? 1 : 0,
+        totalMs);
+    LOG_INFO(std::string(buf));
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1802,6 +1988,16 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestRunBuildSelfTest) {
             editorUI.requestRunBuildSelfTest = false;
             runBuildAndOptimizerPhase11SelfTest();
+        }
+        if (editorUI.pendingLearnDemoLaunch != Cogent::Editor::UI::LearnDemoId::None) {
+            auto demoId = editorUI.pendingLearnDemoLaunch;
+            editorUI.pendingLearnDemoLaunch = Cogent::Editor::UI::LearnDemoId::None;
+            launchLearnDemo(demoId);
+        }
+        if (editorUI.requestResetLearnDemo) {
+            editorUI.requestResetLearnDemo = false;
+            resetToCleanDemoScene();
+            editorUI.NotifyToast("Scene Reset", "Clean PBR Demo Scene restored", 0);
         }
         playAutoOptimizer.Tick(deltaTime,
                                static_cast<uint32_t>(gameObjects.size()),

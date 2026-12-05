@@ -6,6 +6,7 @@
 #include "../Scene/SceneSerializer.hpp"
 #include "../Scripting/BlueprintToLuau.hpp"
 #include "../Core/Logger.hpp"
+#include "../Core/Version.hpp"
 #include "luacode.h"
 
 #include <algorithm>
@@ -461,8 +462,9 @@ BuildCookReport BuildCooker::CookAndExport(
         fs::path manifestFile = outDir / "build_manifest.json";
         std::ofstream mf(manifestFile);
         if (mf.is_open()) {
+            // [OLD CODE] << "  \"engine\": \"COGENT Engine v3.0\",\n"
             mf << "{\n"
-               << "  \"engine\": \"COGENT Engine v3.0\",\n"
+               << "  \"engine\": \"" << COGENT_VERSION_NAME << "\",\n"
                << "  \"projectName\": \"" << options.projectName << "\",\n"
                << "  \"platform\": \"" << plats[std::clamp(options.platformIndex, 0, 3)] << "\",\n"
                << "  \"configuration\": \"" << cfgs[std::clamp(options.configIndex, 0, 2)] << "\",\n"

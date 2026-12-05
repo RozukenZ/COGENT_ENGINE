@@ -1,5 +1,5 @@
 {
-  "engine": "COGENT Engine v3.0",
+  "engine": "COGENT Engine v0.4.1-alpha",
   "projectName": "COGENT_DemoGame",
   "platform": "Windows",
   "configuration": "Shipping Release",
@@ -12,7 +12,7 @@
   "acmrBefore": 2.23929,
   "acmrAfter": 1.01786,
   "lodTriangles": [1120, 552, 320],
-  "rawBytes": 1954,
-  "packedBytes": 1489,
-  "compressionSavedPct": 23.7973
+  "rawBytes": 1924,
+  "packedBytes": 1472,
+  "compressionSavedPct": 23.4927
 }
