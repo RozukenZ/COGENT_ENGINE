@@ -53,6 +53,7 @@
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
 #include "../Audio/AudioEngine.hpp"
+#include "../Renderer/VFX/VFXSystem.hpp"
 
 // Forward Declarations
 class Scene;
@@ -71,7 +72,8 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false);
     void run();
 
 private:
@@ -126,6 +128,7 @@ private:
     void spawnStressTestLuau1000();
     void runAnimationPhase7SelfTest();
     void runAudioPhase8SelfTest();
+    void spawnStressTestVFX50k();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -204,6 +207,7 @@ private:
     std::unique_ptr<Cogent::Renderer::SSAO> ssao;
     std::unique_ptr<Cogent::Renderer::TAAPass> taaPass;
     std::unique_ptr<Cogent::Renderer::HDRPipeline> hdrPipeline;
+    std::unique_ptr<Cogent::Renderer::VFX::VFXSystem> vfxSystem;
     std::unique_ptr<Cogent::Graphics::ShaderSystem> shaderSystem;
     VkRenderPass lightingRenderPass;
     
@@ -246,6 +250,7 @@ private:
     bool startWithStressLuau = false;
     bool startWithTestAnim = false;
     bool startWithTestAudio = false;
+    bool startWithStressVFX = false;
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot
     std::unique_ptr<Cogent::Physics::PhysicsWorld> physicsWorld;

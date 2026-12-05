@@ -130,6 +130,10 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
     audioPanel.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
         PushToast(title, detail, kind);
     };
+    // [PHASE 9] GPU VFX Studio Toast Bridge
+    vfxPanel.onNotify = [this](const std::string& title, const std::string& detail, int kind) {
+        PushToast(title, detail, kind);
+    };
     nodeCanvas.onInspectLuau = [this]() {
         std::string luauCode = Cogent::Scripting::BlueprintToLuau::Transpile(nodeCanvas);
         std::string stem = fs::path(nodeCanvas.GetGraphName()).stem().string();
@@ -1838,6 +1842,7 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderDockWindow("Content Browser", dock_down);
         ImGui::DockBuilderDockWindow("Animation Timeline", dock_down);
         ImGui::DockBuilderDockWindow("Audio Mixer", dock_down);
+        ImGui::DockBuilderDockWindow("VFX Studio", dock_down);
         ImGui::DockBuilderDockWindow("Console", dock_down);
 
         ImGui::DockBuilderFinish(dockspace_id);
@@ -2007,6 +2012,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelAudio = true;
                 ImGui::SetWindowFocus("Audio Mixer");
             }
+            if (ImGui::MenuItem("GPU VFX Studio (Vulkan Compute)")) {
+                settings.panelVFX = true;
+                ImGui::SetWindowFocus("VFX Studio");
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Quick Command Palette", "Ctrl+K")) {
                 showCommandPalette = true;
@@ -2042,6 +2051,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressLuau = true;
                 PushToast("Luau VM Stress Test", "Spawning 1,000 Luau scripted actors + Play...", 0);
             }
+            if (ImGui::MenuItem("Stress Test: 50,000 GPU Compute Particles")) {
+                requestSpawnStressVFX = true;
+                settings.panelVFX = true;
+                PushToast("GPU VFX Stress Test", "Launching 50,000 Vulkan Compute HDR particles...", 0);
+            }
             if (ImGui::MenuItem("Reset to Demo Scene (Template)")) {
                 settings.pendingTemplateLoad = 4; // PBR Material Lab
                 PushToast("Scene Reset", "Loaded PBR Material Lab", 0);
@@ -2073,6 +2087,9 @@ void EditorUI::RenderFolderBrowserModal() {
             }
             if (ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio)) {
                 if (settings.panelAudio) ImGui::SetWindowFocus("Audio Mixer");
+            }
+            if (ImGui::MenuItem("VFX Studio", nullptr, &settings.panelVFX)) {
+                if (settings.panelVFX) ImGui::SetWindowFocus("VFX Studio");
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Reset Dock Layout")) {
@@ -2336,11 +2353,13 @@ void EditorUI::RenderFolderBrowserModal() {
                 ImVec2 hudMin(imgMin.x + 12.0f, imgMin.y + 12.0f);
                 bool showPhysHud = (lastPhysicsBodyCount > 0);
                 bool showLuauHud = (lastLuauActorCount > 0);
-                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f);
+                uint32_t vfxCnt  = (vfxSystem) ? vfxSystem->getActiveParticleCount() : 0u;
+                bool showVfxHud  = (vfxCnt > 0);
+                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f);
                 ImVec2 hudMax(hudMin.x + 190.0f, hudMin.y + hudH);
                 vdl->AddRectFilled(hudMin, hudMax, IM_COL32(11, 12, 14, 175), 4.0f);
                 vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 4.0f);
-                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64];
+                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64], line7[64];
                 snprintf(line1, sizeof(line1), "FPS  : %.0f", fpsHud);
                 snprintf(line2, sizeof(line2), "MS   : %.2f", msHud);
                 snprintf(line3, sizeof(line3), "OBJ  : %zu / %zu", visibleObjectCount, gameObjects.size());
@@ -2359,6 +2378,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 if (showLuauHud) {
                     snprintf(line6, sizeof(line6), "LUAU : %zu (%.2fms)", lastLuauActorCount, lastLuauTickMs);
                     vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(118, 232, 158, 255), line6);
+                    nextY += 17.0f;
+                }
+                if (showVfxHud) {
+                    snprintf(line7, sizeof(line7), "VFX  : %u GPU", vfxCnt);
+                    vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(252, 190, 72, 255), line7);
                 }
             }
 
@@ -3201,6 +3225,9 @@ void EditorUI::RenderFolderBrowserModal() {
     }
     if (settings.panelAudio && audioEngine) {
         audioPanel.RenderImGui(*audioEngine, settings, gameObjects, selectedIndex);
+    }
+    if (settings.panelVFX && vfxSystem) {
+        vfxPanel.RenderImGui(*vfxSystem, gameObjects, selectedIndex);
     }
 
     // 8. Custom Blueprint Scripting View & Luau Script Editor (Docked in Central Tab alongside 3D Viewport!)

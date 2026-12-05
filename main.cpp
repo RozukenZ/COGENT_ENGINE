@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
     bool stressTestLuau = false;
     bool testAnimation = false;
     bool testAudio = false;
+    bool stressTestVFX = false;
     std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--editor") == 0) {
@@ -40,6 +41,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--testaudio") == 0) {
             startInEditor = true;
             testAudio = true;
+        } else if (std::strcmp(argv[i], "--stressvfx") == 0) {
+            startInEditor = true;
+            stressTestVFX = true;
         } else if (std::strcmp(argv[i], "--import") == 0 && i + 1 < argc) {
             startInEditor = true;
             initialImports.push_back(argv[++i]);
@@ -69,7 +73,8 @@ int main(int argc, char** argv) {
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation);
-        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio);
+        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX);
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;

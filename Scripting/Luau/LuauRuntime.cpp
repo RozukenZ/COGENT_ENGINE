@@ -341,8 +341,19 @@ int l_audio_play(lua_State* L) {
 }
 
 int l_vfx_spawn(lua_State* L) {
-    const char* fx = luaL_optstring(L, 1, "Sparks");
-    LOG_INFO("[Luau VFX] Spawn('" + std::string(fx) + "')");
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* fx = luaL_optstring(L, 1, "GoldSparks");
+    glm::vec3 pos(
+        static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+        static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+        static_cast<float>(luaL_optnumber(L, 4, 1.2))
+    );
+    uint32_t count = static_cast<uint32_t>(luaL_optinteger(L, 5, 12000));
+    if (ctx && ctx->onSpawnVFX) {
+        ctx->onSpawnVFX(fx, pos, count);
+    } else {
+        LOG_INFO("[Luau VFX] Spawn('" + std::string(fx) + "')");
+    }
     return 0;
 }
 

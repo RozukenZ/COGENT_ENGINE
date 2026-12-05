@@ -27,6 +27,8 @@ D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\NodeCanvas.cpp;D:\MyProject\Backup_C
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\ScriptEditorPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\ScriptEditorPanel.obj
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AnimationPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\AnimationPanel.obj
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AudioPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\AudioPanel.obj
+D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\VFXPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\VFXPanel.obj
+D:\MyProject\Backup_COGENT_ENGINE\Renderer\VFX\VFXSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\VFXSystem.obj
 D:\MyProject\Backup_COGENT_ENGINE\Animation\AnimationClip.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\AnimationClip.obj
 D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\AudioEngine.obj
 D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\BlueprintRuntime.obj
