@@ -44,7 +44,12 @@ struct EngineSettings {
     bool  enableSSS       = true;  // LIVE: toggles Screen Space Shadows
     bool  enableTAA       = true;  // LIVE: toggles TAA + Halton jitter
     bool  enableBloom     = true;  // LIVE: toggles Bloom pass
-    bool  rayTracing      = false;
+    // [OLD CODE] bool  rayTracing      = false;
+    bool  rayTracing      = true;  // [PHASE C v0.5.0] Universal Low-Spec RT Reflections (opt-in per ReflectionComponent, 0 cost on non-reflective!)
+    int   rtQuality       = 1;     // 0=Ultra-Low/iGPU (1/4x Checker), 1=Balanced (1/2x Checker), 2=High (1/2x Full), 3=Ultra (Full-Res)
+    int   rtBackendMode   = 0;     // 0=Auto Universal (SSR->Compute LBVH), 1=Pure Software LBVH, 2=SSR-Only
+    bool  rtDenoiser      = true;  // Temporal + Bilateral Spatial Denoiser
+    bool  rtGlobalGloss   = false; // Optional: also reflect metallic glossy actors without ReflectionComponent
     bool  globalIllum     = true;
     bool  frameGen        = false;
     int   textureQuality  = 2;     // 0=Low, 1=Med, 2=High, 3=Ultra
@@ -158,6 +163,8 @@ struct EngineSettings {
 
     // Runtime Hardware Metadata & Live Synchronization Flags
     std::string detectedGpuName = "Vulkan GPU";
+    bool        detectedHwRayQuery = false;
+    bool        detectedIntegratedGpu = false;
     uint32_t    detectedCpuCores = 4;
     bool        pendingDisplayUpdate   = false;
     bool        pendingSwapchainUpdate = false;

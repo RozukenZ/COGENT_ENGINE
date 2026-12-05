@@ -1993,6 +1993,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressLights = true;
                 PushToast("Lighting Studio Stress Test", "Spawning Sun + 4 Spot + 2 Area + 32 Point lights...", 0);
             }
+            if (ImGui::MenuItem("Stress Test: Real-Time RT Mirror Hall (Universal LBVH)")) {
+                requestSpawnStressRT = true;
+                PushToast("Universal RT Stress Test", "Spawning Mirror Hall + Off-Screen LBVH Props...", 0);
+            }
             if (ImGui::MenuItem("Self-Test: LAN P2P + Internet Relay Collaboration")) {
                 requestRunCollabSelfTest = true;
                 settings.panelCollab = true;
@@ -3328,6 +3332,74 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE C - v0.5.0-alpha] Universal Low-Spec Ray-Traced Reflection Component
+            if (ImGui::CollapsingHeader("Ray-Traced Reflection", curObj.reflection.enabled ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::TextColored(C::TextSecondary, "Enable RT Mirror");
+                ImGui::SameLine(126.0f);
+                if (Theme::GoldToggleSwitch("##RtReflEnSw", &curObj.reflection.enabled)) {
+                    if (curObj.reflection.enabled) settings.rayTracing = true;
+                    sceneDirty = true;
+                }
+
+                if (curObj.reflection.enabled) {
+                    ImGui::TextColored(C::TextSecondary, "Surface Presets");
+                    if (ImGui::SmallButton("Mirror")) {
+                        curObj.metallic = 0.96f; curObj.roughness = 0.04f;
+                        curObj.reflection.intensity = 1.35f; curObj.reflection.roughnessCutoff = 0.55f;
+                        selectedObject.metallic = curObj.metallic; selectedObject.roughness = curObj.roughness;
+                        sceneDirty = true;
+                    }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("Glossy Floor")) {
+                        curObj.metallic = 0.85f; curObj.roughness = 0.12f;
+                        curObj.reflection.intensity = 1.15f; curObj.reflection.roughnessCutoff = 0.60f;
+                        selectedObject.metallic = curObj.metallic; selectedObject.roughness = curObj.roughness;
+                        sceneDirty = true;
+                    }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("Brushed Metal")) {
+                        curObj.metallic = 0.90f; curObj.roughness = 0.28f;
+                        curObj.reflection.intensity = 0.90f; curObj.reflection.roughnessCutoff = 0.65f;
+                        selectedObject.metallic = curObj.metallic; selectedObject.roughness = curObj.roughness;
+                        sceneDirty = true;
+                    }
+
+                    ImGui::PushItemWidth(-1.0f);
+                    const char* rtModes[] = {
+                        "Auto Universal (SSR -> Compute LBVH)",
+                        "Pure Software LBVH (Off-Screen)",
+                        "SSR-Only (Ultra-Light iGPU)"
+                    };
+                    int rMode = static_cast<int>(curObj.reflection.mode);
+                    ImGui::TextColored(C::TextSecondary, "Trace Mode");
+                    if (ImGui::Combo("##RtMode", &rMode, rtModes, IM_ARRAYSIZE(rtModes))) {
+                        curObj.reflection.mode = static_cast<GameObject::ReflectionMode>(rMode);
+                        sceneDirty = true;
+                    }
+                    ImGui::TextColored(C::TextSecondary, "Reflection Strength");
+                    if (Theme::GoldSliderFloat("RtInt", &curObj.reflection.intensity, 0.0f, 2.0f, "%.2fx")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Roughness Cutoff (Budget)");
+                    if (Theme::GoldSliderFloat("RtRoughCut", &curObj.reflection.roughnessCutoff, 0.05f, 1.0f, "%.2f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Max Ray Distance (m)");
+                    if (Theme::GoldSliderFloat("RtMaxDist", &curObj.reflection.maxDistance, 5.0f, 100.0f, "%.0f m")) sceneDirty = true;
+                    ImGui::PopItemWidth();
+
+                    ImGui::TextColored(C::TextSecondary, "Receive RT");
+                    ImGui::SameLine(126.0f);
+                    if (Theme::GoldToggleSwitch("##RtRecvSw", &curObj.reflection.receiveRT)) sceneDirty = true;
+                }
+
+                ImGui::TextColored(C::TextSecondary, "Visible in RT BVH");
+                ImGui::SameLine(126.0f);
+                if (Theme::GoldToggleSwitch("##RtVisSw", &curObj.reflection.visibleInRT)) sceneDirty = true;
+
+                ImGui::TextColored(C::TextMuted, "BVH: %u nodes / %u prims (%.2f ms) | %ux%u",
+                    rtTelemetry.bvhNodeCount, rtTelemetry.primitiveCount, rtTelemetry.bvhBuildMs,
+                    rtTelemetry.halfWidth, rtTelemetry.halfHeight);
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
             /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
@@ -3372,6 +3444,13 @@ void EditorUI::RenderFolderBrowserModal() {
                     if (curObj.audio.clipPath.empty()) curObj.audio.clipPath = "AudioAssets/PulseBeacon_3D.wav";
                     sceneDirty = true;
                     PushToast("Component Added", "3D AudioSource attached to " + curObj.name, 0);
+                }
+                if (ImGui::MenuItem("Ray-Traced Reflection (Universal Low-Spec)")) {
+                    curObj.reflection.enabled = true;
+                    curObj.reflection.intensity = 1.2f;
+                    settings.rayTracing = true;
+                    sceneDirty = true;
+                    PushToast("Component Added", "Universal RT Reflection attached to " + curObj.name, 0);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Import Mesh / Material Asset...")) {
@@ -4221,9 +4300,47 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
             ImGui::SameLine(lblCol);
             Theme::GoldToggleSwitch("##SetGI", &settings.globalIllum);
 
+            /* [OLD CODE] Static toggle without low-spec tiers or compute LBVH options:
             ImGui::TextColored(C::TextSecondary, "Hardware Ray Tracing");
             ImGui::SameLine(lblCol);
             Theme::GoldToggleSwitch("##SetRT", &settings.rayTracing);
+            */
+            ImGui::TextColored(C::TextSecondary, "Universal RT Reflections");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetRT", &settings.rayTracing);
+
+            ImGui::TextColored(C::TextSecondary, "RT Low-Spec Quality Tier");
+            ImGui::SameLine(lblCol);
+            const char* rtTiers[] = {
+                "Ultra-Low / iGPU (1/16x Checker)",
+                "Balanced Low-Spec (1/8x Checker)",
+                "High (1/4x Half-Res Full)",
+                "Ultra (Half-Res HQ 24-Step)"
+            };
+            ImGui::Combo("##SetRTQual", &settings.rtQuality, rtTiers, IM_ARRAYSIZE(rtTiers));
+
+            ImGui::TextColored(C::TextSecondary, "RT Trace Backend");
+            ImGui::SameLine(lblCol);
+            const char* rtBackends[] = {
+                "Auto Universal (SSR -> Software LBVH)",
+                "Pure Software Compute LBVH",
+                "SSR-Only (Minimal GPU)"
+            };
+            ImGui::Combo("##SetRTBack", &settings.rtBackendMode, rtBackends, IM_ARRAYSIZE(rtBackends));
+
+            ImGui::TextColored(C::TextSecondary, "RT Temporal Denoiser");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetRTDen", &settings.rtDenoiser);
+
+            ImGui::TextColored(C::TextSecondary, "Global Gloss Auto-RT");
+            ImGui::SameLine(lblCol);
+            Theme::GoldToggleSwitch("##SetRTGlob", &settings.rtGlobalGloss);
+
+            ImGui::TextColored(C::TextMuted, "RT Engine");
+            ImGui::SameLine(lblCol);
+            ImGui::TextColored(C::GoldHover, "%s | BVH: %u nodes (%.2f ms)",
+                settings.detectedHwRayQuery ? "Compute LBVH + HW RayQuery Ready" : "Universal Compute LBVH (No RTX Needed)",
+                rtTelemetry.bvhNodeCount, rtTelemetry.bvhBuildMs);
 
             ImGui::TextColored(C::TextSecondary, "Frame Generation");
             ImGui::SameLine(lblCol);

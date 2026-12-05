@@ -362,7 +362,23 @@ void GraphicsDevice::pickPhysicalDevice(VkSurfaceKHR surface) {
     
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(physicalDevice, &props);
-    LOG_INFO("RHI: Selected Best GPU: " + std::string(props.deviceName));
+    physicalDeviceName = props.deviceName;
+    integratedGpu = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+
+    // [PHASE C - v0.5.0] Probe optional VK_KHR_ray_query + VK_KHR_acceleration_structure capability
+    uint32_t extCount = 0;
+    vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extCount, nullptr);
+    std::vector<VkExtensionProperties> exts(extCount);
+    vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extCount, exts.data());
+    bool hasRayQuery = false, hasAccelStruct = false;
+    for (const auto& e : exts) {
+        if (strcmp(e.extensionName, VK_KHR_RAY_QUERY_EXTENSION_NAME) == 0) hasRayQuery = true;
+        if (strcmp(e.extensionName, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) == 0) hasAccelStruct = true;
+    }
+    hwRayQuerySupported = (hasRayQuery && hasAccelStruct);
+    LOG_INFO("RHI: Selected Best GPU: " + physicalDeviceName
+        + " | Type=" + (integratedGpu ? "Integrated(Low-Spec)" : "Discrete")
+        + " | HW_RayQuery=" + (hwRayQuerySupported ? "Capable" : "Universal-Compute-LBVH"));
 }
 
 void GraphicsDevice::createLogicalDevice(VkSurfaceKHR surface) {

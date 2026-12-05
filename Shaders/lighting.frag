@@ -15,6 +15,8 @@ layout(set = 1, binding = 7) uniform ShadowUBO {
     mat4 cascadeViewProj[3];
     vec4 cascadeSplits; // x,y,z = view-space split depths, w = normal/depth bias
 } shadowUbo;
+// [PHASE C - v0.5.0] Universal Low-Spec Ray-Traced Reflection Buffer (Half-Res Bilinear Upscaled)
+layout(set = 1, binding = 8) uniform sampler2D samplerReflection;
 
 // Clustered Lighting SSBOs (Set 2 from LightCulling)
 // [OLD CODE] 32-byte Point-only light struct:
@@ -396,7 +398,13 @@ void main() {
     vec3 envRefl = mix(atmo.groundAndFogStart.rgb * 1.2, atmo.skyHorizonAndAmbient.rgb * 1.35 + atmo.skyZenithAndFogDensity.rgb * 0.6, pow(reflHemi, 0.7)) * ambScale;
     float envSun = pow(max(dot(R, L), 0.0), mix(64.0, 4.0, roughness));
     envRefl += ubo.lightColor * envSun * (1.0 - roughness) * 0.45 * clamp(ubo.lightIntensity * 0.4, 0.0, 2.0);
-    vec3 ambientSpec = kS_amb * envRefl * (1.0 - roughness * 0.75) * ao * ssao;
+
+    // [PHASE C - v0.5.0] Blend Real-Time Hybrid Ray-Traced Reflection (SSR -> Compute LBVH)
+    // [OLD CODE] vec3 ambientSpec = kS_amb * envRefl * (1.0 - roughness * 0.75) * ao * ssao;
+    vec4 rtSample = texture(samplerReflection, inUV);
+    vec3 finalEnvRefl = mix(envRefl, rtSample.rgb, clamp(rtSample.a, 0.0, 1.0));
+    vec3 specTint = mix(kS_amb, max(kS_amb, vec3(0.28 + 0.65 * (1.0 - roughness))), clamp(rtSample.a, 0.0, 1.0) * (1.0 - roughness * 0.6));
+    vec3 ambientSpec = specTint * finalEnvRefl * (1.0 - roughness * 0.72) * mix(ao * ssao, 1.0, clamp(rtSample.a * 0.65, 0.0, 0.65));
 
     vec3 ambient = ambientDiffuse + ambientSpec;
     vec3 emissive = Albedo * emissiveStrength;

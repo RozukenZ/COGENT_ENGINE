@@ -544,6 +544,10 @@ void CogentRuntime::initResources() {
     m_lightCulling = std::make_unique<LightCulling>(m_graphicsDevice, *m_pipelineCache);
     m_lightCulling->init(m_swapchainExtent, 1024);
 
+    m_reflectionPass = std::make_unique<Cogent::Renderer::RT::ReflectionPass>(m_graphicsDevice, m_swapchainExtent);
+    m_reflectionPass->init(m_cameraLayout);
+    m_reflectionPass->updateGBufferDescriptors(m_gBuffer);
+
     m_hdrPipeline = std::make_unique<Cogent::Renderer::HDRPipeline>(m_graphicsDevice, *m_shaderSystem, *m_pipelineCache);
     m_hdrPipeline->init(m_swapchainExtent, VK_NULL_HANDLE);
 
@@ -556,7 +560,9 @@ void CogentRuntime::initResources() {
         m_shadowPass->getShadowImageView(),
         m_shadowPass->getSampler(),
         m_shadowPass->getShadowUBO(0),
-        m_shadowPass->getShadowUBO(1));
+        m_shadowPass->getShadowUBO(1),
+        m_reflectionPass->getOutputView(),
+        m_reflectionPass->getLinearSampler());
 
     m_taaPass = std::make_unique<Cogent::Renderer::TAAPass>(m_graphicsDevice, *m_pipelineCache);
     m_taaPass->init(m_swapchainExtent);
@@ -738,7 +744,8 @@ void CogentRuntime::buildInstanceBatches(uint32_t frameIndex) {
             inst.prevModel    = obj->prevModel;
             inst.color        = obj->color;
             inst.pbrParams    = glm::vec4(obj->metallic, obj->roughness, obj->emissive, static_cast<float>(obj->id));
-            inst.materialData = glm::uvec4(obj->materialID, 0u, 0u, 0u);
+            // [OLD CODE] inst.materialData = glm::uvec4(obj->materialID, 0u, 0u, 0u);
+            inst.materialData = glm::uvec4(obj->materialID, 0u, 0u, obj->packReflectionFlags());
             m_instanceScratch.push_back(inst);
         }
         uint32_t cnt = static_cast<uint32_t>(m_instanceScratch.size()) - first;
@@ -891,6 +898,23 @@ void CogentRuntime::recordCommandBuffer(VkCommandBuffer cmd, uint32_t imageIndex
         VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
     }
+    if (m_reflectionPass) {
+        m_reflectionPass->execute(
+            cmd,
+            m_cameraSets[m_currentFrame],
+            m_currentFrame,
+            m_settings.rayTracing,
+            m_settings.rtQuality,
+            m_settings.rtBackendMode,
+            m_settings.rtDenoiser,
+            m_settings.rtGlobalGloss,
+            glm::vec3(m_settings.skyZenith[0], m_settings.skyZenith[1], m_settings.skyZenith[2]),
+            glm::vec3(m_settings.skyHorizon[0], m_settings.skyHorizon[1], m_settings.skyHorizon[2]),
+            glm::vec3(m_settings.skyGround[0], m_settings.skyGround[1], m_settings.skyGround[2]),
+            m_settings.ambientIntensity,
+            glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f)),
+            m_settings.sunIntensity);
+    }
     if (m_vfxSystem && m_vfxSystem->getActiveParticleCount() > 0) {
         m_vfxSystem->dispatchCompute(cmd, m_deltaTime, static_cast<float>(glfwGetTime()));
     }
@@ -989,6 +1013,9 @@ void CogentRuntime::drawFrame() {
     m_visibility->cull(m_gameObjects, m_visibleObjects);
     buildInstanceBatches(m_currentFrame);
     updateUniformBuffer(m_currentFrame);
+    if (m_reflectionPass && m_settings.rayTracing) {
+        m_reflectionPass->updateSceneBVH(m_gameObjects, m_currentFrame);
+    }
 
     vkResetFences(dev, 1, &m_inFlightFences[m_currentFrame]);
     vkResetCommandBuffer(m_commandBuffers[m_currentFrame], 0);
@@ -1100,6 +1127,7 @@ void CogentRuntime::cleanup() {
 
     m_vfxSystem.reset();
     m_taaPass.reset();
+    m_reflectionPass.reset();
     m_deferredLighting.reset();
     m_hdrPipeline.reset();
     m_lightCulling.reset();

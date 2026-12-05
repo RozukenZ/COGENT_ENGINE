@@ -25,11 +25,19 @@ public:
     // Sets up the pipeline and descriptors
     void init(VkDescriptorSetLayout globalLayout, VkDescriptorSetLayout clusterLayout); 
     
-    // Updates descriptors with G-Buffer, SSS, SSAO, CSM shadow map & double-buffered ShadowUBO
+    // Updates descriptors with G-Buffer, SSS, SSAO, CSM shadow map, ShadowUBO & Phase C RT Reflection
+    /* [OLD CODE] 8-binding signature before Phase C RT Reflection:
     void updateDescriptorSets(const GBuffer& gbuffer, VkImageView ssaoMask,
                               VkImageView sssMask,
                               VkImageView shadowMapView, VkSampler shadowSampler,
                               VkBuffer shadowUbo0, VkBuffer shadowUbo1);
+    */
+    void updateDescriptorSets(const GBuffer& gbuffer, VkImageView ssaoMask,
+                              VkImageView sssMask,
+                              VkImageView shadowMapView, VkSampler shadowSampler,
+                              VkBuffer shadowUbo0, VkBuffer shadowUbo1,
+                              VkImageView rtReflectionView = VK_NULL_HANDLE,
+                              VkSampler rtReflectionSampler = VK_NULL_HANDLE);
 
     // [OLD CODE] void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0);
     void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0, const AtmospherePushConstant* atmosphere = nullptr);

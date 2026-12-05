@@ -172,6 +172,9 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\DeferredLightingPass.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\RayTracing\ReflectionPass.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\ShadowPass.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -286,6 +289,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\RayTracing\ReflectionPass.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

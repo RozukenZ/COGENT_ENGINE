@@ -15,6 +15,7 @@ layout(location = 4) out vec4 currClipPos;
 layout(location = 5) out vec4 prevClipPos;
 layout(location = 6) out vec4 fragPbrParams;
 layout(location = 7) flat out uint fragAlbedoTexIdx;
+layout(location = 8) flat out uint fragReflFlags;
 
 // UBO Camera (Set 0) - Must match C++ CameraUBO struct exactly
 layout(set = 0, binding = 0) uniform CameraUBO {
@@ -68,6 +69,7 @@ void main() {
     fragTexCoord = inTexCoord;
     fragPbrParams = inst.pbrParams;
     fragAlbedoTexIdx = inst.materialData.y;
+    fragReflFlags = inst.materialData.w;
 
     // [OLD BUG] currClipPos used jittered ubo.proj while prevClipPos used unjittered ubo.prevProj,
     // causing non-zero motion vectors on stationary objects and TAA smearing!

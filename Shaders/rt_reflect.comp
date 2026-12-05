@@ -1,0 +1,364 @@
+#version 450
+
+// [PHASE C - v0.5.0-alpha] Universal Low-Spec Hybrid Ray-Traced Reflection Shader
+// Tier 0: Per-Actor ReflectionComponent Early-Out (0 rays on matte/non-reflective actors!)
+// Tier 1: Fast Screen-Space Raymarch (SSR-First)
+// Tier 2: Off-Screen Morton-Sorted Software Compute LBVH Ray Tracing (Works on ANY GPU, including Intel UHD!)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform CameraUBO {
+    mat4 view;
+    mat4 proj;
+    mat4 prevView;
+    mat4 prevProj;
+    vec3 viewPos;
+    float time;
+    float deltaTime;
+    float jitterX;
+    float jitterY;
+    float _pad3;
+    vec3 lightDirection;
+    float _pad4;
+    vec3 lightColor;
+    float lightIntensity;
+    uvec4 gridDimensions;
+    vec2 screenDimensions;
+    float zNear;
+    float zFar;
+} ubo;
+
+struct RTPrimitive {
+    vec4 boundsMinAndType;   // xyz = aabbMin, w = shapeType (0=Box, 1=Sphere)
+    vec4 boundsMaxAndEmiss;  // xyz = aabbMax, w = emissiveStrength
+    vec4 albedoAndRoughness; // rgb = linear albedo, w = roughness
+    vec4 centerAndRadius;    // xyz = center, w = sphere radius (or metallic)
+};
+
+struct LBVHNode {
+    vec3 bMin;
+    int  leftChild;  // >= 0 internal; < 0 leaf => primIdx = -(leftChild + 1)
+    vec3 bMax;
+    int  rightChild;
+};
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D outRawRefl;
+layout(set = 1, binding = 1) uniform sampler2D gPosition;
+layout(set = 1, binding = 2) uniform sampler2D gNormal;   // w = ReflectionComponent intensity (0 = off)
+layout(set = 1, binding = 3) uniform sampler2D gAlbedo;
+layout(set = 1, binding = 4) uniform sampler2D gMaterial; // r=metallic, g=roughness, b=ao, a=emissive/32
+
+layout(std430, set = 1, binding = 5) readonly buffer RTPrimSSBO {
+    RTPrimitive primitives[];
+};
+
+layout(std430, set = 1, binding = 6) readonly buffer LBVHSSBO {
+    LBVHNode nodes[];
+};
+
+layout(push_constant) uniform ReflectionPC {
+    vec4  skyZenithAndAmbient;  // rgb=zenith, w=ambientStrength
+    vec4  skyHorizonAndMaxDist; // rgb=horizon, w=maxRayDist
+    vec4  skyGroundAndRoughCut; // rgb=ground, w=roughnessCutoff
+    uvec4 dimsAndFlags;         // x=halfW, y=halfH, z=frameIdx, w=flags
+    uvec4 bvhCounts;            // x=nodeCount, y=primCount, z=fullW, w=fullH
+    vec4  sunDirAndIntensity;   // xyz=sunTravelDir, w=sunIntensity
+} pc;
+
+// Fast Interleaved Gradient Noise for glossy ray jitter (deterministic & temporally stable)
+float ign(vec2 p, uint frame) {
+    vec2 q = p + vec2(float(frame & 63u) * 5.588238);
+    return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715))));
+}
+
+vec3 evalSky(vec3 dir) {
+    float up = clamp(dir.z, -1.0, 1.0);
+    vec3 zenith  = pc.skyZenithAndAmbient.rgb;
+    vec3 horizon = pc.skyHorizonAndMaxDist.rgb;
+    vec3 ground  = pc.skyGroundAndRoughCut.rgb;
+    float amb    = max(pc.skyZenithAndAmbient.w, 0.0);
+    vec3 skyCol = (up >= 0.0)
+        ? mix(horizon, zenith, pow(up, 0.55))
+        : mix(horizon * 0.45, ground, clamp(-up * 4.0, 0.0, 1.0));
+    vec3 sunTo = normalize(-pc.sunDirAndIntensity.xyz);
+    float sunDot = max(dot(dir, sunTo), 0.0);
+    skyCol += ubo.lightColor * (pow(sunDot, 96.0) * 1.2 + pow(sunDot, 10.0) * 0.14)
+            * clamp(pc.sunDirAndIntensity.w * 0.4, 0.0, 2.0);
+    return skyCol * max(amb, 0.35);
+}
+
+// Fast slab Ray-AABB test returning entry distance (or 1e30 on miss)
+float intersectAABB(vec3 ro, vec3 invDir, vec3 bMin, vec3 bMax, float tMax) {
+    vec3 t0 = (bMin - ro) * invDir;
+    vec3 t1 = (bMax - ro) * invDir;
+    vec3 tNear = min(t0, t1);
+    vec3 tFar  = max(t0, t1);
+    float tEnter = max(max(tNear.x, tNear.y), max(tNear.z, 0.002));
+    float tExit  = min(min(tFar.x,  tFar.y),  min(tFar.z,  tMax));
+    return (tEnter <= tExit) ? tEnter : 1e30;
+}
+
+bool intersectBoxExact(vec3 ro, vec3 invDir, vec3 bMin, vec3 bMax, float tMax, out float outT, out vec3 outN) {
+    vec3 t0 = (bMin - ro) * invDir;
+    vec3 t1 = (bMax - ro) * invDir;
+    vec3 tNear = min(t0, t1);
+    vec3 tFar  = max(t0, t1);
+    float tEnter = max(max(tNear.x, tNear.y), tNear.z);
+    float tExit  = min(min(tFar.x,  tFar.y),  tFar.z);
+    if (tEnter > tExit || tExit < 0.002 || tEnter > tMax) return false;
+    outT = (tEnter > 0.002) ? tEnter : tExit;
+    vec3 hitP = ro + (1.0 / invDir) * outT;
+    vec3 center = 0.5 * (bMin + bMax);
+    vec3 halfE  = max(0.5 * (bMax - bMin), vec3(0.001));
+    vec3 d = (hitP - center) / halfE;
+    vec3 ad = abs(d);
+    if (ad.x > ad.y && ad.x > ad.z)      outN = vec3(sign(d.x), 0.0, 0.0);
+    else if (ad.y > ad.z)                outN = vec3(0.0, sign(d.y), 0.0);
+    else                                 outN = vec3(0.0, 0.0, sign(d.z));
+    return true;
+}
+
+bool intersectSphereExact(vec3 ro, vec3 rd, vec3 center, float radius, float tMax, out float outT, out vec3 outN) {
+    vec3 oc = ro - center;
+    float b = dot(oc, rd);
+    float c = dot(oc, oc) - radius * radius;
+    float disc = b * b - c;
+    if (disc < 0.0) return false;
+    float sq = sqrt(disc);
+    float t = -b - sq;
+    if (t < 0.002) t = -b + sq;
+    if (t < 0.002 || t > tMax) return false;
+    outT = t;
+    outN = normalize((ro + rd * t) - center);
+    return true;
+}
+
+vec3 shadeHit(vec3 albedo, vec3 N, float emissive) {
+    vec3 L = normalize(-pc.sunDirAndIntensity.xyz);
+    float NdotL = max(dot(N, L), 0.0);
+    float hemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
+    vec3 ambFill = mix(pc.skyGroundAndRoughCut.rgb, pc.skyHorizonAndMaxDist.rgb * 0.85, hemi)
+                 * max(pc.skyZenithAndAmbient.w, 0.25);
+    vec3 direct = albedo * ubo.lightColor * (pc.sunDirAndIntensity.w * NdotL * 0.35);
+    return albedo * ambFill + direct + albedo * emissive;
+}
+
+// Iterative Stack-Based LBVH Ray Traversal (Zero Recursion, Register-Friendly for iGPU!)
+vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
+    uint nodeCount = pc.bvhCounts.x;
+    uint primCount = pc.bvhCounts.y;
+    if (nodeCount == 0u || primCount == 0u) {
+        return evalSky(rd);
+    }
+
+    vec3 safeRd = vec3(
+        abs(rd.x) > 1e-6 ? rd.x : (rd.x >= 0.0 ? 1e-6 : -1e-6),
+        abs(rd.y) > 1e-6 ? rd.y : (rd.y >= 0.0 ? 1e-6 : -1e-6),
+        abs(rd.z) > 1e-6 ? rd.z : (rd.z >= 0.0 ? 1e-6 : -1e-6)
+    );
+    vec3 invDir = 1.0 / safeRd;
+
+    float bestT = maxDist;
+    vec3  bestN = vec3(0.0, 0.0, 1.0);
+    int   bestPrim = -1;
+
+    int stack[24];
+    int sp = 0;
+    stack[sp++] = 0;
+
+    int iterBudget = 48;
+    while (sp > 0 && iterBudget-- > 0) {
+        int nodeIdx = stack[--sp];
+        if (nodeIdx < 0 || uint(nodeIdx) >= nodeCount) continue;
+
+        LBVHNode node = nodes[nodeIdx];
+        if (intersectAABB(ro, invDir, node.bMin, node.bMax, bestT) >= bestT) continue;
+
+        if (node.leftChild < 0) {
+            int pIdx = -(node.leftChild + 1);
+            if (pIdx >= 0 && uint(pIdx) < primCount) {
+                RTPrimitive prim = primitives[pIdx];
+                float hitT;
+                vec3  hitN;
+                bool hit = false;
+                if (prim.boundsMinAndType.w > 0.5) {
+                    hit = intersectSphereExact(ro, rd, prim.centerAndRadius.xyz, prim.centerAndRadius.w, bestT, hitT, hitN);
+                } else {
+                    hit = intersectBoxExact(ro, invDir, prim.boundsMinAndType.xyz, prim.boundsMaxAndEmiss.xyz, bestT, hitT, hitN);
+                }
+                if (hit && hitT < bestT) {
+                    bestT = hitT;
+                    bestN = hitN;
+                    bestPrim = pIdx;
+                }
+            }
+        } else {
+            int lc = node.leftChild;
+            int rc = node.rightChild;
+            float tL = (lc >= 0 && uint(lc) < nodeCount) ? intersectAABB(ro, invDir, nodes[lc].bMin, nodes[lc].bMax, bestT) : 1e30;
+            float tR = (rc >= 0 && uint(rc) < nodeCount) ? intersectAABB(ro, invDir, nodes[rc].bMin, nodes[rc].bMax, bestT) : 1e30;
+            // Push farther child first so nearer child is popped first!
+            if (tL < tR) {
+                if (tR < bestT && sp < 24) stack[sp++] = rc;
+                if (tL < bestT && sp < 24) stack[sp++] = lc;
+            } else {
+                if (tL < bestT && sp < 24) stack[sp++] = lc;
+                if (tR < bestT && sp < 24) stack[sp++] = rc;
+            }
+        }
+    }
+
+    if (bestPrim >= 0) {
+        RTPrimitive hp = primitives[bestPrim];
+        return shadeHit(hp.albedoAndRoughness.rgb, bestN, hp.boundsMaxAndEmiss.w);
+    }
+    return evalSky(rd);
+}
+
+// Tier 1: Lightweight Screen-Space Reflection Raymarch (SSR-First)
+bool traceSSR(vec3 worldPos, vec3 R, int maxSteps, float maxDist, out vec3 hitColor, out float hitWeight) {
+    hitColor = vec3(0.0);
+    hitWeight = 0.0;
+
+    mat4 vp = ubo.proj * ubo.view;
+    float stepSize = 0.22;
+    float travel = 0.14;
+
+    for (int i = 0; i < maxSteps; ++i) {
+        vec3 sampleWorld = worldPos + R * travel;
+        vec4 clip = vp * vec4(sampleWorld, 1.0);
+        if (clip.w <= 0.05) break;
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = ndc.xy * 0.5 + 0.5;
+        if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || ndc.z < 0.0 || ndc.z > 1.0) {
+            break;
+        }
+
+        vec4 gP = texture(gPosition, uv);
+        if (gP.w > 0.5) {
+            float distToSurf = length(gP.xyz - sampleWorld);
+            float thickness = stepSize * 1.15 + 0.10;
+            if (distToSurf < thickness) {
+                // Verify ray hit an actual surface distinct from origin
+                if (length(gP.xyz - worldPos) > 0.16) {
+                    vec3 hitAlb = texture(gAlbedo, uv).rgb;
+                    vec3 hitN   = normalize(texture(gNormal, uv).rgb + vec3(1e-5));
+                    float hitEm = texture(gMaterial, uv).a * 32.0;
+                    hitColor = shadeHit(hitAlb, hitN, hitEm);
+
+                    vec2 edge = smoothstep(vec2(0.01), vec2(0.10), uv)
+                              * (1.0 - smoothstep(vec2(0.90), vec2(0.99), uv));
+                    hitWeight = clamp(edge.x * edge.y, 0.0, 1.0);
+                    return true;
+                }
+            }
+        }
+        travel += stepSize;
+        stepSize *= 1.16; // Exponential march covers far scenes in few steps
+        if (travel > maxDist) break;
+    }
+    return false;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outDims = ivec2(pc.dimsAndFlags.xy);
+    if (px.x >= outDims.x || px.y >= outDims.y) return;
+
+    uint frameIdx    = pc.dimsAndFlags.z;
+    uint flags       = pc.dimsAndFlags.w;
+    uint qualityTier = flags & 3u;
+    uint backendMode = (flags >> 2u) & 3u;
+    bool globalGloss = ((flags >> 5u) & 1u) != 0u;
+
+    // Low-spec Checkerboard Temporal Sub-Sampling (0=1/16th iGPU, 1=1/8th Balanced, 2/3=Full Half-Res)
+    if (qualityTier == 0u) {
+        if ((uint(px.x) & 1u) != (frameIdx & 1u) || (uint(px.y) & 1u) != ((frameIdx >> 1u) & 1u)) {
+            imageStore(outRawRefl, px, vec4(0.0, 0.0, 0.0, -1.0));
+            return;
+        }
+    } else if (qualityTier == 1u) {
+        if (((uint(px.x) + uint(px.y)) & 1u) != (frameIdx & 1u)) {
+            imageStore(outRawRefl, px, vec4(0.0, 0.0, 0.0, -1.0));
+            return;
+        }
+    }
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(outDims);
+    vec4 posSample  = texture(gPosition, uv);
+    vec4 normSample = texture(gNormal, uv);
+    if (posSample.w < 0.5 || length(normSample.rgb) < 0.01) {
+        imageStore(outRawRefl, px, vec4(0.0));
+        return;
+    }
+
+    vec4 matSample = texture(gMaterial, uv);
+    float metallic  = matSample.r;
+    float roughness = matSample.g;
+
+    // Per-Actor Opt-In ReflectionComponent Mask packed in gNormal.w!
+    float reflIntensity = normSample.w;
+    if (reflIntensity <= 0.001) {
+        if (globalGloss && (metallic > 0.35 || roughness < 0.22)) {
+            reflIntensity = clamp(metallic * 0.85 + (1.0 - roughness) * 0.35, 0.0, 1.0);
+        } else {
+            imageStore(outRawRefl, px, vec4(0.0));
+            return;
+        }
+    }
+
+    if (roughness > pc.skyGroundAndRoughCut.w) {
+        imageStore(outRawRefl, px, vec4(0.0));
+        return;
+    }
+
+    vec3 W = posSample.xyz;
+    vec3 N = normalize(normSample.rgb);
+    vec3 V = normalize(ubo.viewPos - W);
+    vec3 R = reflect(-V, N);
+
+    // Subtle roughness cone perturbation for glossy surfaces (zero cost, denoised smoothly!)
+    if (roughness > 0.08) {
+        float n1 = ign(vec2(px), frameIdx) * 2.0 - 1.0;
+        float n2 = ign(vec2(px) + vec2(17.0, 31.0), frameIdx) * 2.0 - 1.0;
+        vec3 upRef = (abs(N.z) < 0.95) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(upRef, N));
+        vec3 B = cross(N, T);
+        float spread = roughness * roughness * 0.22;
+        R = normalize(R + (T * n1 + B * n2) * spread);
+        if (dot(R, N) < 0.02) R = reflect(-V, N);
+    }
+
+    vec3 rayOrigin = W + N * 0.05;
+    float maxDist  = pc.skyHorizonAndMaxDist.w;
+    int ssrSteps   = (qualityTier == 3u) ? 24 : ((qualityTier == 0u) ? 10 : 14);
+
+    vec3 finalColor = vec3(0.0);
+    if (backendMode == 1u) {
+        // Pure Software Compute LBVH (True Off-Screen Ray Tracing)
+        finalColor = traceLBVH(rayOrigin, R, maxDist);
+    } else if (backendMode == 2u) {
+        // Ultra-Light SSR-Only + Procedural Sky Fallback
+        vec3 ssrCol; float ssrW;
+        if (traceSSR(rayOrigin, R, ssrSteps, maxDist * 0.6, ssrCol, ssrW)) {
+            finalColor = mix(evalSky(R), ssrCol, ssrW);
+        } else {
+            finalColor = evalSky(R);
+        }
+    } else {
+        // Auto Universal Hybrid: SSR-First -> Software Compute LBVH Fallback on Miss/Screen Edge!
+        vec3 ssrCol; float ssrW;
+        if (traceSSR(rayOrigin, R, ssrSteps, maxDist * 0.55, ssrCol, ssrW)) {
+            if (ssrW > 0.92) {
+                finalColor = ssrCol; // Zero BVH rays needed!
+            } else {
+                vec3 bvhCol = traceLBVH(rayOrigin, R, maxDist);
+                finalColor = mix(bvhCol, ssrCol, ssrW);
+            }
+        } else {
+            finalColor = traceLBVH(rayOrigin, R, maxDist);
+        }
+    }
+
+    float confidence = clamp(reflIntensity, 0.0, 1.0) * (1.0 - smoothstep(pc.skyGroundAndRoughCut.w * 0.7, pc.skyGroundAndRoughCut.w, roughness));
+    imageStore(outRawRefl, px, vec4(finalColor * max(reflIntensity, 0.0), confidence));
+}

@@ -469,6 +469,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\Graph\RenderGraph.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\HDRPipeline.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\DeferredLightingPass.cpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\RayTracing\ReflectionPass.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\RayTracing\ReflectionPass.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\ShadowPass.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\Lighting\LightCulling.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\ScreenSpaceShadows.cpp" />

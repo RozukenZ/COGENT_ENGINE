@@ -32,6 +32,11 @@ public:
     VkCommandPool getCommandPool() const { return commandPool; }
     VmaAllocator getAllocator() const { return allocator; }
 
+    // [PHASE C - v0.5.0] Universal Hardware Capability Probes (RTX RayQuery vs Universal Compute LBVH)
+    bool isHwRayQuerySupported() const { return hwRayQuerySupported; }
+    bool isIntegratedGpu() const { return integratedGpu; }
+    const std::string& getDeviceName() const { return physicalDeviceName; }
+
     // Helper functions
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
     VkCommandBuffer beginSingleTimeCommands();
@@ -68,4 +73,9 @@ private:
 
     bool enableValidationLayers;
     bool validationLayersActive = false;
+
+    // [PHASE C - v0.5.0] Detected GPU capabilities for adaptive RT reflections
+    bool hwRayQuerySupported = false;
+    bool integratedGpu = false;
+    std::string physicalDeviceName = "Vulkan GPU";
 };

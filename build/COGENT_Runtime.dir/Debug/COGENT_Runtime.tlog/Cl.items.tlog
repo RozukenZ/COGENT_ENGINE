@@ -11,6 +11,7 @@ D:\MyProject\Backup_COGENT_ENGINE\Renderer\GBuffer.cpp;D:\MyProject\Backup_COGEN
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\RenderPipeline.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\RenderPipeline.obj
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\HDRPipeline.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\HDRPipeline.obj
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\DeferredLightingPass.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\DeferredLightingPass.obj
+D:\MyProject\Backup_COGENT_ENGINE\Renderer\RayTracing\ReflectionPass.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\ReflectionPass.obj
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\ShadowPass.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\ShadowPass.obj
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\Lighting\LightCulling.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\LightCulling.obj
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\ScreenSpaceShadows.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Debug\ScreenSpaceShadows.obj

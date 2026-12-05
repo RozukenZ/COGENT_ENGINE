@@ -91,6 +91,16 @@ public:
                     << obj.audio.maxDistance << " "
                     << (obj.audio.clipPath.empty() ? "-" : obj.audio.clipPath) << "\n";
             }
+            if (obj.reflection.enabled || !obj.reflection.visibleInRT) {
+                out << "REFLECTION "
+                    << (obj.reflection.enabled ? 1 : 0) << " "
+                    << static_cast<int>(obj.reflection.mode) << " "
+                    << obj.reflection.intensity << " "
+                    << obj.reflection.roughnessCutoff << " "
+                    << obj.reflection.maxDistance << " "
+                    << (obj.reflection.receiveRT ? 1 : 0) << " "
+                    << (obj.reflection.visibleInRT ? 1 : 0) << "\n";
+            }
         }
 
         out.close();
@@ -201,6 +211,14 @@ public:
                 current.audio.playOnAwake = (aw != 0);
                 current.audio.spatial3D   = (sp != 0);
                 if (cp != "-") current.audio.clipPath = cp;
+            } else if (tag == "REFLECTION" && hasCurrent) {
+                int en = 0, md = 0, rcv = 1, vis = 1;
+                ss >> en >> md >> current.reflection.intensity >> current.reflection.roughnessCutoff
+                   >> current.reflection.maxDistance >> rcv >> vis;
+                current.reflection.enabled     = (en != 0);
+                current.reflection.mode        = static_cast<GameObject::ReflectionMode>(md);
+                current.reflection.receiveRT   = (rcv != 0);
+                current.reflection.visibleInRT = (vis != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);
