@@ -47,7 +47,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -60,9 +61,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestBP(testBlueprint),
       startWithStressLuau(stressTestLuau),
       startWithTestAnim(testAnimation),
-      startWithTestAudio(testAudio)
+      startWithTestAudio(testAudio),
+      startWithStressVFX(stressTestVFX)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -453,6 +455,13 @@ void CogentEngine::initResources() {
     audioEngine.init(sr);
     editorUI.audioEngine = &audioEngine;
 
+    // [PHASE 9] Initialize Vulkan Compute GPU VFX System (65,536 HDR Particles)
+    if (hdrPipeline) {
+        vfxSystem = std::make_unique<Cogent::Renderer::VFX::VFXSystem>(graphicsDevice);
+        vfxSystem->init(descriptorSetLayout, hdrPipeline->getHDRRenderPass());
+        editorUI.vfxSystem = vfxSystem.get();
+    }
+
     if (startWithStress5k) {
         spawnStressTest5000();
     } else if (startWithStressPhys) {
@@ -465,6 +474,8 @@ void CogentEngine::initResources() {
         runAnimationPhase7SelfTest();
     } else if (startWithTestAudio) {
         runAudioPhase8SelfTest();
+    } else if (startWithStressVFX) {
+        spawnStressTestVFX50k();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1187,6 +1198,18 @@ void CogentEngine::runAudioPhase8SelfTest() {
     editorUI.isPlaying = true;
 }
 
+void CogentEngine::spawnStressTestVFX50k() {
+    if (!vfxSystem) return;
+    vfxSystem->applyPreset(Cogent::Renderer::VFX::VFXPresetId::GoldSparks, false);
+    auto& vc = vfxSystem->getConfig();
+    vc.particleCount = 50000;
+    vc.emitterPos    = glm::vec3(0.0f, 0.0f, 1.4f);
+    vc.emitRadius    = 0.45f;
+    vc.enabled       = true;
+    vfxSystem->requestBurst();
+    LOG_INFO("Phase 9 GPU VFX Stress Test Started: 50,000 Vulkan Compute HDR Particles (1 Dispatch + 1 Draw Call).");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1414,6 +1437,16 @@ void CogentEngine::mainLoop() {
             editorUI.requestSpawnStressLuau = false;
             spawnStressTestLuau1000();
         }
+        if (editorUI.requestSpawnStressVFX) {
+            editorUI.requestSpawnStressVFX = false;
+            spawnStressTestVFX50k();
+        }
+        if (vfxSystem) {
+            auto& vc = vfxSystem->getConfig();
+            if (vc.attachedActorIdx >= 0 && vc.attachedActorIdx < static_cast<int>(gameObjects.size())) {
+                vc.emitterPos = glm::vec3(gameObjects[vc.attachedActorIdx].model[3]);
+            }
+        }
         // [PHASE 2] Process Drag-and-Drop files from OS Explorer & EditorUI Import Modal
         if (!pendingDroppedFiles.empty()) {
             auto files = std::move(pendingDroppedFiles);
@@ -1490,6 +1523,23 @@ void CogentEngine::mainLoop() {
                 luauFrames = 0;
             }
         }
+        if (startWithStressVFX && vfxSystem) {
+            static float vfxLogAccum = 0.0f;
+            static uint32_t vfxFrames = 0;
+            vfxLogAccum += deltaTime;
+            vfxFrames++;
+            if (vfxLogAccum >= 1.0f) {
+                float avgFps = static_cast<float>(vfxFrames) / vfxLogAccum;
+                char vBuf[220];
+                snprintf(vBuf, sizeof(vBuf), "[STRESS-VFX] FPS=%d | Particles=%u | ComputeDispatches=1 | VFXDrawCalls=1 | TotalDraws=%u",
+                    static_cast<int>(avgFps),
+                    vfxSystem->getActiveParticleCount(),
+                    lastGbufferDrawCalls + lastShadowDrawCalls + 1u);
+                LOG_INFO(std::string(vBuf));
+                vfxLogAccum = 0.0f;
+                vfxFrames = 0;
+            }
+        }
 
         // F11 shortcut toggles Borderless Fullscreen <-> Windowed anywhere!
         bool f11Now = (glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS);
@@ -1521,6 +1571,9 @@ void CogentEngine::mainLoop() {
         luauCtx.onSetAnimTime = [this](float t) { animationController.setTime(t); };
         luauCtx.onPlayAudio  = [this](const std::string& clip, float vol, bool sp, glm::vec3 pos) {
             return audioEngine.playOneShot(clip, AudioBusType::SFX, vol, sp, pos);
+        };
+        luauCtx.onSpawnVFX   = [this](const std::string& fx, glm::vec3 pos, uint32_t count) {
+            if (vfxSystem) vfxSystem->triggerBurst(fx, pos, count);
         };
 
         const bool playOrPaused = (currentState == AppState::EDITOR) && (editorUI.isPlaying || editorUI.isPlayPaused());
@@ -1812,6 +1865,7 @@ void CogentEngine::cleanup() {
     ssao.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
+    vfxSystem.reset();
     hdrPipeline.reset();
     shaderSystem.reset();
     streamer.reset();
@@ -2098,6 +2152,9 @@ void CogentEngine::recreateSwapchain() {
 
     if (hdrPipeline) {
         hdrPipeline->resize(swapchainExtent);
+        if (vfxSystem) {
+            vfxSystem->recreateRenderPipeline(hdrPipeline->getHDRRenderPass());
+        }
     }
     if (lightCulling) {
         lightCulling->resize(swapchainExtent);
@@ -2853,6 +2910,10 @@ void CogentEngine::buildRenderGraph() {
         if (deferredLightingPass) {
             deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame);
         }
+        // [PHASE 9] Draw GPU Compute Particles additively directly into HDR_Color BEFORE TAA/Bloom/Tonemap!
+        if (vfxSystem && vfxSystem->getActiveParticleCount() > 0) {
+            vfxSystem->render(cmd, descriptorSets[currentFrame]);
+        }
         vkCmdEndRenderPass(cmd);
     };
 
@@ -2979,11 +3040,20 @@ void CogentEngine::buildRenderGraph() {
         }
     };
 
+    RenderPassNode vfxComputeNode{};
+    vfxComputeNode.name = "GPU VFX Compute Pass";
+    vfxComputeNode.execute = [this](VkCommandBuffer cmd, uint32_t imageIndex) {
+        if (vfxSystem && vfxSystem->getActiveParticleCount() > 0) {
+            vfxSystem->dispatchCompute(cmd, deltaTime, static_cast<float>(glfwGetTime()));
+        }
+    };
+
     renderGraph->addPass(shadowNode);
     renderGraph->addPass(gbufferPass);
     renderGraph->addPass(sssPass);
     renderGraph->addPass(ssaoPass);
     renderGraph->addPass(lightCullPass);
+    renderGraph->addPass(vfxComputeNode);
     renderGraph->addPass(lightingPass);
     renderGraph->addPass(taaNode);
     renderGraph->addPass(bloomPass);

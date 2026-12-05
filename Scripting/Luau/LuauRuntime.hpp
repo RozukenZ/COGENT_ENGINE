@@ -28,6 +28,8 @@ struct LuauExecContext {
     std::function<void(float)>                     onSetAnimTime;
     // [PHASE 8] Spatial Audio Bridge callable from Luau: Audio.play(clip, vol, [x, y, z])
     std::function<bool(const std::string&, float, bool, glm::vec3)> onPlayAudio;
+    // [PHASE 9] GPU Compute VFX Bridge callable from Luau: VFX.spawn(preset, x, y, z, [count])
+    std::function<void(const std::string&, glm::vec3, uint32_t)> onSpawnVFX;
 };
 
 // pImpl-isolated Sandboxed Luau Bytecode VM Runtime (Phase 6)

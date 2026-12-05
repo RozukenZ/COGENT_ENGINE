@@ -1,0 +1,135 @@
+#version 450
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct GPUParticle {
+    vec4 posLife;     // xyz = world position, w = remaining life (<=0 dead)
+    vec4 velMaxLife;  // xyz = velocity, w = max life
+    vec4 colorStart;  // rgb = HDR start color, a = start size
+    vec4 colorEnd;    // rgb = HDR end color, a = end size
+    vec4 params;      // x = seed, y = drag, z = ageNormalized, w = aliveFlag
+};
+
+layout(std430, set = 0, binding = 0) buffer ParticleBuffer {
+    GPUParticle particles[];
+};
+
+layout(push_constant) uniform VFXPush {
+    vec4 emitterPosCount; // xyz = emitter world pos, w = activeCount
+    vec4 emitterParams;   // x = dt, y = time, z = gravityZ, w = drag
+    vec4 spawnVelocity;   // xyz = base velocity, w = velocitySpread
+    vec4 shapeSize;       // x = emitRadius, y = startSize, z = endSize, w = swirlStrength
+    vec4 colorStart;      // rgb = HDR start color, a = minLife
+    vec4 colorEnd;        // rgb = HDR end color, a = maxLife
+    vec4 extra;           // x = turbulence, y = burstFlag, z = floorBounce, w = floorZ
+} pc;
+
+// Fast GPU PCG hash -> [0, 1)
+uint pcgHash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float rand01(inout uint seed) {
+    seed = pcgHash(seed);
+    return float(seed & 0x00FFFFFFu) / 16777216.0;
+}
+
+vec3 randSphere(inout uint seed) {
+    float u = rand01(seed) * 2.0 - 1.0;
+    float theta = rand01(seed) * 6.2831853;
+    float r = pow(rand01(seed), 0.3333333);
+    float s = sqrt(max(0.0, 1.0 - u * u));
+    return vec3(r * s * cos(theta), r * s * sin(theta), r * u);
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint activeCount = uint(pcgHash(0u) * 0u + max(0.0, pc.emitterPosCount.w));
+    if (idx >= particles.length()) return;
+
+    GPUParticle p = particles[idx];
+    if (idx >= activeCount) {
+        p.posLife.w = 0.0;
+        p.params.w  = 0.0;
+        particles[idx] = p;
+        return;
+    }
+
+    float dt = clamp(pc.emitterParams.x, 0.0, 0.05);
+    uint seed = idx * 1973u + uint(pc.emitterParams.y * 1000.0) * 9277u + 1337u;
+
+    bool shouldRespawn = (p.posLife.w <= 0.0) || (p.params.w < 0.5) || (pc.extra.y > 0.5);
+    if (shouldRespawn) {
+        vec3 offset = randSphere(seed) * max(0.02, pc.shapeSize.x);
+        vec3 jitter = randSphere(seed) * pc.spawnVelocity.w;
+
+        float minL = max(0.15, pc.colorStart.a);
+        float maxL = max(minL + 0.05, pc.colorEnd.a);
+        float maxLife = mix(minL, maxL, rand01(seed));
+        // Stagger initial spawn lifetime so 50K particles stream smoothly instead of pulsing together
+        float initialPhase = (pc.extra.y > 0.5) ? (0.85 + 0.15 * rand01(seed)) : rand01(seed);
+
+        p.posLife    = vec4(pc.emitterPosCount.xyz + offset, maxLife * initialPhase);
+        p.velMaxLife = vec4(pc.spawnVelocity.xyz + jitter, maxLife);
+        p.colorStart = vec4(pc.colorStart.rgb, pc.shapeSize.y);
+        p.colorEnd   = vec4(pc.colorEnd.rgb, pc.shapeSize.z);
+        p.params     = vec4(rand01(seed) * 6.2831853, pc.emitterParams.w, 1.0 - initialPhase, 1.0);
+        particles[idx] = p;
+        return;
+    }
+
+    // Integrate physics on GPU: gravity (Z-up), drag, vortex swirl, curl-like turbulence, floor bounce
+    vec3 pos = p.posLife.xyz;
+    vec3 vel = p.velMaxLife.xyz;
+
+    // Gravity along Z
+    vel.z += pc.emitterParams.z * dt;
+
+    // Swirl vortex around emitter Z axis
+    float swirl = pc.shapeSize.w;
+    if (abs(swirl) > 0.001) {
+        vec2 relXY = pos.xy - pc.emitterPosCount.xy;
+        float distXY = max(0.25, length(relXY));
+        vec2 tangent = vec2(-relXY.y, relXY.x) / distXY;
+        vel.xy += tangent * swirl * dt;
+    }
+
+    // Sinusoidal 3D turbulence field
+    float turb = pc.extra.x;
+    if (turb > 0.001) {
+        float t = pc.emitterParams.y * 2.2 + p.params.x;
+        vec3 curlForce = vec3(
+            sin(pos.y * 1.9 + t) * cos(pos.z * 1.4 - t * 0.7),
+            cos(pos.x * 1.9 - t) * sin(pos.z * 1.5 + t * 0.8),
+            sin(pos.x * 1.6 + pos.y * 1.6 + t * 0.6)
+        );
+        vel += curlForce * turb * dt;
+    }
+
+    // Exponential air drag
+    vel *= max(0.0, 1.0 - pc.emitterParams.w * dt);
+    pos += vel * dt;
+
+    // Optional floor bounce at Z = floorZ
+    float bounce = pc.extra.z;
+    float floorZ = pc.extra.w;
+    if (bounce > 0.01 && pos.z < floorZ) {
+        pos.z = floorZ;
+        vel.z = abs(vel.z) * bounce;
+        vel.xy *= 0.82;
+    }
+
+    float life = p.posLife.w - dt;
+    float ageNorm = clamp(1.0 - (life / max(0.05, p.velMaxLife.w)), 0.0, 1.0);
+
+    p.posLife    = vec4(pos, life);
+    p.velMaxLife.xyz = vel;
+    p.colorStart = vec4(pc.colorStart.rgb, pc.shapeSize.y);
+    p.colorEnd   = vec4(pc.colorEnd.rgb, pc.shapeSize.z);
+    p.params.z   = ageNorm;
+    p.params.w   = (life > 0.0) ? 1.0 : 0.0;
+
+    particles[idx] = p;
+}

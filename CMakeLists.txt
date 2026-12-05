@@ -93,6 +93,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
@@ -146,6 +150,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics"
     "${CMAKE_CURRENT_SOURCE_DIR}/Renderer"
     "${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX"
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/imgui"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ImGuizmo"

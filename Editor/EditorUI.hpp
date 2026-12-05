@@ -21,6 +21,7 @@
 #include "UI/ScriptEditorPanel.hpp"
 #include "UI/AnimationPanel.hpp"
 #include "UI/AudioPanel.hpp"
+#include "UI/VFXPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 
 enum class AppState {
@@ -69,6 +70,10 @@ public:
 
     // [PHASE 8] miniaudio 3D Spatial Audio Engine Bridge
     Cogent::Audio::AudioEngine* audioEngine = nullptr;
+
+    // [PHASE 9] Vulkan Compute GPU VFX System Bridge & Stress Trigger
+    Cogent::Renderer::VFX::VFXSystem* vfxSystem = nullptr;
+    bool requestSpawnStressVFX = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -203,12 +208,13 @@ private:
     int config_TextureQuality = 2; // High
     float config_RenderScale = 1.0f;
 
-    // Phase 3, 5, 6, 7 & 8 Modules
+    // Phase 3, 5, 6, 7, 8 & 9 Modules
     Cogent::Editor::UI::PropertyInspector propertyInspector;
     Cogent::Editor::UI::NodeCanvas nodeCanvas;
     Cogent::Editor::UI::ScriptEditorPanel scriptEditor;
     Cogent::Editor::UI::AnimationPanel animationPanel;
     Cogent::Editor::UI::AudioPanel audioPanel;
+    Cogent::Editor::UI::VFXPanel vfxPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

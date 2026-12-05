@@ -81,6 +81,7 @@ struct EngineSettings {
     bool  panelScriptEditor       = true;
     bool  panelAnimation          = true;
     bool  panelAudio              = true;
+    bool  panelVFX                = true;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO
