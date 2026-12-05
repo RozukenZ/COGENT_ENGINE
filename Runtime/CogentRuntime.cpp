@@ -772,24 +772,37 @@ void CogentRuntime::updateUniformBuffer(uint32_t frameIndex) {
     ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
     ubo.lightColor = glm::vec3(1.0f, 0.96f, 0.88f);
     ubo.lightIntensity = m_settings.sunIntensity;
-    ubo.gridDimensions = glm::uvec4(16, 9, 24, 0);
+
+    // [PHASE B - v0.4.2] Resolve primary Directional Sun & pack multi-type SceneLights (Dir/Point/Spot/Area)
+    std::vector<SceneLight> pts;
+    bool foundPrimaryDir = false;
+    for (const auto& o : m_gameObjects) {
+        if (!o.isLight || !o.visible) continue;
+        if (o.lightType == 0 && !foundPrimaryDir) {
+            foundPrimaryDir = true;
+            ubo.lightDirection = o.getLightDirection();
+            ubo.lightColor     = o.lightColor;
+            ubo.lightIntensity = o.lightIntensity;
+            continue;
+        }
+        SceneLight sl{};
+        sl.positionAndRadius = glm::vec4(glm::vec3(o.model[3]), std::max(1.0f, o.lightRange));
+        sl.colorAndIntensity = glm::vec4(o.lightColor, o.lightIntensity);
+        sl.directionAndType  = glm::vec4(o.getLightDirection(), static_cast<float>(o.lightType));
+        float cIn  = std::cos(glm::radians(std::clamp(o.lightInnerAngle, 1.0f, 88.0f)));
+        float cOut = std::cos(glm::radians(std::clamp(std::max(o.lightOuterAngle, o.lightInnerAngle + 1.0f), 2.0f, 89.0f)));
+        sl.spotAndAreaParams = glm::vec4(cIn, cOut, o.lightAreaWidth, o.lightAreaHeight);
+        pts.push_back(sl);
+    }
+    ubo.gridDimensions = glm::uvec4(16, 9, 24, static_cast<uint32_t>(pts.size()));
     ubo.screenDimensions = glm::vec2(m_swapchainExtent.width, m_swapchainExtent.height);
     ubo.zNear = 0.1f;
     ubo.zFar = 500.0f;
 
     std::memcpy(m_uboMapped[f], &ubo, sizeof(ubo));
 
-    // Update Clustered LightCulling UBO & Scene Point Lights
+    // Update Clustered LightCulling UBO & Scene Multi-Type Lights
     if (m_lightCulling) {
-        std::vector<PointLight> pts;
-        for (const auto& o : m_gameObjects) {
-            if (o.isLight && o.visible) {
-                PointLight pl{};
-                pl.positionAndRadius = glm::vec4(glm::vec3(o.model[3]), std::max(1.0f, o.lightRange));
-                pl.colorAndIntensity = glm::vec4(o.lightColor, o.lightIntensity);
-                pts.push_back(pl);
-            }
-        }
         m_lightCulling->updateLights(pts, f);
         LightCullingUBO lcu{};
         lcu.viewMatrix = view;
@@ -898,7 +911,13 @@ void CogentRuntime::recordCommandBuffer(VkCommandBuffer cmd, uint32_t imageIndex
         VkRect2D sc{ {0, 0}, m_swapchainExtent };
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &sc);
-        m_deferredLighting->execute(cmd, m_cameraSets[m_currentFrame], m_lightCulling->getDescriptorSet(m_currentFrame), m_currentFrame);
+        // [OLD CODE] m_deferredLighting->execute(cmd, m_cameraSets[m_currentFrame], m_lightCulling->getDescriptorSet(m_currentFrame), m_currentFrame);
+        AtmospherePushConstant rtAtmo{};
+        rtAtmo.skyZenithAndFogDensity = glm::vec4(m_settings.skyZenith[0], m_settings.skyZenith[1], m_settings.skyZenith[2], m_settings.fogDensity);
+        rtAtmo.skyHorizonAndAmbient   = glm::vec4(m_settings.skyHorizon[0], m_settings.skyHorizon[1], m_settings.skyHorizon[2], m_settings.ambientIntensity);
+        rtAtmo.groundAndFogStart      = glm::vec4(m_settings.skyGround[0], m_settings.skyGround[1], m_settings.skyGround[2], m_settings.fogStart);
+        rtAtmo.fogColorAndEnabled     = glm::vec4(m_settings.fogColor[0], m_settings.fogColor[1], m_settings.fogColor[2], m_settings.enableFog ? 1.0f : 0.0f);
+        m_deferredLighting->execute(cmd, m_cameraSets[m_currentFrame], m_lightCulling->getDescriptorSet(m_currentFrame), m_currentFrame, &rtAtmo);
         if (m_vfxSystem && m_vfxSystem->getActiveParticleCount() > 0) {
             m_vfxSystem->render(cmd, m_cameraSets[m_currentFrame]);
         }

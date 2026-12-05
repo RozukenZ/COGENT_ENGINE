@@ -99,6 +99,16 @@ public:
         const ImVec2& vpSize
     );
 
+    // [PHASE B - v0.4.2] Draws 3D Viewport Light Gizmos (Directional sun rays, Spot cones, Area rectangles, Point radius)
+    static void DrawLightGizmos(
+        ImDrawList* dl,
+        const std::vector<GameObject>& objects,
+        int selectedIndex,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize
+    );
+
     // One-click Canva-style alignment across selected actors (returns true if any moved)
     static bool AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode);
 

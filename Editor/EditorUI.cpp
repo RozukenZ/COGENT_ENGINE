@@ -1859,7 +1859,55 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Ground Plane"))   spawnSpecial(MESH_PLANE,    nullptr, false, false);
             ImGui::Separator();
             if (ImGui::MenuItem("Empty Actor (Group)")) spawnSpecial(MESH_EMPTY,  "Empty Actor", false, false);
+            /* [OLD CODE] Only Point Light could be spawned from Add Object menu:
             if (ImGui::MenuItem("Point Light"))         spawnSpecial(MESH_SPHERE, "Point Light", true, false);
+            */
+            auto spawnTypedLight = [&](int lType, int meshId, const char* label, const glm::vec3& col, float intensity, float range) {
+                PushUndoState(gameObjects);
+                if (onSpawn) onSpawn(meshId);
+                if (!gameObjects.empty()) {
+                    auto& o = gameObjects.back();
+                    o.name = std::string(label) + " " + std::to_string(o.id);
+                    o.isLight = true;
+                    o.lightType = lType;
+                    o.lightColor = col;
+                    o.lightIntensity = intensity;
+                    o.lightRange = range;
+                    o.color = glm::vec4(col, 1.0f);
+                    o.castShadows = false;
+                    glm::vec3 pos = glm::vec3(o.model[3]);
+                    if (lType == 0) { // Directional Sun (Z-up: local -Z shines downward)
+                        o.emissive = 0.0f;
+                        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+                                      * glm::rotate(glm::mat4(1.0f), glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                        o.model = glm::translate(glm::mat4(1.0f), glm::vec3(pos.x, pos.y, std::max(pos.z, 6.2f))) * rot;
+                    } else if (lType == 1) { // Point Light
+                        o.emissive = 2.6f;
+                        o.model = glm::scale(o.model, glm::vec3(0.22f));
+                    } else if (lType == 2) { // Spot Light (Z-up: aimed downward along -Z with gentle tilt)
+                        o.emissive = 2.8f;
+                        o.lightInnerAngle = 18.0f;
+                        o.lightOuterAngle = 32.0f;
+                        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(22.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                        o.model = glm::translate(glm::mat4(1.0f), glm::vec3(pos.x, pos.y, std::max(pos.z, 4.2f)))
+                                * rot * glm::scale(glm::mat4(1.0f), glm::vec3(0.28f, 0.28f, 0.36f));
+                    } else if (lType == 3) { // Area / Rect Light (Z-up: softbox panel shining downward)
+                        o.emissive = 3.2f;
+                        o.lightAreaWidth = 2.6f;
+                        o.lightAreaHeight = 1.4f;
+                        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                        o.model = glm::translate(glm::mat4(1.0f), glm::vec3(pos.x, pos.y, std::max(pos.z, 4.4f)))
+                                * rot * glm::scale(glm::mat4(1.0f), glm::vec3(o.lightAreaWidth * 0.5f, o.lightAreaHeight * 0.5f, 0.06f));
+                    }
+                    o.localModel = o.model;
+                    sceneDirty = true;
+                    PushToast("Light Added", o.name, 0);
+                }
+            };
+            if (ImGui::MenuItem("Directional Light (Sun)")) spawnTypedLight(0, MESH_EMPTY,  "Directional Sun", glm::vec3(1.0f, 0.96f, 0.88f), 3.2f, 50.0f);
+            if (ImGui::MenuItem("Point Light"))             spawnTypedLight(1, MESH_SPHERE, "Point Light",     glm::vec3(1.0f, 0.90f, 0.70f), 8.0f, 12.0f);
+            if (ImGui::MenuItem("Spot Light (Cone)"))       spawnTypedLight(2, MESH_CONE,   "Spot Light",      glm::vec3(0.95f, 0.92f, 1.0f), 18.0f, 18.0f);
+            if (ImGui::MenuItem("Area / Rect Light"))       spawnTypedLight(3, MESH_CUBE,   "Area Light",      glm::vec3(0.85f, 0.94f, 1.0f), 12.0f, 16.0f);
             if (ImGui::MenuItem("Camera Marker"))       spawnSpecial(MESH_CONE,   "Camera Rig",  false, false);
             if (ImGui::MenuItem("Trigger Volume"))      spawnSpecial(MESH_CUBE,   "Trigger Volume", false, true);
             ImGui::Separator();
@@ -1940,6 +1988,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressVFX = true;
                 settings.panelVFX = true;
                 PushToast("GPU VFX Stress Test", "Launching 50,000 Vulkan Compute HDR particles...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: Multi-Type Lighting Studio (39 Lights)")) {
+                requestSpawnStressLights = true;
+                PushToast("Lighting Studio Stress Test", "Spawning Sun + 4 Spot + 2 Area + 32 Point lights...", 0);
             }
             if (ImGui::MenuItem("Self-Test: LAN P2P + Internet Relay Collaboration")) {
                 requestRunCollabSelfTest = true;
@@ -2493,6 +2545,15 @@ void EditorUI::RenderFolderBrowserModal() {
                     imgSize
                 );
             }
+            // [FASE B v0.4.2-alpha] Draw 3D Multi-Type Light Gizmos (Sun Rays, Spot Cones, Area Rects, Point Rings)
+            Cogent::Editor::Tools::AutoPositioning::DrawLightGizmos(
+                ImGui::GetWindowDrawList(),
+                gameObjects,
+                selectedIndex,
+                camera,
+                viewportOrigin,
+                imgSize
+            );
         }
 
         // Camera Mouse Look (RMB drag), Pan (MMB drag), and Zoom (Mouse Wheel)
@@ -2688,6 +2749,7 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Plane"))    { PushUndoState(gameObjects); if (onSpawn) onSpawn(MESH_PLANE); sceneDirty = true; PushToast("Spawned Plane", "", 0); }
             ImGui::Separator();
             if (ImGui::MenuItem("Empty Actor")) { PushUndoState(gameObjects); if (onSpawn) onSpawn(MESH_EMPTY); sceneDirty = true; PushToast("Spawned Empty Actor", "", 0); }
+            /* [OLD CODE] Context menu only spawned Point Light:
             if (ImGui::MenuItem("Point Light")) {
                 PushUndoState(gameObjects);
                 if (onSpawn) {
@@ -2708,6 +2770,55 @@ void EditorUI::RenderFolderBrowserModal() {
                     }
                 }
             }
+            */
+            auto spawnCtxLight = [&](int lType, int meshId, const char* label, const glm::vec3& col, float intensity, float range) {
+                PushUndoState(gameObjects);
+                if (onSpawn) {
+                    onSpawn(meshId);
+                    if (!gameObjects.empty()) {
+                        auto& l = gameObjects.back();
+                        l.name = std::string(label) + " " + std::to_string(l.id);
+                        l.isLight = true;
+                        l.lightType = lType;
+                        l.lightColor = col;
+                        l.lightIntensity = intensity;
+                        l.lightRange = range;
+                        l.color = glm::vec4(col, 1.0f);
+                        l.castShadows = false;
+                        glm::vec3 pos = glm::vec3(l.model[3]);
+                        if (lType == 0) {
+                            l.emissive = 0.0f;
+                            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+                                          * glm::rotate(glm::mat4(1.0f), glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                            l.model = glm::translate(glm::mat4(1.0f), glm::vec3(pos.x, pos.y, std::max(pos.z, 6.2f))) * rot;
+                        } else if (lType == 1) {
+                            l.emissive = 2.6f;
+                            l.model = glm::scale(l.model, glm::vec3(0.22f));
+                        } else if (lType == 2) {
+                            l.emissive = 2.8f;
+                            l.lightInnerAngle = 18.0f;
+                            l.lightOuterAngle = 32.0f;
+                            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(22.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                            l.model = glm::translate(glm::mat4(1.0f), glm::vec3(pos.x, pos.y, std::max(pos.z, 4.2f)))
+                                    * rot * glm::scale(glm::mat4(1.0f), glm::vec3(0.28f, 0.28f, 0.36f));
+                        } else if (lType == 3) {
+                            l.emissive = 3.2f;
+                            l.lightAreaWidth = 2.6f;
+                            l.lightAreaHeight = 1.4f;
+                            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                            l.model = glm::translate(glm::mat4(1.0f), glm::vec3(pos.x, pos.y, std::max(pos.z, 4.4f)))
+                                    * rot * glm::scale(glm::mat4(1.0f), glm::vec3(l.lightAreaWidth * 0.5f, l.lightAreaHeight * 0.5f, 0.06f));
+                        }
+                        l.localModel = l.model;
+                        sceneDirty = true;
+                        PushToast(std::string("Spawned ") + label, l.name, 0);
+                    }
+                }
+            };
+            if (ImGui::MenuItem("Directional Light (Sun)")) spawnCtxLight(0, MESH_EMPTY,  "Directional Sun", glm::vec3(1.0f, 0.96f, 0.88f), 3.2f, 50.0f);
+            if (ImGui::MenuItem("Point Light"))             spawnCtxLight(1, MESH_SPHERE, "Point Light",     glm::vec3(1.0f, 0.90f, 0.70f), 7.0f, 10.0f);
+            if (ImGui::MenuItem("Spot Light (Cone)"))       spawnCtxLight(2, MESH_CONE,   "Spot Light",      glm::vec3(0.95f, 0.92f, 1.0f), 18.0f, 18.0f);
+            if (ImGui::MenuItem("Area / Rect Light"))       spawnCtxLight(3, MESH_CUBE,   "Area Light",      glm::vec3(0.85f, 0.94f, 1.0f), 12.0f, 16.0f);
             ImGui::Separator();
             if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .obj)...")) {
                 showAssetImporterModal = true;
@@ -2874,7 +2985,8 @@ void EditorUI::RenderFolderBrowserModal() {
 
             ImGui::Dummy(ImVec2(0, 6));
 
-            // Light Component Section
+            // [FASE B v0.4.2-alpha] Multi-Type Editable Light Component (Directional / Point / Spot / Area)
+            /* [OLD CODE] Point-only light inspector:
             if (ImGui::CollapsingHeader("Light Component", ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::TextColored(C::TextSecondary, "Point Light");
                 ImGui::SameLine(110.0f);
@@ -2888,6 +3000,109 @@ void EditorUI::RenderFolderBrowserModal() {
                     if (Theme::GoldSliderFloat("LightIntensity", &curObj.lightIntensity, 0.0f, 100.0f, "%.1f")) sceneDirty = true;
                     ImGui::TextColored(C::TextSecondary, "Range");
                     if (Theme::GoldSliderFloat("LightRange", &curObj.lightRange, 0.5f, 50.0f, "%.1f")) sceneDirty = true;
+                    ImGui::PopItemWidth();
+                }
+            }
+            */
+            if (ImGui::CollapsingHeader("Light Component", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextColored(C::TextSecondary, "Enable Light");
+                ImGui::SameLine(116.0f);
+                if (Theme::GoldToggleSwitch("##LightSw", &curObj.isLight)) sceneDirty = true;
+
+                if (curObj.isLight) {
+                    ImGui::PushItemWidth(-1.0f);
+                    const char* lightTypeLabels[] = {
+                        "Directional (Sun / Moon)",
+                        "Point Light (Omni)",
+                        "Spot Light (Cone)",
+                        "Area / Rect Light (Softbox)"
+                    };
+                    ImGui::TextColored(C::TextSecondary, "Light Type");
+                    if (ImGui::Combo("##LightTypeCombo", &curObj.lightType, lightTypeLabels, IM_ARRAYSIZE(lightTypeLabels))) {
+                        if (curObj.lightType == 0 && curObj.lightIntensity > 12.0f) curObj.lightIntensity = 3.2f;
+                        sceneDirty = true;
+                    }
+
+                    // Kelvin Temperature Quick Presets
+                    auto kelvinToRgb = [](float k) -> glm::vec3 {
+                        float t = std::clamp(k, 1000.0f, 15000.0f) / 100.0f;
+                        float r = (t <= 66.0f) ? 1.0f : std::clamp(1.292936f * std::pow(t - 60.0f, -0.1332047f), 0.0f, 1.0f);
+                        float g = (t <= 66.0f) ? std::clamp(0.3900815f * std::log(t) - 0.6318414f, 0.0f, 1.0f)
+                                               : std::clamp(1.129891f * std::pow(t - 60.0f, -0.0755148f), 0.0f, 1.0f);
+                        float b = (t >= 66.0f) ? 1.0f : ((t <= 19.0f) ? 0.0f : std::clamp(0.5432067f * std::log(t - 10.0f) - 1.196254f, 0.0f, 1.0f));
+                        return glm::vec3(r, g, b);
+                    };
+
+                    ImGui::TextColored(C::TextSecondary, "Color & Temperature (%.0fK)", curObj.lightTemperatureK);
+                    if (ImGui::ColorEdit3("##LightCol", glm::value_ptr(curObj.lightColor))) {
+                        if (curObj.meshID != MESH_EMPTY && curObj.emissive > 0.5f) {
+                            curObj.color = glm::vec4(curObj.lightColor, curObj.color.a);
+                        }
+                        sceneDirty = true;
+                    }
+                    if (ImGui::SmallButton("2700K")) { curObj.lightTemperatureK = 2700.0f; curObj.lightColor = kelvinToRgb(2700.0f); sceneDirty = true; }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("4500K")) { curObj.lightTemperatureK = 4500.0f; curObj.lightColor = kelvinToRgb(4500.0f); sceneDirty = true; }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("6500K")) { curObj.lightTemperatureK = 6500.0f; curObj.lightColor = kelvinToRgb(6500.0f); sceneDirty = true; }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("9000K")) { curObj.lightTemperatureK = 9000.0f; curObj.lightColor = kelvinToRgb(9000.0f); sceneDirty = true; }
+
+                    ImGui::TextColored(C::TextSecondary, "Intensity");
+                    float maxInt = (curObj.lightType == 0) ? 15.0f : 150.0f;
+                    if (Theme::GoldSliderFloat("LightIntensity", &curObj.lightIntensity, 0.0f, maxInt, "%.2f")) sceneDirty = true;
+
+                    if (curObj.lightType == 0) {
+                        // Live Editable Directional Sun Elevation / Azimuth in COGENT Z-up coordinates
+                        // rot = Rz(azim) * Ry(90 - elev) => dir = -model[2] = (-cos(azim)*cos(elev), -sin(azim)*cos(elev), -sin(elev))
+                        glm::vec3 dir = curObj.getLightDirection();
+                        float elevDeg = glm::degrees(std::asin(std::clamp(-dir.z, -1.0f, 1.0f)));
+                        float azimDeg = glm::degrees(std::atan2(-dir.y, -dir.x));
+                        bool rotChanged = false;
+                        ImGui::TextColored(C::TextSecondary, "Sun Elevation (deg)");
+                        if (Theme::GoldSliderFloat("SunElev", &elevDeg, -10.0f, 89.0f, "%.1f deg")) rotChanged = true;
+                        ImGui::TextColored(C::TextSecondary, "Sun Azimuth (deg)");
+                        if (Theme::GoldSliderFloat("SunAzim", &azimDeg, -180.0f, 180.0f, "%.1f deg")) rotChanged = true;
+                        if (rotChanged) {
+                            glm::vec3 pos = glm::vec3(curObj.model[3]);
+                            glm::vec3 scl(glm::length(glm::vec3(curObj.model[0])),
+                                          glm::length(glm::vec3(curObj.model[1])),
+                                          glm::length(glm::vec3(curObj.model[2])));
+                            if (scl.x < 1e-4f) scl = glm::vec3(1.0f);
+                            float tiltDeg = 90.0f - elevDeg;
+                            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(azimDeg), glm::vec3(0.0f, 0.0f, 1.0f))
+                                          * glm::rotate(glm::mat4(1.0f), glm::radians(tiltDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                            curObj.model = glm::translate(glm::mat4(1.0f), pos) * rot * glm::scale(glm::mat4(1.0f), scl);
+                            curObj.localModel = curObj.model;
+                            sceneDirty = true;
+                        }
+                        ImGui::TextColored(C::TextMuted, "Dir: (%.2f, %.2f, %.2f) | Tip: [2] Rotate", dir.x, dir.y, dir.z);
+                    } else {
+                        ImGui::TextColored(C::TextSecondary, "Range (m)");
+                        if (Theme::GoldSliderFloat("LightRange", &curObj.lightRange, 0.5f, 100.0f, "%.1f m")) sceneDirty = true;
+
+                        if (curObj.lightType == 2) {
+                            ImGui::TextColored(C::TextSecondary, "Spot Inner Cone");
+                            if (Theme::GoldSliderFloat("SpotInner", &curObj.lightInnerAngle, 1.0f, 84.0f, "%.1f deg")) {
+                                if (curObj.lightOuterAngle < curObj.lightInnerAngle + 1.0f) {
+                                    curObj.lightOuterAngle = std::min(89.0f, curObj.lightInnerAngle + 1.0f);
+                                }
+                                sceneDirty = true;
+                            }
+                            ImGui::TextColored(C::TextSecondary, "Spot Outer Cone");
+                            if (Theme::GoldSliderFloat("SpotOuter", &curObj.lightOuterAngle, 2.0f, 89.0f, "%.1f deg")) {
+                                if (curObj.lightInnerAngle > curObj.lightOuterAngle - 1.0f) {
+                                    curObj.lightInnerAngle = std::max(1.0f, curObj.lightOuterAngle - 1.0f);
+                                }
+                                sceneDirty = true;
+                            }
+                        } else if (curObj.lightType == 3) {
+                            ImGui::TextColored(C::TextSecondary, "Area Width (m)");
+                            if (Theme::GoldSliderFloat("AreaW", &curObj.lightAreaWidth, 0.2f, 20.0f, "%.2f m")) sceneDirty = true;
+                            ImGui::TextColored(C::TextSecondary, "Area Height (m)");
+                            if (Theme::GoldSliderFloat("AreaH", &curObj.lightAreaHeight, 0.2f, 20.0f, "%.2f m")) sceneDirty = true;
+                        }
+                    }
                     ImGui::PopItemWidth();
                 }
             }
@@ -3142,10 +3357,16 @@ void EditorUI::RenderFolderBrowserModal() {
                     sceneDirty = true;
                     PushToast("Component Added", "Jolt RigidBody enabled", 0);
                 }
+                /* [OLD CODE] Single Point Light entry in Add Component popup:
                 if (ImGui::MenuItem("Point Light")) {
                     curObj.isLight = true;
                     sceneDirty = true;
                 }
+                */
+                if (ImGui::MenuItem("Light: Directional (Sun)")) { curObj.isLight = true; curObj.lightType = 0; curObj.lightIntensity = 3.2f; sceneDirty = true; }
+                if (ImGui::MenuItem("Light: Point (Omni)"))      { curObj.isLight = true; curObj.lightType = 1; curObj.lightIntensity = 8.0f; sceneDirty = true; }
+                if (ImGui::MenuItem("Light: Spot (Cone)"))       { curObj.isLight = true; curObj.lightType = 2; curObj.lightIntensity = 18.0f; sceneDirty = true; }
+                if (ImGui::MenuItem("Light: Area / Rect"))       { curObj.isLight = true; curObj.lightType = 3; curObj.lightIntensity = 12.0f; sceneDirty = true; }
                 if (ImGui::MenuItem("Audio Source (3D Spatial)")) {
                     curObj.audio.enabled = true;
                     if (curObj.audio.clipPath.empty()) curObj.audio.clipPath = "AudioAssets/PulseBeacon_3D.wav";
@@ -3161,16 +3382,76 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::PopStyleColor(2);
         } else {
             ImGui::TextColored(C::TextMuted, "No actor selected.");
-            ImGui::Dummy(ImVec2(0, 14));
-            if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
-            ImGui::TextColored(C::GoldPrimary, "SCENE ENVIRONMENT");
-            if (Theme::GetFonts().semibold) ImGui::PopFont();
-            ImGui::Separator();
             ImGui::Dummy(ImVec2(0, 8));
-            if (ImGui::CollapsingHeader("Atmosphere", ImGuiTreeNodeFlags_DefaultOpen)) {
-                ImGui::TextColored(C::TextSecondary, "Background Color");
+        }
+
+        // [FASE B v0.4.2-alpha] Always-Accessible Scene Environment & Atmosphere (Sky Gradient + IBL + Fog)
+        /* [OLD CODE] Atmosphere was only shown when no actor was selected and only had Background Color:
+        if (ImGui::CollapsingHeader("Atmosphere", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::TextColored(C::TextSecondary, "Background Color");
+            ImGui::PushItemWidth(-1.0f);
+            ImGui::ColorEdit3("##bg_color", glm::value_ptr(sceneBackgroundColor));
+            ImGui::PopItemWidth();
+        }
+        */
+        ImGui::Dummy(ImVec2(0, 10));
+        if (ImGui::CollapsingHeader("Environment & Atmosphere", selectedObject.id == -1 ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            ImGui::TextColored(C::TextSecondary, "Quick Mood Presets");
+            auto applyPreset = [&](glm::vec3 zen, glm::vec3 hor, glm::vec3 grd, float amb, bool fogOn, glm::vec3 fogCol, float fogDens, float fogSt) {
+                settings.skyZenith[0] = zen.r; settings.skyZenith[1] = zen.g; settings.skyZenith[2] = zen.b;
+                settings.skyHorizon[0] = hor.r; settings.skyHorizon[1] = hor.g; settings.skyHorizon[2] = hor.b;
+                settings.skyGround[0] = grd.r; settings.skyGround[1] = grd.g; settings.skyGround[2] = grd.b;
+                settings.ambientIntensity = amb;
+                settings.enableFog = fogOn;
+                settings.fogColor[0] = fogCol.r; settings.fogColor[1] = fogCol.g; settings.fogColor[2] = fogCol.b;
+                settings.fogDensity = fogDens;
+                settings.fogStart = fogSt;
+                sceneBackgroundColor = glm::vec4(hor, 1.0f);
+                sceneDirty = true;
+            };
+            if (ImGui::SmallButton("Daylight")) {
+                applyPreset({0.18f, 0.42f, 0.85f}, {0.62f, 0.78f, 0.96f}, {0.14f, 0.13f, 0.12f}, 1.0f, false, {0.60f, 0.74f, 0.90f}, 0.015f, 8.0f);
+            }
+            ImGui::SameLine(0, 4);
+            if (ImGui::SmallButton("Sunset")) {
+                applyPreset({0.14f, 0.12f, 0.34f}, {0.95f, 0.46f, 0.22f}, {0.12f, 0.08f, 0.07f}, 0.85f, true, {0.72f, 0.38f, 0.24f}, 0.020f, 6.0f);
+            }
+            ImGui::SameLine(0, 4);
+            if (ImGui::SmallButton("Cyber Night")) {
+                applyPreset({0.02f, 0.03f, 0.09f}, {0.06f, 0.10f, 0.22f}, {0.02f, 0.02f, 0.04f}, 0.45f, true, {0.05f, 0.08f, 0.16f}, 0.026f, 5.0f);
+            }
+            if (ImGui::SmallButton("Misty Fog")) {
+                applyPreset({0.38f, 0.46f, 0.56f}, {0.70f, 0.76f, 0.82f}, {0.20f, 0.22f, 0.24f}, 1.15f, true, {0.68f, 0.74f, 0.80f}, 0.055f, 2.0f);
+            }
+            ImGui::SameLine(0, 4);
+            if (ImGui::SmallButton("Obsidian Studio")) {
+                applyPreset({0.06f, 0.07f, 0.11f}, {0.14f, 0.15f, 0.20f}, {0.04f, 0.04f, 0.05f}, 0.70f, false, {0.10f, 0.11f, 0.15f}, 0.012f, 10.0f);
+            }
+
+            ImGui::Dummy(ImVec2(0, 4));
+            ImGui::PushItemWidth(-1.0f);
+            ImGui::TextColored(C::TextSecondary, "Sky Zenith");
+            if (ImGui::ColorEdit3("##SkyZen", settings.skyZenith)) sceneDirty = true;
+            ImGui::TextColored(C::TextSecondary, "Sky Horizon");
+            if (ImGui::ColorEdit3("##SkyHor", settings.skyHorizon)) sceneDirty = true;
+            ImGui::TextColored(C::TextSecondary, "Ground Bounce");
+            if (ImGui::ColorEdit3("##SkyGrd", settings.skyGround)) sceneDirty = true;
+            ImGui::TextColored(C::TextSecondary, "Ambient IBL Strength");
+            if (Theme::GoldSliderFloat("AtmoAmb", &settings.ambientIntensity, 0.0f, 3.0f, "%.2f")) sceneDirty = true;
+            ImGui::PopItemWidth();
+
+            ImGui::Dummy(ImVec2(0, 4));
+            ImGui::TextColored(C::TextSecondary, "Distance Fog");
+            ImGui::SameLine(116.0f);
+            if (Theme::GoldToggleSwitch("##FogEnSw", &settings.enableFog)) sceneDirty = true;
+            if (settings.enableFog) {
                 ImGui::PushItemWidth(-1.0f);
-                ImGui::ColorEdit3("##bg_color", glm::value_ptr(sceneBackgroundColor));
+                ImGui::TextColored(C::TextSecondary, "Fog Color");
+                if (ImGui::ColorEdit3("##FogCol", settings.fogColor)) sceneDirty = true;
+                ImGui::TextColored(C::TextSecondary, "Fog Density");
+                if (Theme::GoldSliderFloat("FogDens", &settings.fogDensity, 0.001f, 0.15f, "%.3f")) sceneDirty = true;
+                ImGui::TextColored(C::TextSecondary, "Fog Start (m)");
+                if (Theme::GoldSliderFloat("FogStart", &settings.fogStart, 0.0f, 80.0f, "%.1f m")) sceneDirty = true;
                 ImGui::PopItemWidth();
             }
         }
