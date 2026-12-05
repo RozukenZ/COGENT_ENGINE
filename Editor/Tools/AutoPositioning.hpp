@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 #include "../../Core/Types.hpp"
 #include "../../Core/Camera.hpp"
+#include "../../Network/CollabProtocol.hpp"
 #include "../../Vendor/imgui/imgui.h"
 
 namespace Cogent::Editor::Tools {
@@ -82,6 +83,17 @@ public:
     static void DrawAudioSourceGizmo(
         ImDrawList* dl,
         const GameObject& obj,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize
+    );
+
+    // [PHASE 10] Draws remote collaborators' 3D Camera Frustums, Name/Ping pills & Actor Soft-Lock badges
+    static void DrawCollaboratorPresence(
+        ImDrawList* dl,
+        const std::vector<Cogent::Network::PeerPresence>& peers,
+        const std::vector<Cogent::Network::ActorLockInfo>& locks,
+        const std::vector<GameObject>& objects,
         Camera& camera,
         const ImVec2& vpOrigin,
         const ImVec2& vpSize

@@ -380,6 +380,147 @@ void AutoPositioning::DrawAudioSourceGizmo(
     dl->PopClipRect();
 }
 
+void AutoPositioning::DrawCollaboratorPresence(
+    ImDrawList* dl,
+    const std::vector<Cogent::Network::PeerPresence>& peers,
+    const std::vector<Cogent::Network::ActorLockInfo>& locks,
+    const std::vector<GameObject>& objects,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize)
+{
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+    if (peers.empty() && locks.empty()) return;
+
+    float aspect = vpSize.x / vpSize.y;
+    glm::mat4 view = camera.getViewMatrix();
+    glm::mat4 proj = camera.getProjectionMatrix(aspect);
+    proj[1][1] *= -1.0f;
+    glm::mat4 viewProj = proj * view;
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    // 1. Draw Remote Collaborator 3D Camera Frustums + Floating Name/Ping Pills
+    for (const auto& peer : peers) {
+        const ImU32 col = IM_COL32(
+            static_cast<int>(std::clamp(peer.badgeColor.r, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(peer.badgeColor.g, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(peer.badgeColor.b, 0.0f, 1.0f) * 255.0f),
+            240);
+        const ImU32 colSoft = IM_COL32(
+            static_cast<int>(std::clamp(peer.badgeColor.r, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(peer.badgeColor.g, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(peer.badgeColor.b, 0.0f, 1.0f) * 255.0f),
+            120);
+
+        glm::vec3 fwd = glm::length(peer.cameraForward) > 0.001f ? glm::normalize(peer.cameraForward) : glm::vec3(0, 1, 0);
+        glm::vec3 upHint = glm::length(peer.cameraUp) > 0.001f ? glm::normalize(peer.cameraUp) : glm::vec3(0, 0, 1);
+        glm::vec3 right = glm::cross(fwd, upHint);
+        if (glm::length(right) < 0.001f) right = glm::vec3(1, 0, 0);
+        else right = glm::normalize(right);
+        glm::vec3 up = glm::normalize(glm::cross(right, fwd));
+
+        const glm::vec3 apex = peer.cameraPos;
+        const float dist = 1.15f;
+        const float halfW = 0.58f;
+        const float halfH = 0.36f;
+        const glm::vec3 center = apex + fwd * dist;
+
+        glm::vec3 c[4] = {
+            center - right * halfW + up * halfH,
+            center + right * halfW + up * halfH,
+            center + right * halfW - up * halfH,
+            center - right * halfW - up * halfH
+        };
+
+        ImVec2 sApex, sc[4];
+        bool okApex = ProjectWorldToViewport(apex, viewProj, vpOrigin, vpSize, sApex);
+        bool okC[4];
+        for (int i = 0; i < 4; ++i) okC[i] = ProjectWorldToViewport(c[i], viewProj, vpOrigin, vpSize, sc[i]);
+
+        // Frustum rays & near quad
+        for (int i = 0; i < 4; ++i) {
+            if (okApex && okC[i]) dl->AddLine(sApex, sc[i], colSoft, 1.4f);
+            int next = (i + 1) % 4;
+            if (okC[i] && okC[next]) dl->AddLine(sc[i], sc[next], col, 1.8f);
+        }
+        if (okApex) {
+            dl->AddCircleFilled(sApex, 5.5f, col);
+            dl->AddCircle(sApex, 7.5f, IM_COL32(15, 16, 20, 220), 12, 1.5f);
+
+            char labelBuf[96];
+            if (peer.pingMs > 0.01f)
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s (%.1fms)", peer.userName.c_str(), peer.pingMs);
+            else
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s", peer.userName.c_str());
+
+            ImVec2 tsz = ImGui::CalcTextSize(labelBuf);
+            ImVec2 p0(sApex.x - tsz.x * 0.5f - 7.0f, sApex.y - tsz.y - 16.0f);
+            ImVec2 p1(sApex.x + tsz.x * 0.5f + 7.0f, sApex.y - 10.0f);
+            dl->AddRectFilled(p0, p1, IM_COL32(16, 17, 22, 225), 5.0f);
+            dl->AddRect(p0, p1, col, 5.0f, 0, 1.3f);
+            dl->AddText(ImVec2(p0.x + 7.0f, p0.y + 3.0f), IM_COL32(242, 240, 232, 255), labelBuf);
+        }
+    }
+
+    // 2. Draw Soft-Lock Wireframes & Golden/Peer "Edited by <Name>" Badges on Locked Actors
+    for (const auto& lk : locks) {
+        const GameObject* target = nullptr;
+        for (const auto& obj : objects) {
+            if (obj.uuid == lk.actorUuid) { target = &obj; break; }
+        }
+        if (!target) continue;
+
+        const ImU32 col = IM_COL32(
+            static_cast<int>(std::clamp(lk.ownerColor.r, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(lk.ownerColor.g, 0.0f, 1.0f) * 255.0f),
+            static_cast<int>(std::clamp(lk.ownerColor.b, 0.0f, 1.0f) * 255.0f),
+            245);
+
+        glm::vec3 bMin = target->aabbMin;
+        glm::vec3 bMax = target->aabbMax;
+        if (glm::length(bMax - bMin) < 0.01f) {
+            glm::vec3 p = glm::vec3(target->model[3]);
+            bMin = p - glm::vec3(0.55f);
+            bMax = p + glm::vec3(0.55f);
+        }
+
+        glm::vec3 corners[8] = {
+            {bMin.x, bMin.y, bMin.z}, {bMax.x, bMin.y, bMin.z},
+            {bMax.x, bMax.y, bMin.z}, {bMin.x, bMax.y, bMin.z},
+            {bMin.x, bMin.y, bMax.z}, {bMax.x, bMin.y, bMax.z},
+            {bMax.x, bMax.y, bMax.z}, {bMin.x, bMax.y, bMax.z}
+        };
+        static const int edges[12][2] = {
+            {0,1},{1,2},{2,3},{3,0},
+            {4,5},{5,6},{6,7},{7,4},
+            {0,4},{1,5},{2,6},{3,7}
+        };
+        ImVec2 sc[8];
+        bool ok[8];
+        for (int i = 0; i < 8; ++i) ok[i] = ProjectWorldToViewport(corners[i], viewProj, vpOrigin, vpSize, sc[i]);
+        for (int e = 0; e < 12; ++e) {
+            if (ok[edges[e][0]] && ok[edges[e][1]]) {
+                dl->AddLine(sc[edges[e][0]], sc[edges[e][1]], col, 2.0f);
+            }
+        }
+
+        glm::vec3 badgePos((bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f, bMax.z + 0.35f);
+        ImVec2 sBadge;
+        if (ProjectWorldToViewport(badgePos, viewProj, vpOrigin, vpSize, sBadge)) {
+            std::string txt = "Edited by " + lk.ownerName;
+            ImVec2 tsz = ImGui::CalcTextSize(txt.c_str());
+            ImVec2 p0(sBadge.x - tsz.x * 0.5f - 8.0f, sBadge.y - tsz.y * 0.5f - 4.0f);
+            ImVec2 p1(sBadge.x + tsz.x * 0.5f + 8.0f, sBadge.y + tsz.y * 0.5f + 4.0f);
+            dl->AddRectFilled(p0, p1, IM_COL32(24, 21, 14, 235), 5.0f);
+            dl->AddRect(p0, p1, col, 5.0f, 0, 1.5f);
+            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 4.0f), col, txt.c_str());
+        }
+    }
+
+    dl->PopClipRect();
+}
+
 bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
     std::vector<int> valid;
     for (int idx : selectedIndices) {

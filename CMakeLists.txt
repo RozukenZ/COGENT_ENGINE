@@ -95,6 +95,13 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
@@ -163,6 +170,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Scripting"
     "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
     "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Network"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/miniaudio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
@@ -172,12 +181,37 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 # [OLD CODE] target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan "${GLFW_LIBRARY_DIR}/glfw3.lib")
 # [OLD CODE] target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan "${GLFW_LIBRARY_DIR}/glfw3.lib" Jolt)
+# [OLD CODE] target_link_libraries(${PROJECT_NAME} PRIVATE 
+#     Vulkan::Vulkan 
+#     "${GLFW_LIBRARY_DIR}/glfw3.lib"
+#     Jolt
+#     Luau.Compiler
+#     Luau.VM
+# )
 target_link_libraries(${PROJECT_NAME} PRIVATE 
     Vulkan::Vulkan 
     "${GLFW_LIBRARY_DIR}/glfw3.lib"
     Jolt
     Luau.Compiler
     Luau.VM
+    $<$<BOOL:${WIN32}>:ws2_32>
+)
+
+# [PHASE 10] Standalone Lightweight Internet Collaboration Relay Server (< 200 KB)
+add_executable(CogentRelayServer
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/main.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
+)
+target_include_directories(CogentRelayServer PRIVATE
+    "${GLM_INCLUDE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Network"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer"
+)
+target_link_libraries(CogentRelayServer PRIVATE
+    Threads::Threads
+    $<$<BOOL:${WIN32}>:ws2_32>
 )
 
 add_executable(test_glfw test_glfw.cpp)

@@ -48,7 +48,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -62,9 +63,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithStressLuau(stressTestLuau),
       startWithTestAnim(testAnimation),
       startWithTestAudio(testAudio),
-      startWithStressVFX(stressTestVFX)
+      startWithStressVFX(stressTestVFX),
+      startWithTestCollab(testCollab)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -462,6 +464,37 @@ void CogentEngine::initResources() {
         editorUI.vfxSystem = vfxSystem.get();
     }
 
+    // [PHASE 10] Initialize Real-Time Collaboration Engine (LAN P2P + Internet Relay Server)
+    editorUI.collabSession = &collabSession;
+    collabSession.onRemoteBlueprintSync = [this](const std::string& bpJson, const std::string& sender) {
+        std::ofstream out("_collab_synced.bp");
+        if (out.is_open()) {
+            out << bpJson;
+            out.close();
+            editorUI.GetNodeCanvas().LoadFromFile("_collab_synced.bp");
+        }
+        editorUI.NotifyToast("Blueprint Synced", "Updated by " + sender, 0);
+    };
+    collabSession.onRemoteScriptPatch = [this](const std::string& scriptPath, const std::string& code, const std::string& sender) {
+        if (!scriptPath.empty()) {
+            std::ofstream out(scriptPath);
+            if (out.is_open()) { out << code; out.close(); }
+            // [OLD CODE] luauRuntime.loadOrReloadScript(scriptPath);
+            if (editorUI.isPlaying) {
+                Cogent::Scripting::LuauExecContext rCtx{};
+                rCtx.window       = window;
+                rCtx.gameObjects  = &gameObjects;
+                rCtx.physicsWorld = physicsWorld.get();
+                luauRuntime.hotReloadScript(scriptPath, code, rCtx);
+            }
+        }
+        editorUI.NotifyToast("Luau Script Patched", scriptPath + " by " + sender, 0);
+    };
+    if (editorUI.settings.autoDiscoverLan) {
+        collabSession.StartLanDiscovery(static_cast<uint16_t>(editorUI.settings.listenPort));
+    }
+    LOG_INFO("Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: " + collabSession.GetLocalLanIP() + ").");
+
     if (startWithStress5k) {
         spawnStressTest5000();
     } else if (startWithStressPhys) {
@@ -476,6 +509,8 @@ void CogentEngine::initResources() {
         runAudioPhase8SelfTest();
     } else if (startWithStressVFX) {
         spawnStressTestVFX50k();
+    } else if (startWithTestCollab) {
+        runCollabPhase10SelfTest();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1210,6 +1245,197 @@ void CogentEngine::spawnStressTestVFX50k() {
     LOG_INFO("Phase 9 GPU VFX Stress Test Started: 50,000 Vulkan Compute HDR Particles (1 Dispatch + 1 Draw Call).");
 }
 
+void CogentEngine::runCollabPhase10SelfTest() {
+    LOG_INFO("[TEST-COLLAB] Starting Phase 10 Real-Time Collaboration Self-Test (LAN P2P + Internet Relay Server)...");
+
+    // =========================================================================
+    // PART 1: INTERNET RELAY SERVER ROOM CODE + PASSWORD + DELTA SYNC TEST
+    // =========================================================================
+    {
+        Cogent::Network::RelayServer relay;
+        const uint16_t testRelayPort = 17799;
+        bool relayStarted = relay.Start(testRelayPort);
+
+        Cogent::Network::CollabSession rHost;
+        Cogent::Network::CollabSession rBadClient;
+        Cogent::Network::CollabSession rClient;
+
+        std::vector<GameObject> hostScene = gameObjects;
+        std::vector<GameObject> clientScene;
+        Camera hostCam = mainCamera;
+        Camera peerCam = mainCamera;
+        peerCam.position = glm::vec3(3.5f, -3.0f, 2.2f);
+
+        std::string receivedBpJson;
+        rClient.onRemoteBlueprintSync = [&](const std::string& bp, const std::string&) {
+            receivedBpJson = bp;
+        };
+
+        bool hostConn = relayStarted && rHost.HostRelay("127.0.0.1", testRelayPort, "COG-8492", "cogent2026", "RelayHost");
+        for (int i = 0; i < 20; ++i) {
+            rHost.SyncLocalScene(hostScene, hostCam, 0, false, 0, 0.02f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        // Verify wrong password is rejected by RelayServer
+        rBadClient.JoinRelay("127.0.0.1", testRelayPort, "COG-8492", "wrongpass", "Intruder");
+        for (int i = 0; i < 20; ++i) {
+            rBadClient.SyncLocalScene(clientScene, peerCam, -1, false, 0, 0.02f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        bool wrongPassRejected = !rBadClient.IsConnected() && !rBadClient.GetLastError().empty();
+
+        // Join with correct password
+        bool cliConn = rClient.JoinRelay("127.0.0.1", testRelayPort, "COG-8492", "cogent2026", "RelayTeammate");
+        for (int i = 0; i < 35; ++i) {
+            rHost.SyncLocalScene(hostScene, hostCam, 1, false, 0, 0.02f);
+            rClient.SyncLocalScene(clientScene, peerCam, -1, false, 0, 0.02f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        bool snapshotSynced = (clientScene.size() == hostScene.size() && !clientScene.empty());
+
+        // Measure transform + PBR material + Blueprint + Chat sync across Relay
+        auto t0 = std::chrono::steady_clock::now();
+        if (hostScene.size() > 1) {
+            hostScene[1].model[3] = glm::vec4(2.75f, -1.25f, 1.50f, 1.0f);
+            hostScene[1].color    = glm::vec4(0.95f, 0.76f, 0.22f, 1.0f);
+            hostScene[1].metallic = 0.92f;
+        }
+        rHost.BroadcastBlueprintSync("{\"graph\":\"CollabTest.bp\",\"nodes\":4}");
+        rHost.SendChatMessage("Relay ping check!");
+        for (int i = 0; i < 40; ++i) {
+            rHost.SyncLocalScene(hostScene, hostCam, 1, false, 0, 0.05f);
+            rClient.SyncLocalScene(clientScene, peerCam, -1, false, 0, 0.05f);
+            if (clientScene.size() > 1 &&
+                std::fabs(clientScene[1].model[3].x - 2.75f) < 0.01f &&
+                !receivedBpJson.empty()) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        double relaySyncMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        bool relayXformOk = (clientScene.size() > 1 &&
+                             std::fabs(clientScene[1].model[3].x - 2.75f) < 0.01f &&
+                             std::fabs(clientScene[1].metallic - 0.92f) < 0.01f);
+        bool relayBpOk = (receivedBpJson.find("CollabTest.bp") != std::string::npos);
+        bool relayChatOk = false;
+        for (const auto& m : rClient.GetChatHistory()) {
+            if (m.text == "Relay ping check!") { relayChatOk = true; break; }
+        }
+        float relayRtt = rClient.GetStats().rttMs;
+
+        char rBuf[320];
+        snprintf(rBuf, sizeof(rBuf),
+            "[TEST-COLLAB] RELAY %s: Room=COG-8492 | BadPassReject=%d | Snapshot=%zu/%zu | Transform+PBR=%d | BP=%d | Chat=%d | SyncMs=%.2f | RTT=%.2fms | RelayedPkts=%llu",
+            (relayStarted && hostConn && cliConn && wrongPassRejected && snapshotSynced && relayXformOk && relayBpOk && relayChatOk) ? "PASS" : "FAIL",
+            wrongPassRejected ? 1 : 0,
+            clientScene.size(), hostScene.size(),
+            relayXformOk ? 1 : 0,
+            relayBpOk ? 1 : 0,
+            relayChatOk ? 1 : 0,
+            relaySyncMs,
+            relayRtt,
+            static_cast<unsigned long long>(relay.GetTotalRelayedPackets()));
+        LOG_INFO(std::string(rBuf));
+
+        rBadClient.Disconnect();
+        rClient.Disconnect();
+        rHost.Disconnect();
+        relay.Stop();
+    }
+
+    // =========================================================================
+    // PART 2: LIVE LAN P2P HOST <-> CLIENT + SOFT-LOCK + CRDT LWW + PRESENCE
+    // =========================================================================
+    {
+        const uint16_t lanPort = 17777;
+        collabSession.Disconnect();
+        bool hostOk = collabSession.HostLAN(lanPort, "Architect_Host", "scene.cogent");
+        collabSession.StartLanDiscovery(lanPort);
+
+        collabTestPeer = std::make_unique<Cogent::Network::CollabSession>();
+        std::vector<GameObject> peerScene;
+        Camera peerCam = mainCamera;
+        peerCam.position = glm::vec3(-3.2f, -3.5f, 2.4f);
+        peerCam.front    = glm::normalize(glm::vec3(0.6f, 0.7f, -0.35f));
+
+        bool joinOk = hostOk && collabTestPeer->JoinLAN("127.0.0.1", lanPort, "Teammate_LAN");
+        for (int i = 0; i < 35; ++i) {
+            collabSession.SyncLocalScene(gameObjects, mainCamera, selectedObjectIndex, false, 0, 0.02f);
+            collabTestPeer->SyncLocalScene(peerScene, peerCam, -1, false, 0, 0.02f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        bool lanSnapOk = (peerScene.size() == gameObjects.size() && !peerScene.empty());
+
+        // Remote peer acquires soft-lock on Cube 1, moves it, changes color to Cogent Gold, and spawns Collab_Beacon
+        auto t0 = std::chrono::steady_clock::now();
+        uint64_t lockedUuid = (peerScene.size() > 1) ? peerScene[1].uuid : 0;
+        if (lockedUuid != 0) {
+            collabTestPeer->RequestSoftLock(lockedUuid);
+            peerScene[1].model[3] = glm::vec4(-1.45f, 0.65f, 1.25f, 1.0f);
+            peerScene[1].color    = glm::vec4(0.95f, 0.78f, 0.24f, 1.0f);
+            peerScene[1].emissive = 0.85f;
+        }
+        GameObject beacon;
+        beacon.id = static_cast<int>(peerScene.size());
+        beacon.meshID = MESH_TORUS;
+        beacon.name = "Collab_Beacon";
+        beacon.model = glm::translate(glm::mat4(1.0f), glm::vec3(2.2f, 0.5f, 1.4f));
+        beacon.localModel = beacon.model;
+        beacon.prevModel = beacon.model;
+        beacon.color = glm::vec4(0.28f, 0.86f, 0.96f, 1.0f);
+        beacon.emissive = 1.6f;
+        peerScene.push_back(beacon);
+        collabTestPeer->SendChatMessage("Moved Cube 1 & spawned Collab_Beacon!");
+
+        for (int i = 0; i < 45; ++i) {
+            collabSession.SyncLocalScene(gameObjects, mainCamera, selectedObjectIndex, false, 0, 0.05f);
+            collabTestPeer->SyncLocalScene(peerScene, peerCam, 1, true, 0, 0.05f);
+            if (collabSession.IsActorLockedByRemote(lockedUuid) &&
+                gameObjects.size() == peerScene.size() &&
+                gameObjects.size() > 1 &&
+                std::fabs(gameObjects[1].model[3].x - (-1.45f)) < 0.01f) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        double lanSyncMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        bool softLockOk = collabSession.IsActorLockedByRemote(lockedUuid);
+        bool lanXformOk = (gameObjects.size() > 1 && std::fabs(gameObjects[1].model[3].x - (-1.45f)) < 0.01f);
+        bool lanSpawnOk = false;
+        for (const auto& o : gameObjects) {
+            if (o.name == "Collab_Beacon") { lanSpawnOk = true; break; }
+        }
+        bool presenceOk = !collabSession.GetPeers().empty();
+        float lanRtt = collabTestPeer->GetStats().rttMs;
+
+        // Verify CRDT Lamport LWW deterministic ordering
+        bool crdtLwwOk = Cogent::Network::IsRemoteOpNewer(12, 2, 11, 1) &&
+                         Cogent::Network::IsRemoteOpNewer(12, 2, 12, 1) &&
+                         !Cogent::Network::IsRemoteOpNewer(12, 1, 12, 2);
+
+        char lBuf[340];
+        snprintf(lBuf, sizeof(lBuf),
+            "[TEST-COLLAB] LAN-P2P %s: Peers=%d | Snapshot=%d | SoftLock=%d | Transform=%d | Spawn=%d | Presence=%d | CRDT_LWW=%d | SyncMs=%.2f | RTT=%.2fms | Lamport=%llu",
+            (hostOk && joinOk && lanSnapOk && softLockOk && lanXformOk && lanSpawnOk && presenceOk && crdtLwwOk) ? "PASS" : "FAIL",
+            collabSession.GetOnlinePeerCount(),
+            lanSnapOk ? 1 : 0,
+            softLockOk ? 1 : 0,
+            lanXformOk ? 1 : 0,
+            lanSpawnOk ? 1 : 0,
+            presenceOk ? 1 : 0,
+            crdtLwwOk ? 1 : 0,
+            lanSyncMs,
+            lanRtt,
+            static_cast<unsigned long long>(collabSession.GetStats().lamportClock));
+        LOG_INFO(std::string(lBuf));
+
+        editorUI.settings.panelCollab = true;
+    }
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1440,6 +1666,15 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestSpawnStressVFX) {
             editorUI.requestSpawnStressVFX = false;
             spawnStressTestVFX50k();
+        }
+        if (editorUI.requestRunCollabSelfTest) {
+            editorUI.requestRunCollabSelfTest = false;
+            runCollabPhase10SelfTest();
+        }
+        if (collabSession.IsConnected()) {
+            collabSession.SyncLocalScene(gameObjects, mainCamera, selectedObjectIndex,
+                                         editorUI.isDraggingGizmo(), editorUI.getActiveCenterTab(), deltaTime);
+            editorUI.settings.lastPingMs = collabSession.GetStats().rttMs;
         }
         if (vfxSystem) {
             auto& vc = vfxSystem->getConfig();
@@ -1857,6 +2092,15 @@ void CogentEngine::cleanup() {
     }
 
     // Destroy RenderGraph and all GPU subsystems BEFORE vkDestroyDevice / vmaDestroyAllocator
+    if (collabTestPeer) {
+        collabTestPeer->Disconnect();
+        collabTestPeer.reset();
+    }
+    collabSession.Disconnect();
+    collabSession.StopLanDiscovery();
+    collabSession.StopEmbeddedRelay();
+    LOG_INFO("Real-Time Collaboration shutdown cleanly.");
+
     renderGraph.reset();
     taaPass.reset();
     screenSpaceShadows.reset();
