@@ -79,6 +79,18 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\NodeCanvas.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\ScriptEditorPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintToLuau.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\Luau\LuauRuntime.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Vendor\ImGuizmo\ImGuizmo.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -169,6 +181,21 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Core\Logger.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\BlueprintRegistry.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\ScriptEditorPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintToLuau.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\Luau\LuauRuntime.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.hpp">

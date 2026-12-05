@@ -16,3 +16,16 @@ D:/MyProject/Backup_COGENT_ENGINE/build/CMakeFiles/ALL_BUILD.dir
 D:/MyProject/Backup_COGENT_ENGINE/build/CMakeFiles/ZERO_CHECK.dir
 D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/JoltPhysics/Build/CMakeFiles/Jolt.dir
 D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/JoltPhysics/Build/CMakeFiles/ALL_BUILD.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Common.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.CLI.lib.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Ast.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Bytecode.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Inliner.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Compiler.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Config.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Analysis.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.CodeGen.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.VM.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/Luau.Require.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/isocline.dir
+D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/ALL_BUILD.dir

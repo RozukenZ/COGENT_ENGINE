@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <functional>
+#include <cstdint>
 
 namespace Cogent::Editor::UI {
 
@@ -22,60 +24,152 @@ namespace Cogent::Editor::UI {
     };
 
     struct NodePin {
-        uint32_t id;
+        uint32_t id = 0;
         std::string name;
-        PinType type;
-        DataType dataType;
+        PinType type = PinType::INPUT;
+        DataType dataType = DataType::EXEC;
         bool isConnected = false;
-        Vec2 canvasPosition; // World position of the pin on canvas
+        Vec2 canvasPosition = { 0.0f, 0.0f }; // World position of the pin on canvas
+
+        // [PHASE 5] Inline default values for unconnected input pins
+        float       defaultFloat = 0.0f;
+        float       defaultVec3[3] = { 0.0f, 0.0f, 0.0f };
+        bool        defaultBool = false;
+        std::string defaultString;
     };
 
     struct NodeWire {
-        uint32_t outputPinId;
-        uint32_t inputPinId;
+        uint32_t outputPinId = 0;
+        uint32_t inputPinId = 0;
+    };
+
+    struct BlueprintVariable {
+        std::string name;
+        DataType    type = DataType::FLOAT;
+        float       floatVal = 0.0f;
+        float       vec3Val[3] = { 0.0f, 0.0f, 0.0f };
+        bool        boolVal = false;
+        std::string strVal;
     };
 
     struct EditorNode {
-        uint32_t id;
+        uint32_t id = 0;
+        std::string typeId;           // e.g. "event.tick", "physics.add_impulse"
         std::string title;
-        Vec2 position; // Position on infinite canvas
+        std::string category;
+        int         headerKind = 3;   // Matches NodeHeaderKind (0=Event, 1=Flow, 2=Math, 3=Action, 4=Physics, 5=Variable)
+        Vec2 position = { 0.0f, 0.0f }; // Position on infinite canvas
         std::vector<NodePin> inputs;
         std::vector<NodePin> outputs;
     };
 
     class NodeCanvas {
     public:
-        // Core operations
+        // Core operations (100% backwards-compatible)
         EditorNode& CreateNode(const std::string& title, Vec2 position);
+        EditorNode* CreateNodeFromRegistry(const std::string& typeId, Vec2 position);
         void AddPinToNode(uint32_t nodeId, const std::string& name, PinType type, DataType dataType);
         void Clear();
         void SetGraphName(const std::string& name) { _graphName = name; }
         const std::string& GetGraphName() const { return _graphName; }
-        
-        // Connects Output to Input
+
+        // Graph editing operations (Phase 5)
         bool ConnectPins(uint32_t outPinId, uint32_t inPinId);
-        
+        void DisconnectPin(uint32_t pinId);
+        void DeleteWireAt(size_t wireIndex);
+        void DeleteNode(uint32_t nodeId);
+        void DeleteSelectedNodes();
+        void DuplicateSelectedNodes();
+        bool CompileAndValidate(std::string* outMessage = nullptr);
+
+        // .bp JSON Serialization (Phase 5)
+        bool SaveToFile(const std::string& filepath) const;
+        bool LoadFromFile(const std::string& filepath);
+        std::string GetDefaultFilePath() const;
+
+        // Read-only / mutable accessors for BlueprintRuntime & Inspector
+        const std::vector<EditorNode>&        GetNodes() const { return _nodes; }
+        const std::vector<NodeWire>&          GetWires() const { return _wires; }
+        const std::vector<BlueprintVariable>& GetVariables() const { return _variables; }
+        std::vector<BlueprintVariable>&       GetVariablesMutable() { return _variables; }
+        bool                                  IsCompiledOk() const { return _lastCompiledOk; }
+        const std::string&                    GetCompileStatus() const { return _compileStatusMsg; }
+
+        // Optional UI toast notification callback: (title, detail, kind)
+        std::function<void(const std::string&, const std::string&, int)> onNotify;
+        // [PHASE 6] Optional callback triggered by "-> Luau" button to inspect/convert graph to Luau Script Editor
+        std::function<void()> onInspectLuau;
+
         // Simulates Canvas UI state
         void RenderMockCanvas() const;
 
-        // Render actual ImGui 2D canvas
+        // Render actual ImGui 2D Interactive Blueprint Studio v2
         void RenderImGui();
 
+        EditorNode* FindNode(uint32_t id);
+        const EditorNode* FindNode(uint32_t id) const;
+        NodePin* FindPin(uint32_t id, uint32_t* outOwnerNodeId = nullptr);
+        const NodePin* FindPin(uint32_t id, uint32_t* outOwnerNodeId = nullptr) const;
+
     private:
-        std::vector<EditorNode> _nodes;
-        std::vector<NodeWire> _wires;
+        std::vector<EditorNode>        _nodes;
+        std::vector<NodeWire>          _wires;
+        std::vector<BlueprintVariable> _variables = {
+            { "MoveSpeed",  DataType::FLOAT,   6.0f, {0,0,0}, false, "" },
+            { "JumpPower",  DataType::FLOAT,   8.0f, {0,0,0}, false, "" },
+            { "InputAxis",  DataType::VECTOR3, 0.0f, {0,0,0}, false, "" },
+            { "IsGrounded", DataType::BOOL,    0.0f, {0,0,0}, true,  "" }
+        };
         uint32_t _nodeIdCounter = 1;
         uint32_t _pinIdCounter = 100;
-        
-        // Panning and Zooming State
-        Vec2 _scrolling = {0.0f, 0.0f};
-        uint32_t _selectedNodeId = 0; // Active selected Blueprint node (0 = none)
+
+        // Panning, Zooming & Selection State
+        Vec2 _scrolling = { 0.0f, 0.0f };
+        float _zoom = 1.0f; // 0.4x .. 2.0x
+        uint32_t _selectedNodeId = 0;
+        std::vector<uint32_t> _selectedNodeIds;
+        int _selectedWireIndex = -1;
+
+        // Interactive Pin Wiring State
+        bool _isDraggingWire = false;
+        uint32_t _dragStartPinId = 0;
+        uint32_t _dragStartNodeId = 0;
+        PinType _dragStartPinType = PinType::OUTPUT;
+        DataType _dragStartDataType = DataType::EXEC;
+
+        // Right-click Context Node Search Palette State
+        bool _openContextMenu = false;
+        Vec2 _contextSpawnWorldPos = { 120.0f, 120.0f };
+        uint32_t _contextAutoConnectPinId = 0;
+        PinType  _contextAutoConnectPinType = PinType::OUTPUT;
+        DataType _contextAutoConnectDataType = DataType::EXEC;
+        char _contextSearch[64] = "";
+        int  _contextCategoryFilter = 0; // 0 = All
+
+        // Marquee Box Select State
+        bool _marqueeActive = false;
+        Vec2 _marqueeStartScreen = { 0.0f, 0.0f };
+        Vec2 _marqueeEndScreen = { 0.0f, 0.0f };
+
+        // RMB Click vs Drag discrimination
+        Vec2 _rmbPressPos = { 0.0f, 0.0f };
+        bool _rmbWasDragged = false;
+
+        // Explorer & Variable Creation State
         char _explorerSearch[64] = "";
+        char _newVarName[48] = "MyVar";
+        int  _newVarTypeIdx = 0; // 0=Float, 1=Vec3, 2=Bool, 3=String
+
+        // Compile & Persistence State
         bool _lastCompiledOk = true;
+        std::string _compileStatusMsg = "Ready";
         std::string _graphName = "PlayerController.bp";
 
-        EditorNode* FindNode(uint32_t id);
-        NodePin* FindPin(uint32_t id);
+        void RefreshPinConnectionFlags();
+        bool IsNodeSelected(uint32_t nodeId) const;
+        void SelectSingleNode(uint32_t nodeId);
+        void ToggleNodeSelection(uint32_t nodeId);
+        void AutoInferNodeMeta(EditorNode& node);
     };
 
-}
+} // namespace Cogent::Editor::UI

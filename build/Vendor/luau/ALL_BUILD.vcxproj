@@ -1,0 +1,229 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ResolveNugetPackages>false</ResolveNugetPackages>
+  </PropertyGroup>
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="MinSizeRel|x64">
+      <Configuration>MinSizeRel</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="RelWithDebInfo|x64">
+      <Configuration>RelWithDebInfo</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{FB851B61-06EC-306C-BC2B-E3F334B4D580}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0.22621.0</WindowsTargetPlatformVersion>
+    <Platform>x64</Platform>
+    <ProjectName>ALL_BUILD</ProjectName>
+    <VCProjectUpgraderObjectName>NoUpgrade</VCProjectUpgraderObjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <_ProjectFileVersion>10.0.20506.1</_ProjectFileVersion>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <CustomBuild Include="D:\MyProject\Backup_COGENT_ENGINE\Vendor\luau\CMakeLists.txt">
+      <UseUtf8Encoding>Always</UseUtf8Encoding>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Building Custom Rule D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">setlocal
+D:\CMake\bin\cmake.exe -SD:/MyProject/Backup_COGENT_ENGINE -BD:/MyProject/Backup_COGENT_ENGINE/build --check-stamp-file D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">D:\MyProject\Backup_COGENT_ENGINE\Vendor\luau\Sources.cmake;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</LinkObjects>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Building Custom Rule D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">setlocal
+D:\CMake\bin\cmake.exe -SD:/MyProject/Backup_COGENT_ENGINE -BD:/MyProject/Backup_COGENT_ENGINE/build --check-stamp-file D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">D:\MyProject\Backup_COGENT_ENGINE\Vendor\luau\Sources.cmake;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</LinkObjects>
+      <Message Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">Building Custom Rule D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">setlocal
+D:\CMake\bin\cmake.exe -SD:/MyProject/Backup_COGENT_ENGINE -BD:/MyProject/Backup_COGENT_ENGINE/build --check-stamp-file D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">D:\MyProject\Backup_COGENT_ENGINE\Vendor\luau\Sources.cmake;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">false</LinkObjects>
+      <Message Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">Building Custom Rule D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">setlocal
+D:\CMake\bin\cmake.exe -SD:/MyProject/Backup_COGENT_ENGINE -BD:/MyProject/Backup_COGENT_ENGINE/build --check-stamp-file D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">D:\MyProject\Backup_COGENT_ENGINE\Vendor\luau\Sources.cmake;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">false</LinkObjects>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup />
+  <ItemGroup>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\ZERO_CHECK.vcxproj">
+      <Project>{56A5B05A-8974-3795-904B-3888B1BA7115}</Project>
+      <Name>ZERO_CHECK</Name>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Analysis.vcxproj">
+      <Project>{74E96E55-F9CA-31B2-9273-2D840E0671C4}</Project>
+      <Name>Luau.Analysis</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Ast.vcxproj">
+      <Project>{36AB9DC5-03EC-31BE-96E5-CD8593B95829}</Project>
+      <Name>Luau.Ast</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Bytecode.vcxproj">
+      <Project>{C8017FCA-9305-3E51-B649-66782EE36FC8}</Project>
+      <Name>Luau.Bytecode</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.CLI.lib.vcxproj">
+      <Project>{905C2831-3FCA-3E98-B040-3B4A179167A0}</Project>
+      <Name>Luau.CLI.lib</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.CodeGen.vcxproj">
+      <Project>{37806A04-8C83-3067-BC4B-2C646D798687}</Project>
+      <Name>Luau.CodeGen</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Common.vcxproj">
+      <Project>{2B800BA5-572C-3403-BC89-854F03EE1E8F}</Project>
+      <Name>Luau.Common</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Compiler.vcxproj">
+      <Project>{5A14B166-00F7-357A-AF62-F2C701B0F74D}</Project>
+      <Name>Luau.Compiler</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Config.vcxproj">
+      <Project>{0F2C2636-94C6-35D8-9AC4-D932A2073092}</Project>
+      <Name>Luau.Config</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Inliner.vcxproj">
+      <Project>{57E2EFCC-A861-3E60-8787-E25BBEBD0480}</Project>
+      <Name>Luau.Inliner</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Require.vcxproj">
+      <Project>{A6ACEC44-B476-3158-9B87-0CA6F30300D2}</Project>
+      <Name>Luau.Require</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.VM.vcxproj">
+      <Project>{06759CD1-0A2D-35E0-9269-52B66CF2EF50}</Project>
+      <Name>Luau.VM</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\isocline.vcxproj">
+      <Project>{706536A5-8014-3F74-9E0D-B6CD0E018F6F}</Project>
+      <Name>isocline</Name>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

@@ -1,81 +1,95 @@
-[2026-12-04 16:17:12] [INFO] COGENT ENGINE STARTED
-[2026-12-04 16:17:12] [INFO] Bootstrapping System...
-[2026-12-04 16:17:12] [INFO] Bootstrapping System...
-[2026-12-04 16:17:12] [INFO] Creating CogentEngine instance...
-[2026-12-04 16:17:12] [INFO] GraphicsDevice constructor called.
-[2026-12-04 16:17:13] [INFO] Calling vkCreateInstance...
-[2026-12-04 16:17:13] [INFO] vkCreateInstance returned successfully.
-[2026-12-04 16:17:13] [INFO] Vulkan Validation Layers & Debug Messenger ACTIVE.
-[2026-12-04 16:17:13] [INFO] Vulkan Instance Created.
-[2026-12-04 16:17:13] [INFO] CogentEngine constructor executed.
-[2026-12-04 16:17:13] [INFO] CogentEngine instance created. Running app...
-[2026-12-04 16:17:13] [INFO] Job System Initialized
-[2026-12-04 16:17:13] [INFO] Checking GPU: Intel(R) UHD Graphics
-[2026-12-04 16:17:13] [INFO]   - Suitable!
-[2026-12-04 16:17:13] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
-[2026-12-04 16:17:13] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-04 16:17:13] [INFO]   - Suitable!
-[2026-12-04 16:17:13] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
-[2026-12-04 16:17:13] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-04 16:17:14] [INFO] Initializing G-Buffer...
-[2026-12-04 16:17:14] [INFO] GBuffer: Creating Attachment with size 1700x940
-[2026-12-04 16:17:14] [INFO] GBuffer: Image created. MemReqs Size: 13959168
-[2026-12-04 16:17:14] [INFO] GBuffer: Creating Attachment with size 1700x940
-[2026-12-04 16:17:14] [INFO] GBuffer: Image created. MemReqs Size: 13959168
-[2026-12-04 16:17:14] [INFO] GBuffer: Creating Attachment with size 1700x940
-[2026-12-04 16:17:14] [INFO] GBuffer: Image created. MemReqs Size: 7012352
-[2026-12-04 16:17:14] [INFO] GBuffer: Creating Attachment with size 1700x940
-[2026-12-04 16:17:14] [INFO] GBuffer: Image created. MemReqs Size: 7012352
-[2026-12-04 16:17:14] [INFO] GBuffer: Creating Attachment with size 1700x940
-[2026-12-04 16:17:14] [INFO] GBuffer: Image created. MemReqs Size: 7012352
-[2026-12-04 16:17:14] [INFO] GBuffer: Creating Attachment with size 1700x940
-[2026-12-04 16:17:14] [INFO] GBuffer: Image created. MemReqs Size: 7012352
-[2026-12-04 16:17:14] [INFO] ResourceManager initialized.
-[2026-12-04 16:17:14] [INFO] Loading Default White Texture...
-[2026-12-04 16:17:14] [INFO] Building Graphics Pipeline...
-[2026-12-04 16:17:14] [INFO] Generating Primitive Meshes...
-[2026-12-04 16:17:14] [INFO] Resources Initialized Successfully!
-[2026-12-04 16:17:14] [INFO] Initializing ImGui Editor UI...
-[2026-12-04 16:17:14] [INFO] Initializing Ray Tracer...
-[2026-12-04 16:17:14] [INFO] Spawning Demo Scene...
-[2026-12-04 16:17:14] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-04 16:17:14] [INFO] Spawned Object: Plane 0
-[2026-12-04 16:17:14] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-04 16:17:14] [INFO] Spawned Object: Cube 1
-[2026-12-04 16:17:14] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-04 16:17:14] [INFO] Spawned Object: Sphere 2
-[2026-12-04 16:17:14] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-04 16:17:14] [INFO] Spawned Object: Sphere 3
-[2026-12-04 16:17:14] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-04 16:17:14] [INFO] Spawned Object: Sphere 4
-[2026-12-04 16:17:14] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-04 16:17:14] [INFO] Spawned Object: Sphere 5
-[2026-12-04 16:17:14] [INFO] --- DIAGNOSTIC CHECK ---
-[2026-12-04 16:17:14] [INFO] --- ALL SYSTEMS GO ---
-[2026-12-04 16:17:21] [INFO] GBuffer: Creating Attachment with size 1920x1009
-[2026-12-04 16:17:21] [INFO] GBuffer: Image created. MemReqs Size: 15728640
-[2026-12-04 16:17:21] [INFO] GBuffer: Creating Attachment with size 1920x1009
-[2026-12-04 16:17:21] [INFO] GBuffer: Image created. MemReqs Size: 15728640
-[2026-12-04 16:17:21] [INFO] GBuffer: Creating Attachment with size 1920x1009
-[2026-12-04 16:17:21] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-04 16:17:21] [INFO] GBuffer: Creating Attachment with size 1920x1009
-[2026-12-04 16:17:21] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-04 16:17:21] [INFO] GBuffer: Creating Attachment with size 1920x1009
-[2026-12-04 16:17:21] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-04 16:17:21] [INFO] GBuffer: Creating Attachment with size 1920x1009
-[2026-12-04 16:17:21] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-04 16:17:23] [INFO] Display mode changed to: Borderless Fullscreen
-[2026-12-04 16:17:23] [INFO] GBuffer: Creating Attachment with size 1920x1080
-[2026-12-04 16:17:23] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-04 16:17:23] [INFO] GBuffer: Creating Attachment with size 1920x1080
-[2026-12-04 16:17:23] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-04 16:17:23] [INFO] GBuffer: Creating Attachment with size 1920x1080
-[2026-12-04 16:17:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-04 16:17:23] [INFO] GBuffer: Creating Attachment with size 1920x1080
-[2026-12-04 16:17:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-04 16:17:23] [INFO] GBuffer: Creating Attachment with size 1920x1080
-[2026-12-04 16:17:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-04 16:17:23] [INFO] GBuffer: Creating Attachment with size 1920x1080
-[2026-12-04 16:17:23] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-04 16:18:41] [INFO] Cleaning up resources...
-[2026-12-04 16:18:41] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY
+[2026-12-04 18:57:53] [INFO] COGENT ENGINE STARTED
+[2026-12-04 18:57:53] [INFO] Bootstrapping System...
+[2026-12-04 18:57:53] [INFO] Bootstrapping System...
+[2026-12-04 18:57:53] [INFO] Creating CogentEngine instance...
+[2026-12-04 18:57:53] [INFO] GraphicsDevice constructor called.
+[2026-12-04 18:57:53] [INFO] Calling vkCreateInstance...
+[2026-12-04 18:57:54] [INFO] vkCreateInstance returned successfully.
+[2026-12-04 18:57:54] [INFO] Vulkan Validation Layers & Debug Messenger ACTIVE.
+[2026-12-04 18:57:54] [INFO] Vulkan Instance Created.
+[2026-12-04 18:57:54] [INFO] CogentEngine constructor executed.
+[2026-12-04 18:57:54] [INFO] CogentEngine instance created. Running app...
+[2026-12-04 18:57:54] [INFO] Job System Initialized
+[2026-12-04 18:57:54] [INFO] Checking GPU: Intel(R) UHD Graphics
+[2026-12-04 18:57:54] [INFO]   - Suitable!
+[2026-12-04 18:57:54] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
+[2026-12-04 18:57:54] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-04 18:57:54] [INFO]   - Suitable!
+[2026-12-04 18:57:54] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
+[2026-12-04 18:57:54] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-04 18:57:55] [INFO] Initializing G-Buffer...
+[2026-12-04 18:57:55] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-04 18:57:55] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-04 18:57:55] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-04 18:57:55] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-04 18:57:55] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-04 18:57:55] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:57:55] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-04 18:57:55] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:57:55] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-04 18:57:55] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:57:55] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-04 18:57:55] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:57:55] [INFO] ResourceManager initialized.
+[2026-12-04 18:57:55] [INFO] Loading Default White Texture...
+[2026-12-04 18:57:55] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
+[2026-12-04 18:57:55] [INFO] Building Graphics Pipeline...
+[2026-12-04 18:57:55] [INFO] Generating Primitive Meshes...
+[2026-12-04 18:57:55] [INFO] Resources Initialized Successfully!
+[2026-12-04 18:57:55] [INFO] Initializing ImGui Editor UI...
+[2026-12-04 18:57:55] [INFO] Initializing Ray Tracer...
+[2026-12-04 18:57:55] [INFO] Spawning Demo Scene...
+[2026-12-04 18:57:55] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-04 18:57:55] [INFO] Spawned Object: Plane 0
+[2026-12-04 18:57:55] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-04 18:57:55] [INFO] Spawned Object: Cube 1
+[2026-12-04 18:57:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-04 18:57:55] [INFO] Spawned Object: Sphere 2
+[2026-12-04 18:57:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-04 18:57:55] [INFO] Spawned Object: Sphere 3
+[2026-12-04 18:57:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-04 18:57:55] [INFO] Spawned Object: Sphere 4
+[2026-12-04 18:57:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-04 18:57:55] [INFO] Spawned Object: Sphere 5
+[2026-12-04 18:57:55] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
+[2026-12-04 18:57:55] [INFO] --- DIAGNOSTIC CHECK ---
+[2026-12-04 18:57:55] [INFO] --- ALL SYSTEMS GO ---
+[2026-12-04 18:57:59] [INFO] Display mode changed to: Borderless Fullscreen
+[2026-12-04 18:58:00] [INFO] GBuffer: Creating Attachment with size 1920x1080
+[2026-12-04 18:58:00] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-04 18:58:00] [INFO] GBuffer: Creating Attachment with size 1920x1080
+[2026-12-04 18:58:00] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-04 18:58:00] [INFO] GBuffer: Creating Attachment with size 1920x1080
+[2026-12-04 18:58:00] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:58:00] [INFO] GBuffer: Creating Attachment with size 1920x1080
+[2026-12-04 18:58:00] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:58:00] [INFO] GBuffer: Creating Attachment with size 1920x1080
+[2026-12-04 18:58:00] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:58:00] [INFO] GBuffer: Creating Attachment with size 1920x1080
+[2026-12-04 18:58:00] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-04 18:58:39] [INFO] Creating Project: MyNewGame
+[2026-12-04 18:58:39] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-04 18:58:39] [INFO] Spawned Object: Plane 0
+[2026-12-04 18:58:39] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-04 18:58:39] [INFO] Spawned Object: Capsule 1
+[2026-12-04 18:58:39] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-04 18:58:39] [INFO] Spawned Object: Cube 2
+[2026-12-04 18:58:39] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-04 18:58:39] [INFO] Spawned Object: Sphere 3
+[2026-12-04 18:58:39] [INFO] Loaded scene template ID: 1
+[2026-12-04 18:58:55] [INFO] Editor: Undo applied.
+[2026-12-04 18:59:14] [INFO] Attempting to Spawn Object with MeshID: 6
+[2026-12-04 18:59:14] [INFO] Spawned Object: Torus 4
+[2026-12-04 18:59:37] [INFO] Jolt Physics Simulation Started: 3 bodies (2 dynamic, 1 static/kinematic).
+[2026-12-04 18:59:44] [INFO] Play Mode Stopped: Restored pre-play scene transform snapshot.
+[2026-12-04 18:59:45] [INFO] Jolt Physics Simulation Started: 3 bodies (2 dynamic, 1 static/kinematic).
+[2026-12-04 19:00:13] [INFO] Play Mode Stopped: Restored pre-play scene transform snapshot.
+[2026-12-04 19:00:42] [INFO] Jolt Physics Simulation Started: 3 bodies (2 dynamic, 1 static/kinematic).
+[2026-12-04 19:01:17] [INFO] Play Mode Stopped: Restored pre-play scene transform snapshot.
+[2026-12-04 19:02:17] [INFO] AssetImporter: Loaded 'Art_Rappa_00' (MeshID=7, Verts=116427, Tris=38809, TexSlot=1, FRESH)
+[2026-12-04 19:02:17] [INFO] Attempting to Spawn Object with MeshID: 7
+[2026-12-04 19:02:17] [INFO] Spawned Object: Art_Rappa_00 4
+[2026-12-04 19:02:51] [INFO] Jolt Physics Simulation Started: 4 bodies (3 dynamic, 1 static/kinematic).
+[2026-12-04 19:02:56] [INFO] Play Mode Stopped: Restored pre-play scene transform snapshot.
+[2026-12-04 19:03:50] [ERROR] CRASH DETECTED! Exception Code: 0xc0000005
+[2026-12-04 19:03:50] [ERROR] Minidump created: start_crash.dmp

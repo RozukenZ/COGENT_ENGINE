@@ -18,6 +18,7 @@
 #include "UI/UIContext.hpp"
 #include "UI/PropertyInspector.hpp"
 #include "UI/NodeCanvas.hpp"
+#include "UI/ScriptEditorPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 
 enum class AppState {
@@ -49,6 +50,17 @@ public:
     uint32_t lastPhysicsDynamicCount = 0;
     float    lastPhysicsStepMs      = 0.0f;
     uint64_t lastPhysicsCollisions  = 0;
+
+    // [PHASE 5] Interactive Blueprint Studio v2 Accessors
+    Cogent::Editor::UI::NodeCanvas&       GetNodeCanvas()       { return nodeCanvas; }
+    const Cogent::Editor::UI::NodeCanvas& GetNodeCanvas() const { return nodeCanvas; }
+
+    // [PHASE 6] Luau High-Performance Scripting Engine + Script Editor Accessors & Telemetry
+    Cogent::Editor::UI::ScriptEditorPanel& GetScriptEditor() { return scriptEditor; }
+    bool     requestSpawnStressLuau = false;
+    size_t   lastLuauActorCount     = 0;
+    float    lastLuauTickMs         = 0.0f;
+    uint64_t lastLuauErrorCount     = 0;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -183,9 +195,10 @@ private:
     int config_TextureQuality = 2; // High
     float config_RenderScale = 1.0f;
 
-    // Phase 3 Modules
+    // Phase 3, 5 & 6 Modules
     Cogent::Editor::UI::PropertyInspector propertyInspector;
     Cogent::Editor::UI::NodeCanvas nodeCanvas;
+    Cogent::Editor::UI::ScriptEditorPanel scriptEditor;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

@@ -2,7 +2,8 @@
 	"InstallScripts" : 
 	[
 		"D:/MyProject/Backup_COGENT_ENGINE/build/cmake_install.cmake",
-		"D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/JoltPhysics/Build/cmake_install.cmake"
+		"D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/JoltPhysics/Build/cmake_install.cmake",
+		"D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau/cmake_install.cmake"
 	],
 	"Parallel" : false
 }

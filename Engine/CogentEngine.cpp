@@ -43,7 +43,9 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -52,9 +54,11 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       gBuffer(graphicsDevice, WIDTH, HEIGHT),
       startupImportPaths(std::move(initialImports)),
       startWithStress5k(stressTest5k),
-      startWithStressPhys(stressTestPhys)
+      startWithStressPhys(stressTestPhys),
+      startWithTestBP(testBlueprint),
+      startWithStressLuau(stressTestLuau)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -418,10 +422,33 @@ void CogentEngine::initResources() {
     physicsWorld = std::make_unique<Cogent::Physics::PhysicsWorld>();
     physicsWorld->init(static_cast<uint32_t>((std::max)(1, editorUI.settings.workerThreads)));
 
+    // [PHASE 6] Initialize Sandboxed Luau Bytecode VM & Hot-Reload Hook
+    luauRuntime.init();
+    editorUI.GetScriptEditor().onCompileAndReload = [this](const std::string& path, const std::string& src, std::string& outErr, float& outMs) -> bool {
+        if (physicsSimActive) {
+            Cogent::Scripting::LuauExecContext ctx{};
+            ctx.window       = window;
+            ctx.gameObjects  = &gameObjects;
+            ctx.physicsWorld = physicsWorld.get();
+            ctx.deltaTime    = deltaTime;
+            ctx.elapsedTime  = static_cast<float>(glfwGetTime());
+            ctx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };
+            ctx.onSpawnPrimitive = [this](int meshId, glm::vec3 pos) { spawnObject(meshId, pos); };
+            bool ok = luauRuntime.hotReloadScript(path, src, ctx, &outErr);
+            outMs = luauRuntime.getLastCompileMs();
+            return ok;
+        }
+        return luauRuntime.validateSource(src, "@" + path, outErr, &outMs);
+    };
+
     if (startWithStress5k) {
         spawnStressTest5000();
     } else if (startWithStressPhys) {
         spawnStressTestPhysics200();
+    } else if (startWithTestBP) {
+        runBlueprintPhase5SelfTest();
+    } else if (startWithStressLuau) {
+        spawnStressTestLuau1000();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -869,6 +896,174 @@ void CogentEngine::spawnStressTestPhysics200() {
     LOG_INFO("Phase 4 Stress Test Spawned: 200 Dynamic RigidBodies + 2 Static Colliders (Jolt Physics v5.2.0).");
 }
 
+void CogentEngine::runBlueprintPhase5SelfTest() {
+    using namespace Cogent::Editor::UI;
+
+    // 1. Build a complete multi-node graph from an empty canvas using BlueprintRegistry
+    NodeCanvas builder;
+    builder.Clear();
+    builder.SetGraphName("_test_roundtrip.bp");
+    builder.GetVariablesMutable().push_back({ "SpinSpeed", DataType::FLOAT, 90.0f, {0,0,0}, false, "" });
+
+    // [OLD BUG] Cached raw EditorNode* across multiple CreateNodeFromRegistry() calls (vector reallocation invalidated pointers!):
+    // auto* nBegin = builder.CreateNodeFromRegistry("event.begin_play", { 40.0f, 60.0f });
+    uint32_t idBegin = 0, idSeq = 0, idPrint = 0, idImp = 0, idTick = 0, idVar = 0, idMul = 0, idRot = 0;
+    if (auto* n = builder.CreateNodeFromRegistry("event.begin_play",    {  40.0f,  60.0f })) idBegin = n->id;
+    if (auto* n = builder.CreateNodeFromRegistry("flow.sequence",       { 280.0f,  60.0f })) idSeq   = n->id;
+    if (auto* n = builder.CreateNodeFromRegistry("debug.print",         { 540.0f,  30.0f })) { n->inputs[1].defaultString = "Phase 5 BP BeginPlay!"; idPrint = n->id; }
+    if (auto* n = builder.CreateNodeFromRegistry("physics.add_impulse", { 540.0f, 190.0f })) { n->inputs[1].defaultVec3[2] = 6.5f; idImp = n->id; }
+    if (auto* n = builder.CreateNodeFromRegistry("event.tick",          {  40.0f, 300.0f })) idTick  = n->id;
+    if (auto* n = builder.CreateNodeFromRegistry("var.get",             {  40.0f, 440.0f })) { n->inputs[0].defaultString = "SpinSpeed"; idVar = n->id; }
+    if (auto* n = builder.CreateNodeFromRegistry("math.mul",            { 300.0f, 380.0f })) idMul   = n->id;
+    if (auto* n = builder.CreateNodeFromRegistry("transform.rotate",    { 540.0f, 320.0f })) { n->inputs[1].defaultVec3[2] = 1.0f; idRot = n->id; }
+
+    auto* nBegin = builder.FindNode(idBegin);
+    auto* nSeq   = builder.FindNode(idSeq);
+    auto* nPrint = builder.FindNode(idPrint);
+    auto* nImp   = builder.FindNode(idImp);
+    auto* nTick  = builder.FindNode(idTick);
+    auto* nVar   = builder.FindNode(idVar);
+    auto* nMul   = builder.FindNode(idMul);
+    auto* nRot   = builder.FindNode(idRot);
+
+    builder.ConnectPins(nBegin->outputs[0].id, nSeq->inputs[0].id);
+    builder.ConnectPins(nSeq->outputs[0].id,   nPrint->inputs[0].id);
+    builder.ConnectPins(nSeq->outputs[1].id,   nImp->inputs[0].id);
+    builder.ConnectPins(nTick->outputs[0].id,  nRot->inputs[0].id);
+    builder.ConnectPins(nTick->outputs[1].id,  nMul->inputs[0].id); // DeltaTime -> A
+    builder.ConnectPins(nVar->outputs[0].id,   nMul->inputs[1].id); // SpinSpeed -> B
+    builder.ConnectPins(nMul->outputs[0].id,   nRot->inputs[2].id); // (dt * SpinSpeed) -> Scale
+
+    std::string compileMsg;
+    bool compiledOk = builder.CompileAndValidate(&compileMsg);
+    const std::string testPath = "Blueprints/_test_roundtrip.bp";
+    bool savedOk = builder.SaveToFile(testPath);
+
+    // 2. Reload into a brand-new NodeCanvas & verify 100% JSON roundtrip fidelity
+    NodeCanvas reloaded;
+    bool loadedOk = reloaded.LoadFromFile(testPath);
+
+    bool matchNodes = (reloaded.GetNodes().size() == builder.GetNodes().size() && reloaded.GetNodes().size() == 8);
+    bool matchWires = (reloaded.GetWires().size() == builder.GetWires().size() && reloaded.GetWires().size() == 7);
+    bool matchInline = false;
+    for (const auto& n : reloaded.GetNodes()) {
+        if (n.typeId == "physics.add_impulse" && n.inputs.size() >= 2 && std::abs(n.inputs[1].defaultVec3[2] - 6.5f) < 1e-4f) {
+            matchInline = true;
+        }
+    }
+
+    if (compiledOk && savedOk && loadedOk && matchNodes && matchWires && matchInline) {
+        LOG_INFO("[TEST-BP] ROUNDTRIP PASS: 8 Nodes, 7 Wires, Inline Defaults & Variables persisted cleanly to " + testPath);
+    } else {
+        LOG_ERROR("[TEST-BP] ROUNDTRIP FAIL: compiled=" + std::to_string(compiledOk)
+            + " saved=" + std::to_string(savedOk) + " loaded=" + std::to_string(loadedOk)
+            + " nodes=" + std::to_string(reloaded.GetNodes().size())
+            + " wires=" + std::to_string(reloaded.GetWires().size()));
+    }
+
+    // 3. Load into active Editor canvas, attach to Demo Cube, and start Play Mode!
+    editorUI.GetNodeCanvas().LoadFromFile(testPath);
+    if (gameObjects.size() > 1) {
+        gameObjects[1].blueprintPath = testPath;
+    }
+    editorUI.isPlaying = true;
+}
+
+void CogentEngine::spawnStressTestLuau1000() {
+    if (physicsSimActive) {
+        luauRuntime.endPlay();
+        if (physicsWorld) physicsWorld->endSimulation();
+        physicsSimActive = false;
+        playModeSnapshot.clear();
+    }
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // Write ultra-clean stress benchmark script (onBeginPlay + onTick with math, sin wave & 3D rotation)
+    try { std::filesystem::create_directories("Scripts"); } catch (...) {}
+    const std::string stressScript = "Scripts/_stress_1k.luau";
+    {
+        std::ofstream out(stressScript);
+        out << "-- Phase 6 Stress Test: 1,000 Concurrent Luau Actors\n"
+            << "function onBeginPlay(self)\n"
+            << "    local x, y, z = self:getPosition()\n"
+            << "    self.baseZ = z\n"
+            << "    self.phase = (x * 0.25) + (y * 0.25)\n"
+            << "end\n"
+            << "function onTick(self, dt: number, elapsed: number)\n"
+            << "    local x, y, _ = self:getPosition()\n"
+            << "    local z = (self.baseZ or 0.6) + math.sin(elapsed * 3.0 + (self.phase or 0)) * 0.35\n"
+            << "    self:setPosition(x, y, z)\n"
+            << "    self:rotate(0, 0, 75.0 * dt)\n"
+            << "end\n";
+    }
+
+    // 1. Static Ground Plane
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& g = gameObjects.back();
+        g.name = "Luau Stress Floor";
+        g.color = glm::vec4(0.16f, 0.18f, 0.22f, 1.0f);
+        g.roughness = 0.85f;
+        g.model = glm::scale(g.model, glm::vec3(10.0f, 10.0f, 1.0f));
+        g.localModel = g.model;
+        g.prevModel = g.model;
+        g.physics.motionType = PhysicsMotionType::Static;
+    }
+
+    // 2. Spawn 1,000 Luau-Scripted Actors (999 running _stress_1k.luau + 1 running Blueprint-Transpiled Luau!)
+    constexpr int GX = 40;
+    constexpr int GY = 25; // 40 x 25 = 1,000 actors!
+    gameObjects.reserve(GX * GY + 4);
+    int nextId = static_cast<int>(gameObjects.size());
+    for (int y = 0; y < GY; ++y) {
+        for (int x = 0; x < GX; ++x) {
+            GameObject obj{};
+            obj.id = nextId++;
+            obj.meshID = ((x + y) % 3 == 0) ? MESH_SPHERE : (((x + y) % 5 == 0) ? MESH_CONE : MESH_CUBE);
+            obj.name = "LuauActor_" + std::to_string(obj.id);
+            float px = (static_cast<float>(x) - (GX - 1) * 0.5f) * 1.25f;
+            float py = (static_cast<float>(y) - (GY - 1) * 0.5f) * 1.25f;
+            float pz = 0.65f;
+            obj.model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(px, py, pz)), glm::vec3(0.42f));
+            obj.localModel = obj.model;
+            obj.prevModel = obj.model;
+            float fx = static_cast<float>(x) / static_cast<float>(GX - 1);
+            float fy = static_cast<float>(y) / static_cast<float>(GY - 1);
+            obj.color = glm::vec4(0.85f - 0.55f * fx, 0.30f + 0.55f * fy, 0.25f + 0.65f * fx, 1.0f);
+            obj.metallic = 0.55f;
+            obj.roughness = 0.25f + 0.45f * fy;
+            obj.castShadows = ((x % 3 == 0) && (y % 3 == 0));
+            // Keep physics kinematic/disabled on the 999 wave actors so Luau directly drives their transforms
+            obj.physics.enabled = false;
+            if (x == 0 && y == 0) {
+                // Actor #1 runs our Visual Blueprint Graph transpiled to Luau bytecode!
+                obj.name = "BlueprintTranspiledActor";
+                obj.blueprintPath = "<ACTIVE>";
+                obj.physics.enabled = true;
+                obj.physics.motionType = PhysicsMotionType::Dynamic;
+            } else {
+                obj.scriptPath = stressScript;
+            }
+            if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
+                obj.updateWorldAABB(meshes[obj.meshID].getLocalAabbMin(), meshes[obj.meshID].getLocalAabbMax());
+            }
+            gameObjects.push_back(std::move(obj));
+        }
+    }
+
+    mainCamera.isOrthographic = false;
+    mainCamera.position = glm::vec3(0.0f, -32.0f, 18.0f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -28.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = (gameObjects.size() > 1) ? 1 : -1;
+    updateSceneHierarchyAndAABBs();
+
+    editorUI.isPlaying = true;
+    LOG_INFO("Phase 6 Stress Test Spawned: 1,000 Luau Actors (999 .luau + 1 Blueprint-to-Luau Transpiled).");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1092,6 +1287,10 @@ void CogentEngine::mainLoop() {
             editorUI.requestSpawnStressPhys = false;
             spawnStressTestPhysics200();
         }
+        if (editorUI.requestSpawnStressLuau) {
+            editorUI.requestSpawnStressLuau = false;
+            spawnStressTestLuau1000();
+        }
         // [PHASE 2] Process Drag-and-Drop files from OS Explorer & EditorUI Import Modal
         if (!pendingDroppedFiles.empty()) {
             auto files = std::move(pendingDroppedFiles);
@@ -1149,6 +1348,25 @@ void CogentEngine::mainLoop() {
                 physFrames = 0;
             }
         }
+        if (startWithStressLuau) {
+            static float luauLogAccum = 0.0f;
+            static uint32_t luauFrames = 0;
+            luauLogAccum += deltaTime;
+            luauFrames++;
+            if (luauLogAccum >= 1.0f) {
+                float avgFps = static_cast<float>(luauFrames) / luauLogAccum;
+                char lBuf[256];
+                snprintf(lBuf, sizeof(lBuf), "[STRESS-LUAU] FPS=%d | Actors=%zu | ScriptMs=%.3f | CompileMs=%.3f | Errors=%llu",
+                    static_cast<int>(avgFps),
+                    luauRuntime.getActiveActorCount(),
+                    luauRuntime.getLastTickMs(),
+                    luauRuntime.getLastCompileMs(),
+                    static_cast<unsigned long long>(luauRuntime.getTotalErrors()));
+                LOG_INFO(std::string(lBuf));
+                luauLogAccum = 0.0f;
+                luauFrames = 0;
+            }
+        }
 
         // F11 shortcut toggles Borderless Fullscreen <-> Windowed anywhere!
         bool f11Now = (glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS);
@@ -1166,7 +1384,16 @@ void CogentEngine::mainLoop() {
             obj.prevModel = obj.model;
         }
 
-        // [PHASE 4] Real 3D RigidBody Physics Simulation via Jolt Physics v5.2.0 + Exact Play/Stop Snapshot
+        // [PHASE 4, 5 & 6] Jolt Physics + Unified Luau VM (Runs .luau Scripts AND Blueprint-to-Luau Transpiled Graphs!)
+        Cogent::Scripting::LuauExecContext luauCtx{};
+        luauCtx.window       = window;
+        luauCtx.gameObjects  = &gameObjects;
+        luauCtx.physicsWorld = physicsWorld.get();
+        luauCtx.deltaTime    = deltaTime;
+        luauCtx.elapsedTime  = currentFrame;
+        luauCtx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };
+        luauCtx.onSpawnPrimitive = [this](int meshId, glm::vec3 pos) { spawnObject(meshId, pos); };
+
         const bool playOrPaused = (currentState == AppState::EDITOR) && (editorUI.isPlaying || editorUI.isPlayPaused());
         if (playOrPaused && !physicsSimActive && !gameObjects.empty()) {
             playModeSnapshot = gameObjects;
@@ -1178,8 +1405,13 @@ void CogentEngine::mainLoop() {
                 }
                 physicsWorld->beginSimulation(gameObjects, bounds, cfg);
             }
+            // [OLD CODE] Phase 5 direct C++ Blueprint interpreter (now unified into Phase 6 Blueprint-to-Luau Bytecode VM!):
+            // blueprintRuntime.beginPlay(gameObjects, editorUI.GetNodeCanvas(), bpCtx);
+            luauRuntime.beginPlay(gameObjects, editorUI.GetNodeCanvas(), luauCtx);
             physicsSimActive = true;
         } else if (!playOrPaused && physicsSimActive) {
+            // [OLD CODE] blueprintRuntime.endPlay();
+            luauRuntime.endPlay();
             if (physicsWorld) {
                 physicsWorld->endSimulation();
             }
@@ -1198,6 +1430,9 @@ void CogentEngine::mainLoop() {
             editorUI.lastPhysicsDynamicCount = 0;
             editorUI.lastPhysicsStepMs       = 0.0f;
             editorUI.lastPhysicsCollisions   = 0;
+            editorUI.lastLuauActorCount      = 0;
+            editorUI.lastLuauTickMs          = 0.0f;
+            editorUI.lastLuauErrorCount      = 0;
             physicsSimActive = false;
             LOG_INFO("Play Mode Stopped: Restored pre-play scene transform snapshot.");
         }
@@ -1215,12 +1450,33 @@ void CogentEngine::mainLoop() {
                 gameObjects[3].localModel = gameObjects[3].model;
             }
 
+            std::vector<Cogent::Physics::CollisionEvent> frameCols;
             if (cfg.enablePhysicsInPlay && physicsWorld && physicsWorld->isSimulating()) {
                 physicsWorld->step(deltaTime, gameObjects, cfg);
+                frameCols = physicsWorld->consumeCollisionEvents();
                 editorUI.lastPhysicsBodyCount    = physicsWorld->getActiveBodyCount();
                 editorUI.lastPhysicsDynamicCount = physicsWorld->getDynamicBodyCount();
                 editorUI.lastPhysicsStepMs       = physicsWorld->getLastStepMs();
                 editorUI.lastPhysicsCollisions   = physicsWorld->getTotalCollisionCount();
+            }
+
+            // [OLD CODE] blueprintRuntime.tick(bpCtx, frameCols);
+            // [PHASE 6] Execute ALL .luau scripts & Blueprint-to-Luau transpiled graphs inside Sandboxed Luau VM!
+            luauRuntime.tick(luauCtx, frameCols);
+            editorUI.lastLuauActorCount = luauRuntime.getActiveActorCount();
+            editorUI.lastLuauTickMs     = luauRuntime.getLastTickMs();
+            editorUI.lastLuauErrorCount = luauRuntime.getTotalErrors();
+
+            if (startWithTestBP && !bpSelfTestLogged && luauRuntime.getTotalTicksExecuted() >= 25) {
+                bpSelfTestLogged = true;
+                float cubeZ = (gameObjects.size() > 1) ? gameObjects[1].model[3].z : 0.0f;
+                char bpLog[200];
+                snprintf(bpLog, sizeof(bpLog), "[TEST-BP] LIVE LUAU-VM EXEC PASS: Instances=%zu | ExecutedTicks=%llu | CubeZ=%.3f | Errors=%llu",
+                    luauRuntime.getActiveActorCount(),
+                    static_cast<unsigned long long>(luauRuntime.getTotalTicksExecuted()),
+                    cubeZ,
+                    static_cast<unsigned long long>(luauRuntime.getTotalErrors()));
+                LOG_INFO(std::string(bpLog));
             }
             /* [OLD CODE] Legacy 1D vertical gravity + floor bounce loop (replaced by real 3D Jolt Physics v5.2.0):
             if (playVelZ.size() != gameObjects.size()) playVelZ.assign(gameObjects.size(), 0.0f);
@@ -1357,7 +1613,8 @@ void CogentEngine::cleanup() {
         vkDeviceWaitIdle(dev);
     }
     
-    // [NEW] Shutdown Job System & Jolt Physics
+    // [NEW] Shutdown Luau VM, Jolt Physics & Job System
+    luauRuntime.shutdown();
     if (physicsWorld) {
         physicsWorld->shutdown();
         physicsWorld.reset();

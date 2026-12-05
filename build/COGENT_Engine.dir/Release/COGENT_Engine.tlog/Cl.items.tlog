@@ -24,6 +24,10 @@ D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\CommandPalette.cpp;D:\MyProject\Back
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\DockingSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\DockingSystem.obj
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\PropertyInspector.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\PropertyInspector.obj
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\NodeCanvas.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\NodeCanvas.obj
+D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\ScriptEditorPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\ScriptEditorPanel.obj
+D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\BlueprintRuntime.obj
+D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintToLuau.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\BlueprintToLuau.obj
+D:\MyProject\Backup_COGENT_ENGINE\Scripting\Luau\LuauRuntime.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\LuauRuntime.obj
 D:\MyProject\Backup_COGENT_ENGINE\Vendor\ImGuizmo\ImGuizmo.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\ImGuizmo.obj
 D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\PrimitiveMesh.obj
 D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Release\PhysicsWorld.obj

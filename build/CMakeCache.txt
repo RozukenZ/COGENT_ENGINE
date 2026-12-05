@@ -260,6 +260,72 @@ JoltPhysics_IS_TOP_LEVEL:STATIC=OFF
 //Value Computed by CMake
 JoltPhysics_SOURCE_DIR:STATIC=D:/MyProject/Backup_COGENT_ENGINE/Vendor/JoltPhysics/Build
 
+//Build CLI
+LUAU_BUILD_CLI:BOOL=OFF
+
+//Build as a shared library
+LUAU_BUILD_SHARED:BOOL=OFF
+
+//Build tests
+LUAU_BUILD_TESTS:BOOL=OFF
+
+//Build Web module
+LUAU_BUILD_WEB:BOOL=OFF
+
+//Use extern C for all APIs
+LUAU_EXTERN_C:BOOL=OFF
+
+//Link with the static CRT (/MT)
+LUAU_STATIC_CRT:BOOL=OFF
+
+//Use 64-bit doubles for vector components
+LUAU_VECTOR_DOUBLE:BOOL=OFF
+
+//Enable 4-wide mode for vectors, adding a 'w' component
+LUAU_VECTOR_FOUR_WIDE:BOOL=OFF
+
+//Warnings as errors
+LUAU_WERROR:BOOL=OFF
+
+//Dependencies for the target
+Luau.Analysis_LIB_DEPENDS:STATIC=general;Luau.Ast;general;Luau.Config;general;Luau.Compiler;general;Luau.VM;
+
+//Dependencies for the target
+Luau.Ast_LIB_DEPENDS:STATIC=general;Luau.Common;
+
+//Dependencies for the target
+Luau.Bytecode_LIB_DEPENDS:STATIC=general;Luau.Common;
+
+//Dependencies for the target
+Luau.CLI.lib_LIB_DEPENDS:STATIC=general;Luau.Common;general;Luau.Config;
+
+//Dependencies for the target
+Luau.CodeGen_LIB_DEPENDS:STATIC=general;Luau.VM;general;Luau.Common;
+
+//Dependencies for the target
+Luau.Compiler_LIB_DEPENDS:STATIC=general;Luau.Ast;general;Luau.Bytecode;
+
+//Dependencies for the target
+Luau.Config_LIB_DEPENDS:STATIC=general;Luau.Ast;general;Luau.Compiler;general;Luau.VM;
+
+//Dependencies for the target
+Luau.Inliner_LIB_DEPENDS:STATIC=general;Luau.VM;general;Luau.Bytecode;
+
+//Dependencies for the target
+Luau.Require_LIB_DEPENDS:STATIC=general;Luau.Config;general;Luau.VM;
+
+//Dependencies for the target
+Luau.VM_LIB_DEPENDS:STATIC=general;Luau.Common;
+
+//Value Computed by CMake
+Luau_BINARY_DIR:STATIC=D:/MyProject/Backup_COGENT_ENGINE/build/Vendor/luau
+
+//Value Computed by CMake
+Luau_IS_TOP_LEVEL:STATIC=OFF
+
+//Value Computed by CMake
+Luau_SOURCE_DIR:STATIC=D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau
+
 //Number of bits in ObjectLayer
 OBJECT_LAYER_BITS:BOOL=OFF
 
@@ -432,7 +498,7 @@ CMAKE_MODULE_LINKER_FLAGS_RELWITHDEBINFO-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_MT
 CMAKE_MT-ADVANCED:INTERNAL=1
 //number of local generators
-CMAKE_NUMBER_OF_MAKEFILES:INTERNAL=2
+CMAKE_NUMBER_OF_MAKEFILES:INTERNAL=3
 //Platform information initialized
 CMAKE_PLATFORM_INFO_INITIALIZED:INTERNAL=1
 //noop for ranlib

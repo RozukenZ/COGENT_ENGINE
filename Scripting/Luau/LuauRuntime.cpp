@@ -1,0 +1,805 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "LuauRuntime.hpp"
+#include "../BlueprintToLuau.hpp"
+#include "../../Core/Logger.hpp"
+
+#include "lua.h"
+#include "lualib.h"
+#include "Luau/Compiler.h"
+
+#include <GLFW/glfw3.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_map>
+
+namespace fs = std::filesystem;
+
+namespace Cogent::Scripting {
+
+namespace {
+
+static const char* kCtxRegistryKey = "__COGENT_LUAU_CTX";
+static const char* kActorMetaName  = "CogentActorMT";
+
+LuauExecContext* GetActiveCtx(lua_State* L) {
+    lua_pushstring(L, kCtxRegistryKey);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    auto* ctx = static_cast<LuauExecContext*>(lua_touserdata(L, -1));
+    lua_pop(L, 1);
+    return ctx;
+}
+
+void SetActiveCtx(lua_State* L, LuauExecContext* ctx) {
+    lua_pushstring(L, kCtxRegistryKey);
+    lua_pushlightuserdata(L, ctx);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+}
+
+int GetSelfActorIndex(lua_State* L) {
+    if (!lua_istable(L, 1)) return -1;
+    lua_pushstring(L, "_idx");
+    lua_rawget(L, 1);
+    int idx = lua_isnumber(L, -1) ? static_cast<int>(lua_tointeger(L, -1)) : -1;
+    lua_pop(L, 1);
+    return idx;
+}
+
+GameObject* GetSelfActor(lua_State* L, int* outIdx = nullptr) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    int idx = GetSelfActorIndex(L);
+    if (outIdx) *outIdx = idx;
+    if (!ctx || !ctx->gameObjects || idx < 0 || static_cast<size_t>(idx) >= ctx->gameObjects->size()) {
+        return nullptr;
+    }
+    return &(*ctx->gameObjects)[idx];
+}
+
+int KeyNameToGlfw(const char* name) {
+    if (!name || !name[0]) return GLFW_KEY_SPACE;
+    std::string k(name);
+    for (char& c : k) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (k == "SPACE") return GLFW_KEY_SPACE;
+    if (k == "ENTER" || k == "RETURN") return GLFW_KEY_ENTER;
+    if (k == "SHIFT" || k == "LSHIFT") return GLFW_KEY_LEFT_SHIFT;
+    if (k == "CTRL" || k == "LCTRL") return GLFW_KEY_LEFT_CONTROL;
+    if (k == "UP") return GLFW_KEY_UP;
+    if (k == "DOWN") return GLFW_KEY_DOWN;
+    if (k == "LEFT") return GLFW_KEY_LEFT;
+    if (k == "RIGHT") return GLFW_KEY_RIGHT;
+    if (k.size() == 1) {
+        if (k[0] >= 'A' && k[0] <= 'Z') return GLFW_KEY_A + (k[0] - 'A');
+        if (k[0] >= '0' && k[0] <= '9') return GLFW_KEY_0 + (k[0] - '0');
+    }
+    return GLFW_KEY_SPACE;
+}
+
+// ======================= ACTOR (self:*) METHODS =======================
+int l_actor_getPosition(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        lua_pushnumber(L, o->model[3].x);
+        lua_pushnumber(L, o->model[3].y);
+        lua_pushnumber(L, o->model[3].z);
+        return 3;
+    }
+    lua_pushnumber(L, 0.0); lua_pushnumber(L, 0.0); lua_pushnumber(L, 0.0);
+    return 3;
+}
+
+int l_actor_setPosition(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        float x = static_cast<float>(luaL_checknumber(L, 2));
+        float y = static_cast<float>(luaL_checknumber(L, 3));
+        float z = static_cast<float>(luaL_checknumber(L, 4));
+        o->model[3].x = x;
+        o->model[3].y = y;
+        o->model[3].z = z;
+        o->localModel = o->model;
+    }
+    return 0;
+}
+
+int l_actor_addOffset(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        float dx = static_cast<float>(luaL_checknumber(L, 2));
+        float dy = static_cast<float>(luaL_checknumber(L, 3));
+        float dz = static_cast<float>(luaL_checknumber(L, 4));
+        o->model[3].x += dx;
+        o->model[3].y += dy;
+        o->model[3].z += dz;
+        o->localModel = o->model;
+    }
+    return 0;
+}
+
+int l_actor_rotate(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        float rx = glm::radians(static_cast<float>(luaL_optnumber(L, 2, 0.0)));
+        float ry = glm::radians(static_cast<float>(luaL_optnumber(L, 3, 0.0)));
+        float rz = glm::radians(static_cast<float>(luaL_optnumber(L, 4, 0.0)));
+        if (std::abs(rz) > 1e-6f) o->model = glm::rotate(o->model, rz, glm::vec3(0.0f, 0.0f, 1.0f));
+        if (std::abs(ry) > 1e-6f) o->model = glm::rotate(o->model, ry, glm::vec3(0.0f, 1.0f, 0.0f));
+        if (std::abs(rx) > 1e-6f) o->model = glm::rotate(o->model, rx, glm::vec3(1.0f, 0.0f, 0.0f));
+        o->localModel = o->model;
+    }
+    return 0;
+}
+
+int l_actor_setScale(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        float sx = std::max(0.01f, static_cast<float>(luaL_checknumber(L, 2)));
+        float sy = std::max(0.01f, static_cast<float>(luaL_optnumber(L, 3, sx)));
+        float sz = std::max(0.01f, static_cast<float>(luaL_optnumber(L, 4, sx)));
+        glm::vec3 pos(o->model[3]);
+        o->model = glm::scale(glm::translate(glm::mat4(1.0f), pos), glm::vec3(sx, sy, sz));
+        o->localModel = o->model;
+    }
+    return 0;
+}
+
+int l_actor_setColor(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        float r = std::clamp(static_cast<float>(luaL_checknumber(L, 2)), 0.0f, 1.0f);
+        float g = std::clamp(static_cast<float>(luaL_checknumber(L, 3)), 0.0f, 1.0f);
+        float b = std::clamp(static_cast<float>(luaL_checknumber(L, 4)), 0.0f, 1.0f);
+        o->color = glm::vec4(r, g, b, 1.0f);
+    }
+    return 0;
+}
+
+int l_actor_getName(lua_State* L) {
+    if (GameObject* o = GetSelfActor(L)) {
+        lua_pushstring(L, o->name.c_str());
+        return 1;
+    }
+    lua_pushstring(L, "");
+    return 1;
+}
+
+int l_actor_getIndex(lua_State* L) {
+    lua_pushinteger(L, GetSelfActorIndex(L));
+    return 1;
+}
+
+int l_actor_addImpulse(lua_State* L) {
+    int idx = -1;
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (GetSelfActor(L, &idx) && ctx && ctx->physicsWorld) {
+        glm::vec3 imp(
+            static_cast<float>(luaL_checknumber(L, 2)),
+            static_cast<float>(luaL_checknumber(L, 3)),
+            static_cast<float>(luaL_checknumber(L, 4))
+        );
+        ctx->physicsWorld->addImpulse(idx, imp);
+    }
+    return 0;
+}
+
+int l_actor_addForce(lua_State* L) {
+    int idx = -1;
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (GetSelfActor(L, &idx) && ctx && ctx->physicsWorld) {
+        glm::vec3 frc(
+            static_cast<float>(luaL_checknumber(L, 2)),
+            static_cast<float>(luaL_checknumber(L, 3)),
+            static_cast<float>(luaL_checknumber(L, 4))
+        );
+        ctx->physicsWorld->addForce(idx, frc);
+    }
+    return 0;
+}
+
+int l_actor_setVelocity(lua_State* L) {
+    int idx = -1;
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (GetSelfActor(L, &idx) && ctx && ctx->physicsWorld) {
+        glm::vec3 vel(
+            static_cast<float>(luaL_checknumber(L, 2)),
+            static_cast<float>(luaL_checknumber(L, 3)),
+            static_cast<float>(luaL_checknumber(L, 4))
+        );
+        ctx->physicsWorld->setLinearVelocity(idx, vel);
+    }
+    return 0;
+}
+
+// ======================= GLOBAL ENGINE LIBRARIES =======================
+int l_input_isKeyDown(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* key = luaL_checkstring(L, 1);
+    bool down = (ctx && ctx->window) && (glfwGetKey(ctx->window, KeyNameToGlfw(key)) == GLFW_PRESS);
+    lua_pushboolean(L, down ? 1 : 0);
+    return 1;
+}
+
+int l_input_getAxis(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* axis = luaL_checkstring(L, 1);
+    float val = 0.0f;
+    if (ctx && ctx->window) {
+        if (std::strcmp(axis, "Horizontal") == 0) {
+            if (glfwGetKey(ctx->window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(ctx->window, GLFW_KEY_RIGHT) == GLFW_PRESS) val += 1.0f;
+            if (glfwGetKey(ctx->window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(ctx->window, GLFW_KEY_LEFT) == GLFW_PRESS)  val -= 1.0f;
+        } else {
+            if (glfwGetKey(ctx->window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(ctx->window, GLFW_KEY_UP) == GLFW_PRESS)   val += 1.0f;
+            if (glfwGetKey(ctx->window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(ctx->window, GLFW_KEY_DOWN) == GLFW_PRESS) val -= 1.0f;
+        }
+    }
+    lua_pushnumber(L, val);
+    return 1;
+}
+
+int l_physics_raycast(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (!ctx || !ctx->physicsWorld) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    glm::vec3 o(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    glm::vec3 d(static_cast<float>(luaL_checknumber(L, 4)), static_cast<float>(luaL_checknumber(L, 5)), static_cast<float>(luaL_checknumber(L, 6)));
+    float maxDist = static_cast<float>(luaL_optnumber(L, 7, 100.0));
+    Cogent::Physics::RaycastHit hit{};
+    if (ctx->physicsWorld->raycast(o, d, maxDist, hit)) {
+        lua_pushboolean(L, 1);
+        lua_pushnumber(L, hit.point.x);
+        lua_pushnumber(L, hit.point.y);
+        lua_pushnumber(L, hit.point.z);
+        lua_pushnumber(L, hit.distance);
+        if (ctx->gameObjects && hit.objIndex >= 0 && static_cast<size_t>(hit.objIndex) < ctx->gameObjects->size()) {
+            lua_pushstring(L, (*ctx->gameObjects)[hit.objIndex].name.c_str());
+        } else {
+            lua_pushstring(L, "");
+        }
+        return 6;
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+
+int l_scene_count(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    lua_pushinteger(L, (ctx && ctx->gameObjects) ? static_cast<int>(ctx->gameObjects->size()) : 0);
+    return 1;
+}
+
+int l_scene_find(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    if (ctx && ctx->gameObjects) {
+        for (size_t i = 0; i < ctx->gameObjects->size(); ++i) {
+            if ((*ctx->gameObjects)[i].name == name) {
+                lua_pushinteger(L, static_cast<int>(i));
+                return 1;
+            }
+        }
+    }
+    lua_pushinteger(L, -1);
+    return 1;
+}
+
+int l_scene_spawn(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (ctx && ctx->onSpawnPrimitive) {
+        std::string m(luaL_optstring(L, 1, "Cube"));
+        for (char& c : m) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        int mid = MESH_CUBE;
+        if (m == "SPHERE") mid = MESH_SPHERE;
+        else if (m == "CAPSULE") mid = MESH_CAPSULE;
+        else if (m == "CYLINDER") mid = MESH_CYLINDER;
+        else if (m == "CONE") mid = MESH_CONE;
+        else if (m == "TORUS") mid = MESH_TORUS;
+        glm::vec3 pos(
+            static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+            static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+            static_cast<float>(luaL_optnumber(L, 4, 2.0))
+        );
+        ctx->onSpawnPrimitive(mid, pos);
+    }
+    return 0;
+}
+
+int l_debug_log(lua_State* L) {
+    const char* msg = luaL_tolstring(L, 1, nullptr);
+    LOG_INFO(std::string("[Luau] ") + (msg ? msg : ""));
+    lua_pop(L, 1);
+    return 0;
+}
+
+int l_debug_toast(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* title  = luaL_optstring(L, 1, "Luau");
+    const char* detail = luaL_optstring(L, 2, "");
+    if (ctx && ctx->onToast) ctx->onToast(title, detail, 0);
+    return 0;
+}
+
+int l_audio_play(lua_State* L) {
+    const char* clip = luaL_optstring(L, 1, "SFX");
+    double vol = luaL_optnumber(L, 2, 1.0);
+    LOG_INFO("[Luau Audio] Play('" + std::string(clip) + "', vol=" + std::to_string(vol) + ")");
+    return 0;
+}
+
+int l_vfx_spawn(lua_State* L) {
+    const char* fx = luaL_optstring(L, 1, "Sparks");
+    LOG_INFO("[Luau VFX] Spawn('" + std::string(fx) + "')");
+    return 0;
+}
+
+std::string ReadFileText(const std::string& path) {
+    std::ifstream in(path);
+    if (!in.is_open()) return {};
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+} // anonymous namespace
+
+struct LuauRuntime::Impl {
+    struct ActorScriptInst {
+        int         actorIndex     = -1;
+        std::string sourceKey;     // .luau path or .bp path
+        bool        fromBlueprint  = false;
+        int         envRef         = LUA_NOREF;
+        int         selfRef        = LUA_NOREF;
+        int         onBeginRef     = LUA_NOREF;
+        int         onTickRef      = LUA_NOREF;
+        int         onCollisionRef = LUA_NOREF;
+    };
+
+    lua_State* L = nullptr;
+    std::vector<ActorScriptInst> instances;
+    std::unordered_map<std::string, std::string> bytecodeCache;
+
+    float       lastTickMs         = 0.0f;
+    float       lastCompileMs      = 0.0f;
+    uint64_t    totalTicksExecuted = 0;
+    uint64_t    totalErrors        = 0;
+    std::string lastError;
+
+    void releaseInstance(ActorScriptInst& inst) {
+        if (!L) return;
+        if (inst.envRef > 0)         { lua_unref(L, inst.envRef); inst.envRef = LUA_NOREF; }
+        if (inst.selfRef > 0)        { lua_unref(L, inst.selfRef); inst.selfRef = LUA_NOREF; }
+        if (inst.onBeginRef > 0)     { lua_unref(L, inst.onBeginRef); inst.onBeginRef = LUA_NOREF; }
+        if (inst.onTickRef > 0)      { lua_unref(L, inst.onTickRef); inst.onTickRef = LUA_NOREF; }
+        if (inst.onCollisionRef > 0) { lua_unref(L, inst.onCollisionRef); inst.onCollisionRef = LUA_NOREF; }
+    }
+
+    std::string compileCached(const std::string& cacheKey, const std::string& source, bool forceRecompile) {
+        if (!forceRecompile) {
+            auto it = bytecodeCache.find(cacheKey);
+            if (it != bytecodeCache.end()) return it->second;
+        }
+        auto t0 = std::chrono::high_resolution_clock::now();
+        Luau::CompileOptions opts{};
+        opts.optimizationLevel = 2; // Maximum bytecode performance!
+        opts.debugLevel = 1;        // Line numbers for stack tracebacks
+        std::string bc = Luau::compile(source, opts);
+        auto t1 = std::chrono::high_resolution_clock::now();
+        lastCompileMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+        bytecodeCache[cacheKey] = bc;
+        return bc;
+    }
+
+    bool instantiateBytecode(ActorScriptInst& inst, const std::string& chunkName, const std::string& bytecode, std::string* outErr) {
+        if (!L || bytecode.empty()) return false;
+
+        // 1. Create isolated per-actor environment table { __index = _G }
+        lua_newtable(L);                 // [env]
+        lua_newtable(L);                 // [env, mt]
+        lua_pushvalue(L, LUA_GLOBALSINDEX);
+        lua_setfield(L, -2, "__index");  // mt.__index = _G
+        lua_setmetatable(L, -2);         // setmetatable(env, mt) -> stack: [env]
+        int envIdx = lua_gettop(L);
+
+        // 2. Load compiled bytecode directly into isolated env
+        if (luau_load(L, chunkName.c_str(), bytecode.data(), bytecode.size(), envIdx) != 0) {
+            std::string err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Luau load error";
+            lua_pop(L, 2); // pop err + env
+            lastError = err;
+            ++totalErrors;
+            if (outErr) *outErr = err;
+            LOG_ERROR("[Luau Compile Error] " + chunkName + ": " + err);
+            return false;
+        }
+
+        // 3. Execute chunk once to define onBeginPlay / onTick / onCollision inside env
+        if (lua_pcall(L, 0, 0, 0) != 0) {
+            std::string err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Luau chunk runtime error";
+            lua_pop(L, 2); // pop err + env
+            lastError = err;
+            ++totalErrors;
+            if (outErr) *outErr = err;
+            LOG_ERROR("[Luau Init Error] " + chunkName + ": " + err);
+            return false;
+        }
+
+        // 4. Cache lifecycle function references from env
+        auto grabFn = [&](const char* fnName) -> int {
+            lua_getfield(L, envIdx, fnName);
+            int ref = LUA_NOREF;
+            if (lua_isfunction(L, -1)) {
+                ref = lua_ref(L, -1);
+            }
+            lua_pop(L, 1);
+            return ref;
+        };
+        inst.onBeginRef     = grabFn("onBeginPlay");
+        inst.onTickRef      = grabFn("onTick");
+        inst.onCollisionRef = grabFn("onCollision");
+        inst.envRef         = lua_ref(L, envIdx);
+        lua_pop(L, 1); // pop env
+
+        // 5. Create self table { _idx = actorIndex } with shared ActorMT metatable
+        lua_newtable(L);
+        lua_pushinteger(L, inst.actorIndex);
+        lua_setfield(L, -2, "_idx");
+        luaL_getmetatable(L, kActorMetaName);
+        lua_setmetatable(L, -2);
+        inst.selfRef = lua_ref(L, -1);
+        lua_pop(L, 1);
+
+        return true;
+    }
+};
+
+LuauRuntime::LuauRuntime() : impl(std::make_unique<Impl>()) {}
+LuauRuntime::~LuauRuntime() { shutdown(); }
+
+void LuauRuntime::init() {
+    if (impl->L) return;
+
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+
+    // Override print(...) to route straight into COGENT Engine Console
+    lua_pushcfunction(L, l_debug_log, "print");
+    lua_setglobal(L, "print");
+
+    // Register Global Libraries: Input, Physics, Scene, Debug, Audio, VFX
+    static const luaL_Reg inputLib[] = {
+        { "isKeyDown", l_input_isKeyDown },
+        { "getAxis",   l_input_getAxis },
+        { nullptr,     nullptr }
+    };
+    luaL_register(L, "Input", inputLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg physicsLib[] = {
+        { "raycast", l_physics_raycast },
+        { nullptr,   nullptr }
+    };
+    luaL_register(L, "Physics", physicsLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg sceneLib[] = {
+        { "count", l_scene_count },
+        { "find",  l_scene_find },
+        { "spawn", l_scene_spawn },
+        { nullptr, nullptr }
+    };
+    luaL_register(L, "Scene", sceneLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg debugLib[] = {
+        { "log",   l_debug_log },
+        { "toast", l_debug_toast },
+        { nullptr, nullptr }
+    };
+    luaL_register(L, "Debug", debugLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg audioLib[] = {
+        { "play",  l_audio_play },
+        { nullptr, nullptr }
+    };
+    luaL_register(L, "Audio", audioLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg vfxLib[] = {
+        { "spawn", l_vfx_spawn },
+        { nullptr, nullptr }
+    };
+    luaL_register(L, "VFX", vfxLib);
+    lua_pop(L, 1);
+
+    // Shared Actor Metatable (self:getPosition(), self:rotate(), self:addImpulse(), ...)
+    luaL_newmetatable(L, kActorMetaName);
+    lua_newtable(L);
+    static const luaL_Reg actorMethods[] = {
+        { "getPosition", l_actor_getPosition },
+        { "setPosition", l_actor_setPosition },
+        { "addOffset",   l_actor_addOffset },
+        { "rotate",      l_actor_rotate },
+        { "setScale",    l_actor_setScale },
+        { "setColor",    l_actor_setColor },
+        { "getName",     l_actor_getName },
+        { "getIndex",    l_actor_getIndex },
+        { "addImpulse",  l_actor_addImpulse },
+        { "addForce",    l_actor_addForce },
+        { "setVelocity", l_actor_setVelocity },
+        { nullptr,       nullptr }
+    };
+    luaL_register(L, nullptr, actorMethods);
+    lua_setfield(L, -2, "__index");
+    lua_pop(L, 1);
+
+    // Lock standard globals & libraries read-only (Sandboxed Luau VM!)
+    luaL_sandbox(L);
+
+    impl->L = L;
+    LOG_INFO("Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).");
+}
+
+void LuauRuntime::shutdown() {
+    if (!impl || !impl->L) return;
+    endPlay();
+    lua_close(impl->L);
+    impl->L = nullptr;
+    impl->bytecodeCache.clear();
+    LOG_INFO("Luau VM shutdown cleanly.");
+}
+
+bool LuauRuntime::validateSource(const std::string& source, const std::string& chunkName, std::string& outError, float* outCompileMs) {
+    if (!impl->L) init();
+    auto t0 = std::chrono::high_resolution_clock::now();
+    Luau::CompileOptions opts{};
+    opts.optimizationLevel = 2;
+    opts.debugLevel = 1;
+    std::string bc = Luau::compile(source, opts);
+    auto t1 = std::chrono::high_resolution_clock::now();
+    float ms = std::chrono::duration<float, std::milli>(t1 - t0).count();
+    impl->lastCompileMs = ms;
+    if (outCompileMs) *outCompileMs = ms;
+
+    if (luau_load(impl->L, chunkName.c_str(), bc.data(), bc.size(), 0) != 0) {
+        outError = lua_tostring(impl->L, -1) ? lua_tostring(impl->L, -1) : "Syntax error";
+        lua_pop(impl->L, 1);
+        impl->lastError = outError;
+        return false;
+    }
+    lua_pop(impl->L, 1); // Pop validated closure cleanly
+    outError.clear();
+    return true;
+}
+
+void LuauRuntime::beginPlay(
+    const std::vector<GameObject>& objects,
+    const Cogent::Editor::UI::NodeCanvas& activeEditorCanvas,
+    LuauExecContext& ctx
+) {
+    if (!impl->L) init();
+    endPlay();
+
+    SetActiveCtx(impl->L, &ctx);
+    impl->bytecodeCache.clear();
+
+    const std::string activeBpName = activeEditorCanvas.GetGraphName();
+    const std::string activeBpPath = activeEditorCanvas.GetDefaultFilePath();
+
+    for (size_t i = 0; i < objects.size(); ++i) {
+        const auto& obj = objects[i];
+
+        // 1. Direct .luau script attachment
+        if (!obj.scriptPath.empty()) {
+            std::string path = obj.scriptPath;
+            if (!fs::exists(path) && fs::exists("Scripts/" + path)) path = "Scripts/" + path;
+            std::string bc;
+            auto cit = impl->bytecodeCache.find(path);
+            if (cit != impl->bytecodeCache.end()) {
+                bc = cit->second;
+            } else {
+                std::string src = ReadFileText(path);
+                if (src.empty()) {
+                    LOG_WARN("LuauRuntime: Could not read script '" + path + "' for actor '" + obj.name + "'");
+                    continue;
+                }
+                bc = impl->compileCached(path, src, true);
+            }
+
+            Impl::ActorScriptInst inst{};
+            inst.actorIndex    = static_cast<int>(i);
+            inst.sourceKey     = obj.scriptPath;
+            inst.fromBlueprint = false;
+            if (impl->instantiateBytecode(inst, "@" + path, bc, nullptr)) {
+                impl->instances.push_back(inst);
+            }
+        }
+
+        // 2. Visual Blueprint -> Luau Transpiled Bytecode Execution!
+        if (!obj.blueprintPath.empty()) {
+            std::string bpKey = "BP:" + obj.blueprintPath;
+            std::string bc;
+            auto cit = impl->bytecodeCache.find(bpKey);
+            if (cit != impl->bytecodeCache.end()) {
+                bc = cit->second;
+            } else {
+                std::string luauSrc;
+                if (obj.blueprintPath == "<ACTIVE>" || obj.blueprintPath == activeBpName || obj.blueprintPath == activeBpPath) {
+                    luauSrc = BlueprintToLuau::Transpile(activeEditorCanvas);
+                } else {
+                    Cogent::Editor::UI::NodeCanvas tmp;
+                    std::string bpFile = fs::exists(obj.blueprintPath) ? obj.blueprintPath : ("Blueprints/" + obj.blueprintPath);
+                    if (tmp.LoadFromFile(bpFile)) {
+                        luauSrc = BlueprintToLuau::Transpile(tmp);
+                    }
+                }
+                if (luauSrc.empty()) continue;
+                bc = impl->compileCached(bpKey, luauSrc, true);
+            }
+
+            Impl::ActorScriptInst inst{};
+            inst.actorIndex    = static_cast<int>(i);
+            inst.sourceKey     = obj.blueprintPath;
+            inst.fromBlueprint = true;
+            if (impl->instantiateBytecode(inst, "@BP:" + obj.blueprintPath, bc, nullptr)) {
+                impl->instances.push_back(inst);
+            }
+        }
+    }
+
+    // Fire onBeginPlay(self) on all bound actors
+    for (auto& inst : impl->instances) {
+        if (inst.onBeginRef > 0) {
+            lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onBeginRef);
+            lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
+            if (lua_pcall(impl->L, 1, 0, 0) != 0) {
+                std::string err = lua_tostring(impl->L, -1) ? lua_tostring(impl->L, -1) : "Runtime error";
+                lua_pop(impl->L, 1);
+                impl->lastError = err;
+                ++impl->totalErrors;
+                LOG_ERROR("[Luau onBeginPlay Error] " + inst.sourceKey + ": " + err);
+            }
+        }
+    }
+
+    if (!impl->instances.empty()) {
+        LOG_INFO("LuauRuntime: Started " + std::to_string(impl->instances.size()) + " sandboxed script/blueprint instance(s).");
+    }
+}
+
+bool LuauRuntime::hotReloadScript(
+    const std::string& scriptPath,
+    const std::string& newSource,
+    LuauExecContext& ctx,
+    std::string* outError
+) {
+    if (!impl->L) init();
+    std::string err;
+    if (!validateSource(newSource, "@" + scriptPath, err)) {
+        if (outError) *outError = err;
+        return false;
+    }
+
+    std::string bc = impl->compileCached(scriptPath, newSource, true);
+    SetActiveCtx(impl->L, &ctx);
+
+    int reloadedCount = 0;
+    std::string targetName = fs::path(scriptPath).filename().string();
+    for (auto& inst : impl->instances) {
+        if (inst.fromBlueprint) continue;
+        std::string instName = fs::path(inst.sourceKey).filename().string();
+        if (inst.sourceKey == scriptPath || instName == targetName) {
+            int savedActorIdx = inst.actorIndex;
+            std::string savedKey = inst.sourceKey;
+            impl->releaseInstance(inst);
+            inst.actorIndex = savedActorIdx;
+            inst.sourceKey  = savedKey;
+            if (impl->instantiateBytecode(inst, "@" + scriptPath, bc, outError)) {
+                ++reloadedCount;
+                if (inst.onBeginRef > 0) {
+                    lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onBeginRef);
+                    lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
+                    if (lua_pcall(impl->L, 1, 0, 0) != 0) {
+                        lua_pop(impl->L, 1);
+                    }
+                }
+            }
+        }
+    }
+
+    LOG_INFO("Luau Hot-Reloaded '" + scriptPath + "' in " + std::to_string(impl->lastCompileMs)
+        + " ms (" + std::to_string(reloadedCount) + " live actor(s) updated).");
+    return true;
+}
+
+void LuauRuntime::tick(
+    LuauExecContext& ctx,
+    const std::vector<Cogent::Physics::CollisionEvent>& collisions
+) {
+    if (!impl->L || impl->instances.empty()) {
+        impl->lastTickMs = 0.0f;
+        return;
+    }
+
+    SetActiveCtx(impl->L, &ctx);
+    auto t0 = std::chrono::high_resolution_clock::now();
+
+    // 1. Hot loop: execute onTick(self, dt, elapsedTime) across all active scripts
+    for (auto& inst : impl->instances) {
+        if (inst.onTickRef <= 0) continue;
+        lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onTickRef);
+        lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
+        lua_pushnumber(impl->L, ctx.deltaTime);
+        lua_pushnumber(impl->L, ctx.elapsedTime);
+        if (lua_pcall(impl->L, 3, 0, 0) != 0) {
+            std::string err = lua_tostring(impl->L, -1) ? lua_tostring(impl->L, -1) : "Runtime error";
+            lua_pop(impl->L, 1);
+            impl->lastError = err;
+            ++impl->totalErrors;
+            LOG_ERROR("[Luau onTick Error] " + inst.sourceKey + ": " + err);
+            // Prevent log spam on broken script by disabling its tick ref until hot-reload
+            lua_unref(impl->L, inst.onTickRef);
+            inst.onTickRef = LUA_NOREF;
+        } else {
+            ++impl->totalTicksExecuted;
+        }
+    }
+
+    // 2. Dispatch Jolt Physics collision events to scripts defining onCollision(...)
+    if (!collisions.empty() && ctx.gameObjects) {
+        for (const auto& col : collisions) {
+            for (auto& inst : impl->instances) {
+                if (inst.onCollisionRef <= 0) continue;
+                int otherIdx = -1;
+                if (col.objIndexA == inst.actorIndex) otherIdx = col.objIndexB;
+                else if (col.objIndexB == inst.actorIndex) otherIdx = col.objIndexA;
+                if (otherIdx < 0) continue;
+
+                const char* otherName = (static_cast<size_t>(otherIdx) < ctx.gameObjects->size())
+                    ? (*ctx.gameObjects)[otherIdx].name.c_str() : "";
+
+                lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onCollisionRef);
+                lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
+                lua_pushstring(impl->L, otherName);
+                lua_pushnumber(impl->L, col.impactSpeed);
+                lua_pushnumber(impl->L, col.contactPoint.x);
+                lua_pushnumber(impl->L, col.contactPoint.y);
+                lua_pushnumber(impl->L, col.contactPoint.z);
+                if (lua_pcall(impl->L, 6, 0, 0) != 0) {
+                    std::string err = lua_tostring(impl->L, -1) ? lua_tostring(impl->L, -1) : "onCollision error";
+                    lua_pop(impl->L, 1);
+                    impl->lastError = err;
+                    ++impl->totalErrors;
+                    LOG_ERROR("[Luau onCollision Error] " + inst.sourceKey + ": " + err);
+                }
+            }
+        }
+    }
+
+    auto t1 = std::chrono::high_resolution_clock::now();
+    impl->lastTickMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+}
+
+void LuauRuntime::endPlay() {
+    if (!impl || !impl->L) return;
+    for (auto& inst : impl->instances) {
+        impl->releaseInstance(inst);
+    }
+    impl->instances.clear();
+    impl->lastTickMs = 0.0f;
+    impl->totalTicksExecuted = 0;
+    lua_gc(impl->L, LUA_GCCOLLECT, 0);
+}
+
+size_t   LuauRuntime::getActiveActorCount() const   { return impl ? impl->instances.size() : 0; }
+float    LuauRuntime::getLastTickMs() const         { return impl ? impl->lastTickMs : 0.0f; }
+float    LuauRuntime::getLastCompileMs() const      { return impl ? impl->lastCompileMs : 0.0f; }
+uint64_t LuauRuntime::getTotalTicksExecuted() const { return impl ? impl->totalTicksExecuted : 0ULL; }
+uint64_t LuauRuntime::getTotalErrors() const        { return impl ? impl->totalErrors : 0ULL; }
+const std::string& LuauRuntime::getLastError() const {
+    static const std::string kEmpty;
+    return impl ? impl->lastError : kEmpty;
+}
+
+} // namespace Cogent::Scripting

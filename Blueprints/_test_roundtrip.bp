@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "graphName": "_test_roundtrip.bp",
+  "zoom": 1,
+  "scrolling": [0, 0],
+  "variables": [
+    {"name": "MoveSpeed", "type": "FLOAT", "float": 6, "vec3": [0, 0, 0], "bool": false, "str": ""},
+    {"name": "JumpPower", "type": "FLOAT", "float": 8, "vec3": [0, 0, 0], "bool": false, "str": ""},
+    {"name": "InputAxis", "type": "VECTOR3", "float": 0, "vec3": [0, 0, 0], "bool": false, "str": ""},
+    {"name": "IsGrounded", "type": "BOOL", "float": 0, "vec3": [0, 0, 0], "bool": true, "str": ""},
+    {"name": "SpinSpeed", "type": "FLOAT", "float": 90, "vec3": [0, 0, 0], "bool": false, "str": ""}
+  ],
+  "nodes": [
+    {
+      "id": 1,
+      "typeId": "event.begin_play",
+      "title": "Event BeginPlay",
+      "category": "Events",
+      "headerKind": 0,
+      "pos": [40, 60],
+      "inputs": [],
+      "outputs": [{"id": 100, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 2,
+      "typeId": "flow.sequence",
+      "title": "Sequence",
+      "category": "Flow Control",
+      "headerKind": 1,
+      "pos": [280, 60],
+      "inputs": [{"id": 101, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}],
+      "outputs": [{"id": 102, "name": "Then 0", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 103, "name": "Then 1", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 3,
+      "typeId": "debug.print",
+      "title": "Print Console",
+      "category": "Audio / VFX / Debug",
+      "headerKind": 3,
+      "pos": [540, 30],
+      "inputs": [{"id": 104, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 105, "name": "Message", "dataType": "STRING", "f": 0, "v": [0, 0, 0], "b": false, "s": "Phase 5 BP BeginPlay!"}, {"id": 106, "name": "Value", "dataType": "FLOAT", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}],
+      "outputs": [{"id": 107, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 4,
+      "typeId": "physics.add_impulse",
+      "title": "Add Impulse",
+      "category": "Physics (Jolt)",
+      "headerKind": 4,
+      "pos": [540, 190],
+      "inputs": [{"id": 108, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 109, "name": "Impulse", "dataType": "VECTOR3", "f": 0, "v": [0, 0, 6.5], "b": false, "s": ""}],
+      "outputs": [{"id": 110, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 5,
+      "typeId": "event.tick",
+      "title": "Event Tick",
+      "category": "Events",
+      "headerKind": 0,
+      "pos": [40, 300],
+      "inputs": [],
+      "outputs": [{"id": 111, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 112, "name": "DeltaTime", "dataType": "FLOAT", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 113, "name": "Time", "dataType": "FLOAT", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 6,
+      "typeId": "var.get",
+      "title": "Get Variable",
+      "category": "Variables",
+      "headerKind": 5,
+      "pos": [40, 440],
+      "inputs": [{"id": 114, "name": "Name", "dataType": "STRING", "f": 0, "v": [0, 0, 0], "b": false, "s": "SpinSpeed"}],
+      "outputs": [{"id": 115, "name": "Float", "dataType": "FLOAT", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 116, "name": "Vec3", "dataType": "VECTOR3", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 117, "name": "Bool", "dataType": "BOOL", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 118, "name": "String", "dataType": "STRING", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 7,
+      "typeId": "math.mul",
+      "title": "Multiply (Float)",
+      "category": "Math",
+      "headerKind": 2,
+      "pos": [300, 380],
+      "inputs": [{"id": 119, "name": "A", "dataType": "FLOAT", "f": 1, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 120, "name": "B", "dataType": "FLOAT", "f": 2, "v": [0, 0, 0], "b": false, "s": ""}],
+      "outputs": [{"id": 121, "name": "Result", "dataType": "FLOAT", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    },
+    {
+      "id": 8,
+      "typeId": "transform.rotate",
+      "title": "Rotate Actor",
+      "category": "Transform & Scene",
+      "headerKind": 3,
+      "pos": [540, 320],
+      "inputs": [{"id": 122, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}, {"id": 123, "name": "EulerDeg", "dataType": "VECTOR3", "f": 0, "v": [0, 0, 1], "b": false, "s": ""}, {"id": 124, "name": "Scale", "dataType": "FLOAT", "f": 1, "v": [0, 0, 0], "b": false, "s": ""}],
+      "outputs": [{"id": 125, "name": "Exec", "dataType": "EXEC", "f": 0, "v": [0, 0, 0], "b": false, "s": ""}]
+    }
+  ],
+  "wires": [
+    {"out": 100, "in": 101},
+    {"out": 102, "in": 104},
+    {"out": 103, "in": 108},
+    {"out": 111, "in": 122},
+    {"out": 112, "in": 119},
+    {"out": 115, "in": 120},
+    {"out": 121, "in": 124}
+  ]
+}

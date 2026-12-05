@@ -182,6 +182,54 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
       <Project>{67A99411-DFC6-3761-A090-F5ED7405DD9F}</Project>
       <Name>Jolt</Name>
     </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Analysis.vcxproj">
+      <Project>{74E96E55-F9CA-31B2-9273-2D840E0671C4}</Project>
+      <Name>Luau.Analysis</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Ast.vcxproj">
+      <Project>{36AB9DC5-03EC-31BE-96E5-CD8593B95829}</Project>
+      <Name>Luau.Ast</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Bytecode.vcxproj">
+      <Project>{C8017FCA-9305-3E51-B649-66782EE36FC8}</Project>
+      <Name>Luau.Bytecode</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.CLI.lib.vcxproj">
+      <Project>{905C2831-3FCA-3E98-B040-3B4A179167A0}</Project>
+      <Name>Luau.CLI.lib</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.CodeGen.vcxproj">
+      <Project>{37806A04-8C83-3067-BC4B-2C646D798687}</Project>
+      <Name>Luau.CodeGen</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Common.vcxproj">
+      <Project>{2B800BA5-572C-3403-BC89-854F03EE1E8F}</Project>
+      <Name>Luau.Common</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Compiler.vcxproj">
+      <Project>{5A14B166-00F7-357A-AF62-F2C701B0F74D}</Project>
+      <Name>Luau.Compiler</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Config.vcxproj">
+      <Project>{0F2C2636-94C6-35D8-9AC4-D932A2073092}</Project>
+      <Name>Luau.Config</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Inliner.vcxproj">
+      <Project>{57E2EFCC-A861-3E60-8787-E25BBEBD0480}</Project>
+      <Name>Luau.Inliner</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.Require.vcxproj">
+      <Project>{A6ACEC44-B476-3158-9B87-0CA6F30300D2}</Project>
+      <Name>Luau.Require</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\Luau.VM.vcxproj">
+      <Project>{06759CD1-0A2D-35E0-9269-52B66CF2EF50}</Project>
+      <Name>Luau.VM</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\Vendor\luau\isocline.vcxproj">
+      <Project>{706536A5-8014-3F74-9E0D-B6CD0E018F6F}</Project>
+      <Name>isocline</Name>
+    </ProjectReference>
     <ProjectReference Include="D:\MyProject\Backup_COGENT_ENGINE\build\test_ai.vcxproj">
       <Project>{834A279B-F4D6-3698-A79F-06BF132D09AF}</Project>
       <Name>test_ai</Name>
