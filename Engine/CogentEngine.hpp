@@ -51,6 +51,7 @@
 #include "../Resources/AssetRegistry.hpp"
 #include "../Resources/AssetImporter.hpp"
 #include "../Physics/PhysicsWorld.hpp"
+#include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
@@ -83,7 +84,8 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false);
     void run();
 
 private:
@@ -147,6 +149,7 @@ private:
     void runLearnShowcasePhaseASelfTest();
     void spawnStressTestLights();
     void spawnStressTestRT();
+    void spawnStressTestSurface();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -275,6 +278,8 @@ private:
     bool startWithTestLearn = false;
     bool startWithTestLights = false;
     bool startWithTestRT = false;
+    bool startWithTestSurface = false;
+    Cogent::Geometry::SmartSurfaceStitcher surfaceStitcher;
     glm::vec3 activeSunDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot

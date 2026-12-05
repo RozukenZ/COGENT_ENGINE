@@ -203,11 +203,38 @@ enum class PhysicsMotionType : int {
     Kinematic = 2
 };
 
+/* [OLD CODE] 4 primitive collider shapes before Phase D Auto-Mesh Collider:
 enum class ColliderShapeType : int {
     Box      = 0,
     Sphere   = 1,
     Capsule  = 2,
     Cylinder = 3
+};
+*/
+enum class ColliderShapeType : int {
+    Box      = 0,
+    Sphere   = 1,
+    Capsule  = 2,
+    Cylinder = 3,
+    Mesh     = 4 // [PHASE D - v0.5.1] Exact Jolt MeshShape Auto-Collider for Stitched Surfaces & Terrain!
+};
+
+// [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
+enum class SurfaceTagType : int {
+    None   = 0,
+    Ground = 1, // Solid stitched ground/platform -> hidden faces culled + smart bridges + unified Jolt MeshShape collider
+    Water  = 2, // Connected water body -> hidden faces culled + auto RT reflection + Jolt Sensor trigger volume
+    Wall   = 3  // Modular architectural wall/cliff -> hidden faces culled + unified solid Jolt MeshShape collider
+};
+
+struct SurfaceTagComponent {
+    SurfaceTagType tag              = SurfaceTagType::None;
+    int            groupId          = 0;     // Actors sharing (tag, groupId) auto-connect & stitch together
+    bool           autoStitch       = true;  // Automatically merge touching/nearby blocks & cull hidden faces
+    bool           autoCollider     = true;  // Automatically generate seam-free Jolt MeshShape collider
+    float          stitchTolerance  = 0.35f; // Max gap distance (m) bridged automatically between neighbors
+    bool           isGeneratedChunk = false; // True on generated stitched chunk actor
+    bool           hiddenByStitch   = false; // True on source tile actor currently merged (non-destructive!)
 };
 
 struct PhysicsComponent {
@@ -332,6 +359,9 @@ struct GameObject {
         uint32_t modeBits = static_cast<uint32_t>(static_cast<int>(reflection.mode) & 0x3) << 16u;
         return intByte | (cutByte << 8u) | modeBits;
     }
+
+    // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch & Auto-Collider)
+    SurfaceTagComponent surface{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

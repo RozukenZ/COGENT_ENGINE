@@ -126,6 +126,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ImGuizmo/ImGuizmo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/RayTracer.cpp
@@ -258,6 +260,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp

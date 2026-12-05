@@ -32,6 +32,9 @@ struct RaycastHit {
 struct MeshLocalBounds {
     glm::vec3 min{-0.5f};
     glm::vec3 max{ 0.5f};
+    // [PHASE D - v0.5.1] Optional CPU triangle mesh for exact Jolt MeshShape auto-colliders!
+    const std::vector<Vertex>*   vertices = nullptr;
+    const std::vector<uint32_t>* indices  = nullptr;
 };
 
 // pImpl wrapper isolating Jolt Physics headers from Windows/ImGui/Vulkan translation units.

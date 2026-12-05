@@ -37,6 +37,7 @@
 #include "../Resources/Texture.hpp"
 #include "../Resources/AssetRegistry.hpp"
 #include "../Physics/PhysicsWorld.hpp"
+#include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
 
@@ -151,6 +152,7 @@ private:
     Cogent::Core::EngineSettings               m_settings;
     Cogent::Optimization::PlayAutoOptimizer    m_autoOptimizer;
     std::unique_ptr<Cogent::Physics::PhysicsWorld> m_physics;
+    Cogent::Geometry::SmartSurfaceStitcher         m_surfaceStitcher;
     Cogent::Audio::AudioEngine                 m_audio;
 
     struct AotActorScript {

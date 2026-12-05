@@ -29,6 +29,8 @@ public:
         out << "OBJECT_COUNT " << objects.size() << "\n";
 
         for (const auto& obj : objects) {
+            // [PHASE D - v0.5.1] Skip transient generated stitched chunks; source tiles carry SURFACE tags and auto-restitch on load!
+            if (obj.surface.isGeneratedChunk) continue;
             // Escape spaces in name with underscores for simple token parsing
             std::string safeName = obj.name;
             for (char& c : safeName) {
@@ -52,10 +54,10 @@ public:
                     << obj.lightAreaWidth << " " << obj.lightAreaHeight << " "
                     << obj.lightTemperatureK << "\n";
             }
-            out << "FLAGS " << (obj.visible ? 1 : 0) << " " << (obj.castShadows ? 1 : 0) << "\n";
+            out << "FLAGS " << ((obj.visible || obj.surface.hiddenByStitch) ? 1 : 0) << " " << (obj.castShadows ? 1 : 0) << "\n";
             out << "UUID " << obj.uuid << " " << obj.materialID << "\n";
             out << "PHYSICS "
-                << (obj.physics.enabled ? 1 : 0) << " "
+                << ((obj.physics.enabled || obj.surface.hiddenByStitch) ? 1 : 0) << " "
                 << static_cast<int>(obj.physics.motionType) << " "
                 << static_cast<int>(obj.physics.shapeType) << " "
                 << obj.physics.mass << " "
@@ -100,6 +102,14 @@ public:
                     << obj.reflection.maxDistance << " "
                     << (obj.reflection.receiveRT ? 1 : 0) << " "
                     << (obj.reflection.visibleInRT ? 1 : 0) << "\n";
+            }
+            if (obj.surface.tag != SurfaceTagType::None) {
+                out << "SURFACE "
+                    << static_cast<int>(obj.surface.tag) << " "
+                    << obj.surface.groupId << " "
+                    << (obj.surface.autoStitch ? 1 : 0) << " "
+                    << (obj.surface.autoCollider ? 1 : 0) << " "
+                    << obj.surface.stitchTolerance << "\n";
             }
         }
 
@@ -219,6 +229,13 @@ public:
                 current.reflection.mode        = static_cast<GameObject::ReflectionMode>(md);
                 current.reflection.receiveRT   = (rcv != 0);
                 current.reflection.visibleInRT = (vis != 0);
+            } else if (tag == "SURFACE" && hasCurrent) {
+                int st = 0, grp = 0, aSt = 1, aCol = 1;
+                ss >> st >> grp >> aSt >> aCol >> current.surface.stitchTolerance;
+                current.surface.tag          = static_cast<SurfaceTagType>(st);
+                current.surface.groupId      = grp;
+                current.surface.autoStitch   = (aSt != 0);
+                current.surface.autoCollider = (aCol != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);
