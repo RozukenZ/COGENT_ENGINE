@@ -322,15 +322,49 @@ int l_debug_toast(lua_State* L) {
 }
 
 int l_audio_play(lua_State* L) {
-    const char* clip = luaL_optstring(L, 1, "SFX");
-    double vol = luaL_optnumber(L, 2, 1.0);
-    LOG_INFO("[Luau Audio] Play('" + std::string(clip) + "', vol=" + std::to_string(vol) + ")");
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* clip = luaL_optstring(L, 1, "AudioAssets/GoldChime_SFX.wav");
+    float vol = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    bool spatial = (lua_gettop(L) >= 5);
+    glm::vec3 pos(0.0f);
+    if (spatial) {
+        pos.x = static_cast<float>(luaL_checknumber(L, 3));
+        pos.y = static_cast<float>(luaL_checknumber(L, 4));
+        pos.z = static_cast<float>(luaL_checknumber(L, 5));
+    }
+    if (ctx && ctx->onPlayAudio) {
+        ctx->onPlayAudio(clip, vol, spatial, pos);
+    } else {
+        LOG_INFO("[Luau Audio] Play('" + std::string(clip) + "', vol=" + std::to_string(vol) + ")");
+    }
     return 0;
 }
 
 int l_vfx_spawn(lua_State* L) {
     const char* fx = luaL_optstring(L, 1, "Sparks");
     LOG_INFO("[Luau VFX] Spawn('" + std::string(fx) + "')");
+    return 0;
+}
+
+int l_anim_play(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* clip = luaL_checkstring(L, 1);
+    float blend = static_cast<float>(luaL_optnumber(L, 2, 0.25));
+    bool ok = (ctx && ctx->onPlayAnim) ? ctx->onPlayAnim(clip, blend) : false;
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_anim_stop(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (ctx && ctx->onStopAnim) ctx->onStopAnim();
+    return 0;
+}
+
+int l_anim_setTime(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    float t = static_cast<float>(luaL_checknumber(L, 1));
+    if (ctx && ctx->onSetAnimTime) ctx->onSetAnimTime(t);
     return 0;
 }
 
@@ -511,6 +545,15 @@ void LuauRuntime::init() {
         { nullptr, nullptr }
     };
     luaL_register(L, "VFX", vfxLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg animLib[] = {
+        { "play",    l_anim_play },
+        { "stop",    l_anim_stop },
+        { "setTime", l_anim_setTime },
+        { nullptr,   nullptr }
+    };
+    luaL_register(L, "Anim", animLib);
     lua_pop(L, 1);
 
     // Shared Actor Metatable (self:getPosition(), self:rotate(), self:addImpulse(), ...)

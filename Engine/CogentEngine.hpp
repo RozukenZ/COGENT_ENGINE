@@ -51,6 +51,8 @@
 #include "../Physics/PhysicsWorld.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
+#include "../Animation/AnimationClip.hpp"
+#include "../Audio/AudioEngine.hpp"
 
 // Forward Declarations
 class Scene;
@@ -67,7 +69,9 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {});
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false);
     void run();
 
 private:
@@ -120,6 +124,8 @@ private:
     void spawnStressTestPhysics200();
     void runBlueprintPhase5SelfTest();
     void spawnStressTestLuau1000();
+    void runAnimationPhase7SelfTest();
+    void runAudioPhase8SelfTest();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -238,16 +244,22 @@ private:
     bool startWithStressPhys = false;
     bool startWithTestBP = false;
     bool startWithStressLuau = false;
+    bool startWithTestAnim = false;
+    bool startWithTestAudio = false;
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot
     std::unique_ptr<Cogent::Physics::PhysicsWorld> physicsWorld;
     std::vector<GameObject> playModeSnapshot;
     bool physicsSimActive = false;
 
-    // [PHASE 5 & 6] Blueprint Runtime + Unified High-Performance Luau Sandboxed VM
-    Cogent::Scripting::BlueprintRuntime blueprintRuntime;
-    Cogent::Scripting::LuauRuntime      luauRuntime;
+    // [PHASE 5, 6, 7 & 8] Blueprint + Luau VM + Animation Controller + miniaudio 3D Spatial Audio
+    Cogent::Scripting::BlueprintRuntime       blueprintRuntime;
+    Cogent::Scripting::LuauRuntime            luauRuntime;
+    Cogent::Animation::AnimationController    animationController;
+    Cogent::Audio::AudioEngine                audioEngine;
     bool bpSelfTestLogged = false;
+    bool animSelfTestLogged = false;
+    bool audioSelfTestLogged = false;
     
     VkDescriptorSetLayout lightingDescriptorLayout = VK_NULL_HANDLE; // G-Buffer Input
     VkDescriptorPool lightingDescriptorPool = VK_NULL_HANDLE;

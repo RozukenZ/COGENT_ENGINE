@@ -224,6 +224,27 @@ struct PhysicsComponent {
     bool              lockRotation   = false;
 };
 
+// [PHASE 8] 3D Spatial Audio Source Component (miniaudio)
+enum class AudioBusType : int {
+    Master = 0,
+    SFX    = 1,
+    Music  = 2,
+    UI     = 3
+};
+
+struct AudioSourceComponent {
+    bool         enabled     = false;
+    std::string  clipPath;
+    AudioBusType bus         = AudioBusType::SFX;
+    float        volume      = 0.85f;
+    float        pitch       = 1.0f;
+    bool         loop        = true;
+    bool         playOnAwake = true;
+    bool         spatial3D   = true;
+    float        minDistance = 1.5f;
+    float        maxDistance = 18.0f;
+};
+
 struct GameObject {
     uint64_t uuid = Cogent::Core::GenerateUUID(); // Globally unique persistent Actor ID (Save/Anim/Blueprint/Collab)
     std::string name;                         // Name of the object (for editor)
@@ -260,6 +281,9 @@ struct GameObject {
 
     // [PHASE 6] Assigned High-Performance Luau Script (.luau path, e.g. "Scripts/PatrolDemo.luau")
     std::string scriptPath;
+
+    // [PHASE 8] 3D Spatial Audio Source Component (played by miniaudio in Play Mode)
+    AudioSourceComponent audio{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "name": "_test_anim",
+  "duration": 2,
+  "fps": 30,
+  "loop": true,
+  "playOnStart": true,
+  "tracks": [
+    {
+      "actorUuid": 11163264523645805482,
+      "actorName": "Center Cube",
+      "property": 0,
+      "muted": false,
+      "keyframes": [
+        {"t": 0, "v": [0, 0, 0.5, 1], "interp": 2, "inTan": 0, "outTan": 0},
+        {"t": 1, "v": [0, 0, 2.5, 1], "interp": 3, "inTan": 0.2, "outTan": 0.2},
+        {"t": 2, "v": [0, 0, 0.5, 1], "interp": 2, "inTan": 0, "outTan": 0}
+      ]
+    },
+    {
+      "actorUuid": 11163264523645805482,
+      "actorName": "Center Cube",
+      "property": 1,
+      "muted": false,
+      "keyframes": [
+        {"t": 0, "v": [0, 0, 0, 0], "interp": 1, "inTan": 0, "outTan": 0},
+        {"t": 1, "v": [0, 0, 180, 0], "interp": 1, "inTan": 0, "outTan": 0},
+        {"t": 2, "v": [0, 0, 360, 0], "interp": 1, "inTan": 0, "outTan": 0}
+      ]
+    },
+    {
+      "actorUuid": 11163264523645805482,
+      "actorName": "Center Cube",
+      "property": 3,
+      "muted": false,
+      "keyframes": [
+        {"t": 0, "v": [0.84, 0.68, 0.22, 1], "interp": 2, "inTan": 0, "outTan": 0},
+        {"t": 2, "v": [0.2, 0.78, 0.95, 1], "interp": 2, "inTan": 0, "outTan": 0}
+      ]
+    },
+    {
+      "actorUuid": 0,
+      "actorName": "Main Camera",
+      "property": 7,
+      "muted": false,
+      "keyframes": [
+        {"t": 0, "v": [45, 0, 0, 0], "interp": 0, "inTan": 0, "outTan": 0},
+        {"t": 1, "v": [60, 0, 0, 0], "interp": 0, "inTan": 0, "outTan": 0}
+      ]
+    }
+  ]
+}

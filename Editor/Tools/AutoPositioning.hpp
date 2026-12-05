@@ -78,6 +78,15 @@ public:
         const ImVec2& vpSize
     );
 
+    // [PHASE 8] Draws 3D Spatial Audio minDistance (Gold) & maxDistance (Cyan) range rings for selected AudioSource actor
+    static void DrawAudioSourceGizmo(
+        ImDrawList* dl,
+        const GameObject& obj,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize
+    );
+
     // One-click Canva-style alignment across selected actors (returns true if any moved)
     static bool AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode);
 

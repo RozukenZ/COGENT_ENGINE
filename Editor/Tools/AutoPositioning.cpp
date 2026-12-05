@@ -336,6 +336,50 @@ void AutoPositioning::DrawPhysicsDebugBounds(
     dl->PopClipRect();
 }
 
+void AutoPositioning::DrawAudioSourceGizmo(
+    ImDrawList* dl,
+    const GameObject& obj,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize)
+{
+    if (!dl || !obj.audio.enabled || !obj.audio.spatial3D || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+
+    float aspect = vpSize.x / vpSize.y;
+    glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+    glm::vec3 center(obj.model[3]);
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    auto drawCircle3D = [&](float radius, int planeMode, ImU32 col, float thickness) {
+        if (radius <= 0.05f) return;
+        constexpr int SEGS = 36;
+        ImVec2 prev{};
+        bool prevOk = false;
+        for (int i = 0; i <= SEGS; ++i) {
+            float a = (static_cast<float>(i) / static_cast<float>(SEGS)) * 6.2831853f;
+            float ca = std::cos(a) * radius;
+            float sa = std::sin(a) * radius;
+            glm::vec3 wp = center;
+            if (planeMode == 0)      wp += glm::vec3(ca, sa, 0.0f); // XY ring
+            else if (planeMode == 1) wp += glm::vec3(ca, 0.0f, sa); // XZ ring
+            else                     wp += glm::vec3(0.0f, ca, sa); // YZ ring
+            ImVec2 sp{};
+            bool ok = ProjectWorldToViewport(wp, viewProj, vpOrigin, vpSize, sp);
+            if (ok && prevOk) dl->AddLine(prev, sp, col, thickness);
+            prev = sp;
+            prevOk = ok;
+        }
+    };
+
+    // Inner minDistance sphere (Metallic Gold) + outer maxDistance horizon ring (Soft Cyan)
+    drawCircle3D(obj.audio.minDistance, 0, IM_COL32(212, 175, 55, 225), 1.6f);
+    drawCircle3D(obj.audio.minDistance, 1, IM_COL32(212, 175, 55, 130), 1.1f);
+    drawCircle3D(obj.audio.maxDistance, 0, IM_COL32(78, 198, 240, 155), 1.3f);
+
+    dl->PopClipRect();
+}
+
 bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
     std::vector<int> valid;
     for (int idx : selectedIndices) {
