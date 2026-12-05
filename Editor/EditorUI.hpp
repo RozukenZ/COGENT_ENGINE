@@ -26,6 +26,7 @@
 #include "UI/CollabPanel.hpp"
 #include "UI/LearnShowcasePanel.hpp"
 #include "UI/ThemeTokens.hpp"
+#include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
 #include "../Tools/BuildCooker.hpp"
 
@@ -100,6 +101,10 @@ public:
 
     // [PHASE B - v0.4.2] Multi-Type Lighting Studio Stress Test Trigger
     bool requestSpawnStressLights = false;
+
+    // [PHASE C - v0.5.0] Universal Low-Spec Ray-Traced Reflection Telemetry & Stress Test Trigger
+    bool requestSpawnStressRT = false;
+    Cogent::Renderer::RT::ReflectionTelemetry rtTelemetry{};
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;

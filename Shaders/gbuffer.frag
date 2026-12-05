@@ -10,6 +10,7 @@ layout(location = 4) in vec4 currClipPos;
 layout(location = 5) in vec4 prevClipPos;
 layout(location = 6) in vec4 fragPbrParams;
 layout(location = 7) flat in uint fragAlbedoTexIdx;
+layout(location = 8) flat in uint fragReflFlags;
 
 // OUTPUT TO G-BUFFER (Must match GBuffer attachment order: 0=Position, 1=Normal, 2=Albedo, 3=Material, 4=Velocity)
 layout(location = 0) out vec4 outPosition;
@@ -39,9 +40,12 @@ void main() {
     outPosition = vec4(fragPos, 1.0);
 
     // 2. NORMAL: Normalized world-space normal (two-sided: flip towards the viewer)
+    // [OLD CODE] outNormal = vec4(N, 1.0);
+    // [PHASE C - v0.5.0] Pack per-actor ReflectionComponent intensity (0..2.55) in normal.w (0 extra VRAM!)
     vec3 N = normalize(fragNormal);
     if (!gl_FrontFacing) N = -N;
-    outNormal = vec4(N, 1.0);
+    float reflStrength = float(fragReflFlags & 0xFFu) * 0.01;
+    outNormal = vec4(N, reflStrength);
 
     // 3. ALBEDO: editor colors are authored in sRGB -> convert to linear & multiply by per-material texture
     uint texIdx = min(fragAlbedoTexIdx, 63u);

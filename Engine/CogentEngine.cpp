@@ -52,7 +52,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -70,9 +71,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestCollab(testCollab),
       startWithTestBuild(testBuild),
       startWithTestLearn(testLearn),
-      startWithTestLights(testLights)
+      startWithTestLights(testLights),
+      startWithTestRT(testRT)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -275,9 +277,15 @@ void CogentEngine::initResources() {
     // Initialize VisibilitySystem (CPU Frustum Culling integrated into render loop!)
     visibilitySystem = std::make_unique<Cogent::Renderer::VisibilitySystem>();
 
-    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO)
+    // [PHASE C - v0.5.0] Universal Low-Spec Ray-Traced Reflection Pass (SSR-First -> Compute LBVH + Temporal Denoiser)
+    reflectionPass = std::make_unique<Cogent::Renderer::RT::ReflectionPass>(graphicsDevice, swapchainExtent);
+    reflectionPass->init(descriptorSetLayout);
+    reflectionPass->updateGBufferDescriptors(gBuffer);
+
+    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection)
     deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
     deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
+    /* [OLD CODE] 7-arg updateDescriptorSets before Phase C RT Reflections:
     deferredLightingPass->updateDescriptorSets(
         gBuffer,
         ssao->getSSAOOutputView(),
@@ -286,6 +294,18 @@ void CogentEngine::initResources() {
         shadowPass->getSampler(),
         shadowPass->getShadowUBO(0),
         shadowPass->getShadowUBO(1)
+    );
+    */
+    deferredLightingPass->updateDescriptorSets(
+        gBuffer,
+        ssao->getSSAOOutputView(),
+        screenSpaceShadows->getOutputView(),
+        shadowPass->getShadowImageView(),
+        shadowPass->getSampler(),
+        shadowPass->getShadowUBO(0),
+        shadowPass->getShadowUBO(1),
+        reflectionPass->getOutputView(),
+        reflectionPass->getLinearSampler()
     );
 
     // Initialize TAA (update descriptor sets once at init, NOT every frame during command recording!)
@@ -301,7 +321,13 @@ void CogentEngine::initResources() {
     VkPhysicalDeviceProperties gpuProps{};
     vkGetPhysicalDeviceProperties(graphicsDevice.getPhysicalDevice(), &gpuProps);
     editorUI.settings.detectedGpuName = gpuProps.deviceName;
+    editorUI.settings.detectedHwRayQuery = graphicsDevice.isHwRayQuerySupported();
+    editorUI.settings.detectedIntegratedGpu = graphicsDevice.isIntegratedGpu();
     editorUI.settings.Load("engine_settings.cfg");
+    // Auto-select ultra-light 1/16th iGPU tier on first launch on integrated GPUs
+    if (editorUI.settings.detectedIntegratedGpu && editorUI.settings.rtQuality > 1) {
+        editorUI.settings.rtQuality = 0;
+    }
 
     auto indices = GraphicsDevice::findQueueFamilies(graphicsDevice.getPhysicalDevice(), surface);
 
@@ -548,6 +574,8 @@ void CogentEngine::initResources() {
         runLearnShowcasePhaseASelfTest();
     } else if (startWithTestLights) {
         spawnStressTestLights();
+    } else if (startWithTestRT) {
+        spawnStressTestRT();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1915,6 +1943,120 @@ void CogentEngine::spawnStressTestLights() {
     LOG_INFO("Phase B Multi-Type Lighting Studio Spawned: 1 Directional + 4 Spot + 2 Area + 32 Point = 39 Lights + Distance Fog.");
 }
 
+void CogentEngine::spawnStressTestRT() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // 1. Giant Glossy Mirror Floor (ReflectionComponent enabled -> reflects everything including off-screen!)
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& floor = gameObjects.back();
+        floor.name = "RT Mirror Floor";
+        floor.color = glm::vec4(0.14f, 0.16f, 0.20f, 1.0f);
+        floor.metallic = 0.92f;
+        floor.roughness = 0.06f;
+        floor.model = glm::scale(glm::mat4(1.0f), glm::vec3(2.8f, 2.8f, 1.0f));
+        floor.localModel = floor.model;
+        floor.prevModel = floor.model;
+        floor.reflection.enabled = true;
+        floor.reflection.mode = GameObject::ReflectionMode::AutoUniversal;
+        floor.reflection.intensity = 1.25f;
+        floor.reflection.roughnessCutoff = 0.65f;
+        floor.reflection.maxDistance = 45.0f;
+        floor.physics.motionType = PhysicsMotionType::Static;
+    }
+
+    // 2. Two Angled Studio Mirror Walls (facing the camera & reflecting OFF-SCREEN objects behind camera!)
+    for (int w = 0; w < 2; ++w) {
+        float side = (w == 0) ? -1.0f : 1.0f;
+        spawnObject(MESH_CUBE, glm::vec3(side * 3.8f, 3.6f, 2.2f));
+        auto& wall = gameObjects.back();
+        wall.name = (w == 0) ? "RT Mirror Wall Left" : "RT Mirror Wall Right";
+        wall.color = glm::vec4(0.82f, 0.86f, 0.94f, 1.0f);
+        wall.metallic = 0.96f;
+        wall.roughness = 0.04f;
+        wall.reflection.enabled = true;
+        wall.reflection.intensity = 1.35f;
+        wall.reflection.roughnessCutoff = 0.65f;
+        wall.physics.enabled = false;
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(side * 3.4f, 3.6f, 2.1f));
+        m = glm::rotate(m, glm::radians(side * -22.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        m = glm::scale(m, glm::vec3(4.6f, 0.16f, 3.8f));
+        wall.model = m; wall.localModel = m; wall.prevModel = m;
+    }
+
+    // 3. Three Hero Reflective Chrome / Gold / Titanium Spheres
+    const glm::vec3 heroPos[3] = { {-1.8f, 0.2f, 1.05f}, {0.0f, 0.6f, 1.25f}, {1.8f, 0.2f, 1.05f} };
+    const glm::vec4 heroCol[3] = { {0.92f, 0.95f, 1.0f, 1.0f}, {0.98f, 0.78f, 0.30f, 1.0f}, {0.55f, 0.85f, 0.98f, 1.0f} };
+    const float heroRough[3]   = { 0.04f, 0.10f, 0.16f };
+    for (int i = 0; i < 3; ++i) {
+        spawnObject(MESH_SPHERE, heroPos[i]);
+        auto& s = gameObjects.back();
+        s.name = "RT Chrome Sphere " + std::to_string(i + 1);
+        s.color = heroCol[i];
+        s.metallic = 0.95f;
+        s.roughness = heroRough[i];
+        s.reflection.enabled = true;
+        s.reflection.intensity = 1.30f;
+        s.physics.enabled = false;
+        s.model = glm::translate(glm::mat4(1.0f), heroPos[i]) * glm::scale(glm::mat4(1.0f), glm::vec3(0.85f));
+        s.localModel = s.model; s.prevModel = s.model;
+    }
+
+    // 4. 12 Vibrant Orbiting & Off-Screen PBR/Emissive Props (including 4 behind camera Y=-9.0 to prove true LBVH!)
+    for (int i = 0; i < 12; ++i) {
+        float ang = glm::radians(i * 30.0f);
+        float r = (i < 8) ? 4.4f : 3.2f;
+        glm::vec3 pos = (i < 8)
+            ? glm::vec3(std::cos(ang) * r, std::sin(ang) * r, 1.1f + 0.6f * std::sin(ang * 2.0f))
+            : glm::vec3((static_cast<float>(i - 8) - 1.5f) * 2.1f, -9.2f, 2.2f); // OFF-SCREEN behind camera!
+        spawnObject((i % 2 == 0) ? MESH_CUBE : MESH_SPHERE, pos);
+        auto& p = gameObjects.back();
+        p.name = (i < 8) ? ("RT Orbit Prop " + std::to_string(i + 1)) : ("RT OffScreen Beacon " + std::to_string(i - 7));
+        glm::vec3 col(
+            0.5f + 0.5f * std::sin(ang),
+            0.5f + 0.5f * std::sin(ang + 2.094f),
+            0.5f + 0.5f * std::sin(ang + 4.188f));
+        p.color = glm::vec4(col, 1.0f);
+        p.metallic = 0.25f;
+        p.roughness = 0.30f;
+        p.emissive = (i % 3 == 0 || i >= 8) ? 3.2f : 0.4f;
+        p.reflection.visibleInRT = true;
+        p.physics.enabled = false;
+        p.model = glm::translate(glm::mat4(1.0f), pos) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f));
+        p.localModel = p.model; p.prevModel = p.model;
+    }
+
+    // 5. Editable Directional Sun + 2 Studio Accent Lights
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 7.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.8f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(34.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 7.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    editorUI.settings.rayTracing = true;
+    editorUI.settings.rtDenoiser = true;
+    editorUI.settings.rtBackendMode = 0; // Auto Universal (SSR -> Software Compute LBVH)
+    editorUI.settings.enableFog = false;
+
+    mainCamera.position = glm::vec3(0.0f, -6.2f, 2.7f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -16.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = 0;
+
+    LOG_INFO("Phase C Universal Low-Spec RT Mirror Hall Spawned: 6 Mirror Actors + 12 Orbit/Off-Screen LBVH Props.");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1983,7 +2125,8 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                 inst.prevModel    = o->prevModel;
                 inst.color        = o->color * mat.baseColorTint;
                 inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
-                inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, mat.flags);
+                // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, mat.flags);
+                inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
                 frameInstanceScratch.push_back(inst);
                 ++added;
             }
@@ -2171,6 +2314,51 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestSpawnStressLights) {
             editorUI.requestSpawnStressLights = false;
             spawnStressTestLights();
+        }
+        if (editorUI.requestSpawnStressRT) {
+            editorUI.requestSpawnStressRT = false;
+            spawnStressTestRT();
+        }
+        if (reflectionPass) {
+            editorUI.rtTelemetry = reflectionPass->getTelemetry();
+        }
+        if (startWithTestRT && reflectionPass) {
+            // Orbit the 8 ring props live so temporal denoiser + dynamic LBVH rebuild are genuinely stress-tested!
+            float tNow = static_cast<float>(glfwGetTime());
+            int orbitIdx = 0;
+            for (auto& o : gameObjects) {
+                if (o.name.rfind("RT Orbit Prop ", 0) == 0) {
+                    float a = glm::radians(orbitIdx * 45.0f) + tNow * 0.85f;
+                    glm::vec3 p(std::cos(a) * 4.4f, std::sin(a) * 4.4f, 1.15f + 0.55f * std::sin(a * 2.0f));
+                    o.model = glm::translate(glm::mat4(1.0f), p) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f));
+                    o.localModel = o.model;
+                    orbitIdx++;
+                }
+            }
+            static float rtLogAccum = 0.0f;
+            static uint32_t rtFrames = 0;
+            static int rtTierStep = 0;
+            rtLogAccum += deltaTime;
+            rtFrames++;
+            if (rtLogAccum >= 1.0f) {
+                const char* tierNames[4] = { "UltraLow-iGPU(1/16x)", "Balanced(1/8x)", "High(1/4x)", "Ultra(HQ)" };
+                int curTier = editorUI.settings.rtQuality;
+                const auto& tel = reflectionPass->getTelemetry();
+                char rb[280];
+                snprintf(rb, sizeof(rb),
+                    "[TEST-RT] FPS=%d | Tier=%d:%s | BVHNodes=%u | Prims=%u | Mirrors=%u | BVHBuildMs=%.3f | HalfRes=%ux%u | HW_RayQuery=%d",
+                    static_cast<int>(static_cast<float>(rtFrames) / rtLogAccum),
+                    curTier, tierNames[std::clamp(curTier, 0, 3)],
+                    tel.bvhNodeCount, tel.primitiveCount, tel.mirrorActors,
+                    tel.bvhBuildMs, tel.halfWidth, tel.halfHeight,
+                    tel.hwRayQueryCapable ? 1 : 0);
+                LOG_INFO(std::string(rb));
+                // Step through all 4 low-spec -> ultra quality tiers automatically during --testrt!
+                rtTierStep = (rtTierStep + 1) % 4;
+                editorUI.settings.rtQuality = rtTierStep;
+                rtLogAccum = 0.0f;
+                rtFrames = 0;
+            }
         }
         if (startWithTestLights) {
             // Smoothly orbit the primary Directional Sun during --testlights to prove live CSM+SSS tracking!
@@ -2653,6 +2841,7 @@ void CogentEngine::cleanup() {
     shadowPass.reset();
     visibilitySystem.reset();
     ssao.reset();
+    reflectionPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
     vfxSystem.reset();
@@ -2958,6 +3147,9 @@ void CogentEngine::recreateSwapchain() {
         screenSpaceShadows = std::make_unique<ScreenSpaceShadows>(graphicsDevice, swapchainExtent);
         screenSpaceShadows->updateDescriptorSets(gBuffer.getDepthImageView(), textureSampler, uniformBuffers[0]);
     }
+    if (reflectionPass) {
+        reflectionPass->resize(swapchainExtent, gBuffer);
+    }
     if (deferredLightingPass && hdrPipeline && lightCulling && ssao && screenSpaceShadows && shadowPass) {
         deferredLightingPass.reset();
         deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
@@ -2969,7 +3161,9 @@ void CogentEngine::recreateSwapchain() {
             shadowPass->getShadowImageView(),
             shadowPass->getSampler(),
             shadowPass->getShadowUBO(0),
-            shadowPass->getShadowUBO(1)
+            shadowPass->getShadowUBO(1),
+            reflectionPass ? reflectionPass->getOutputView() : VK_NULL_HANDLE,
+            reflectionPass ? reflectionPass->getLinearSampler() : VK_NULL_HANDLE
         );
     }
     if (taaPass && hdrPipeline) {
@@ -3307,6 +3501,11 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         lcUBO.zFar = ubo.zFar;
         lightCulling->updateUBO(lcUBO, frameIndex);
         lightCulling->updateLights(activeLights, frameIndex);
+    }
+
+    // [PHASE C - v0.5.0] Rebuild Morton-sorted Software LBVH for Universal Ray-Traced Reflections
+    if (reflectionPass && editorUI.settings.rayTracing) {
+        reflectionPass->updateSceneBVH(gameObjects, frameIndex);
     }
 }
 
@@ -3859,11 +4058,44 @@ void CogentEngine::buildRenderGraph() {
         }
     };
 
+    // [PHASE C - v0.5.0] Universal Low-Spec Hybrid RT Reflection Pass (SSR-First -> Compute LBVH + Temporal Denoiser)
+    RenderPassNode reflectionNode{};
+    reflectionNode.name = "Universal RT Reflections";
+    reflectionNode.inputs = {
+        {"GBuffer_Position", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT},
+        {"GBuffer_Normal",   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT},
+        {"GBuffer_Albedo",   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT},
+        {"GBuffer_Material", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT},
+        {"GBuffer_Velocity", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT}
+    };
+    reflectionNode.execute = [this](VkCommandBuffer cmd, uint32_t imageIndex) {
+        if (reflectionPass) {
+            const auto& s = editorUI.settings;
+            reflectionPass->execute(
+                cmd,
+                descriptorSets[currentFrame],
+                currentFrame,
+                s.rayTracing,
+                s.rtQuality,
+                s.rtBackendMode,
+                s.rtDenoiser,
+                s.rtGlobalGloss,
+                glm::vec3(s.skyZenith[0], s.skyZenith[1], s.skyZenith[2]),
+                glm::vec3(s.skyHorizon[0], s.skyHorizon[1], s.skyHorizon[2]),
+                glm::vec3(s.skyGround[0], s.skyGround[1], s.skyGround[2]),
+                s.ambientIntensity,
+                activeSunDirection,
+                s.sunIntensity
+            );
+        }
+    };
+
     renderGraph->addPass(shadowNode);
     renderGraph->addPass(gbufferPass);
     renderGraph->addPass(sssPass);
     renderGraph->addPass(ssaoPass);
     renderGraph->addPass(lightCullPass);
+    renderGraph->addPass(reflectionNode);
     renderGraph->addPass(vfxComputeNode);
     renderGraph->addPass(lightingPass);
     renderGraph->addPass(taaNode);

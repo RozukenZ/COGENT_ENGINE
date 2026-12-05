@@ -304,6 +304,35 @@ struct GameObject {
     // [PHASE 8] 3D Spatial Audio Source Component (played by miniaudio in Play Mode)
     AudioSourceComponent audio{};
 
+    // [PHASE C - v0.5.0-alpha] Universal Low-Spec Real-Time Ray-Traced Reflection Component
+    enum class ReflectionMode : int {
+        AutoUniversal   = 0, // SSR-First -> Software Compute LBVH (runs on minimal iGPU & RTX)
+        SoftwareLBVH    = 1, // Pure Software Compute LBVH (true off-screen reflections everywhere)
+        ScreenSpaceOnly = 2  // Ultra-Light SSR-Only (< 0.3ms on minimal hardware)
+    };
+    struct ReflectionComponent {
+        bool           enabled         = false; // Opt-in per-actor RT mirror/glossy reflection
+        ReflectionMode mode            = ReflectionMode::AutoUniversal;
+        float          intensity       = 1.0f;  // 0.0..2.0 reflection boost
+        float          roughnessCutoff = 0.55f; // Skip rays above this roughness (low-spec budget!)
+        float          maxDistance     = 35.0f; // Max ray travel distance (meters)
+        bool           receiveRT       = true;  // Receives reflections on this actor's surface
+        bool           visibleInRT     = true;  // Included in LBVH proxy so other mirrors reflect it
+    } reflection{};
+
+    // Packs per-actor RT reflection strength (0..255 => 0.00..2.55) into GPUInstanceData.materialData.w
+    uint32_t packReflectionFlags() const {
+        if (!reflection.enabled || !reflection.receiveRT || reflection.intensity <= 0.001f) {
+            return 0u;
+        }
+        float clampedInt = (reflection.intensity < 0.0f) ? 0.0f : ((reflection.intensity > 2.5f) ? 2.5f : reflection.intensity);
+        float clampedCut = (reflection.roughnessCutoff < 0.02f) ? 0.02f : ((reflection.roughnessCutoff > 1.0f) ? 1.0f : reflection.roughnessCutoff);
+        uint32_t intByte = static_cast<uint32_t>(clampedInt * 100.0f + 0.5f) & 0xFFu;
+        uint32_t cutByte = static_cast<uint32_t>(clampedCut * 100.0f + 0.5f) & 0xFFu;
+        uint32_t modeBits = static_cast<uint32_t>(static_cast<int>(reflection.mode) & 0x3) << 16u;
+        return intByte | (cutByte << 8u) | modeBits;
+    }
+
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
     glm::vec3 aabbMax = glm::vec3(1.0f);

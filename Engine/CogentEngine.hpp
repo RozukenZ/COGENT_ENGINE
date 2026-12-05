@@ -42,6 +42,7 @@
 #include "../Core/Threading/JobSystem.hpp"
 #include "../Core/Graphics/GraphicsDevice.hpp"
 #include "../Renderer/DeferredLightingPass.hpp"
+#include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Renderer/ShadowPass.hpp"
 #include "../Renderer/ScreenSpaceShadows.hpp"
 #include "../Renderer/HDRPipeline.hpp"
@@ -81,7 +82,8 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false);
     void run();
 
 private:
@@ -144,6 +146,7 @@ private:
     void launchLearnDemo(Cogent::Editor::UI::LearnDemoId demoId);
     void runLearnShowcasePhaseASelfTest();
     void spawnStressTestLights();
+    void spawnStressTestRT();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -216,6 +219,7 @@ private:
     RenderPipeline gBufferPipeline;
     GridPipeline gridPipeline;
     RayTracer rayTracer;
+    std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> reflectionPass;
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
     std::unique_ptr<ShadowPass> shadowPass;
     std::unique_ptr<ScreenSpaceShadows> screenSpaceShadows;
@@ -270,6 +274,7 @@ private:
     bool startWithTestBuild = false;
     bool startWithTestLearn = false;
     bool startWithTestLights = false;
+    bool startWithTestRT = false;
     glm::vec3 activeSunDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot

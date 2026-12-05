@@ -139,6 +139,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HDRPipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShadowPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting/LightCulling.cpp
 
@@ -242,6 +244,8 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RenderPipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HDRPipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShadowPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting/LightCulling.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ScreenSpaceShadows.cpp

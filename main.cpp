@@ -23,6 +23,7 @@ int main(int argc, char** argv) {
     bool testBuild = false;
     bool testLearn = false;
     bool testLights = false;
+    bool testRT = false;
     std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--editor") == 0) {
@@ -60,6 +61,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--testlights") == 0) {
             startInEditor = true;
             testLights = true;
+        } else if (std::strcmp(argv[i], "--testrt") == 0) {
+            startInEditor = true;
+            testRT = true;
         } else if (std::strcmp(argv[i], "--import") == 0 && i + 1 < argc) {
             startInEditor = true;
             initialImports.push_back(argv[++i]);
@@ -94,7 +98,8 @@ int main(int argc, char** argv) {
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn);
-        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights);
+        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT);
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;

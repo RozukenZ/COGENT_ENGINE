@@ -23,6 +23,7 @@
 #include "../Renderer/GBuffer.hpp"
 #include "../Renderer/RenderPipeline.hpp"
 #include "../Renderer/DeferredLightingPass.hpp"
+#include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Renderer/ShadowPass.hpp"
 #include "../Renderer/ScreenSpaceShadows.hpp"
 #include "../Renderer/SSAO.hpp"
@@ -116,6 +117,7 @@ private:
     std::unique_ptr<ScreenSpaceShadows>            m_sssPass;
     std::unique_ptr<Cogent::Renderer::SSAO>        m_ssao;
     std::unique_ptr<LightCulling>                  m_lightCulling;
+    std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> m_reflectionPass;
     std::unique_ptr<DeferredLightingPass>          m_deferredLighting;
     std::unique_ptr<Cogent::Renderer::TAAPass>     m_taaPass;
     std::unique_ptr<Cogent::Renderer::HDRPipeline> m_hdrPipeline;
