@@ -2066,6 +2066,18 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelCollab = true;
                 PushToast("Collab Self-Test", "Verifying LAN P2P & Internet Relay sync...", 0);
             }
+            if (ImGui::MenuItem("Self-Test: Build Cooker (.cpak) & Auto-Optimizer")) {
+                requestRunBuildSelfTest = true;
+                PushToast("Phase 11 Build Self-Test", "Cooking .cpak + AOT Bytecode + Auto-LOD...", 0);
+            }
+            if (playAutoOptimizer) {
+                bool optOn = playAutoOptimizer->IsEnabled();
+                if (ImGui::MenuItem("Auto Play Optimizer (Dynamic Budget)", nullptr, &optOn)) {
+                    playAutoOptimizer->SetEnabled(optOn);
+                    PushToast(optOn ? "Play Auto-Optimizer ON" : "Play Auto-Optimizer OFF",
+                              optOn ? "Dynamic culling & pass budgeting active in Play" : "Manual quality mode", 0);
+                }
+            }
             if (ImGui::MenuItem("Reset to Demo Scene (Template)")) {
                 settings.pendingTemplateLoad = 4; // PBR Material Lab
                 PushToast("Scene Reset", "Loaded PBR Material Lab", 0);
@@ -2384,12 +2396,13 @@ void EditorUI::RenderFolderBrowserModal() {
                 uint32_t vfxCnt  = (vfxSystem) ? vfxSystem->getActiveParticleCount() : 0u;
                 bool showVfxHud  = (vfxCnt > 0);
                 bool showNetHud  = (collabSession && collabSession->IsConnected());
-                // [OLD CODE] float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f);
-                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f) + (showNetHud ? 18.0f : 0.0f);
+                bool showOptHud  = (playAutoOptimizer && playAutoOptimizer->IsEnabled() && isPlaying);
+                // [OLD CODE] float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f) + (showNetHud ? 18.0f : 0.0f);
+                float hudH = 80.0f + (showPhysHud ? 18.0f : 0.0f) + (showLuauHud ? 18.0f : 0.0f) + (showVfxHud ? 18.0f : 0.0f) + (showNetHud ? 18.0f : 0.0f) + (showOptHud ? 18.0f : 0.0f);
                 ImVec2 hudMax(hudMin.x + 190.0f, hudMin.y + hudH);
                 vdl->AddRectFilled(hudMin, hudMax, IM_COL32(11, 12, 14, 175), 4.0f);
                 vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 4.0f);
-                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64], line7[64], line8[64];
+                char line1[48], line2[48], line3[48], line4[48], line5[64], line6[64], line7[64], line8[64], line9[64];
                 snprintf(line1, sizeof(line1), "FPS  : %.0f", fpsHud);
                 snprintf(line2, sizeof(line2), "MS   : %.2f", msHud);
                 snprintf(line3, sizeof(line3), "OBJ  : %zu / %zu", visibleObjectCount, gameObjects.size());
@@ -2419,6 +2432,11 @@ void EditorUI::RenderFolderBrowserModal() {
                     auto ns = collabSession->GetStats();
                     snprintf(line8, sizeof(line8), "NET  : %dp %.1fms", collabSession->GetOnlinePeerCount(), ns.rttMs);
                     vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(126, 238, 178, 255), line8);
+                    nextY += 17.0f;
+                }
+                if (showOptHud) {
+                    snprintf(line9, sizeof(line9), "OPT  : %s (-%udrw)", playAutoOptimizer->GetActiveTierName().c_str(), playAutoOptimizer->GetDrawCallsSaved());
+                    vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, nextY), IM_COL32(236, 196, 98, 255), line9);
                 }
             }
 
@@ -4473,29 +4491,15 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
 
             ImGui::Dummy(ImVec2(0.0f, 12.0f));
             if (Theme::GoldCTAButton("Export Project Package Now", ImVec2(226.0f, 34.0f))) {
+                // [OLD CODE] Previously only wrote a dummy build_manifest.json without cooking .cpak or copying COGENT_Runtime.exe:
+                /*
                 try {
                     fs::path expDir = fs::path(settings.buildOutDir);
                     fs::create_directories(expDir);
-                    fs::path manifestPath = expDir / "build_manifest.json";
-                    std::ofstream mf(manifestPath);
-                    if (mf.is_open()) {
-                        mf << "{\n"
-                           << "  \"engine\": \"COGENT Engine v2.0\",\n"
-                           << "  \"platform\": \"" << plats[std::clamp(settings.buildPlatform, 0, 3)] << "\",\n"
-                           << "  \"configuration\": \"" << cfgs[std::clamp(settings.buildConfig, 0, 2)] << "\",\n"
-                           << "  \"renderer\": \"Vulkan Deferred PBR\",\n"
-                           << "  \"defaultScene\": \"" << settings.defaultSceneFile << "\",\n"
-                           << "  \"compressTextures\": " << (settings.buildCompressTex ? "true" : "false") << ",\n"
-                           << "  \"generateMipmaps\": " << (settings.buildGenMipmaps ? "true" : "false") << ",\n"
-                           << "  \"stripSymbols\": " << (settings.buildStripSymbols ? "true" : "false") << ",\n"
-                           << "  \"enabledPlugins\": " << std::count_if(settings.plugins.begin(), settings.plugins.end(), [](const auto& p){ return p.enabled; }) << "\n"
-                           << "}\n";
-                    }
-                    PushToast("Package Exported", manifestPath.string(), 0);
-                    LOG_INFO("Build manifest exported to: " + manifestPath.string());
-                } catch (const std::exception& e) {
-                    PushToast("Export Failed", e.what(), 2);
-                }
+                    ...
+                */
+                requestBuildAndExport = true;
+                PushToast("Cooking Project Package...", "Building game.cpak + AOT Luau + COGENT_Runtime.exe", 1);
             }
         }
         // ====================================================================
@@ -4943,18 +4947,37 @@ void EditorUI::RenderBuildExportModal() {
         ImGui::TextColored(C::TextSecondary, "API");    ImGui::SameLine(110.0f); ImGui::PushItemWidth(-1.0f); ImGui::Combo("##BApi", &buildApiIdx, apis, 2); ImGui::PopItemWidth();
 
         ImGui::Dummy(ImVec2(0, 12));
-        Theme::DrawGoldProgressBar(buildProgress, ImVec2(-1.0f, 6.0f));
-        ImGui::TextColored(C::TextSecondary, "Shaders Ready (%.0f%%)", buildProgress * 100.0f);
+        Theme::DrawGoldProgressBar(lastBuildReport.success ? 1.0f : buildProgress, ImVec2(-1.0f, 6.0f));
+        if (lastBuildReport.success) {
+            ImGui::TextColored(C::GoldHover, "Cooked game.cpak (%.1f KB, saved %.0f%%) in %.1fms",
+                static_cast<float>(lastBuildReport.totalPackedBytes) / 1024.0f,
+                lastBuildReport.compressionRatioPct,
+                lastBuildReport.cookDurationMs);
+            ImGui::TextColored(C::TextSecondary, "AOT Scripts: %d | Stripped: %d | LOD: %u/%u/%u | Runtime: %s",
+                lastBuildReport.cookedBytecodeCount,
+                lastBuildReport.deadAssetsStripped,
+                lastBuildReport.lod0Triangles,
+                lastBuildReport.lod1Triangles,
+                lastBuildReport.lod2Triangles,
+                lastBuildReport.runtimeCopied ? "OK" : "Missing");
+        } else {
+            ImGui::TextColored(C::TextSecondary, "Ready to cook .cpak + AOT Luau + COGENT_Runtime.exe");
+        }
 
-        ImGui::Dummy(ImVec2(0, 14));
+        ImGui::Dummy(ImVec2(0, 10));
         if (Theme::SecondaryButton("Cancel", ImVec2(174.0f, 34.0f))) {
             showBuildExportModal = false;
         }
         ImGui::SameLine(0.0f, 12.0f);
-        if (Theme::GoldCTAButton("Build Engine", ImVec2(174.0f, 34.0f))) {
+        if (Theme::GoldCTAButton("Cook & Export Game", ImVec2(174.0f, 34.0f))) {
+            // [OLD CODE] buildProgress = 1.0f; showBuildExportModal = false; PushToast("Build Packaged", ...);
+            settings.buildPlatform = buildPlatformIdx;
+            settings.buildCompressTex = buildCompressTex;
+            settings.buildGenMipmaps = buildGenMipmaps;
+            settings.buildStripSymbols = buildStripDebug;
             buildProgress = 1.0f;
-            showBuildExportModal = false;
-            PushToast("Build Packaged", std::string("Target: ") + plats[buildPlatformIdx] + " (Vulkan)", 0);
+            requestBuildAndExport = true;
+            PushToast("Cooking & Exporting Game...", "Target: " + std::string(plats[buildPlatformIdx]) + " -> " + settings.buildOutDir, 1);
         }
     }
     ImGui::End();

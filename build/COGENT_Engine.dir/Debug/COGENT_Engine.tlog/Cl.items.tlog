@@ -9,6 +9,9 @@ D:\MyProject\Backup_COGENT_ENGINE\Resources\AssetRegistry.cpp;D:\MyProject\Backu
 D:\MyProject\Backup_COGENT_ENGINE\Resources\AssetImporter.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\AssetImporter.obj
 D:\MyProject\Backup_COGENT_ENGINE\Vendor\ufbx\ufbx.c;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\ufbx.obj
 D:\MyProject\Backup_COGENT_ENGINE\Resources\Streaming\Streamer.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\Streamer.obj
+D:\MyProject\Backup_COGENT_ENGINE\Core\CPakArchive.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\CPakArchive.obj
+D:\MyProject\Backup_COGENT_ENGINE\Optimization\PlayAutoOptimizer.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\PlayAutoOptimizer.obj
+D:\MyProject\Backup_COGENT_ENGINE\Tools\BuildCooker.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\BuildCooker.obj
 D:\MyProject\Backup_COGENT_ENGINE\Core\Memory\MemoryManager.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\MemoryManager.obj
 D:\MyProject\Backup_COGENT_ENGINE\Vendor\imgui\imgui.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\imgui.obj
 D:\MyProject\Backup_COGENT_ENGINE\Vendor\imgui\imgui_draw.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\imgui_draw.obj

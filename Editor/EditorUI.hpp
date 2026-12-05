@@ -24,6 +24,8 @@
 #include "UI/VFXPanel.hpp"
 #include "UI/CollabPanel.hpp"
 #include "UI/ThemeTokens.hpp"
+#include "../Optimization/PlayAutoOptimizer.hpp"
+#include "../Tools/BuildCooker.hpp"
 
 enum class AppState {
     LOADING,
@@ -81,6 +83,12 @@ public:
     bool requestRunCollabSelfTest = false;
     bool isDraggingGizmo() const { return gizmoWasUsing; }
     int  getActiveCenterTab() const { return activeCenterTab; }
+
+    // [PHASE 11] Automatic Play Optimizer & Full Build/Export Cooker (.cpak + COGENT_Runtime.exe)
+    Cogent::Optimization::PlayAutoOptimizer* playAutoOptimizer = nullptr;
+    bool requestBuildAndExport = false;
+    bool requestRunBuildSelfTest = false;
+    Cogent::Tools::BuildCookReport lastBuildReport;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;

@@ -49,7 +49,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -64,9 +65,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestAnim(testAnimation),
       startWithTestAudio(testAudio),
       startWithStressVFX(stressTestVFX),
-      startWithTestCollab(testCollab)
+      startWithTestCollab(testCollab),
+      startWithTestBuild(testBuild)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -495,6 +497,9 @@ void CogentEngine::initResources() {
     }
     LOG_INFO("Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: " + collabSession.GetLocalLanIP() + ").");
 
+    // [PHASE 11] Wire Automatic Play Optimizer & Build Cooker
+    editorUI.playAutoOptimizer = &playAutoOptimizer;
+
     if (startWithStress5k) {
         spawnStressTest5000();
     } else if (startWithStressPhys) {
@@ -511,6 +516,8 @@ void CogentEngine::initResources() {
         spawnStressTestVFX50k();
     } else if (startWithTestCollab) {
         runCollabPhase10SelfTest();
+    } else if (startWithTestBuild) {
+        runBuildAndOptimizerPhase11SelfTest();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1436,6 +1443,123 @@ void CogentEngine::runCollabPhase10SelfTest() {
     }
 }
 
+void CogentEngine::executeBuildAndExport(const std::string& outDirOverride) {
+    Cogent::Tools::BuildCookOptions opts;
+    opts.outputDir         = outDirOverride.empty() ? editorUI.settings.buildOutDir : outDirOverride;
+    opts.projectName       = "COGENT_DemoGame";
+    opts.platformIndex     = editorUI.settings.buildPlatform;
+    opts.configIndex       = editorUI.settings.buildConfig;
+    opts.compressAssets    = editorUI.settings.buildCompressTex;
+    opts.optimizeMeshesLOD = true;
+    opts.aotCompileScripts = true;
+    opts.stripDeadAssets   = true;
+    opts.targetFps         = (editorUI.settings.maxFps > 0) ? editorUI.settings.maxFps : 60;
+
+    bool vfxOn = (vfxSystem && vfxSystem->getConfig().enabled);
+    uint32_t vfxCnt = vfxSystem ? vfxSystem->getConfig().particleCount : 0u;
+    // [OLD CODE] int vfxPreset = vfxSystem ? static_cast<int>(vfxSystem->getConfig().preset) : 0;
+    int vfxPreset = vfxSystem ? vfxSystem->getConfig().presetId : 0;
+
+    auto report = Cogent::Tools::BuildCooker::CookAndExport(
+        opts, gameObjects, mainCamera, editorUI.sceneBackgroundColor,
+        editorUI.settings, vfxOn, vfxCnt, vfxPreset);
+    editorUI.lastBuildReport = report;
+
+    if (report.success) {
+        editorUI.NotifyToast("Build & Export Complete",
+            "game.cpak (" + std::to_string(report.totalPackedBytes / 1024) + " KB, -"
+            + std::to_string(static_cast<int>(report.compressionRatioPct)) + "%) + Runtime="
+            + (report.runtimeCopied ? "OK" : "Pending"), 0);
+    } else {
+        editorUI.NotifyToast("Build & Export Failed", report.errorMessage, 2);
+    }
+}
+
+void CogentEngine::runBuildAndOptimizerPhase11SelfTest() {
+    LOG_INFO("[TEST-BUILD] Starting Phase 11 Auto-Optimizer + Build Cooker (.cpak + COGENT_Runtime.exe) Self-Test...");
+
+    // 1. Prepare a rich multi-system demo game scene (Jolt Physics + Luau script + 3D Audio + GPU VFX)
+    std::filesystem::create_directories("Scripts");
+    const std::string demoScript = "Scripts/runtime_spinner.luau";
+    {
+        std::ofstream sf(demoScript, std::ios::trunc);
+        sf << "local M = {}\n"
+           << "function M.onTick(actorId, dt, t)\n"
+           << "    Actor.rotate(actorId, 0.0, 0.0, 45.0 * dt)\n"
+           << "end\n"
+           << "return M\n";
+    }
+    if (gameObjects.size() > 1) {
+        gameObjects[1].scriptPath = demoScript;
+        gameObjects[1].physics.enabled = true;
+        gameObjects[1].physics.motionType = PhysicsMotionType::Kinematic;
+    }
+    if (gameObjects.size() > 2) {
+        gameObjects[2].physics.enabled = true;
+        gameObjects[2].physics.motionType = PhysicsMotionType::Dynamic;
+        gameObjects[2].model = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, 0.0f, 3.0f));
+        gameObjects[2].localModel = gameObjects[2].model;
+    }
+    if (vfxSystem) {
+        vfxSystem->applyPreset(Cogent::Renderer::VFX::VFXPresetId::GoldSparks, false);
+        vfxSystem->getConfig().particleCount = 10000;
+        vfxSystem->getConfig().enabled = true;
+        vfxSystem->requestBurst();
+    }
+
+    // 2. Run Full 4-Stage BuildCooker -> ./Export_Phase11_Test/
+    executeBuildAndExport("./Export_Phase11_Test");
+    const auto& rep = editorUI.lastBuildReport;
+
+    // 3. Verify game.cpak decompresses cleanly with FNV-1a checksum & contains AOT bytecode
+    Cogent::Tools::CPakArchive verifyPak;
+    bool pakOk = rep.success && verifyPak.LoadFromFile(rep.pakPath);
+    std::string sceneBack, cfgBack, lodBack;
+    std::vector<uint8_t> bcBytes;
+    bool entriesOk = pakOk
+        && verifyPak.ReadTextEntry("scene.cogent", sceneBack) && !sceneBack.empty()
+        && verifyPak.ReadTextEntry("runtime_config.cfg", cfgBack) && !cfgBack.empty()
+        && verifyPak.ReadTextEntry("cooked/mesh_lods.meta", lodBack) && !lodBack.empty()
+        && verifyPak.ReadEntry("bytecode/Scripts/runtime_spinner.luauc", bcBytes) && !bcBytes.empty();
+
+    // 4. Verify PlayAutoOptimizer hysteresis down-shift & clean Editor quality restore
+    Cogent::Core::EngineSettings tmpCfg = editorUI.settings;
+    tmpCfg.enableSSAO = true; tmpCfg.enableSSS = true; tmpCfg.enableBloom = true;
+    Cogent::Optimization::PlayAutoOptimizer tmpOpt;
+    tmpOpt.SetTargetFPS(60);
+    tmpOpt.BeginPlaySession(tmpCfg);
+    // [OLD CODE] for (int i = 0; i < 40; ++i) tmpOpt.Tick(0.030f, 500, 320, 12, true, tmpCfg);
+    for (int i = 0; i < 50; ++i) tmpOpt.Tick(0.030f, 500, 320, 12, true, tmpCfg); // Simulate 33 FPS overload (1.50s > 1.25s eval)
+    bool optScaledDown = (tmpOpt.GetActiveTier() >= 1 && tmpOpt.GetAutoAdjustCount() >= 1);
+    tmpOpt.EndPlaySession(tmpCfg);
+    bool optRestored = (tmpCfg.enableSSAO && tmpCfg.enableSSS && tmpCfg.enableBloom && tmpOpt.GetActiveTier() == 0);
+
+    bool acmrImproved = (rep.acmrAfter > 0.0f && rep.acmrAfter <= rep.acmrBefore);
+    bool lodReduced   = (rep.lod0Triangles > rep.lod1Triangles && rep.lod1Triangles > rep.lod2Triangles);
+
+    char bBuf[380];
+    snprintf(bBuf, sizeof(bBuf),
+        "[TEST-BUILD] %s: PakEntries=%d | AOT_BC=%d (%zuB) | DeadStripped=%d | ACMR=%.2f->%.2f | LOD=%u/%u/%u | Raw=%lluB -> Pak=%lluB (Saved %.1f%%) | RuntimeCopied=%d | AutoOpt=%d/%d | Time=%.1fms",
+        (entriesOk && acmrImproved && lodReduced && optScaledDown && optRestored) ? "PASS" : "FAIL",
+        rep.packagedEntries,
+        rep.cookedBytecodeCount,
+        bcBytes.size(),
+        rep.deadAssetsStripped,
+        rep.acmrBefore,
+        rep.acmrAfter,
+        rep.lod0Triangles,
+        rep.lod1Triangles,
+        rep.lod2Triangles,
+        static_cast<unsigned long long>(rep.totalRawBytes),
+        static_cast<unsigned long long>(rep.totalPackedBytes),
+        rep.compressionRatioPct,
+        rep.runtimeCopied ? 1 : 0,
+        optScaledDown ? 1 : 0,
+        optRestored ? 1 : 0,
+        rep.cookDurationMs);
+    LOG_INFO(std::string(bBuf));
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -1671,6 +1795,20 @@ void CogentEngine::mainLoop() {
             editorUI.requestRunCollabSelfTest = false;
             runCollabPhase10SelfTest();
         }
+        if (editorUI.requestBuildAndExport) {
+            editorUI.requestBuildAndExport = false;
+            executeBuildAndExport();
+        }
+        if (editorUI.requestRunBuildSelfTest) {
+            editorUI.requestRunBuildSelfTest = false;
+            runBuildAndOptimizerPhase11SelfTest();
+        }
+        playAutoOptimizer.Tick(deltaTime,
+                               static_cast<uint32_t>(gameObjects.size()),
+                               static_cast<uint32_t>(visibleObjects.size()),
+                               lastGbufferDrawCalls + lastShadowDrawCalls,
+                               editorUI.isPlaying,
+                               editorUI.settings);
         if (collabSession.IsConnected()) {
             collabSession.SyncLocalScene(gameObjects, mainCamera, selectedObjectIndex,
                                          editorUI.isDraggingGizmo(), editorUI.getActiveCenterTab(), deltaTime);
@@ -1826,6 +1964,7 @@ void CogentEngine::mainLoop() {
             // blueprintRuntime.beginPlay(gameObjects, editorUI.GetNodeCanvas(), bpCtx);
             luauRuntime.beginPlay(gameObjects, editorUI.GetNodeCanvas(), luauCtx);
             audioEngine.beginPlay(gameObjects, cfg);
+            playAutoOptimizer.BeginPlaySession(editorUI.settings);
             if (animationController.getActiveClip().playOnStart && !animationController.getActiveClip().tracks.empty()) {
                 animationController.setTime(0.0f);
                 animationController.isPlaying = true;
@@ -1833,6 +1972,7 @@ void CogentEngine::mainLoop() {
             physicsSimActive = true;
         } else if (!playOrPaused && physicsSimActive) {
             // [OLD CODE] blueprintRuntime.endPlay();
+            playAutoOptimizer.EndPlaySession(editorUI.settings);
             luauRuntime.endPlay();
             audioEngine.endPlay();
             animationController.stopPlayback();

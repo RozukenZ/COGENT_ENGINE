@@ -1,0 +1,1896 @@
+{
+	"configurations" : 
+	[
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM.Internals::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM.Internals-Debug-4c43321db47ffa0aa2fa.json",
+					"name" : "Luau.VM.Internals",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-Debug-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-Debug-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-Debug-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-Debug-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-Debug-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "osthreads::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-osthreads-Debug-714b916ff8158ed26f56.json",
+					"name" : "osthreads",
+					"projectIndex" : 2
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"jsonFile" : "directory-.-Debug-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"build" : "Vendor/JoltPhysics/Build",
+					"jsonFile" : "directory-Vendor.JoltPhysics.Build-Debug-2d70b3d9fbb7b83f21e7.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.20"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 1,
+					"source" : "Vendor/JoltPhysics/Build",
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"build" : "Vendor/luau",
+					"jsonFile" : "directory-Vendor.luau-Debug-02f7594a387e9da14c72.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 2,
+					"source" : "Vendor/luau",
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"name" : "Debug",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"directoryIndexes" : 
+					[
+						1
+					],
+					"name" : "JoltPhysics",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"directoryIndexes" : 
+					[
+						2
+					],
+					"name" : "Luau",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "ALL_BUILD::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-ALL_BUILD-Debug-d09926b0a1ee787036cf.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "ALL_BUILD::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-ALL_BUILD-Debug-72bf3f34027c86cc3409.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-Debug-afe70f9eb2966496c13b.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-Debug-05474c27fa9d27489bf8.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Runtime-Debug-02fa86e49c63b0e5fa81.json",
+					"name" : "COGENT_Runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "CogentRelayServer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-CogentRelayServer-Debug-2fb07cbfe03b288e9415.json",
+					"name" : "CogentRelayServer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "Jolt::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-Jolt-Debug-b3b2801d6a607ba88513.json",
+					"name" : "Jolt",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Analysis::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Analysis-Debug-1158180ee67a7ecc1d40.json",
+					"name" : "Luau.Analysis",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Ast::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Ast-Debug-0a8eee53d45a2794d633.json",
+					"name" : "Luau.Ast",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Bytecode-Debug-73a93c9709456822b9a1.json",
+					"name" : "Luau.Bytecode",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CLI.lib-Debug-97235d0836ad0eb2d97c.json",
+					"name" : "Luau.CLI.lib",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CodeGen-Debug-2fa89848027f4044af89.json",
+					"name" : "Luau.CodeGen",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Common::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Common-Debug-889274fb217800c4a6c2.json",
+					"name" : "Luau.Common",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Compiler::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Compiler-Debug-485acc50d1811e090d87.json",
+					"name" : "Luau.Compiler",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Config::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Config-Debug-74b3924e3e67c7213488.json",
+					"name" : "Luau.Config",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Inliner::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Inliner-Debug-99d2417bb3d12a1f7f7e.json",
+					"name" : "Luau.Inliner",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Require::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Require-Debug-fd4601d609e0c8421c18.json",
+					"name" : "Luau.Require",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM-Debug-11ab4e7215abfd54d315.json",
+					"name" : "Luau.VM",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-Debug-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "isocline::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-isocline-Debug-8beda654840ee9592510.json",
+					"name" : "isocline",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-Debug-eac6866ddd3fbbc44cdc.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-Debug-b4865c4a0f4e70382aaa.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-Debug-a44d62a8d46f9e3a462c.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-Debug-255064d0e95867f14267.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-Debug-d032b920664f6c9027ac.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-Debug-aa471491c7b216e9cd6e.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-Debug-f09a5dca0df97e598b1e.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-Debug-f335195f478c4538037f.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-Debug-f180f3111013d1430c7a.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-Debug-47f6a0ce00b62189c159.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-Debug-dcc2798048f0464d69b8.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-Debug-fc7efe04c01f01cfc2b1.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-Debug-9023e55a4deb6c81a69c.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		},
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM.Internals::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM.Internals-Release-4c43321db47ffa0aa2fa.json",
+					"name" : "Luau.VM.Internals",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-Release-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-Release-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-Release-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-Release-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-Release-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "osthreads::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-osthreads-Release-714b916ff8158ed26f56.json",
+					"name" : "osthreads",
+					"projectIndex" : 2
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"jsonFile" : "directory-.-Release-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"build" : "Vendor/JoltPhysics/Build",
+					"jsonFile" : "directory-Vendor.JoltPhysics.Build-Release-2d70b3d9fbb7b83f21e7.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.20"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 1,
+					"source" : "Vendor/JoltPhysics/Build",
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"build" : "Vendor/luau",
+					"jsonFile" : "directory-Vendor.luau-Release-02f7594a387e9da14c72.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 2,
+					"source" : "Vendor/luau",
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"name" : "Release",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"directoryIndexes" : 
+					[
+						1
+					],
+					"name" : "JoltPhysics",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"directoryIndexes" : 
+					[
+						2
+					],
+					"name" : "Luau",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "ALL_BUILD::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-ALL_BUILD-Release-d09926b0a1ee787036cf.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "ALL_BUILD::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-ALL_BUILD-Release-72bf3f34027c86cc3409.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-Release-afe70f9eb2966496c13b.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-Release-30e2ac3e2a47c75cbc2d.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Runtime-Release-622969f7866b91aa3c53.json",
+					"name" : "COGENT_Runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "CogentRelayServer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-CogentRelayServer-Release-82d1ed6b6b2421623630.json",
+					"name" : "CogentRelayServer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "Jolt::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-Jolt-Release-2a9a8043c0bc7f82993b.json",
+					"name" : "Jolt",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Analysis::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Analysis-Release-70d13799534d480f5379.json",
+					"name" : "Luau.Analysis",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Ast::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Ast-Release-fd5bc60c146b214a3b60.json",
+					"name" : "Luau.Ast",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Bytecode-Release-013e7effbbf9e5f5bd1d.json",
+					"name" : "Luau.Bytecode",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CLI.lib-Release-e96f41db0e4c3e5d23e5.json",
+					"name" : "Luau.CLI.lib",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CodeGen-Release-e36348be620bbb11a868.json",
+					"name" : "Luau.CodeGen",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Common::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Common-Release-22375db2f3a3b40d1169.json",
+					"name" : "Luau.Common",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Compiler::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Compiler-Release-df5013d15bc8fc44f204.json",
+					"name" : "Luau.Compiler",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Config::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Config-Release-d5d907ddf32037e93b6c.json",
+					"name" : "Luau.Config",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Inliner::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Inliner-Release-1f8804fed0ab7d23ef3a.json",
+					"name" : "Luau.Inliner",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Require::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Require-Release-b8c48b0fd6c87c62ac2c.json",
+					"name" : "Luau.Require",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM-Release-d633ef91d171d8778032.json",
+					"name" : "Luau.VM",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-Release-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "isocline::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-isocline-Release-af95316663fb6e6f0fee.json",
+					"name" : "isocline",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-Release-608da3df882ff6c8990e.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-Release-a15c17851e41cff5b488.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-Release-2f2f49a90327e8c83bdc.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-Release-e02e42db349fac36a405.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-Release-951362caff739a6f4b38.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-Release-8bdf037533fa9385fe79.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-Release-cfd93db292ce34463377.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-Release-514f1c70ee39751924da.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-Release-b7da5c48b8a98131fbbf.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-Release-c73074877a2303dfc47a.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-Release-18c24a3e9ffb8cf89f45.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-Release-fe0bc8e3ec1455e4f584.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-Release-af74ed2d5af5314224a9.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		},
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM.Internals::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM.Internals-MinSizeRel-4c43321db47ffa0aa2fa.json",
+					"name" : "Luau.VM.Internals",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-MinSizeRel-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-MinSizeRel-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-MinSizeRel-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-MinSizeRel-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-MinSizeRel-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "osthreads::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-osthreads-MinSizeRel-714b916ff8158ed26f56.json",
+					"name" : "osthreads",
+					"projectIndex" : 2
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"jsonFile" : "directory-.-MinSizeRel-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"build" : "Vendor/JoltPhysics/Build",
+					"jsonFile" : "directory-Vendor.JoltPhysics.Build-MinSizeRel-2d70b3d9fbb7b83f21e7.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.20"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 1,
+					"source" : "Vendor/JoltPhysics/Build",
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"build" : "Vendor/luau",
+					"jsonFile" : "directory-Vendor.luau-MinSizeRel-02f7594a387e9da14c72.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 2,
+					"source" : "Vendor/luau",
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"name" : "MinSizeRel",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"directoryIndexes" : 
+					[
+						1
+					],
+					"name" : "JoltPhysics",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"directoryIndexes" : 
+					[
+						2
+					],
+					"name" : "Luau",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "ALL_BUILD::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-ALL_BUILD-MinSizeRel-d09926b0a1ee787036cf.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "ALL_BUILD::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-ALL_BUILD-MinSizeRel-72bf3f34027c86cc3409.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-MinSizeRel-afe70f9eb2966496c13b.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-MinSizeRel-a63360760f558201520a.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Runtime-MinSizeRel-a151a57126664045f3fd.json",
+					"name" : "COGENT_Runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "CogentRelayServer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-CogentRelayServer-MinSizeRel-b67b1274d6df3f4e4cf3.json",
+					"name" : "CogentRelayServer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "Jolt::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-Jolt-MinSizeRel-fa91cd7e54642f18ddda.json",
+					"name" : "Jolt",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Analysis::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Analysis-MinSizeRel-edced4bb7b8c7a5919b1.json",
+					"name" : "Luau.Analysis",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Ast::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Ast-MinSizeRel-61db5c6caaa516a4a130.json",
+					"name" : "Luau.Ast",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Bytecode-MinSizeRel-a4bbd0026bec62f87018.json",
+					"name" : "Luau.Bytecode",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CLI.lib-MinSizeRel-831a358f9025ad8bef6e.json",
+					"name" : "Luau.CLI.lib",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CodeGen-MinSizeRel-4f3e77db2e81d450a834.json",
+					"name" : "Luau.CodeGen",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Common::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Common-MinSizeRel-8c6b6b27d0a205844023.json",
+					"name" : "Luau.Common",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Compiler::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Compiler-MinSizeRel-3e233b580d58136e0df5.json",
+					"name" : "Luau.Compiler",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Config::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Config-MinSizeRel-a3be1068ef4a451a96fa.json",
+					"name" : "Luau.Config",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Inliner::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Inliner-MinSizeRel-07482557d013964126cd.json",
+					"name" : "Luau.Inliner",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Require::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Require-MinSizeRel-359cc434ce413d660cd3.json",
+					"name" : "Luau.Require",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM-MinSizeRel-a67736321fb7bf4009e1.json",
+					"name" : "Luau.VM",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-MinSizeRel-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "isocline::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-isocline-MinSizeRel-36ea6b9bb84032ea3ceb.json",
+					"name" : "isocline",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-MinSizeRel-60785c2770e29f828837.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-MinSizeRel-b9e9b6332d21cee55612.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-MinSizeRel-c1d689d64226f30eb2ff.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-MinSizeRel-361bdfea318e4632151c.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-MinSizeRel-34fc5e01e218a1e6597c.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-MinSizeRel-92f9b05b8c6c329d423f.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-MinSizeRel-0e31e4c90cb76d4a3d8d.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-MinSizeRel-247f83775d1668eb3879.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-MinSizeRel-f40ee3a39234d2ac15b1.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-MinSizeRel-c5e261fc792a3619d711.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-MinSizeRel-500d7cf3585f764a5725.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-MinSizeRel-d8f0ed8bfdfabf95707e.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-MinSizeRel-a1c0868a928ae42a4808.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		},
+		{
+			"abstractTargets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM.Internals::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM.Internals-RelWithDebInfo-4c43321db47ffa0aa2fa.json",
+					"name" : "Luau.VM.Internals",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Threads::Threads::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Threads__Threads-RelWithDebInfo-329e13ad63b1bec48191.json",
+					"name" : "Threads::Threads",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Headers::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Headers-RelWithDebInfo-c23dedf42429deaf5d8e.json",
+					"name" : "Vulkan::Headers",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__Vulkan-RelWithDebInfo-832ee606d8d7a714c9c3.json",
+					"name" : "Vulkan::Vulkan",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslangValidator::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslangValidator-RelWithDebInfo-5191ba7de0865486753a.json",
+					"name" : "Vulkan::glslangValidator",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "Vulkan::glslc::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-Vulkan__glslc-RelWithDebInfo-558b87e093befbe0204c.json",
+					"name" : "Vulkan::glslc",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "osthreads::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-osthreads-RelWithDebInfo-714b916ff8158ed26f56.json",
+					"name" : "osthreads",
+					"projectIndex" : 2
+				}
+			],
+			"directories" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"jsonFile" : "directory-.-RelWithDebInfo-f6f22219c74102c3da70.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.15"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"build" : "Vendor/JoltPhysics/Build",
+					"jsonFile" : "directory-Vendor.JoltPhysics.Build-RelWithDebInfo-2d70b3d9fbb7b83f21e7.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.20"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 1,
+					"source" : "Vendor/JoltPhysics/Build",
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"build" : "Vendor/luau",
+					"jsonFile" : "directory-Vendor.luau-RelWithDebInfo-02f7594a387e9da14c72.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 2,
+					"source" : "Vendor/luau",
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"name" : "RelWithDebInfo",
+			"projects" : 
+			[
+				{
+					"abstractTargetIndexes" : 
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "COGENT_Engine",
+					"targetIndexes" : 
+					[
+						2,
+						3,
+						4,
+						5,
+						18,
+						20,
+						21,
+						22,
+						23,
+						24,
+						25,
+						26,
+						27,
+						28,
+						29,
+						30,
+						31,
+						32
+					]
+				},
+				{
+					"directoryIndexes" : 
+					[
+						1
+					],
+					"name" : "JoltPhysics",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						1,
+						6
+					]
+				},
+				{
+					"abstractTargetIndexes" : 
+					[
+						0,
+						6
+					],
+					"directoryIndexes" : 
+					[
+						2
+					],
+					"name" : "Luau",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						0,
+						7,
+						8,
+						9,
+						10,
+						11,
+						12,
+						13,
+						14,
+						15,
+						16,
+						17,
+						19
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "ALL_BUILD::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-ALL_BUILD-RelWithDebInfo-d09926b0a1ee787036cf.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "ALL_BUILD::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-ALL_BUILD-RelWithDebInfo-72bf3f34027c86cc3409.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ALL_BUILD-RelWithDebInfo-afe70f9eb2966496c13b.json",
+					"name" : "ALL_BUILD",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Engine-RelWithDebInfo-1e5322b2909028882faa.json",
+					"name" : "COGENT_Engine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "COGENT_Runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-COGENT_Runtime-RelWithDebInfo-c1e325085cd43d6a3b27.json",
+					"name" : "COGENT_Runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "CogentRelayServer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-CogentRelayServer-RelWithDebInfo-897d5d641a3193cbc5b6.json",
+					"name" : "CogentRelayServer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "Jolt::@340409a64d94a5a9f8c5",
+					"jsonFile" : "target-Jolt-RelWithDebInfo-57d1ddbc2a4ed3fa9f7b.json",
+					"name" : "Jolt",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Analysis::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Analysis-RelWithDebInfo-c11f7103f2fbec433b61.json",
+					"name" : "Luau.Analysis",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Ast::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Ast-RelWithDebInfo-323291205bdc1791b63a.json",
+					"name" : "Luau.Ast",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Bytecode-RelWithDebInfo-8fadffba98d410cbe246.json",
+					"name" : "Luau.Bytecode",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CLI.lib-RelWithDebInfo-9750689f6ddc6b85b36a.json",
+					"name" : "Luau.CLI.lib",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.CodeGen-RelWithDebInfo-88f4eae05a40b3b88193.json",
+					"name" : "Luau.CodeGen",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Common::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Common-RelWithDebInfo-d84d00607ac1ca75a2c2.json",
+					"name" : "Luau.Common",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Compiler::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Compiler-RelWithDebInfo-2fe7090b1bfccc78ef13.json",
+					"name" : "Luau.Compiler",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Config::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Config-RelWithDebInfo-b365066d36b88dc83bbc.json",
+					"name" : "Luau.Config",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Inliner::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Inliner-RelWithDebInfo-0f7a9a40eb8482c17344.json",
+					"name" : "Luau.Inliner",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.Require::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.Require-RelWithDebInfo-8b3f007bfdc72d7e528b.json",
+					"name" : "Luau.Require",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "Luau.VM::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-Luau.VM-RelWithDebInfo-34b216f092ff5c6e2e69.json",
+					"name" : "Luau.VM",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ZERO_CHECK-RelWithDebInfo-4101f04c5f9371c88268.json",
+					"name" : "ZERO_CHECK",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 2,
+					"id" : "isocline::@2dd8898b6a17c2d98310",
+					"jsonFile" : "target-isocline-RelWithDebInfo-f2e6340cb68afaa04628.json",
+					"name" : "isocline",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_ai::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_ai-RelWithDebInfo-a93d170750f8820ce4c0.json",
+					"name" : "test_ai",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_analyzer::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_analyzer-RelWithDebInfo-adadf300af0b2c0b308f.json",
+					"name" : "test_analyzer",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_cts::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_cts-RelWithDebInfo-f4270a1aa9c79db40c9a.json",
+					"name" : "test_cts",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_framegen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_framegen-RelWithDebInfo-ab55f03c83f441d1bf7c.json",
+					"name" : "test_framegen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_glfw::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_glfw-RelWithDebInfo-121a92cd5b6807df502a.json",
+					"name" : "test_glfw",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_has::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_has-RelWithDebInfo-789fda07f51a1c102936.json",
+					"name" : "test_has",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nai_runtime::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nai_runtime-RelWithDebInfo-fed6714987b2f694a736.json",
+					"name" : "test_nai_runtime",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_nvs::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_nvs-RelWithDebInfo-543dcb5b507f0b9d790b.json",
+					"name" : "test_nvs",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_performance::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_performance-RelWithDebInfo-fc309b4a7522a305618f.json",
+					"name" : "test_performance",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_raytracing::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_raytracing-RelWithDebInfo-bd4f080e05d5a7e03a7d.json",
+					"name" : "test_raytracing",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_res::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_res-RelWithDebInfo-3e331590ae25b00ee7c1.json",
+					"name" : "test_res",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_telemetry::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_telemetry-RelWithDebInfo-bf051cccf81db8efc1e9.json",
+					"name" : "test_telemetry",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "test_visibility::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-test_visibility-RelWithDebInfo-e50c6ff5f86c1e3ea351.json",
+					"name" : "test_visibility",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "D:/MyProject/Backup_COGENT_ENGINE/build",
+		"source" : "D:/MyProject/Backup_COGENT_ENGINE"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 9
+	}
+}

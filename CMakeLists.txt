@@ -68,6 +68,12 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Streaming/Streamer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/BuildCooker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/BuildCooker.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VulkanUtils.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Camera.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Logger.hpp
@@ -172,6 +178,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Network"
     "${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Optimization"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tools"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/miniaudio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
@@ -212,6 +220,68 @@ target_include_directories(CogentRelayServer PRIVATE
 target_link_libraries(CogentRelayServer PRIVATE
     Threads::Threads
     $<$<BOOL:${WIN32}>:ws2_32>
+)
+
+# [PHASE 11] Standalone Shipping Game Runtime (Zero ImGui, Zero EditorUI, Zero Luau.Compiler!)
+set(RUNTIME_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/Runtime/main_runtime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Runtime/CogentRuntime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Runtime/CogentRuntime.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/EmbeddedShaders.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VulkanUtils.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/DescriptorManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/PipelineCache.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/ShaderSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/GBuffer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RenderPipeline.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HDRPipeline.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShadowPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting/LightCulling.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ScreenSpaceShadows.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/SSAO.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/TAAPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Visibility/VisibilitySystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/InstanceBuffer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp
+)
+add_executable(COGENT_Runtime ${RUNTIME_SOURCES})
+target_compile_definitions(COGENT_Runtime PRIVATE COGENT_RUNTIME_ONLY=1)
+target_include_directories(COGENT_Runtime PRIVATE
+    ${Vulkan_INCLUDE_DIRS}
+    "${GLFW_INCLUDE_DIR}"
+    "${TINYOBJ_INCLUDE_DIR}"
+    "${GLM_INCLUDE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scene"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Geometry"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Optimization"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Runtime"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/miniaudio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
+)
+target_link_libraries(COGENT_Runtime PRIVATE
+    Vulkan::Vulkan
+    "${GLFW_LIBRARY_DIR}/glfw3.lib"
+    Jolt
+    Luau.VM
 )
 
 add_executable(test_glfw test_glfw.cpp)
