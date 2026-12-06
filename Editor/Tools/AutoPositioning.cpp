@@ -177,17 +177,181 @@ SnapResult AutoPositioning::EvaluateMagneticSnap(
         }
     }
 
+    // [FIX-07] Collect non-selected, non-huge-ground neighbor indices for Equal-Spacing Magnetic Snap!
+    std::vector<int> validNeighbors;
+    validNeighbors.reserve(objects.size());
+    for (int i = 0; i < static_cast<int>(objects.size()); ++i) {
+        if (i == activeIndex || IsIndexSelected(i, selectedIndices)) continue;
+        const auto& other = objects[i];
+        if (!other.visible || other.isLight) continue;
+        glm::vec3 oSize = other.aabbMax - other.aabbMin;
+        bool isHugePlane = (oSize.x > 12.0f && oSize.y > 12.0f && oSize.z < 0.25f);
+        if (isHugePlane) continue;
+        glm::vec3 oCenter = (other.aabbMin + other.aabbMax) * 0.5f;
+        if (glm::length(oCenter - curCenter) <= 35.0f) {
+            validNeighbors.push_back(i);
+        }
+    }
+
+    // [FIX-07] Equal-Spacing (Canva / Figma) Magnetic Snap along X, Y, Z:
+    // If neighbors A & B have gap G (e.g. 1.00 m), dragging C near G from B (or A) immediately snaps C to exact G!
+    // Also snaps C to exact midpoint between A & B, and softly snaps single-neighbor gap to clean 0.5m/1.0m increments.
+    const float equalGapThreshold = (std::max)(snapThreshold, 0.26f);
+    bool  eqFound[3] = { false, false, false };
+    float eqBestDist[3] = { equalGapThreshold, equalGapThreshold, equalGapThreshold };
+    float eqDelta[3] = { 0.0f, 0.0f, 0.0f };
+    float eqMatchedGap[3] = { 0.0f, 0.0f, 0.0f };
+    DistanceRuler eqRulerRef[3]{};
+    DistanceRuler eqRulerActive[3]{};
+    bool eqHasRef[3] = { false, false, false };
+
     for (int ax = 0; ax < 3; ++ax) {
-        if (foundAxis[ax]) {
+        int p1 = (ax + 1) % 3;
+        int p2 = (ax + 2) % 3;
+
+        // Gather neighbors aligned/overlapping on the two perpendicular axes
+        std::vector<int> rowNeighbors;
+        for (int idx : validNeighbors) {
+            const auto& o = objects[idx];
+            bool ov1 = (curMin[p1] <= o.aabbMax[p1] + 1.25f && curMax[p1] >= o.aabbMin[p1] - 1.25f);
+            bool ov2 = (curMin[p2] <= o.aabbMax[p2] + 1.25f && curMax[p2] >= o.aabbMin[p2] - 1.25f);
+            if (ov1 && ov2) rowNeighbors.push_back(idx);
+        }
+        if (rowNeighbors.empty()) continue;
+
+        std::sort(rowNeighbors.begin(), rowNeighbors.end(), [&](int a, int b) {
+            return objects[a].aabbMin[ax] < objects[b].aabbMin[ax];
+        });
+
+        auto makeAxisRuler = [&](float startCoord, float endCoord, float perp1, float perp2, bool isEq) {
+            DistanceRuler r{};
+            r.axis = ax;
+            r.distanceMeters = std::abs(endCoord - startCoord);
+            r.isEqualGap = isEq;
+            r.startWorld[ax] = startCoord; r.startWorld[p1] = perp1; r.startWorld[p2] = perp2;
+            r.endWorld[ax]   = endCoord;   r.endWorld[p1]   = perp1; r.endWorld[p2]   = perp2;
+            return r;
+        };
+
+        // Case 1: Match consecutive neighbor pair gap (A <-> B has gap G -> snap active next to B or A!)
+        for (size_t k = 0; k + 1 < rowNeighbors.size(); ++k) {
+            const auto& oA = objects[rowNeighbors[k]];
+            const auto& oB = objects[rowNeighbors[k + 1]];
+            float gapAB = oB.aabbMin[ax] - oA.aabbMax[ax];
+            if (gapAB < 0.05f || gapAB > 15.0f) continue;
+
+            glm::vec3 cA = (oA.aabbMin + oA.aabbMax) * 0.5f;
+            glm::vec3 cB = (oB.aabbMin + oB.aabbMax) * 0.5f;
+            float refP1 = (cA[p1] + cB[p1]) * 0.5f;
+            float refP2 = (cA[p2] + cB[p2]) * 0.5f;
+
+            // Active dragged to the + side of B
+            if (curCenter[ax] > oB.aabbMax[ax]) {
+                float targetMin = oB.aabbMax[ax] + gapAB;
+                float delta = targetMin - curMin[ax];
+                if (std::abs(delta) < eqBestDist[ax]) {
+                    eqBestDist[ax] = std::abs(delta);
+                    eqDelta[ax] = delta;
+                    eqMatchedGap[ax] = gapAB;
+                    eqFound[ax] = true;
+                    eqHasRef[ax] = true;
+                    eqRulerRef[ax] = makeAxisRuler(oA.aabbMax[ax], oB.aabbMin[ax], refP1, refP2, true);
+                    eqRulerActive[ax] = makeAxisRuler(oB.aabbMax[ax], targetMin, (cB[p1] + curCenter[p1]) * 0.5f, (cB[p2] + curCenter[p2]) * 0.5f, true);
+                }
+            }
+            // Active dragged to the - side of A
+            if (curCenter[ax] < oA.aabbMin[ax]) {
+                float targetMax = oA.aabbMin[ax] - gapAB;
+                float delta = targetMax - curMax[ax];
+                if (std::abs(delta) < eqBestDist[ax]) {
+                    eqBestDist[ax] = std::abs(delta);
+                    eqDelta[ax] = delta;
+                    eqMatchedGap[ax] = gapAB;
+                    eqFound[ax] = true;
+                    eqHasRef[ax] = true;
+                    eqRulerRef[ax] = makeAxisRuler(oA.aabbMax[ax], oB.aabbMin[ax], refP1, refP2, true);
+                    eqRulerActive[ax] = makeAxisRuler(targetMax, oA.aabbMin[ax], (cA[p1] + curCenter[p1]) * 0.5f, (cA[p2] + curCenter[p2]) * 0.5f, true);
+                }
+            }
+            // Case 2: Exact midpoint between A and B (A <--gap--> Active <--gap--> B)
+            float activeSpan = curMax[ax] - curMin[ax];
+            if (gapAB > activeSpan + 0.10f && curCenter[ax] > oA.aabbMax[ax] && curCenter[ax] < oB.aabbMin[ax]) {
+                float midTarget = (oA.aabbMax[ax] + oB.aabbMin[ax]) * 0.5f;
+                float delta = midTarget - curCenter[ax];
+                if (std::abs(delta) < eqBestDist[ax]) {
+                    float halfGap = (gapAB - activeSpan) * 0.5f;
+                    eqBestDist[ax] = std::abs(delta);
+                    eqDelta[ax] = delta;
+                    eqMatchedGap[ax] = halfGap;
+                    eqFound[ax] = true;
+                    eqHasRef[ax] = true;
+                    eqRulerRef[ax] = makeAxisRuler(oA.aabbMax[ax], midTarget - halfExt[ax], refP1, refP2, true);
+                    eqRulerActive[ax] = makeAxisRuler(midTarget + halfExt[ax], oB.aabbMin[ax], refP1, refP2, true);
+                }
+            }
+        }
+
+        // Case 3: When setting the initial gap next to a single neighbor on X/Y, softly snap to clean 0.50m / 1.00m / 1.50m / 2.00m steps!
+        if (!eqFound[ax] && ax < 2 && !foundAxis[ax]) {
+            const float cleanSteps[] = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f };
+            const float cleanStepThresh = (std::min)(snapThreshold * 0.72f, 0.14f);
+            for (int idx : rowNeighbors) {
+                const auto& o = objects[idx];
+                glm::vec3 oC = (o.aabbMin + o.aabbMax) * 0.5f;
+                float gap = 0.0f;
+                float sign = 0.0f;
+                if (curMin[ax] > o.aabbMax[ax]) { gap = curMin[ax] - o.aabbMax[ax]; sign = 1.0f; }
+                else if (o.aabbMin[ax] > curMax[ax]) { gap = o.aabbMin[ax] - curMax[ax]; sign = -1.0f; }
+                else continue;
+
+                for (float targetStep : cleanSteps) {
+                    float diff = targetStep - gap;
+                    if (std::abs(diff) < cleanStepThresh && std::abs(diff) < eqBestDist[ax]) {
+                        eqBestDist[ax] = std::abs(diff);
+                        eqDelta[ax] = diff * sign;
+                        eqMatchedGap[ax] = targetStep;
+                        eqFound[ax] = true;
+                        eqHasRef[ax] = false;
+                        float sCoord = (sign > 0.0f) ? o.aabbMax[ax] : (o.aabbMin[ax] - targetStep);
+                        float eCoord = (sign > 0.0f) ? (o.aabbMax[ax] + targetStep) : o.aabbMin[ax];
+                        eqRulerActive[ax] = makeAxisRuler(sCoord, eCoord, (oC[p1] + curCenter[p1]) * 0.5f, (oC[p2] + curCenter[p2]) * 0.5f, true);
+                    }
+                }
+            }
+        }
+    }
+
+    for (int ax = 0; ax < 3; ++ax) {
+        // Equal-Spacing snap takes priority over generic alignment on the dragged axis when matched!
+        if (eqFound[ax]) {
+            if (!bypassSnap) {
+                activeModelMatrix[3][ax] += eqDelta[ax];
+                res.appliedDelta[ax] = eqDelta[ax];
+                res.snappedAny = true;
+                res.snappedEqualGap = true;
+                res.snappedActorIdx = activeIndex;
+                char sumBuf[96];
+                std::snprintf(sumBuf, sizeof(sumBuf), "%s %.2f m (%s)",
+                    eqHasRef[ax] ? "EQUAL GAP =" : "SNAP GAP =", eqMatchedGap[ax], axisNames[ax]);
+                res.lockSummary = sumBuf;
+            }
+            if (eqHasRef[ax]) res.rulers.push_back(eqRulerRef[ax]);
+            res.rulers.push_back(eqRulerActive[ax]);
+        } else if (foundAxis[ax]) {
             if (!bypassSnap) {
                 activeModelMatrix[3][ax] += bestDelta[ax];
                 res.appliedDelta[ax] = bestDelta[ax];
                 res.snappedAny = true;
+                res.snappedActorIdx = activeIndex;
+                if (res.lockSummary.empty()) res.lockSummary = bestGuide[ax].badge;
             }
             res.guides.push_back(bestGuide[ax]);
         }
     }
-    if (hasRuler) {
+    if (hasRuler && !res.snappedEqualGap) {
+        // Recompute live ruler endpoint with applied delta so ruler stays exact
+        bestRuler.endWorld += res.appliedDelta;
+        bestRuler.distanceMeters = glm::length(bestRuler.endWorld - bestRuler.startWorld);
         res.rulers.push_back(bestRuler);
     }
     return res;
@@ -256,25 +420,69 @@ void AutoPositioning::DrawViewportOverlays(
         }
     }
 
-    // 3. Draw Real-Time Distance Ruler Pills
+    // 1b. [FIX-07] Magnetic Snap Lock Highlight Box + Top-Center Snap Banner!
+    if (snap.snappedAny && snap.snappedActorIdx >= 0 && snap.snappedActorIdx < static_cast<int>(objects.size())) {
+        const auto& o = objects[snap.snappedActorIdx];
+        glm::vec3 mn = o.aabbMin, mx = o.aabbMax;
+        glm::vec3 corners[8] = {
+            {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+            {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}
+        };
+        static constexpr int edges[12][2] = {
+            {0,1},{1,2},{2,3},{3,0}, {4,5},{5,6},{6,7},{7,4}, {0,4},{1,5},{2,6},{3,7}
+        };
+        ImU32 lockCol = snap.snappedEqualGap ? IM_COL32(46, 204, 113, 245) : C::ToU32(C::GoldHover);
+        ImVec2 sc[8]; bool ok[8];
+        for (int k = 0; k < 8; ++k) ok[k] = ProjectWorldToViewport(corners[k], viewProj, vpOrigin, vpSize, sc[k]);
+        for (int e = 0; e < 12; ++e) {
+            if (ok[edges[e][0]] && ok[edges[e][1]]) {
+                dl->AddLine(sc[edges[e][0]], sc[edges[e][1]], lockCol, 2.2f);
+            }
+        }
+
+        if (!snap.lockSummary.empty()) {
+            char pillTxt[128];
+            std::snprintf(pillTxt, sizeof(pillTxt), "AUTO-POSITION LOCKED: %s  (Hold Alt = Free)", snap.lockSummary.c_str());
+            ImVec2 tsz = ImGui::CalcTextSize(pillTxt);
+            float bx = vpOrigin.x + (vpSize.x - tsz.x) * 0.5f;
+            float by = vpOrigin.y + 14.0f;
+            dl->AddRectFilled(ImVec2(bx - 12.0f, by), ImVec2(bx + tsz.x + 12.0f, by + tsz.y + 10.0f), IM_COL32(11, 18, 14, 232), 5.0f);
+            dl->AddRect(ImVec2(bx - 12.0f, by), ImVec2(bx + tsz.x + 12.0f, by + tsz.y + 10.0f), lockCol, 5.0f, 0, 1.5f);
+            dl->AddText(ImVec2(bx, by + 5.0f), lockCol, pillTxt);
+        }
+    }
+
+    // 3. Draw Real-Time Distance Ruler Pills (Emerald Double-Bracket for Equal-Gap Lock, Gold for standard distance)
     for (const auto& r : snap.rulers) {
         ImVec2 pA, pB;
         if (ProjectWorldToViewport(r.startWorld, viewProj, vpOrigin, vpSize, pA) &&
             ProjectWorldToViewport(r.endWorld, viewProj, vpOrigin, vpSize, pB)) {
-            ImU32 rulerCol = C::ToU32(C::GoldPrimary);
-            dl->AddLine(pA, pB, rulerCol, 1.4f);
-            dl->AddCircleFilled(pA, 2.5f, rulerCol, 8);
-            dl->AddCircleFilled(pB, 2.5f, rulerCol, 8);
+            ImU32 rulerCol = r.isEqualGap ? IM_COL32(46, 204, 113, 250) : C::ToU32(C::GoldPrimary);
+            dl->AddLine(pA, pB, rulerCol, r.isEqualGap ? 2.4f : 1.4f);
+            dl->AddCircleFilled(pA, r.isEqualGap ? 4.0f : 2.5f, rulerCol, 8);
+            dl->AddCircleFilled(pB, r.isEqualGap ? 4.0f : 2.5f, rulerCol, 8);
 
-            char distLbl[32];
-            snprintf(distLbl, sizeof(distLbl), "%.2f m", r.distanceMeters);
-            ImVec2 mid((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f - 14.0f);
+            // End-cap perpendicular ticks for crisp Canva/Figma spacing brackets
+            if (r.isEqualGap) {
+                ImVec2 dir(pB.x - pA.x, pB.y - pA.y);
+                float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+                if (len > 4.0f) {
+                    ImVec2 perp(-dir.y / len * 7.0f, dir.x / len * 7.0f);
+                    dl->AddLine(ImVec2(pA.x - perp.x, pA.y - perp.y), ImVec2(pA.x + perp.x, pA.y + perp.y), rulerCol, 2.0f);
+                    dl->AddLine(ImVec2(pB.x - perp.x, pB.y - perp.y), ImVec2(pB.x + perp.x, pB.y + perp.y), rulerCol, 2.0f);
+                }
+            }
+
+            char distLbl[40];
+            if (r.isEqualGap) snprintf(distLbl, sizeof(distLbl), "= %.2f m", r.distanceMeters);
+            else              snprintf(distLbl, sizeof(distLbl), "%.2f m", r.distanceMeters);
+            ImVec2 mid((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f - 16.0f);
             ImVec2 tSz = ImGui::CalcTextSize(distLbl);
-            ImVec2 b0(mid.x - tSz.x * 0.5f - 6.0f, mid.y - tSz.y * 0.5f - 2.0f);
-            ImVec2 b1(mid.x + tSz.x * 0.5f + 6.0f, mid.y + tSz.y * 0.5f + 2.0f);
-            dl->AddRectFilled(b0, b1, IM_COL32(14, 16, 20, 220), 4.0f);
-            dl->AddRect(b0, b1, C::ToU32(C::GoldBorderSoft), 4.0f, 0, 1.0f);
-            dl->AddText(ImVec2(b0.x + 6.0f, b0.y + 2.0f), C::ToU32(C::GoldHover), distLbl);
+            ImVec2 b0(mid.x - tSz.x * 0.5f - 7.0f, mid.y - tSz.y * 0.5f - 3.0f);
+            ImVec2 b1(mid.x + tSz.x * 0.5f + 7.0f, mid.y + tSz.y * 0.5f + 3.0f);
+            dl->AddRectFilled(b0, b1, r.isEqualGap ? IM_COL32(10, 26, 16, 238) : IM_COL32(14, 16, 20, 220), 4.0f);
+            dl->AddRect(b0, b1, rulerCol, 4.0f, 0, r.isEqualGap ? 1.4f : 1.0f);
+            dl->AddText(ImVec2(b0.x + 7.0f, b0.y + 3.0f), rulerCol, distLbl);
         }
     }
 

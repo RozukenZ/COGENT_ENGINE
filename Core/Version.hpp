@@ -51,9 +51,16 @@
 // [OLD CODE] #define COGENT_VERSION_NAME  "COGENT Engine v1.0.0-RC"
 // [OLD CODE] #define COGENT_VERSION_FULL  "COGENT Engine v1.0.0-RC (Pure On-Device ML)"
 // [UI OVERHAUL PASS — Pre-1.0 Mandate: Never label v1.0 until UI/UX & bug-fix pass is 100% solid]
+// [OLD CODE] #define COGENT_VERSION_MAJOR 0
+// [OLD CODE] #define COGENT_VERSION_MINOR 9
+// [OLD CODE] #define COGENT_VERSION_PATCH 5
+// [OLD CODE] #define COGENT_VERSION_TAG   "v0.9.5-beta"
+// [OLD CODE] #define COGENT_VERSION_NAME  "COGENT Engine v0.9.5-beta"
+// [OLD CODE] #define COGENT_VERSION_FULL  "COGENT Engine v0.9.5-beta (UI Overhaul)"
+// [FIX-01] Honest Pre-1.0 Alpha Versioning while Core Engine Behavior Fixes (Fix-01..Fix-18) are underway
 #define COGENT_VERSION_MAJOR 0
-#define COGENT_VERSION_MINOR 9
-#define COGENT_VERSION_PATCH 5
-#define COGENT_VERSION_TAG   "v0.9.5-beta"
-#define COGENT_VERSION_NAME  "COGENT Engine v0.9.5-beta"
-#define COGENT_VERSION_FULL  "COGENT Engine v0.9.5-beta (UI Overhaul)"
+#define COGENT_VERSION_MINOR 5
+#define COGENT_VERSION_PATCH 0
+#define COGENT_VERSION_TAG   "v0.5.0-alpha"
+#define COGENT_VERSION_NAME  "COGENT Engine v0.5.0-alpha"
+#define COGENT_VERSION_FULL  "COGENT Engine v0.5.0-alpha (Pre-1.0)"

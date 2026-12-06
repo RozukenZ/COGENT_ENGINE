@@ -16,6 +16,8 @@ struct SkeletonPanelActions {
     int  autoPartitionRootIdx   = -1;
     int  buildArticulatedIdx    = -1;
     int  selectActorIndex       = -1;
+    std::vector<std::string> requestImportPaths; // [FIX-04] Quick native OS model/folder import for Auto-Bone testing
+    bool enableAutoBoneForImport = false;
 };
 
 class SkeletonPanel {

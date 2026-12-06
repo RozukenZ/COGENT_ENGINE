@@ -6,6 +6,7 @@
 #include "ThemeComponents.hpp"
 #include "../../Core/Logger.hpp"
 #include "../../Core/Version.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 #include "../../Scene/SceneSerializer.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -367,45 +368,176 @@ void EditorUI::RenderBuildExportModal() {
 }
 
 // ============================================================================
-// MODAL #5: ASSET & MATERIAL IMPORTER (Clamped 88%)
+// MODAL #5: ASSET & FOLDER IMPORTER (Fix-04: Native OS File/Folder Picker + Drag-Drop)
 // ============================================================================
 void EditorUI::RenderAssetImporterModal() {
-    if (!Cogent::UI::ModalBegin("##AssetImporterV2", "Import 3D Mesh / Texture / Audio Asset", &showAssetImporterModal, 540.0f, 340.0f)) {
+    if (!Cogent::UI::ModalBegin("##AssetImporterV2", "Import Assets (Files, Folders & Drag-and-Drop)", &showAssetImporterModal, 640.0f, 470.0f)) {
         return;
     }
 
-    static char importPathBuf[260] = "models/viking_room.obj";
-    Cogent::UI::BeginStickyScrollBody("##ImpScroll", 48.0f);
+    struct StagedImportItem {
+        std::string path;
+        bool selected = true;
+    };
+    static std::vector<StagedImportItem> stagedItems;
+    static char manualPathBuf[512] = "";
+    static bool recursiveFolderScan = true;
+    static std::string lastStatusNote;
+
+    auto addUniquePath = [&](const std::string& p) {
+        if (p.empty()) return;
+        for (const auto& existing : stagedItems) {
+            if (existing.path == p) return;
+        }
+        stagedItems.push_back({ p, true });
+    };
+
+    Cogent::UI::BeginStickyScrollBody("##ImpScroll", 50.0f);
     {
-        ImGui::TextColored(C::TextSecondary, "Supported: .fbx (ufbx), .gltf/.glb (cgltf), .obj, .png/.jpg, .wav, .cml");
-        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+        // Native OS Picker & Drag-Drop Banner Card
+        ImVec2 dropMin = ImGui::GetCursorScreenPos();
+        float availW = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float boxH = 82.0f;
+        ImVec2 dropMax(dropMin.x + availW, dropMin.y + boxH);
+        dl->AddRectFilled(dropMin, dropMax, C::ToU32(C::SurfaceL2), 6.0f);
+        dl->AddRect(dropMin, dropMax, C::ToU32(C::GoldBorderSoft), 6.0f, 0, 1.2f);
+
+        ImGui::SetCursorScreenPos(ImVec2(dropMin.x + 12.0f, dropMin.y + 10.0f));
+        ImGui::TextColored(C::GoldHover, "%s  Drag & Drop files or folders directly onto COGENT Engine, or browse below:", Icons::FolderOpen);
+
+        ImGui::SetCursorScreenPos(ImVec2(dropMin.x + 12.0f, dropMin.y + 38.0f));
+        if (Cogent::UI::PrimaryButton("Browse File(s)...", ImVec2(142.0f, 30.0f))) {
+            auto picked = Cogent::Platform::PickFilesNative(L"Select 3D Models, Textures, or Audio Files", true, false);
+            for (const auto& f : picked) addUniquePath(f);
+            if (!picked.empty()) {
+                lastStatusNote = "Added " + std::to_string(picked.size()) + " file(s) from Explorer.";
+            }
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        if (Cogent::UI::OutlineButton("Browse Folder...", ImVec2(142.0f, 30.0f), true)) {
+            std::string folder = Cogent::Platform::PickFolderNative(L"Select Folder Containing Assets to Import");
+            if (!folder.empty()) {
+                auto found = Cogent::Platform::ScanFolderForAssets(folder, recursiveFolderScan, false);
+                for (const auto& f : found) addUniquePath(f);
+                lastStatusNote = "Scanned folder: found " + std::to_string(found.size()) + " supported asset(s).";
+                if (found.empty()) {
+                    PushToast("No Supported Assets", "No .fbx/.gltf/.glb/.obj/.png/.jpg/.wav found in folder", 2);
+                }
+            }
+        }
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::AlignTextToFramePadding();
+        Cogent::UI::ToggleSwitch("##ImpRec", &recursiveFolderScan);
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::TextColored(C::TextSecondary, "Subfolders");
+
+        ImGui::SetCursorScreenPos(ImVec2(dropMin.x, dropMax.y + 8.0f));
+        ImGui::TextColored(C::TextMuted, "Supported: .fbx (ufbx), .gltf/.glb (cgltf), .obj, .png/.jpg/.tga, .wav/.mp3/.ogg");
+        if (!lastStatusNote.empty()) {
+            ImGui::TextColored(C::Success, "%s", lastStatusNote.c_str());
+        }
+
+        // Staged Asset Queue List
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::TextColored(C::GoldPrimary, "Staged Assets (%zu)", stagedItems.size());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Select All")) {
+            for (auto& it : stagedItems) it.selected = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear List")) {
+            stagedItems.clear();
+            lastStatusNote.clear();
+        }
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+        ImGui::BeginChild("##ImpQueueList", ImVec2(-FLT_MIN, 118.0f), true);
+        if (stagedItems.empty()) {
+            ImGui::SetCursorPos(ImVec2(12.0f, 44.0f));
+            ImGui::TextColored(C::TextMuted, "No assets staged yet. Click 'Browse File(s)...' or 'Browse Folder...' above.");
+        } else {
+            for (size_t i = 0; i < stagedItems.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                std::filesystem::path fp(stagedItems[i].path);
+                const char* badge = Cogent::Platform::ClassifyAssetBadge(fp);
+                ImGui::Checkbox("##Sel", &stagedItems[i].selected);
+                ImGui::SameLine(0.0f, 6.0f);
+                ImVec4 bCol = (std::string(badge) == "3D") ? C::GoldPrimary : ((std::string(badge) == "TEX") ? C::InfoCyan : C::Success);
+                ImGui::TextColored(bCol, "[%s]", badge);
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::TextUnformatted(fp.filename().string().c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", stagedItems[i].path.c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+
+        // Import Pipeline Options
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
         if (Cogent::UI::BeginPropertyTable("##ImpTbl")) {
-            Cogent::UI::PropertyRow("Asset File Path");
-            ImGui::InputText("##ImpPath", importPathBuf, sizeof(importPathBuf));
             Cogent::UI::PropertyRow("Import Scale");
             Cogent::UI::GoldSliderFloat("##ImpScale", &settings.defaultImportScale, 0.01f, 10.0f, "%.2fx");
+            Cogent::UI::PropertyRow("Auto-Bone Rig (3D)");
+            Cogent::UI::ToggleSwitch("##ImpAutoBone", &settings.autoBoneOnImport);
             Cogent::UI::PropertyRow("Generate Mipmaps");
             Cogent::UI::ToggleSwitch("##ImpMip", &settings.autoGenMipmaps);
             Cogent::UI::PropertyRow("Optimize Mesh Cache");
             Cogent::UI::ToggleSwitch("##ImpOpt", &settings.optimizeMeshCache);
             Cogent::UI::EndPropertyTable();
         }
-        ImGui::Dummy(ImVec2(0.0f, 8.0f));
-        ImGui::TextColored(C::TextMuted, "Tip: You can also drag-and-drop any asset directly onto the 3D Viewport.");
+
+        // Optional Manual Path / Folder Quick Entry
+        if (ImGui::TreeNode("Manual File or Folder Path")) {
+            ImGui::SetNextItemWidth(std::max(140.0f, ImGui::GetContentRegionAvail().x - 86.0f));
+            ImGui::InputTextWithHint("##ImpManualPath", "e.g. D:/Models/Character or models/viking_room.obj", manualPathBuf, sizeof(manualPathBuf));
+            ImGui::SameLine(0.0f, 6.0f);
+            if (Cogent::UI::SecondaryButton("Add", ImVec2(76.0f, 24.0f)) && manualPathBuf[0] != '\0') {
+                std::error_code ec;
+                std::filesystem::path mp(manualPathBuf);
+                if (std::filesystem::is_directory(mp, ec)) {
+                    auto found = Cogent::Platform::ScanFolderForAssets(mp.string(), recursiveFolderScan, false);
+                    for (const auto& f : found) addUniquePath(f);
+                    lastStatusNote = "Added " + std::to_string(found.size()) + " file(s) from manual folder.";
+                } else {
+                    addUniquePath(manualPathBuf);
+                    lastStatusNote = "Added manual path.";
+                }
+                manualPathBuf[0] = '\0';
+            }
+            ImGui::TreePop();
+        }
     }
     Cogent::UI::EndStickyScrollBodyAndBeginFooter();
 
-    ImGui::SetCursorPosX(std::max(12.0f, ImGui::GetWindowContentRegionMax().x - 224.0f));
+    size_t selectedCount = 0;
+    for (const auto& it : stagedItems) if (it.selected) selectedCount++;
+
+    ImGui::SetCursorPosX(std::max(12.0f, ImGui::GetWindowContentRegionMax().x - 246.0f));
     if (Cogent::UI::SecondaryButton("Cancel", ImVec2(88.0f, 28.0f))) {
         showAssetImporterModal = false;
     }
     ImGui::SameLine(0.0f, 8.0f);
-    if (Cogent::UI::PrimaryButton("Import Asset", ImVec2(124.0f, 28.0f))) {
-        if (importPathBuf[0] != '\0') {
-            pendingImportPaths.emplace_back(importPathBuf);
-            PushToast("Importing Asset", importPathBuf, 0);
+    char impBtnLabel[48];
+    snprintf(impBtnLabel, sizeof(impBtnLabel), "Import (%zu)", selectedCount);
+    if (Cogent::UI::PrimaryButton(impBtnLabel, ImVec2(146.0f, 28.0f))) {
+        if (selectedCount == 0 && manualPathBuf[0] != '\0') {
+            pendingImportPaths.emplace_back(manualPathBuf);
+            PushToast("Importing Asset", manualPathBuf, 0);
+            manualPathBuf[0] = '\0';
+            showAssetImporterModal = false;
+        } else if (selectedCount > 0) {
+            for (const auto& it : stagedItems) {
+                if (it.selected) pendingImportPaths.push_back(it.path);
+            }
+            PushToast("Importing Assets", std::to_string(selectedCount) + " asset(s) queued", 0);
+            stagedItems.clear();
+            lastStatusNote.clear();
+            showAssetImporterModal = false;
+        } else {
+            PushToast("Nothing Selected", "Click Browse File(s) or Browse Folder first", 2);
         }
-        showAssetImporterModal = false;
     }
 
     Cogent::UI::ModalEnd();

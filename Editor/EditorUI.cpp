@@ -57,7 +57,11 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     // [OLD BUG] ImGuiConfigFlags_NavEnableKeyboard made ImGui hijack Arrow keys / Spacebar & set WantCaptureKeyboard=true:
     // io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    // [OLD CODE] io.ConfigFlags |= ImGuiConfigFlags_DockingEnable; // Enable Docking
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable; // Enable Docking
+    io.IniFilename = "cogent_layout.ini";             // [FIX-03] Persist user's custom Unity-style dock layout across restarts
+    io.ConfigDockingWithShift = false;                // [FIX-03] Drag any panel tab directly onto dock splits without holding Shift
+    io.ConfigWindowsMoveFromTitleBarOnly = true;      // [FIX-03] Dragging inside Viewport/NodeGraph never moves window; drag tab bar to re-dock freely!
 
     // 3. Load Clean Sans-Serif Typography & Apply Obsidian/Gold Theme
     Cogent::Editor::Theme::LoadEditorFonts(io);
@@ -69,6 +73,21 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
         consoleLogs.push_back(msg);
         if (consoleLogs.size() > 1000) {
             consoleLogs.erase(consoleLogs.begin());
+        }
+    });
+    Cogent::Core::Logger::Get().AddStructuredCallback([this](const Cogent::Core::StructuredLogEvent& ev) {
+        std::lock_guard<std::mutex> lock(consoleLogsMutex);
+        uint8_t lvl = 0;
+        if (ev.level == Cogent::Core::LogLevel::WARN) lvl = 1;
+        else if (ev.level == Cogent::Core::LogLevel::ERR || ev.level == Cogent::Core::LogLevel::FATAL) lvl = 2;
+        structuredConsoleLogs.push_back({
+            static_cast<uint8_t>(ev.channel),
+            lvl,
+            ev.timestamp,
+            ev.message
+        });
+        if (structuredConsoleLogs.size() > 1500) {
+            structuredConsoleLogs.erase(structuredConsoleLogs.begin());
         }
     });
 
@@ -1712,11 +1731,26 @@ void EditorUI::RenderFolderBrowserModal() {
     ImGui::PopStyleVar(3);
 
     ImGuiID dockspace_id = ImGui::GetID("CogentDockSpace_ObsidianV4");
-    if (firstRun || workspaceLayoutDirty || settings.requestResetLayout) {
+    // [OLD CODE] Always called RebuildWorkspaceDockLayout (DockBuilderRemoveNode) on firstRun & every Workspace tab switch, wiping user custom layouts!
+    // if (firstRun || workspaceLayoutDirty || settings.requestResetLayout) {
+    //     RebuildWorkspaceDockLayout(dockspace_id, activeWorkspace);
+    //     firstRun = false;
+    //     workspaceLayoutDirty = false;
+    //     settings.requestResetLayout = false;
+    // }
+    // [FIX-03] Preserve custom saved dock layout from cogent_layout.ini; only build default layout if none exists yet or user clicked Reset Layout!
+    const bool hasSavedDockTree = (ImGui::DockBuilderGetNode(dockspace_id) != nullptr);
+    if ((firstRun && !hasSavedDockTree) || settings.requestResetLayout) {
         RebuildWorkspaceDockLayout(dockspace_id, activeWorkspace);
         firstRun = false;
         workspaceLayoutDirty = false;
         settings.requestResetLayout = false;
+    } else if (firstRun) {
+        firstRun = false;
+        workspaceLayoutDirty = false;
+    } else if (workspaceLayoutDirty) {
+        ApplyWorkspaceFocus(activeWorkspace);
+        workspaceLayoutDirty = false;
     }
     ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
     ImGui::End();
@@ -1743,18 +1777,50 @@ void EditorUI::RenderFolderBrowserModal() {
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) { Redo(gameObjects, selectedIndex); PushToast("Redo Applied", "", 0); }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
-            GameObject copy = gameObjects[selectedIndex];
+            // [FIX-07] Smart Duplicate: regenerate UUID, update AABB + selectedObject immediately, and repeat neighbor spacing stride!
+            static uint64_t lastDupSrcUuid = 0;
+            static uint64_t lastDupDstUuid = 0;
+            const GameObject& src = gameObjects[selectedIndex];
+            glm::vec3 srcExtent = src.aabbMax - src.aabbMin;
+            glm::vec3 dupOffset(std::max(1.0f, srcExtent.x + 1.0f), 0.0f, 0.0f); // Default: exact 1.00 m edge-to-edge gap!
+
+            // If user duplicated A -> got B -> moved B -> presses Ctrl+D on B, repeat the exact A->B vector automatically!
+            if (src.uuid == lastDupDstUuid && lastDupSrcUuid != 0) {
+                for (const auto& o : gameObjects) {
+                    if (o.uuid == lastDupSrcUuid) {
+                        glm::vec3 stride = glm::vec3(src.model[3]) - glm::vec3(o.model[3]);
+                        if (glm::length(stride) > 0.05f && glm::length(stride) < 30.0f) {
+                            dupOffset = stride;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            GameObject copy = src;
+            copy.uuid = Cogent::Core::GenerateUUID();
             int maxId = 0;
             for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
             copy.id = maxId + 1;
             copy.name += " (Copy)";
-            copy.model = glm::translate(copy.model, glm::vec3(1.0f, 0.0f, 0.0f));
+            copy.model[3].x += dupOffset.x;
+            copy.model[3].y += dupOffset.y;
+            copy.model[3].z += dupOffset.z;
             copy.localModel = copy.model;
             copy.prevModel = copy.model;
+            copy.aabbMin += dupOffset;
+            copy.aabbMax += dupOffset;
+
+            lastDupSrcUuid = src.uuid;
+            lastDupDstUuid = copy.uuid;
+
             gameObjects.push_back(copy);
             selectedIndex = static_cast<int>(gameObjects.size()) - 1;
+            selectedIndices.clear();
+            selectedIndices.push_back(selectedIndex);
+            selectedObject = gameObjects[selectedIndex].getPushConstant();
             sceneDirty = true;
-            PushToast("Object Duplicated", copy.name, 0);
+            PushToast("Object Duplicated (Auto-Spaced)", copy.name, 0);
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
@@ -2294,18 +2360,50 @@ void EditorUI::RenderFolderBrowserModal() {
         }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
-            GameObject copy = gameObjects[selectedIndex];
+            // [FIX-07] Smart Duplicate: regenerate UUID, update AABB + selectedObject immediately, and repeat neighbor spacing stride!
+            static uint64_t lastDupSrcUuid = 0;
+            static uint64_t lastDupDstUuid = 0;
+            const GameObject& src = gameObjects[selectedIndex];
+            glm::vec3 srcExtent = src.aabbMax - src.aabbMin;
+            glm::vec3 dupOffset(std::max(1.0f, srcExtent.x + 1.0f), 0.0f, 0.0f); // Default: exact 1.00 m edge-to-edge gap!
+
+            // If user duplicated A -> got B -> moved B -> presses Ctrl+D on B, repeat the exact A->B vector automatically!
+            if (src.uuid == lastDupDstUuid && lastDupSrcUuid != 0) {
+                for (const auto& o : gameObjects) {
+                    if (o.uuid == lastDupSrcUuid) {
+                        glm::vec3 stride = glm::vec3(src.model[3]) - glm::vec3(o.model[3]);
+                        if (glm::length(stride) > 0.05f && glm::length(stride) < 30.0f) {
+                            dupOffset = stride;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            GameObject copy = src;
+            copy.uuid = Cogent::Core::GenerateUUID();
             int maxId = 0;
             for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
             copy.id = maxId + 1;
             copy.name += " (Copy)";
-            copy.model = glm::translate(copy.model, glm::vec3(1.0f, 0.0f, 0.0f));
+            copy.model[3].x += dupOffset.x;
+            copy.model[3].y += dupOffset.y;
+            copy.model[3].z += dupOffset.z;
             copy.localModel = copy.model;
             copy.prevModel = copy.model;
+            copy.aabbMin += dupOffset;
+            copy.aabbMax += dupOffset;
+
+            lastDupSrcUuid = src.uuid;
+            lastDupDstUuid = copy.uuid;
+
             gameObjects.push_back(copy);
             selectedIndex = static_cast<int>(gameObjects.size()) - 1;
+            selectedIndices.clear();
+            selectedIndices.push_back(selectedIndex);
+            selectedObject = gameObjects[selectedIndex].getPushConstant();
             sceneDirty = true;
-            PushToast("Object Duplicated", copy.name, 0);
+            PushToast("Object Duplicated (Auto-Spaced)", copy.name, 0);
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
@@ -2461,7 +2559,8 @@ void EditorUI::RenderFolderBrowserModal() {
 #if 0 // [OLD CODE - Extracted to ViewportView.cpp & InspectorPanel.cpp (Fase UI-2)]
     // 4. 3D Viewport (The Central Node — ALL ImGuizmo, Picking, Camera Look/Pan/Zoom preserved!)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
-    ImGui::Begin("3D Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
+    // [OLD CODE] ImGui::Begin("3D Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
+    ImGui::Begin("3D Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
         if (ImGui::IsWindowFocused()) activeCenterTab = 0;
 
         // [New] Input Logic (100% preserved)
@@ -2755,7 +2854,9 @@ void EditorUI::RenderFolderBrowserModal() {
                 imgSize
             );
             // [FASE F v0.7.0-alpha] Draw 3D Wind Tunnel Streamlines & Drag/Lift Aerodynamic Force Vectors
-            if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
+            // [OLD CODE] if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
+            if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals &&
+                (isPlaying || windSystem->GetConfig().animateInEditMode)) {
                 Cogent::Editor::Tools::AutoPositioning::DrawWindVisuals(
                     ImGui::GetWindowDrawList(),
                     gameObjects,
@@ -4220,6 +4321,10 @@ void EditorUI::RenderFolderBrowserModal() {
         if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
         if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
         if (skImp.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skImp.autoPartitionRootIdx;
+        if (!skImp.requestImportPaths.empty()) {
+            if (skImp.enableAutoBoneForImport) settings.autoBoneOnImport = true;
+            for (const auto& p : skImp.requestImportPaths) pendingImportPaths.push_back(p);
+        }
     }
     if (settings.panelAeroWater && windSystem && waterSystem) {
         auto awAct = aeroWaterDock.RenderImGui(
@@ -6211,6 +6316,20 @@ void EditorUI::PushToast(const std::string& title, const std::string& detail, in
     toasts.push_back(t);
     if (toasts.size() > 4) {
         toasts.erase(toasts.begin());
+    }
+    // [FIX-06] Mirror user-facing Editor notifications cleanly into the Editor channel of Console
+    {
+        std::lock_guard<std::mutex> lock(consoleLogsMutex);
+        auto now = std::chrono::system_clock::now();
+        std::time_t now_c = std::chrono::system_clock::to_time_t(now);
+        char tsBuf[32];
+        std::strftime(tsBuf, sizeof(tsBuf), "%H:%M:%S", std::localtime(&now_c));
+        uint8_t lvl = (kind == 3) ? 2 : ((kind == 2) ? 1 : 0);
+        std::string msg = detail.empty() ? title : (title + " — " + detail);
+        structuredConsoleLogs.push_back({ 1, lvl, std::string(tsBuf), std::move(msg) });
+        if (structuredConsoleLogs.size() > 1500) {
+            structuredConsoleLogs.erase(structuredConsoleLogs.begin());
+        }
     }
 }
 

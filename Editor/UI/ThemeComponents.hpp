@@ -4,6 +4,7 @@
 #endif
 
 #include "ThemeTokens.hpp"
+#include "../../Core/Version.hpp"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -422,7 +423,8 @@ inline void PushSparklineSample(float* ring, int count, float value) {
     ring[count - 1] = value;
 }
 
-inline void StudioHeader(const char* icon, const char* title, const char* versionTag = "v0.9.5-beta") {
+// [OLD CODE] inline void StudioHeader(const char* icon, const char* title, const char* versionTag = "v0.9.5-beta") {
+inline void StudioHeader(const char* icon, const char* title, const char* versionTag = COGENT_VERSION_TAG) {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
     ImGui::PushStyleColor(ImGuiCol_Text, Colors::GoldPrimary);

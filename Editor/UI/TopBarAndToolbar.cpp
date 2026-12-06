@@ -109,6 +109,61 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
 }
 
 // ============================================================================
+// [FIX-03] NON-DESTRUCTIVE WORKSPACE FOCUS (Unity-Style Unified Docking!)
+// Opens & focuses relevant panels for the clicked Workspace tab WITHOUT calling
+// DockBuilderRemoveNode and WITHOUT destroying the user's custom splits/resizes!
+// ============================================================================
+void EditorUI::ApplyWorkspaceFocus(WorkspaceMode mode) {
+    switch (mode) {
+        case WorkspaceMode::Scene:
+            settings.panelHierarchy      = true;
+            settings.panelInspector      = true;
+            settings.panelContentBrowser = true;
+            settings.panelConsole        = true;
+            activeCenterTab = 0;
+            ImGui::SetWindowFocus("3D Viewport");
+            break;
+        case WorkspaceMode::World:
+            settings.panelTerrain   = true;
+            settings.panelWind      = true;
+            settings.panelWater     = true;
+            settings.panelAeroWater = true;
+            activeCenterTab = 0;
+            ImGui::SetWindowFocus("3D Viewport");
+            break;
+        case WorkspaceMode::RigAnim:
+            settings.panelSkeleton         = true;
+            settings.panelAnimation        = true;
+            settings.panelSkeletonImport   = true;
+            settings.panelAnimStateMachine = true;
+            settings.panelAnimBehaviorSync = true;
+            ImGui::SetWindowFocus("Animation State Machine");
+            break;
+        case WorkspaceMode::BlueprintCode:
+            settings.panelBlueprint    = true;
+            settings.panelScriptEditor = true;
+            activeCenterTab = 1;
+            ImGui::SetWindowFocus("PlayerController.bp");
+            break;
+        case WorkspaceMode::AiMl:
+            settings.panelAI               = true;
+            settings.panelNAI              = true;
+            settings.panelNavMeshDock      = true;
+            settings.panelAnimBehaviorSync = true;
+            ImGui::SetWindowFocus("NavMesh & Pathfinding Inspector");
+            break;
+        case WorkspaceMode::AudioVfx:
+            settings.panelAudio     = true;
+            settings.panelVFX       = true;
+            settings.panelAnimation = true;
+            ImGui::SetWindowFocus("Audio Mixer");
+            break;
+        default:
+            break;
+    }
+}
+
+// ============================================================================
 // TOP MENU BAR + 6 WORKSPACE MODE SWITCHER (Centered Gold Underline Tabs!)
 // ============================================================================
 void EditorUI::RenderWorkspaceTopBarAndMenu(
@@ -179,6 +234,14 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
             if (ImGui::MenuItem("Cylinder")) onSpawn(MESH_CYLINDER);
             if (ImGui::MenuItem("Cone"))     onSpawn(MESH_CONE);
             if (ImGui::MenuItem("Torus"))    onSpawn(MESH_TORUS);
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Light")) {
+                if (ImGui::MenuItem("Directional Light (Sun)")) onSpawn(SPAWN_LIGHT_DIRECTIONAL);
+                if (ImGui::MenuItem("Point Light"))             onSpawn(SPAWN_LIGHT_POINT);
+                if (ImGui::MenuItem("Spot Light"))              onSpawn(SPAWN_LIGHT_SPOT);
+                if (ImGui::MenuItem("Area Light"))              onSpawn(SPAWN_LIGHT_AREA);
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndMenu();
     }
@@ -214,6 +277,8 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("Inspector", nullptr, &settings.panelInspector);
         ImGui::MenuItem("Content Browser", nullptr, &settings.panelContentBrowser);
         ImGui::MenuItem("Console", nullptr, &settings.panelConsole);
+        ImGui::MenuItem("Blueprint Node Graph", nullptr, &settings.panelBlueprint);
+        ImGui::MenuItem("Script Editor (.luau)", nullptr, &settings.panelScriptEditor);
         ImGui::Separator();
         ImGui::MenuItem("Terrain Studio", nullptr, &settings.panelTerrain);
         ImGui::MenuItem("Wind & Aerodynamics Studio", nullptr, &settings.panelWind);
@@ -232,8 +297,14 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("Animation State Machine", nullptr, &settings.panelAnimStateMachine);
         ImGui::MenuItem("Anim & Behavior Tree Sync", nullptr, &settings.panelAnimBehaviorSync);
         ImGui::Separator();
-        if (ImGui::MenuItem("Reset Current Workspace Layout")) {
-            workspaceLayoutDirty = true;
+        if (ImGui::MenuItem("Save Custom Layout")) {
+            ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+            PushToast("Layout Saved", "Custom panel layout saved to cogent_layout.ini", 0);
+        }
+        // [OLD CODE] if (ImGui::MenuItem("Reset Current Workspace Layout")) { workspaceLayoutDirty = true; }
+        if (ImGui::MenuItem("Reset Default Layout")) {
+            settings.requestResetLayout = true;
+            PushToast("Layout Reset", "Restored default docked workspace layout", 0);
         }
         ImGui::EndMenu();
     }
@@ -486,7 +557,8 @@ void EditorUI::EnableUIStressTest(GLFWwindow* win) {
     uiStressFrames  = 0;
     uiStressMinFps  = 9999.0f;
     uiStressFpsSum  = 0.0;
-    LOG_INFO("[TEST-UI] Automated UI Stress Test Protocol ARMED (v0.9.5-beta — 6 Modes, 13 Ref Templates, Multi-Res)");
+    // [OLD CODE] LOG_INFO("[TEST-UI] Automated UI Stress Test Protocol ARMED (v0.9.5-beta — 6 Modes, 13 Ref Templates, Multi-Res)");
+    LOG_INFO(std::string("[TEST-UI] Automated UI Stress Test Protocol ARMED (") + COGENT_VERSION_TAG + " — 6 Modes, 13 Ref Templates, Multi-Res)");
 }
 
 void EditorUI::TickUIStressTest(float deltaTime) {

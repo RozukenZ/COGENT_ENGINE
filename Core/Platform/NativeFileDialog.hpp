@@ -1,0 +1,200 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <shobjidl.h>
+#include <commdlg.h>
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+#endif
+
+namespace Cogent::Platform {
+
+inline std::string ToLowerExt(const std::filesystem::path& p) {
+    std::string ext = p.extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext;
+}
+
+inline bool Is3DModelExtension(const std::filesystem::path& p) {
+    const std::string ext = ToLowerExt(p);
+    return ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj";
+}
+
+inline bool IsTextureExtension(const std::filesystem::path& p) {
+    const std::string ext = ToLowerExt(p);
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp";
+}
+
+inline bool IsAudioExtension(const std::filesystem::path& p) {
+    const std::string ext = ToLowerExt(p);
+    return ext == ".wav" || ext == ".mp3" || ext == ".ogg";
+}
+
+inline bool IsSupportedAssetExtension(const std::filesystem::path& p) {
+    return Is3DModelExtension(p) || IsTextureExtension(p) || IsAudioExtension(p);
+}
+
+inline const char* ClassifyAssetBadge(const std::filesystem::path& p) {
+    if (Is3DModelExtension(p)) return "3D";
+    if (IsTextureExtension(p)) return "TEX";
+    if (IsAudioExtension(p))   return "SFX";
+    return "FILE";
+}
+
+inline std::vector<std::string> ScanFolderForAssets(const std::string& folderPath, bool recursive = true, bool modelsOnly = false) {
+    std::vector<std::string> results;
+    std::error_code ec;
+    std::filesystem::path root(folderPath);
+    if (!std::filesystem::exists(root, ec) || !std::filesystem::is_directory(root, ec)) {
+        return results;
+    }
+
+    auto acceptFile = [&](const std::filesystem::path& fp) {
+        if (modelsOnly) return Is3DModelExtension(fp);
+        return IsSupportedAssetExtension(fp);
+    };
+
+    if (recursive) {
+        for (auto it = std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (!ec && it->is_regular_file(ec) && acceptFile(it->path())) {
+                results.push_back(it->path().string());
+            }
+        }
+    } else {
+        for (auto it = std::filesystem::directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+            if (!ec && it->is_regular_file(ec) && acceptFile(it->path())) {
+                results.push_back(it->path().string());
+            }
+        }
+    }
+
+    std::sort(results.begin(), results.end());
+    return results;
+}
+
+#ifdef _WIN32
+inline std::string WideToUtf8(const wchar_t* wstr) {
+    if (!wstr || !wstr[0]) return {};
+    int needed = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+    if (needed <= 1) return {};
+    std::string out(static_cast<size_t>(needed - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+// Native Windows Explorer Multi-File Picker (IFileOpenDialog, zero COM leaks)
+inline std::vector<std::string> PickFilesNative(const wchar_t* title = L"Select Asset File(s)", bool allowMultiSelect = true, bool modelsOnly = false) {
+    std::vector<std::string> results;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    IFileOpenDialog* pDialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog));
+    if (SUCCEEDED(hr) && pDialog) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+            opts |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+            if (allowMultiSelect) opts |= FOS_ALLOWMULTISELECT;
+            pDialog->SetOptions(opts);
+        }
+        if (title) pDialog->SetTitle(title);
+
+        if (modelsOnly) {
+            const COMDLG_FILTERSPEC filters[] = {
+                { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj)", L"*.fbx;*.gltf;*.glb;*.obj" },
+                { L"All Files (*.*)", L"*.*" }
+            };
+            pDialog->SetFileTypes(2, filters);
+            pDialog->SetFileTypeIndex(1);
+        } else {
+            const COMDLG_FILTERSPEC filters[] = {
+                { L"All Supported Assets (*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.tga;*.wav;*.mp3;*.ogg)", L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg" },
+                { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj)", L"*.fbx;*.gltf;*.glb;*.obj" },
+                { L"Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp" },
+                { L"Audio Clips (*.wav;*.mp3;*.ogg)", L"*.wav;*.mp3;*.ogg" },
+                { L"All Files (*.*)", L"*.*" }
+            };
+            pDialog->SetFileTypes(5, filters);
+            pDialog->SetFileTypeIndex(1);
+        }
+
+        if (SUCCEEDED(pDialog->Show(nullptr))) {
+            IShellItemArray* pItems = nullptr;
+            if (SUCCEEDED(pDialog->GetResults(&pItems)) && pItems) {
+                DWORD count = 0;
+                pItems->GetCount(&count);
+                for (DWORD i = 0; i < count; ++i) {
+                    IShellItem* pItem = nullptr;
+                    if (SUCCEEDED(pItems->GetItemAt(i, &pItem)) && pItem) {
+                        PWSTR pszPath = nullptr;
+                        if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                            std::string utf8 = WideToUtf8(pszPath);
+                            if (!utf8.empty()) results.push_back(std::move(utf8));
+                            CoTaskMemFree(pszPath);
+                        }
+                        pItem->Release();
+                    }
+                }
+                pItems->Release();
+            }
+        }
+        pDialog->Release();
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return results;
+}
+
+// Native Windows Explorer Folder Picker (IFileOpenDialog with FOS_PICKFOLDERS)
+inline std::string PickFolderNative(const wchar_t* title = L"Select Asset Folder to Import") {
+    std::string result;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    IFileOpenDialog* pDialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog));
+    if (SUCCEEDED(hr) && pDialog) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+            opts |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+            pDialog->SetOptions(opts);
+        }
+        if (title) pDialog->SetTitle(title);
+
+        if (SUCCEEDED(pDialog->Show(nullptr))) {
+            IShellItem* pItem = nullptr;
+            if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                PWSTR pszPath = nullptr;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                    result = WideToUtf8(pszPath);
+                    CoTaskMemFree(pszPath);
+                }
+                pItem->Release();
+            }
+        }
+        pDialog->Release();
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return result;
+}
+#else
+inline std::vector<std::string> PickFilesNative(const wchar_t* = nullptr, bool = true, bool = false) { return {}; }
+inline std::string PickFolderNative(const wchar_t* = nullptr) { return {}; }
+#endif
+
+} // namespace Cogent::Platform

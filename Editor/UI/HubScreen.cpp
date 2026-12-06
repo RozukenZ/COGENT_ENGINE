@@ -222,7 +222,8 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
             ImGui::SetCursorPos(ImVec2(18.0f, sbSz.y - 52.0f));
             ImGui::TextColored(C::TextMuted, "%s", COGENT_VERSION_NAME);
             ImGui::SetCursorPos(ImVec2(18.0f, sbSz.y - 32.0f));
-            ImGui::TextColored(C::GoldBorderSoft, "Pre-1.0 Beta Build");
+            // [OLD CODE] ImGui::TextColored(C::GoldBorderSoft, "Pre-1.0 Beta Build");
+            ImGui::TextColored(C::GoldBorderSoft, "Pre-1.0 Alpha Build");
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();

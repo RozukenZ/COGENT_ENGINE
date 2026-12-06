@@ -288,11 +288,13 @@ WindPanelActions WindPanel::RenderImGui(
                 UI::PropertyRow("Binary Sleep");
                 UI::ToggleSwitch("##WndBinSleep", &cfg.cameraRayBinarySleep);
 
-                UI::PropertyRow("Streamlines");
+                UI::PropertyRow("Show Streamlines");
                 UI::ToggleSwitch("##WndVis", &cfg.showWindVisuals);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Draw 3D wind streamlines & force arrows (active in Play Mode or when Edit Preview is ON)");
 
-                UI::PropertyRow("Edit Preview");
+                UI::PropertyRow("Preview in Edit");
                 UI::ToggleSwitch("##WndEditPrev", &cfg.animateInEditMode);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Allow wind animation & streamlines while paused in Edit Mode (OFF by default)");
 
                 UI::PropertyRow("Base Speed");
                 UI::GoldSliderFloat("WndSpeed", &cfg.baseSpeed, 0.0f, 50.0f, "%.1f m/s");

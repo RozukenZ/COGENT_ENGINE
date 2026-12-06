@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <fstream>
 #include "../Resources/ResourceManager.hpp"
+#include "../Core/Platform/NativeFileDialog.hpp"
+#include <filesystem>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -200,9 +202,11 @@ void CogentEngine::initResources() {
     createDescriptorPool();
     createDescriptorSets();
     
-    LOG_INFO("Loading Default White Texture...");
-    // Assuming texture path is relative to executable
-    whiteTexture.load(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), "textures/white.png"); 
+    LOG_INFO("Creating Procedural 1x1 Pure White Default Texture (Zero External File / Zero Watermark)...");
+    // [OLD CODE] Loaded disk "textures/white.png" which contained a "GRAMACO STONE SOURCE" corner watermark
+    //            showing up on the bottom-right corner of the Ground Plane and all default primitive meshes!
+    // whiteTexture.load(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), "textures/white.png");
+    whiteTexture.createSolidColor(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), 255, 255, 255, 255);
     
     createTextureDescriptors();
 
@@ -789,6 +793,25 @@ void CogentEngine::applySceneTemplate(int templateId) {
         g.prevModel = g.model;
     };
 
+    // [FIX-08] Every scene template spawns a real editable Directional Sun actor in Scene Hierarchy (zero ghost sun!)
+    auto makeDirectionalSun = [&]() {
+        spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 6.5f));
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true;
+        sun.lightType = 0; // Directional
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.8f;
+        sun.lightRange = 500.0f;
+        sun.castShadows = true;
+        sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 0, 1));
+        rot = glm::rotate(rot, glm::radians(-34.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 6.5f)) * rot;
+        sun.localModel = sun.model;
+        sun.prevModel = sun.model;
+    };
+
     if (templateId == 0) {
         // First Person Arena
         projectMode = ProjectMode::MODE_3D;
@@ -797,6 +820,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         mainCamera.yaw = 90.0f; mainCamera.pitch = -10.0f;
         mainCamera.processMouseMovement(0.0f, 0.0f);
         makeGround(glm::vec4(0.20f, 0.22f, 0.26f, 1.0f), 4.0f);
+        makeDirectionalSun();
         for (int i = -1; i <= 1; ++i) {
             spawnObject(0, glm::vec3(i * 3.0f, 2.5f, 1.0f));
             auto& p = gameObjects.back();
@@ -806,32 +830,21 @@ void CogentEngine::applySceneTemplate(int templateId) {
             p.model = glm::scale(p.model, glm::vec3(1.0f, 1.0f, 2.0f));
             p.localModel = p.model; p.prevModel = p.model;
         }
-        spawnObject(1, glm::vec3(0.0f, 0.0f, 1.8f));
-        auto& l = gameObjects.back();
-        l.name = "Arena Key Light"; l.color = glm::vec4(1.0f, 0.88f, 0.65f, 1.0f);
-        l.emissive = 3.0f; l.isLight = true; l.physics.enabled = false; l.lightColor = glm::vec3(1.0f, 0.88f, 0.65f);
-        l.lightIntensity = 12.0f; l.lightRange = 14.0f;
-        l.model = glm::scale(l.model, glm::vec3(0.24f)); l.localModel = l.model; l.prevModel = l.model;
     } else if (templateId == 1) {
-        // Third Person Showcase (Capsule character + gold orb + floor)
+        // Third Person Showcase (Capsule character + crate + editable Directional Sun)
         projectMode = ProjectMode::MODE_3D;
         mainCamera.isOrthographic = false;
         mainCamera.position = glm::vec3(0.0f, -6.5f, 3.8f);
         mainCamera.yaw = 90.0f; mainCamera.pitch = -24.0f;
         mainCamera.processMouseMovement(0.0f, 0.0f);
         makeGround(glm::vec4(0.24f, 0.26f, 0.30f, 1.0f), 3.5f);
+        makeDirectionalSun();
         spawnObject(2, glm::vec3(0.0f, 0.0f, 1.0f));
         auto& ch = gameObjects.back();
         ch.name = "PlayerCharacter"; ch.color = glm::vec4(0.84f, 0.68f, 0.24f, 1.0f);
         ch.metallic = 0.65f; ch.roughness = 0.28f;
         spawnObject(0, glm::vec3(2.2f, 1.2f, 0.5f));
         gameObjects.back().name = "Interactive Crate"; gameObjects.back().color = glm::vec4(0.75f, 0.22f, 0.20f, 1.0f);
-        spawnObject(1, glm::vec3(-2.4f, 1.8f, 2.2f));
-        auto& pl = gameObjects.back();
-        pl.name = "Rim Point Light"; pl.color = glm::vec4(0.35f, 0.60f, 1.0f, 1.0f);
-        pl.emissive = 2.6f; pl.isLight = true; pl.physics.enabled = false; pl.lightColor = glm::vec3(0.35f, 0.60f, 1.0f);
-        pl.lightIntensity = 8.0f; pl.lightRange = 12.0f;
-        pl.model = glm::scale(pl.model, glm::vec3(0.2f)); pl.localModel = pl.model; pl.prevModel = pl.model;
     } else if (templateId == 2) {
         // Isometric RPG Courtyard
         projectMode = ProjectMode::MODE_3D;
@@ -840,6 +853,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         mainCamera.yaw = 45.0f; mainCamera.pitch = -40.0f;
         mainCamera.processMouseMovement(0.0f, 0.0f);
         makeGround(glm::vec4(0.22f, 0.25f, 0.24f, 1.0f), 3.5f);
+        makeDirectionalSun();
         spawnObject(2, glm::vec3(0.0f, 0.0f, 1.0f));
         gameObjects.back().name = "HeroPawn"; gameObjects.back().color = glm::vec4(0.28f, 0.58f, 0.88f, 1.0f);
         for (int i = 0; i < 4; ++i) {
@@ -850,13 +864,14 @@ void CogentEngine::applySceneTemplate(int templateId) {
             gameObjects.back().roughness = 0.85f;
         }
     } else if (templateId == 3) {
-        // Blank Studio Scene
+        // Blank Studio Scene (Clean Ground + Single Editable Directional Sun!)
         projectMode = ProjectMode::MODE_3D;
         mainCamera.isOrthographic = false;
         mainCamera.position = glm::vec3(0.0f, -6.5f, 3.8f);
         mainCamera.yaw = 90.0f; mainCamera.pitch = -26.0f;
         mainCamera.processMouseMovement(0.0f, 0.0f);
         makeGround(glm::vec4(0.22f, 0.24f, 0.28f, 1.0f), 3.0f);
+        makeDirectionalSun();
     } else if (templateId == 4) {
         // PBR Material Showcase Lab (5 spheres across metallic/roughness spectrum)
         projectMode = ProjectMode::MODE_3D;
@@ -865,6 +880,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         mainCamera.yaw = 90.0f; mainCamera.pitch = -20.0f;
         mainCamera.processMouseMovement(0.0f, 0.0f);
         makeGround(glm::vec4(0.18f, 0.20f, 0.23f, 1.0f), 4.0f);
+        makeDirectionalSun();
         const glm::vec4 cols[5] = {
             {0.92f, 0.74f, 0.30f, 1.0f}, {0.82f, 0.84f, 0.88f, 1.0f},
             {0.82f, 0.16f, 0.16f, 1.0f}, {0.20f, 0.56f, 0.88f, 1.0f}, {0.18f, 0.72f, 0.48f, 1.0f}
@@ -882,6 +898,7 @@ void CogentEngine::applySceneTemplate(int templateId) {
         // 2D Orthographic Stage
         projectMode = ProjectMode::MODE_2D;
         mainCamera.set2DMode();
+        makeDirectionalSun();
         spawnObject(0, glm::vec3(0.0f, 0.0f, 0.0f));
         gameObjects.back().name = "Player Sprite 2D";
         gameObjects.back().color = glm::vec4(0.84f, 0.68f, 0.24f, 1.0f);
@@ -3101,6 +3118,45 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
 
 void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpawn) {
     if (filepath.empty()) return;
+
+    // [FIX-04] Support Folder Drag-and-Drop & Native Folder Batch Import cleanly!
+    {
+        std::error_code ec;
+        std::filesystem::path inPath(filepath);
+        if (std::filesystem::is_directory(inPath, ec)) {
+            auto discovered = Cogent::Platform::ScanFolderForAssets(filepath, true, false);
+            if (discovered.empty()) {
+                editorUI.NotifyToast("Folder Empty", "No supported .fbx/.gltf/.glb/.obj/.png/.jpg/.wav found", 2);
+                return;
+            }
+            int importedCount = 0;
+            for (const auto& f : discovered) {
+                importAssetFromFile(f, autoSpawn);
+                importedCount++;
+            }
+            editorUI.NotifyToast("Folder Imported", inPath.filename().string() + " (" + std::to_string(importedCount) + " asset(s))", 0);
+            return;
+        }
+
+        // [FIX-04] Handle Audio Asset Drag-and-Drop / Native Import (.wav / .mp3 / .ogg)
+        if (Cogent::Platform::IsAudioExtension(inPath)) {
+            std::filesystem::path destDir = std::filesystem::path("AudioAssets");
+            std::filesystem::create_directories(destDir, ec);
+            std::filesystem::path destFile = destDir / inPath.filename();
+            std::filesystem::copy_file(inPath, destFile, std::filesystem::copy_options::overwrite_existing, ec);
+            std::string clipRef = (!ec) ? destFile.string() : filepath;
+            if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) {
+                auto& sel = gameObjects[selectedObjectIndex];
+                sel.audio.enabled  = true;
+                sel.audio.clipPath = clipRef;
+                editorUI.NotifyToast("Audio Attached", inPath.filename().string() + " -> " + sel.name, 0);
+            } else {
+                editorUI.NotifyToast("Audio Imported", inPath.filename().string() + " saved to AudioAssets/", 0);
+            }
+            return;
+        }
+    }
+
     vkDeviceWaitIdle(graphicsDevice.getDevice());
 
     auto res = Cogent::Resources::AssetImporter::ImportAsset(
@@ -3130,6 +3186,7 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
             sel.materialID = res.materialID;
             sel.albedoTexPath = res.albedoTexPath;
             sel.color = glm::vec4(1.0f);
+            selectedObject = sel.getPushConstant();
             editorUI.NotifyToast("Texture Applied", res.assetName + " -> " + sel.name, 0);
         } else {
             editorUI.NotifyToast("Texture Imported", res.assetName + " (Slot #" + std::to_string(res.texSlot) + ")", 0);
@@ -3140,7 +3197,8 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
         if (spawnPos.z + lmin.z < 0.0f) spawnPos.z = -lmin.z;
 
         spawnObject(res.meshID, spawnPos);
-        auto& obj = gameObjects.back();
+        int newIdx = static_cast<int>(gameObjects.size()) - 1;
+        auto& obj = gameObjects[newIdx];
         obj.name = res.assetName;
         obj.materialID = res.materialID;
         obj.color = res.baseColor;
@@ -3149,10 +3207,27 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
         obj.meshAssetPath = res.sourcePath;
         obj.albedoTexPath = res.albedoTexPath;
         updateSceneHierarchyAndAABBs();
+
+        // [FIX-04] Optional Auto-Bone Rig generation fitted to imported model's real world height!
+        bool autoRigged = false;
+        if (editorUI.settings.autoBoneOnImport) {
+            float meshHeight = std::clamp(obj.aabbMax.z - obj.aabbMin.z, 0.5f, 4.0f);
+            obj.skeleton.enabled = true;
+            obj.skeleton.archetype = RigArchetype::Humanoid;
+            obj.skeleton.heightMeters = meshHeight;
+            obj.skeleton.showSkeletonInVP = true;
+            Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(obj.skeleton);
+            Cogent::Animation::SkeletonSystem::AutoPartitionRoot(newIdx, gameObjects);
+            editorUI.settings.showSkeletonOverlay = true;
+            autoRigged = true;
+        }
+
+        selectedObjectIndex = newIdx;
         selectedObject = obj.getPushConstant();
 
         std::string det = std::to_string(res.vertexCount) + " verts" + (res.loadedFromCache ? " (.cmesh cache)" : "");
-        editorUI.NotifyToast("Imported 3D Asset", res.assetName + " (" + det + ")", 0);
+        if (autoRigged) det += " + Auto-Bone (" + std::to_string(obj.skeleton.bones.size()) + " bones)";
+        editorUI.NotifyToast(autoRigged ? "Imported + Auto-Rigged" : "Imported 3D Asset", res.assetName + " (" + det + ")", 0);
     }
 }
 
@@ -4179,7 +4254,47 @@ void CogentEngine::mainLoop() {
         editorUI.lastShadowDrawCalls  = lastShadowDrawCalls;
         editorUI.lastDrawCallCount    = lastGbufferDrawCalls + lastShadowDrawCalls;
         editorUI.Update(currentState, projectMode, showCursor, deltaTime, mainCamera, selectedObject, gameObjects, selectedObjectIndex, sceneDescriptorSet, [&](int meshID) {
-            spawnObject(meshID, mainCamera.position + mainCamera.front * 5.0f); 
+            glm::vec3 spPos = mainCamera.position + mainCamera.front * 5.0f;
+            if (meshID == SPAWN_LIGHT_DIRECTIONAL) {
+                spawnObject(MESH_EMPTY, glm::vec3(spPos.x, spPos.y, std::max(4.5f, spPos.z + 3.0f)));
+                auto& l = gameObjects.back();
+                l.name = "Directional Light " + std::to_string(l.id);
+                l.isLight = true; l.lightType = 0;
+                l.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+                l.lightIntensity = 2.8f; l.lightRange = 500.0f;
+                l.castShadows = true; l.physics.enabled = false;
+                glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 0, 1));
+                rot = glm::rotate(rot, glm::radians(-34.0f), glm::vec3(0, 1, 0));
+                l.model = l.model * rot; l.localModel = l.model; l.prevModel = l.model;
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject = l.getPushConstant();
+            } else if (meshID == SPAWN_LIGHT_POINT || meshID == SPAWN_LIGHT_SPOT || meshID == SPAWN_LIGHT_AREA) {
+                spawnObject(MESH_SPHERE, glm::vec3(spPos.x, spPos.y, std::max(1.5f, spPos.z)));
+                auto& l = gameObjects.back();
+                l.isLight = true; l.physics.enabled = false; l.castShadows = true;
+                l.color = glm::vec4(1.0f, 0.94f, 0.80f, 1.0f);
+                l.lightColor = glm::vec3(1.0f, 0.94f, 0.80f);
+                l.emissive = 3.2f;
+                if (meshID == SPAWN_LIGHT_POINT) {
+                    l.name = "Point Light " + std::to_string(l.id);
+                    l.lightType = 1; l.lightIntensity = 16.0f; l.lightRange = 14.0f;
+                } else if (meshID == SPAWN_LIGHT_SPOT) {
+                    l.name = "Spot Light " + std::to_string(l.id);
+                    l.lightType = 2; l.lightIntensity = 26.0f; l.lightRange = 18.0f;
+                    l.lightInnerAngle = 22.0f; l.lightOuterAngle = 38.0f;
+                    l.model = l.model * glm::rotate(glm::mat4(1.0f), glm::radians(-35.0f), glm::vec3(1, 0, 0));
+                } else {
+                    l.name = "Area Light " + std::to_string(l.id);
+                    l.lightType = 3; l.lightIntensity = 18.0f; l.lightRange = 14.0f;
+                    l.lightAreaWidth = 2.5f; l.lightAreaHeight = 1.5f;
+                }
+                l.model = glm::scale(l.model, glm::vec3(0.22f));
+                l.localModel = l.model; l.prevModel = l.model;
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject = l.getPushConstant();
+            } else {
+                spawnObject(meshID, spPos);
+            }
         }, &renderingViewportSize, { (float)swapchainExtent.width, (float)swapchainExtent.height });
 
         // Transition Logic from PROJECT_MENU -> EDITOR
@@ -4872,10 +4987,14 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     // std::vector<PointLight> activeLights;
     // for (const auto& obj : gameObjects) { ... }
 
-    // [PHASE B - v0.4.2] Dynamic Primary Directional Light Actor + Unified 64-Byte Multi-Type SceneLights
+    // [OLD CODE] Silently fell back to a hardcoded "ghost sun" even when user deleted or hid every Directional Light!
+    // ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
+    // ubo.lightColor     = glm::vec3(1.0f, 0.96f, 0.90f);
+    // ubo.lightIntensity = editorUI.settings.sunIntensity;
+    // [FIX-08] Zero ghost sun: if no visible Directional Light exists in the scene, directional sun intensity is genuinely 0.0!
     ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
-    ubo.lightColor     = glm::vec3(1.0f, 0.96f, 0.90f);
-    ubo.lightIntensity = editorUI.settings.sunIntensity;
+    ubo.lightColor     = glm::vec3(0.0f);
+    ubo.lightIntensity = 0.0f;
 
     std::vector<SceneLight> activeLights;
     activeLights.reserve(gameObjects.size());

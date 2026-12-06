@@ -4,6 +4,7 @@
 
 #include "SkeletonImportDock.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -464,6 +465,36 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     {
         // Layer 1: Studio Header
         UI::StudioHeader(UI::Icons::Person, "Skeleton & Import Studio");
+
+        // [FIX-04] Quick Native OS Model / Folder Import for instant Auto-Bone testing!
+        {
+            float halfBtnW = std::max(72.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+            if (UI::OutlineButton("Import Model...", ImVec2(halfBtnW, 24.0f), true)) {
+                auto files = Cogent::Platform::PickFilesNative(L"Select 3D Model / Rig (.fbx, .gltf, .glb, .obj)", true, true);
+                if (!files.empty()) {
+                    actions.requestImportPaths = std::move(files);
+                    actions.enableAutoBoneForImport = true;
+                    m_inspectedAssetName = std::filesystem::path(actions.requestImportPaths.front()).filename().string();
+                    if (onToast) onToast("Importing Rig", "Queued " + std::to_string(actions.requestImportPaths.size()) + " model(s) with Auto-Bone", 0);
+                }
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (UI::OutlineButton("Import Folder...", ImVec2(halfBtnW, 24.0f), false)) {
+                std::string folder = Cogent::Platform::PickFolderNative(L"Select Folder Containing 3D Models / Rigs");
+                if (!folder.empty()) {
+                    auto files = Cogent::Platform::ScanFolderForAssets(folder, true, true);
+                    if (!files.empty()) {
+                        actions.requestImportPaths = std::move(files);
+                        actions.enableAutoBoneForImport = true;
+                        m_inspectedAssetName = std::filesystem::path(actions.requestImportPaths.front()).filename().string();
+                        if (onToast) onToast("Importing Folder", "Found " + std::to_string(actions.requestImportPaths.size()) + " 3D model(s) for Auto-Bone", 0);
+                    } else if (onToast) {
+                        onToast("No 3D Models Found", "No .fbx/.gltf/.glb/.obj in selected folder", 2);
+                    }
+                }
+            }
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        }
 
         // Layer 2: Preset Strip
         const char* presets[3] = { "Humanoid", "Quadruped", "Mechanical" };

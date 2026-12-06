@@ -208,6 +208,7 @@ private:
     void RenderActionToolbar(Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex);
     void RenderBottomStatusBar(float deltaTime, const std::vector<GameObject>& gameObjects);
     void RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mode);
+    void ApplyWorkspaceFocus(WorkspaceMode mode); // [FIX-03] Non-destructive workspace focus (preserves custom user dock layout!)
     void RenderViewportPanel(bool showCursor, float deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture, std::function<void(int)> onSpawn, glm::vec2* outSceneSize, glm::vec2 textureSize);
     void RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex);
     void RenderToasts(float deltaTime);
@@ -223,6 +224,14 @@ private:
     float loadingProgress = 0.0f;
     
     // Console State
+    // [FIX-06] Structured Console Entries (Game/Script, Editor, System channels)
+    struct ConsoleEntry {
+        uint8_t     channel = 2; // 0=Game/Script, 1=Editor, 2=System
+        uint8_t     level   = 0; // 0=Info, 1=Warn, 2=Error/Fatal
+        std::string timestamp;
+        std::string message;
+    };
+    std::vector<ConsoleEntry> structuredConsoleLogs;
     std::vector<std::string> consoleLogs;
     std::mutex consoleLogsMutex;
     bool firstRun = true; // For Docking Layout
@@ -249,7 +258,8 @@ private:
 
     // Scene Editor / Viewport Tab & Content Browser UI State
     WorkspaceMode activeWorkspace = WorkspaceMode::Scene;
-    bool workspaceLayoutDirty = true;
+    // [OLD CODE] bool workspaceLayoutDirty = true;
+    bool workspaceLayoutDirty = false; // [FIX-03] True triggers non-destructive ApplyWorkspaceFocus; use settings.requestResetLayout to reset dock tree!
     int editorGizmoOp = 7;        // ImGuizmo::TRANSLATE (shared across Toolbar & 3D Viewport!)
     int editorGizmoMode = 1;      // ImGuizmo::WORLD
     int activeCenterTab = 0;      // 0 = 3D Viewport, 1 = Blueprint Graph (PlayerController.bp)

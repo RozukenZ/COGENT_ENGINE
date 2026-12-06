@@ -125,7 +125,9 @@ void WindSystem::update(
     stats = {};
     binaryPool.clear();
 
-    if (!config.enabled) {
+    // [OLD CODE] Ran camera-ray visibility sleep & wind calculations continuously in Edit Mode even when animateInEditMode == false:
+    // if (!config.enabled) {
+    if (!config.enabled || (!isPlaying && !config.animateInEditMode)) {
         for (auto& g : gameObjects) {
             if (g.wind.enabled && !g.surface.hiddenByStitch) {
                 g.visible = true;

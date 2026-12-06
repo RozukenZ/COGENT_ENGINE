@@ -172,6 +172,7 @@ struct EngineSettings {
     bool  autoGenMipmaps      = true;
     bool  optimizeMeshCache   = true;
     float defaultImportScale  = 1.0f;
+    bool  autoBoneOnImport    = false; // [FIX-04] Auto-generate SkeletonRoot + Auto-Bone rig on imported 3D models
     bool  shaderHotReload     = true;
     int   lastScannedShaders  = 0;
     int   lastScannedTextures = 0;

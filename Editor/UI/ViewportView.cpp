@@ -36,9 +36,13 @@ void EditorUI::RenderViewportPanel(
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 200.0f), ImVec2(FLT_MAX, FLT_MAX));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    // [OLD CODE] ImGuiWindowFlags_NoMove prevented user from freely moving/re-docking/tabbing the 3D Viewport like Unity!
+    // ImGui::Begin("3D Viewport", nullptr,
+    //              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+    //              ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
     ImGui::Begin("3D Viewport", nullptr,
                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
-                 ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
+                 ImGuiWindowFlags_NoBackground);
 
     if (ImGui::IsWindowFocused()) activeCenterTab = 0;
 
@@ -276,6 +280,16 @@ void EditorUI::RenderViewportPanel(
             } else {
                 lastSnapResult = {};
             }
+            // [FIX-07] Sync snapped active actor transform & AABB immediately so magnetic lock box & next-frame guides stay 100% accurate!
+            {
+                glm::vec3 snappedDelta = glm::vec3(selectedObject.model[3]) - glm::vec3(gameObjects[selectedIndex].model[3]);
+                gameObjects[selectedIndex].model = selectedObject.model;
+                gameObjects[selectedIndex].localModel = selectedObject.model;
+                if (currentGizmoOperation == ImGuizmo::TRANSLATE) {
+                    gameObjects[selectedIndex].aabbMin += snappedDelta;
+                    gameObjects[selectedIndex].aabbMax += snappedDelta;
+                }
+            }
             if (currentGizmoOperation == ImGuizmo::TRANSLATE && selectedIndices.size() > 1) {
                 glm::vec3 groupDelta = glm::vec3(selectedObject.model[3]) - preManipPos;
                 for (int sIdx : selectedIndices) {
@@ -312,7 +326,10 @@ void EditorUI::RenderViewportPanel(
             Cogent::Editor::Tools::AutoPositioning::DrawCollaboratorPresence(dl, collabSession->GetPeers(), collabSession->GetActiveLocks(), gameObjects, camera, viewportOrigin, imgSize);
         }
         Cogent::Editor::Tools::AutoPositioning::DrawLightGizmos(dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize);
-        if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
+        // [OLD CODE] Drew moving wind streamlines continuously in Edit Mode even when NOT playing!
+        // if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
+        if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals &&
+            (isPlaying || windSystem->GetConfig().animateInEditMode)) {
             Cogent::Editor::Tools::AutoPositioning::DrawWindVisuals(dl, gameObjects, windSystem->getBaseWindDirection(),
                 windSystem->GetStats().currentWindSpeed, static_cast<float>(glfwGetTime()), camera, viewportOrigin, imgSize);
         }
@@ -421,6 +438,14 @@ void EditorUI::RenderViewportPanel(
             if (ImGui::MenuItem("Cylinder")) { PushUndoState(gameObjects); onSpawn(MESH_CYLINDER); sceneDirty = true; }
             if (ImGui::MenuItem("Plane"))    { PushUndoState(gameObjects); onSpawn(MESH_PLANE); sceneDirty = true; }
             if (ImGui::MenuItem("Empty Actor")) { PushUndoState(gameObjects); onSpawn(MESH_EMPTY); sceneDirty = true; }
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Light")) {
+                if (ImGui::MenuItem("Directional Light (Sun)")) { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_DIRECTIONAL); sceneDirty = true; }
+                if (ImGui::MenuItem("Point Light"))             { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_POINT); sceneDirty = true; }
+                if (ImGui::MenuItem("Spot Light"))              { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_SPOT); sceneDirty = true; }
+                if (ImGui::MenuItem("Area Light"))              { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_AREA); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .obj)...")) showAssetImporterModal = true;

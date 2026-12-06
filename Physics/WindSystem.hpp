@@ -38,8 +38,11 @@ struct WindConfig {
     bool  cameraRayBinarySleep = true;   // Sleep objects outside camera visibility ray as 16B binary records!
     float cameraWakeRange      = 55.0f;  // Max camera visibility ray range (m)
     float cameraWakeFovPadDeg  = 6.0f;   // Small angular pad so waking happens seamlessly before entering edge!
-    bool  showWindVisuals      = true;   // Draw 3D Wind Tunnel streamlines & Drag/Lift vectors in Viewport
-    bool  animateInEditMode    = true;   // Preview grass/leaf/hair/cloth sway live even while editing!
+    // [OLD CODE] Enabled annoying animated wind streamlines & foliage sway continuously in Edit Mode!
+    // bool  showWindVisuals      = true;   // Draw 3D Wind Tunnel streamlines & Drag/Lift vectors in Viewport
+    // bool  animateInEditMode    = true;   // Preview grass/leaf/hair/cloth sway live even while editing!
+    bool  showWindVisuals      = false;  // [FIX-02] OFF by default; enable explicitly in Wind Studio or Play
+    bool  animateInEditMode    = false;  // [FIX-02] Keep Edit Mode calm; only animate wind in Play Mode unless user opts in
 };
 
 struct WindStats {

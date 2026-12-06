@@ -25,6 +25,20 @@ namespace Cogent::Core {
         FATAL
     };
 
+    // [FIX-06] Separate Game/Script, Editor, and low-level Engine/System logs (Unity-style Console)
+    enum class LogChannel : uint8_t {
+        Game   = 0, // Luau print(), Blueprint Print, gameplay & script runtime errors
+        Editor = 1, // User actions: Import, Save/Load, Bake, Create Asset
+        System = 2  // Low-level Vulkan/GBuffer/Shader/Startup engine logs
+    };
+
+    struct StructuredLogEvent {
+        LogChannel  channel = LogChannel::System;
+        LogLevel    level   = LogLevel::INFO;
+        std::string timestamp;
+        std::string message;
+    };
+
     class Logger {
     public:
         static Logger& Get() {
@@ -44,33 +58,49 @@ namespace Cogent::Core {
             #endif
         }
 
+        static LogChannel ClassifyDefaultChannel(const std::string& msg) {
+            if (msg.rfind("[Luau", 0) == 0 || msg.rfind("[BP", 0) == 0 ||
+                msg.rfind("[Game", 0) == 0 || msg.rfind("[Script", 0) == 0 ||
+                msg.find("LuauRuntime:") != std::string::npos ||
+                msg.find("BlueprintRuntime:") != std::string::npos ||
+                msg.find("Luau Hot-Reloaded") != std::string::npos) {
+                return LogChannel::Game;
+            }
+            if (msg.rfind("[Editor]", 0) == 0 || msg.rfind("AssetImporter:", 0) == 0 ||
+                msg.rfind("Spawned Object:", 0) == 0 || msg.find("Scene Saved") != std::string::npos ||
+                msg.find("Scene Loaded") != std::string::npos) {
+                return LogChannel::Editor;
+            }
+            return LogChannel::System;
+        }
+
         template<typename... Args>
         void Log(LogLevel level, Args... args) {
-            std::lock_guard<std::mutex> lock(_mutex);
-            
             std::stringstream ss;
             ((ss << args), ...);
-            
             std::string message = ss.str();
-            std::string formatted = FormatMessage(level, message);
+            LogWithChannel(ClassifyDefaultChannel(message), level, message);
+        }
 
-            // [OLD BUG] Using std::endl + _logFile.flush() on every INFO log caused massive synchronous disk I/O stalls per frame:
-            // if (level == LogLevel::ERR || level == LogLevel::FATAL) {
-            //     std::cerr << formatted << std::endl;
-            // } else {
-            //     std::cout << formatted << std::endl;
-            // }
-            // if (_logFile.is_open()) {
-            //     _logFile << formatted << std::endl;
-            //     _logFile.flush();
-            // }
+        template<typename... Args>
+        void LogChannelMsg(LogChannel channel, LogLevel level, Args... args) {
+            std::stringstream ss;
+            ((ss << args), ...);
+            LogWithChannel(channel, level, ss.str());
+        }
+
+        void LogWithChannel(LogChannel channel, LogLevel level, const std::string& message) {
+            std::lock_guard<std::mutex> lock(_mutex);
+
+            std::string ts = FormatTimestamp();
+            std::string formatted = FormatMessageWithTs(ts, level, message);
+
             if (level == LogLevel::ERR || level == LogLevel::FATAL) {
                 std::cerr << formatted << '\n' << std::flush;
             } else {
                 std::cout << formatted << '\n';
             }
 
-            // Write to File (only force disk flush on WARN/ERR/FATAL)
             if (_logFile.is_open()) {
                 _logFile << formatted << '\n';
                 if (level != LogLevel::INFO) {
@@ -78,13 +108,18 @@ namespace Cogent::Core {
                 }
             }
 
-            // Invoke Callbacks (e.g. for Editor Console)
             for (const auto& callback : _callbacks) {
                 callback(formatted);
             }
 
+            if (!_structuredCallbacks.empty()) {
+                StructuredLogEvent ev{ channel, level, ts, message };
+                for (const auto& cb : _structuredCallbacks) {
+                    cb(ev);
+                }
+            }
+
             if (level == LogLevel::FATAL) {
-                // Force crash/break
                 abort();
             }
         }
@@ -94,10 +129,16 @@ namespace Cogent::Core {
             _callbacks.push_back(callback);
         }
 
+        void AddStructuredCallback(std::function<void(const StructuredLogEvent&)> callback) {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _structuredCallbacks.push_back(callback);
+        }
+
         // [FIX] Allow EditorUI to unregister its [this] callback before destruction (prevents UAF on exit)
         void ClearCallbacks() {
             std::lock_guard<std::mutex> lock(_mutex);
             _callbacks.clear();
+            _structuredCallbacks.clear();
         }
 
     private:
@@ -109,8 +150,17 @@ namespace Cogent::Core {
         std::ofstream _logFile;
         std::mutex _mutex;
         std::vector<std::function<void(const std::string&)>> _callbacks;
+        std::vector<std::function<void(const StructuredLogEvent&)>> _structuredCallbacks;
 
-        std::string FormatMessage(LogLevel level, const std::string& msg) {
+        std::string FormatTimestamp() {
+            auto now = std::chrono::system_clock::now();
+            std::time_t now_c = std::chrono::system_clock::to_time_t(now);
+            char buf[32];
+            std::strftime(buf, sizeof(buf), "%H:%M:%S", std::localtime(&now_c));
+            return std::string(buf);
+        }
+
+        std::string FormatMessageWithTs(const std::string& /*shortTs*/, LogLevel level, const std::string& msg) {
             auto now = std::chrono::system_clock::now();
             std::time_t now_c = std::chrono::system_clock::to_time_t(now);
             char buf[100];
@@ -161,3 +211,7 @@ namespace Cogent::Core {
 #define LOG_WARN(...) Cogent::Core::Logger::Get().Log(Cogent::Core::LogLevel::WARN, __VA_ARGS__)
 #define LOG_ERROR(...) Cogent::Core::Logger::Get().Log(Cogent::Core::LogLevel::ERR, __VA_ARGS__)
 #define LOG_FATAL(...) Cogent::Core::Logger::Get().Log(Cogent::Core::LogLevel::FATAL, __VA_ARGS__)
+#define LOG_GAME(...)       Cogent::Core::Logger::Get().LogChannelMsg(Cogent::Core::LogChannel::Game,   Cogent::Core::LogLevel::INFO, __VA_ARGS__)
+#define LOG_GAME_WARN(...)  Cogent::Core::Logger::Get().LogChannelMsg(Cogent::Core::LogChannel::Game,   Cogent::Core::LogLevel::WARN, __VA_ARGS__)
+#define LOG_GAME_ERROR(...) Cogent::Core::Logger::Get().LogChannelMsg(Cogent::Core::LogChannel::Game,   Cogent::Core::LogLevel::ERR,  __VA_ARGS__)
+#define LOG_EDITOR(...)     Cogent::Core::Logger::Get().LogChannelMsg(Cogent::Core::LogChannel::Editor, Cogent::Core::LogLevel::INFO, __VA_ARGS__)

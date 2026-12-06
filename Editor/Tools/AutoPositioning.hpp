@@ -30,10 +30,14 @@ struct DistanceRuler {
     glm::vec3   endWorld{0.0f};
     float       distanceMeters = 0.0f;
     int         axis = 0;
+    bool        isEqualGap = false; // [FIX-07] True when magnetically locked to matching neighbor spacing!
 };
 
 struct SnapResult {
-    bool                       snappedAny = false;
+    bool                       snappedAny      = false;
+    bool                       snappedEqualGap = false; // [FIX-07] True when snapped to equal spacing (e.g. 1.00 m match)
+    int                        snappedActorIdx = -1;    // [FIX-07] Index of actor that just locked for AABB highlight
+    std::string                lockSummary;             // [FIX-07] e.g. "EQUAL GAP = 1.00 m (X)"
     glm::vec3                  appliedDelta{0.0f};
     std::vector<SmartGuideLine> guides;
     std::vector<DistanceRuler>  rulers;
