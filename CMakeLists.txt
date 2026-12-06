@@ -116,6 +116,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NavMeshDock.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimStateMachineScene.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimStateMachineScene.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimBehaviorSyncScene.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimBehaviorSyncScene.hpp
     # [OLD CODE - Unified in Fase UI-3 TimelineMixerPanel.cpp / StudioPanels.cpp]
     # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.hpp

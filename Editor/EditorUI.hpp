@@ -35,6 +35,7 @@
 #include "UI/AeroWaterDock.hpp"
 #include "UI/NavMeshDock.hpp"
 #include "UI/AnimStateMachineScene.hpp"
+#include "UI/AnimBehaviorSyncScene.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "UI/ThemeComponents.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
@@ -170,6 +171,9 @@ public:
     void NotifyToast(const std::string& title, const std::string& detail = "", int kind = 0) {
         PushToast(title, detail, kind);
     }
+    // [FASE UI-7] Automated Multi-Resolution & 6-Workspace UI Stress Test (--testui)
+    void EnableUIStressTest(GLFWwindow* win);
+    void TickUIStressTest(float deltaTime);
 
     // Live Engine Settings (shared with CogentEngine — persisted in engine_settings.cfg)
     Cogent::Core::EngineSettings settings;
@@ -327,7 +331,17 @@ private:
     Cogent::Editor::UI::AeroWaterDock aeroWaterDock;
     Cogent::Editor::UI::NavMeshDock navMeshDock;
     Cogent::Editor::UI::AnimStateMachineScene animStateMachineScene;
+    Cogent::Editor::UI::AnimBehaviorSyncScene animBehaviorSyncScene;
     bool showCommandPalette = false;
+
+    // [FASE UI-7] Automated --testui Stress Runner State
+    bool        uiStressActive   = false;
+    GLFWwindow* uiStressWindow   = nullptr;
+    int         uiStressStage    = -1;
+    float       uiStressElapsed  = 0.0f;
+    uint32_t    uiStressFrames   = 0;
+    float       uiStressMinFps   = 9999.0f;
+    double      uiStressFpsSum   = 0.0;
 
     // Undo / Redo Scene Snapshot Stack
     std::vector<std::vector<GameObject>> undoStack;

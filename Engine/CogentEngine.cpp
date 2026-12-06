@@ -349,6 +349,9 @@ void CogentEngine::initResources() {
                 indices.graphicsFamily.value(),
                 graphicsDevice.getGraphicsQueue(), lightingRenderPass, 2);
     editorUI.assetRegistry = &assetRegistry;
+    if (startWithTestUI) {
+        editorUI.EnableUIStressTest(window);
+    }
 
     // Apply persisted display mode / VSync if different from initial startup
     if (editorUI.settings.displayMode != currentDisplayMode) {

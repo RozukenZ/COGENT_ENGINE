@@ -4242,6 +4242,15 @@ void EditorUI::RenderFolderBrowserModal() {
             &settings.panelAnimStateMachine, deltaTime, animationController, gameObjects, selectedIndex,
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
     }
+    // [FASE UI-7] Scene #13 Animation Preview + Event Keyframe Timeline + Behavior Tree Sync (Ref #13)
+    if (settings.panelAnimBehaviorSync) {
+        animBehaviorSyncScene.RenderImGui(
+            &settings.panelAnimBehaviorSync, deltaTime, gameObjects, selectedIndex,
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+    }
+    if (uiStressActive) {
+        TickUIStressTest(deltaTime);
+    }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(
             &showLearnShowcaseModal,
