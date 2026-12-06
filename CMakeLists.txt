@@ -93,6 +93,11 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/HubScreen.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TopBarAndToolbar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/Modals.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ViewportView.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/HierarchyPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/InspectorPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ContentBrowserPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ConsolePanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CommandPalette.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/DockingSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/PropertyInspector.cpp

@@ -200,6 +200,8 @@ private:
     void RenderActionToolbar(Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex);
     void RenderBottomStatusBar(float deltaTime, const std::vector<GameObject>& gameObjects);
     void RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mode);
+    void RenderViewportPanel(bool showCursor, float deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture, std::function<void(int)> onSpawn, glm::vec2* outSceneSize, glm::vec2 textureSize);
+    void RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex);
     void RenderToasts(float deltaTime);
     void PushToast(const std::string& title, const std::string& detail = "", int kind = 0, float progress = -1.0f);
     void LoadBlueprintPreset(int presetIdx);

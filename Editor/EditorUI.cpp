@@ -2452,6 +2452,13 @@ void EditorUI::RenderFolderBrowserModal() {
     ImGui::PopStyleColor();
 #endif // [OLD CODE - End Old MenuBar & Toolbar]
 
+    // [FASE UI-2 - v0.9.5-beta] Modular 3D Viewport + Modular Component-Card Inspector!
+    RenderViewportPanel(showCursor, deltaTime, camera, selectedObject, gameObjects, selectedIndex, sceneTexture, onSpawn, outSceneSize, textureSize);
+    if (settings.panelInspector) {
+        RenderInspectorPanel(selectedObject, gameObjects, selectedIndex);
+    }
+
+#if 0 // [OLD CODE - Extracted to ViewportView.cpp & InspectorPanel.cpp (Fase UI-2)]
     // 4. 3D Viewport (The Central Node — ALL ImGuizmo, Picking, Camera Look/Pan/Zoom preserved!)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
     ImGui::Begin("3D Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
@@ -4122,6 +4129,7 @@ void EditorUI::RenderFolderBrowserModal() {
         }
     ImGui::End();
     } // settings.panelInspector
+#endif // [OLD CODE - End Old Viewport & Inspector]
 
     // 6. Scene Hierarchy (Left Dock)
     if (settings.panelHierarchy) {
@@ -4241,6 +4249,7 @@ void EditorUI::RenderFolderBrowserModal() {
     }
 }
 
+#if 0 // [OLD CODE - Extracted to HierarchyPanel.cpp & ContentBrowserPanel.cpp (Fase UI-2)]
 // Tambahkan parameter list object dan index yang dipilih
 void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIndex, Camera& camera, std::function<void(int)> onSpawn) {
     namespace Theme = Cogent::Editor::Theme;
@@ -4597,6 +4606,7 @@ void EditorUI::RenderContentBrowser(std::vector<GameObject>& gameObjects, int& s
 
     ImGui::End();
 }
+#endif // [OLD CODE - End Old Hierarchy & ContentBrowser]
 
 void EditorUI::PushUndoState(const std::vector<GameObject>& objects) {
     undoStack.push_back(objects);
@@ -4672,6 +4682,7 @@ int EditorUI::PickObjectByRay(const glm::vec3& rayOrigin, const glm::vec3& rayDi
     return closestIdx;
 }
 
+#if 0 // [OLD CODE - Extracted to ConsolePanel.cpp (Fase UI-2)]
 void EditorUI::RenderConsole() {
     namespace Theme = Cogent::Editor::Theme;
     namespace C = Theme::Colors;
@@ -4706,6 +4717,7 @@ void EditorUI::RenderConsole() {
     ImGui::PopStyleColor();
     ImGui::End();
 }
+#endif // [OLD CODE - End Old Console]
 
 // ==================================================================================
 //                  STANDARDIZED MODALS, SETTINGS & TOAST NOTIFICATIONS

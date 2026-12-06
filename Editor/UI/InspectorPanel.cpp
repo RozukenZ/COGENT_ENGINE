@@ -1,0 +1,535 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "../EditorUI.hpp"
+#include "ThemeComponents.hpp"
+#include "../../Vendor/ImGuizmo/ImGuizmo.h"
+#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+
+namespace C     = Cogent::UI::Colors;
+namespace Icons = Cogent::UI::Icons;
+namespace Theme = Cogent::Editor::Theme;
+
+namespace {
+
+// Compact 3-axis XYZ row that fits cleanly down to 260px inspector width without horizontal scroll!
+bool DrawCompactVec3Row(const char* id, float v[3], float speed = 0.05f) {
+    ImGui::PushID(id);
+    bool changed = false;
+    if (ImGui::BeginTable("##V3", 3, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+        const char* axes[3] = { "X", "Y", "Z" };
+        const ImVec4 cols[3] = { C::Danger, C::Success, C::InfoCyan };
+        for (int a = 0; a < 3; ++a) {
+            ImGui::TableNextColumn();
+            ImGui::PushID(a);
+            ImGui::PushStyleColor(ImGuiCol_Border, cols[a]);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            char fmt[16];
+            snprintf(fmt, sizeof(fmt), "%s %.2f", axes[a], v[a]);
+            if (ImGui::DragFloat("##ax", &v[a], speed, 0.0f, 0.0f, fmt)) changed = true;
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+} // namespace
+
+// ============================================================================
+// TEMPLATE #4 — INSPECTOR PANEL WITH UNIFORM COMPONENT CARDS + STICKY POP-UP
+// ONLY renders attached components (zero 17-header scroll hell!)
+// 100% 2-column 38%/62% tables (zero horizontal scroll even at 260px width!)
+// ============================================================================
+void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex) {
+    ImGui::SetNextWindowSizeConstraints(ImVec2(260.0f, 220.0f), ImVec2(FLT_MAX, FLT_MAX));
+    if (!ImGui::Begin("Inspector", &settings.panelInspector, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::End();
+        return;
+    }
+
+    const bool hasActor = (selectedObject.id != -1 && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()));
+
+    // Reserve exact sticky footer height for "+ Add Component" CTA when an actor is selected
+    const float footerH = hasActor ? 48.0f : 0.0f;
+    if (hasActor) {
+        Cogent::UI::BeginStickyScrollBody("##InspectorScrollBody", footerH);
+    } else {
+        ImGui::BeginChild("##InspectorScrollBody", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+    }
+
+    if (hasActor) {
+        auto& curObj = gameObjects[selectedIndex];
+
+        // --- ACTOR HEADER STRIP ---
+        {
+            bool vis = curObj.visible;
+            if (Cogent::UI::ToggleSwitch("##ActorVisTop", &vis)) {
+                curObj.visible = vis;
+                sceneDirty = true;
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            char nameBuf[128];
+            snprintf(nameBuf, sizeof(nameBuf), "%s", curObj.name.c_str());
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputText("##ActorRename", nameBuf, sizeof(nameBuf))) {
+                curObj.name = nameBuf;
+                sceneDirty = true;
+            }
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        }
+
+        // --- 1. TRANSFORM CARD (Always present on every actor) ---
+        {
+            bool menuClicked = false;
+            if (Cogent::UI::ComponentCardBegin("CompTransform", Icons::Move, "Transform", nullptr, &menuClicked, true)) {
+                float tr[3], rot[3], sc[3];
+                ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(selectedObject.model), tr, rot, sc);
+                bool changed = false;
+                if (Cogent::UI::BeginPropertyTable("##TrTbl")) {
+                    Cogent::UI::PropertyRow("Position"); if (DrawCompactVec3Row("Pos", tr, 0.05f)) changed = true;
+                    Cogent::UI::PropertyRow("Rotation"); if (DrawCompactVec3Row("Rot", rot, 0.5f)) changed = true;
+                    Cogent::UI::PropertyRow("Scale");    if (DrawCompactVec3Row("Scl", sc, 0.02f)) changed = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (changed) {
+                    ImGuizmo::RecomposeMatrixFromComponents(tr, rot, sc, glm::value_ptr(selectedObject.model));
+                    curObj.model = selectedObject.model;
+                    curObj.localModel = curObj.model;
+                    sceneDirty = true;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+            if (menuClicked) {
+                curObj.model = glm::mat4(1.0f);
+                curObj.localModel = curObj.model;
+                selectedObject.model = curObj.model;
+                sceneDirty = true;
+                PushToast("Transform Reset", curObj.name, 0);
+            }
+        }
+
+        // --- 2. MESH RENDERER & PBR MATERIAL CARD (Shown if actor has geometry) ---
+        if (curObj.meshID != MESH_EMPTY) {
+            bool castSh = curObj.castShadows;
+            if (Cogent::UI::ComponentCardBegin("CompMeshMat", Icons::Cube, "Mesh Renderer", &castSh, nullptr, true)) {
+                if (castSh != curObj.castShadows) { curObj.castShadows = castSh; sceneDirty = true; }
+                // Compact PBR Preview Sphere
+                float availW = ImGui::GetContentRegionAvail().x;
+                ImVec2 sPos = ImGui::GetCursorScreenPos();
+                Theme::DrawMaterialPreviewSphere(ImGui::GetWindowDrawList(),
+                    ImVec2(sPos.x + availW * 0.5f, sPos.y + 34.0f), 26.0f,
+                    ImVec4(curObj.color.r, curObj.color.g, curObj.color.b, 1.0f),
+                    curObj.metallic, curObj.roughness);
+                ImGui::Dummy(ImVec2(0.0f, 70.0f));
+
+                if (Cogent::UI::BeginPropertyTable("##MatTbl")) {
+                    Cogent::UI::PropertyRow("Albedo");
+                    if (ImGui::ColorEdit3("##MatAlb", glm::value_ptr(curObj.color), ImGuiColorEditFlags_NoInputs)) {
+                        selectedObject.color = curObj.color; sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Metallic");
+                    if (Cogent::UI::GoldSliderFloat("##MatMet", &curObj.metallic, 0.0f, 1.0f, "%.2f")) {
+                        selectedObject.metallic = curObj.metallic; sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Roughness");
+                    if (Cogent::UI::GoldSliderFloat("##MatRgh", &curObj.roughness, 0.04f, 1.0f, "%.2f")) {
+                        selectedObject.roughness = curObj.roughness; sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Emissive");
+                    if (Cogent::UI::GoldSliderFloat("##MatEmi", &curObj.emissive, 0.0f, 10.0f, "%.2f")) {
+                        selectedObject.emissive = curObj.emissive; sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Cast Shadows");
+                    if (Cogent::UI::ToggleSwitch("##MatShd", &curObj.castShadows)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 3. LIGHT COMPONENT CARD (Only if attached!) ---
+        if (curObj.isLight) {
+            if (Cogent::UI::ComponentCardBegin("CompLight", Icons::Light, "Light Source", &curObj.isLight, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##LgtTbl")) {
+                    const char* lTypes[4] = { "Directional (Sun)", "Point", "Spot (Cone)", "Area / Rect" };
+                    Cogent::UI::PropertyRow("Light Type");
+                    if (ImGui::Combo("##LgtTyp", &curObj.lightType, lTypes, 4)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Color");
+                    if (ImGui::ColorEdit3("##LgtCol", glm::value_ptr(curObj.lightColor), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Intensity");
+                    if (Cogent::UI::GoldSliderFloat("##LgtInt", &curObj.lightIntensity, 0.0f, 60.0f, "%.1f")) sceneDirty = true;
+                    if (curObj.lightType != 0) {
+                        Cogent::UI::PropertyRow("Range (m)");
+                        if (Cogent::UI::GoldSliderFloat("##LgtRng", &curObj.lightRange, 0.5f, 80.0f, "%.1f")) sceneDirty = true;
+                    }
+                    if (curObj.lightType == 2) {
+                        Cogent::UI::PropertyRow("Outer Cone");
+                        if (Cogent::UI::GoldSliderFloat("##LgtOut", &curObj.lightOuterAngle, 5.0f, 85.0f, "%.0f deg")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 4. RIGIDBODY & COLLIDER CARD (Only if physics.enabled!) ---
+        if (curObj.physics.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompPhysics", Icons::Layers, "RigidBody (Jolt)", &curObj.physics.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##PhyTbl")) {
+                    const char* mTypes[3] = { "Static", "Dynamic", "Kinematic" };
+                    int mt = static_cast<int>(curObj.physics.motionType);
+                    Cogent::UI::PropertyRow("Motion");
+                    if (ImGui::Combo("##PhyMot", &mt, mTypes, 3)) { curObj.physics.motionType = static_cast<PhysicsMotionType>(mt); sceneDirty = true; }
+
+                    const char* sTypes[5] = { "Box", "Sphere", "Capsule", "Cylinder", "Auto Mesh" };
+                    int st = static_cast<int>(curObj.physics.shapeType);
+                    Cogent::UI::PropertyRow("Collider");
+                    if (ImGui::Combo("##PhyShp", &st, sTypes, 5)) { curObj.physics.shapeType = static_cast<ColliderShapeType>(st); sceneDirty = true; }
+
+                    Cogent::UI::PropertyRow("Mass (kg)");
+                    if (Cogent::UI::GoldSliderFloat("##PhyMass", &curObj.physics.mass, 0.1f, 100.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Friction");
+                    if (Cogent::UI::GoldSliderFloat("##PhyFric", &curObj.physics.friction, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Restitution");
+                    if (Cogent::UI::GoldSliderFloat("##PhyRest", &curObj.physics.restitution, 0.0f, 0.98f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Is Sensor");
+                    if (Cogent::UI::ToggleSwitch("##PhySens", &curObj.physics.isSensor)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 5. RAY-TRACED REFLECTION CARD (Only if enabled!) ---
+        if (curObj.reflection.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompRT", Icons::Sparkle, "RT Reflection", &curObj.reflection.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##RTTbl")) {
+                    const char* rModes[3] = { "Auto Universal", "Software LBVH", "SSR Only" };
+                    int rm = static_cast<int>(curObj.reflection.mode);
+                    Cogent::UI::PropertyRow("Mode");
+                    if (ImGui::Combo("##RTMod", &rm, rModes, 3)) { curObj.reflection.mode = static_cast<GameObject::ReflectionMode>(rm); sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Intensity");
+                    if (Cogent::UI::GoldSliderFloat("##RTInt", &curObj.reflection.intensity, 0.0f, 2.5f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Rough Cutoff");
+                    if (Cogent::UI::GoldSliderFloat("##RTRgh", &curObj.reflection.roughnessCutoff, 0.05f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 6. SMART SURFACE TAG CARD (Only if tagged!) ---
+        if (curObj.surface.tag != SurfaceTagType::None) {
+            bool hasTag = true;
+            if (Cogent::UI::ComponentCardBegin("CompSurface", Icons::Layers, "Smart Surface", &hasTag, nullptr, true)) {
+                if (!hasTag) { curObj.surface.tag = SurfaceTagType::None; sceneDirty = true; }
+                if (Cogent::UI::BeginPropertyTable("##SrfTbl")) {
+                    const char* sTags[4] = { "None", "Ground", "Water", "Wall" };
+                    int st = static_cast<int>(curObj.surface.tag);
+                    Cogent::UI::PropertyRow("Surface Tag");
+                    if (ImGui::Combo("##SrfTag", &st, sTags, 4)) { curObj.surface.tag = static_cast<SurfaceTagType>(st); sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Group ID");
+                    if (Cogent::UI::GoldSliderInt("##SrfGrp", &curObj.surface.groupId, 0, 16)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Auto Stitch");
+                    if (Cogent::UI::ToggleSwitch("##SrfSt", &curObj.surface.autoStitch)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 7. WIND AFFECTED CARD (Only if enabled!) ---
+        if (curObj.wind.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompWind", Icons::Wind, "Wind Affected", &curObj.wind.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##WndTbl")) {
+                    const char* wMats[7] = { "None", "Grass", "Leaf", "Hair", "Cloth", "Dust", "Rigid Aero" };
+                    int wm = static_cast<int>(curObj.wind.materialType);
+                    Cogent::UI::PropertyRow("Material");
+                    if (ImGui::Combo("##WndMat", &wm, wMats, 7)) { curObj.wind.materialType = static_cast<WindMaterialType>(wm); sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Flexibility");
+                    if (Cogent::UI::GoldSliderFloat("##WndFlx", &curObj.wind.flexibility, 0.0f, 2.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Drag Cd");
+                    if (Cogent::UI::GoldSliderFloat("##WndCd", &curObj.wind.dragCoeff, 0.05f, 2.5f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Binary Sleep");
+                    if (Cogent::UI::ToggleSwitch("##WndSlp", &curObj.wind.sleepOffCamera)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Cam-Ray State");
+                    Cogent::UI::DrawBadge(curObj.wind.awakeByCamRay ? "AWAKE" : "BINARY 16B",
+                        curObj.wind.awakeByCamRay ? C::Success : C::TextMuted);
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 8. WATER VOLUME / BUOYANCY CARD (Only if WaterVolume or actively buoyant!) ---
+        if (curObj.waterVolume.enabled || curObj.buoyancy.inWater) {
+            bool en = curObj.waterVolume.enabled ? curObj.waterVolume.enabled : curObj.buoyancy.enabled;
+            const char* title = curObj.waterVolume.enabled ? "Water Volume" : "Buoyancy Hull";
+            if (Cogent::UI::ComponentCardBegin("CompWater", Icons::Water, title, &en, nullptr, true)) {
+                if (curObj.waterVolume.enabled) curObj.waterVolume.enabled = en;
+                else curObj.buoyancy.enabled = en;
+                if (Cogent::UI::BeginPropertyTable("##WatTbl")) {
+                    if (curObj.waterVolume.enabled) {
+                        Cogent::UI::PropertyRow("Wave Amp");
+                        Cogent::UI::GoldSliderFloat("##WvAmp", &curObj.waterVolume.waveAmplitude, 0.0f, 1.5f, "%.2f m");
+                        Cogent::UI::PropertyRow("Wave Speed");
+                        Cogent::UI::GoldSliderFloat("##WvSpd", &curObj.waterVolume.waveSpeed, 0.0f, 4.0f, "%.2f");
+                        Cogent::UI::PropertyRow("Density");
+                        Cogent::UI::GoldSliderFloat("##WvDen", &curObj.waterVolume.density, 400.0f, 1800.0f, "%.0f");
+                    } else {
+                        Cogent::UI::PropertyRow("Buoyancy");
+                        Cogent::UI::GoldSliderFloat("##ByFac", &curObj.buoyancy.buoyancyFactor, 0.1f, 3.0f, "%.2fx");
+                        Cogent::UI::PropertyRow("8-Pt Hull");
+                        Cogent::UI::ToggleSwitch("##ByMP", &curObj.buoyancy.multiPointHull);
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 9. SKELETON / FOOTCONTACT / SPRINGBONE CARD (Only if attached!) ---
+        if (curObj.skeleton.enabled || curObj.footContact.enabled || curObj.springBone.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompSkel", Icons::Person, "Skeleton & Rig", &curObj.skeleton.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##SkTbl")) {
+                    if (curObj.skeleton.enabled) {
+                        const char* archs[4] = { "None", "Humanoid", "Quadruped", "Avian" };
+                        int av = static_cast<int>(curObj.skeleton.archetype);
+                        Cogent::UI::PropertyRow("Archetype");
+                        if (ImGui::Combo("##SkArch", &av, archs, 4)) {
+                            curObj.skeleton.archetype = static_cast<RigArchetype>(av);
+                            if (av > 0) {
+                                Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
+                                pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                            }
+                            sceneDirty = true;
+                        }
+                        const char* anims[4] = { "Idle", "Walk", "Run", "Wave" };
+                        int anv = static_cast<int>(curObj.skeleton.animState);
+                        Cogent::UI::PropertyRow("Anim State");
+                        if (ImGui::Combo("##SkAn", &anv, anims, 4)) { curObj.skeleton.animState = static_cast<SkeletonAnimState>(anv); sceneDirty = true; }
+                    }
+                    if (curObj.footContact.enabled) {
+                        Cogent::UI::PropertyRow("FootContact");
+                        Cogent::UI::DrawBadge(Cogent::Animation::SkeletonSystem::SurfaceKindName(curObj.footContact.lastSurface), C::Success);
+                    }
+                    if (curObj.springBone.enabled) {
+                        Cogent::UI::PropertyRow("Spring Wind");
+                        Cogent::UI::GoldSliderFloat("##SpWnd", &curObj.springBone.windInfluence, 0.0f, 3.0f, "%.2fx");
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (curObj.skeleton.enabled) {
+                    if (Cogent::UI::SecondaryButton("Auto-Partition", ImVec2(-FLT_MIN, 24.0f))) {
+                        pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                    }
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 10. AI AGENT & PURE ML CARD (Only if enabled!) ---
+        if (curObj.aiAgent.enabled || curObj.aiAgent.isAITarget) {
+            if (Cogent::UI::ComponentCardBegin("CompAI", Icons::Graph, "AI Agent & CogentML", &curObj.aiAgent.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##AITbl")) {
+                    const char* modes[6] = { "Idle", "Patrol", "Chase", "Flee", "Guard", "Wander" };
+                    int mv = static_cast<int>(curObj.aiAgent.mode);
+                    Cogent::UI::PropertyRow("Behavior");
+                    if (ImGui::Combo("##AIMd", &mv, modes, 6)) { curObj.aiAgent.mode = static_cast<AIBehaviorMode>(mv); sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Speed");
+                    Cogent::UI::GoldSliderFloat("##AISp", &curObj.aiAgent.moveSpeed, 0.5f, 10.0f, "%.1f m/s");
+                    Cogent::UI::PropertyRow("Vision FOV");
+                    Cogent::UI::GoldSliderFloat("##AIFv", &curObj.aiAgent.visionFovDeg, 20.0f, 220.0f, "%.0f deg");
+                    Cogent::UI::PropertyRow("BT + Pure ML");
+                    Cogent::UI::ToggleSwitch("##AIML", &curObj.aiAgent.useBehaviorTreeML);
+                    if (curObj.aiAgent.useBehaviorTreeML) {
+                        Cogent::UI::PropertyRow("Health");
+                        Cogent::UI::GoldSliderFloat("##AIHP", &curObj.aiAgent.agentHealth, 0.0f, 1.0f, "%.2f");
+                    }
+                    Cogent::UI::PropertyRow("AI Target");
+                    Cogent::UI::ToggleSwitch("##AITg", &curObj.aiAgent.isAITarget);
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 11. 3D AUDIO SOURCE CARD (Only if enabled!) ---
+        if (curObj.audio.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompAudio", Icons::Audio, "Audio Source 3D", &curObj.audio.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##AudTbl")) {
+                    Cogent::UI::PropertyRow("Volume");
+                    Cogent::UI::GoldSliderFloat("##AudVol", &curObj.audio.volume, 0.0f, 1.0f, "%.2f");
+                    Cogent::UI::PropertyRow("Pitch");
+                    Cogent::UI::GoldSliderFloat("##AudPit", &curObj.audio.pitch, 0.25f, 2.5f, "%.2f");
+                    Cogent::UI::PropertyRow("Loop");
+                    Cogent::UI::ToggleSwitch("##AudLp", &curObj.audio.loop);
+                    Cogent::UI::PropertyRow("Spatial 3D");
+                    Cogent::UI::ToggleSwitch("##Aud3D", &curObj.audio.spatial3D);
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 12. BLUEPRINT / LUAU SCRIPT CARD (Only if assigned!) ---
+        if (!curObj.blueprintPath.empty() || !curObj.scriptPath.empty()) {
+            if (Cogent::UI::ComponentCardBegin("CompScript", Icons::Code, "Blueprint & Luau Script", nullptr, nullptr, true)) {
+                if (!curObj.blueprintPath.empty()) ImGui::TextColored(C::GoldHover, "BP: %s", curObj.blueprintPath.c_str());
+                if (!curObj.scriptPath.empty())    ImGui::TextColored(C::InfoCyan,  "Luau: %s", curObj.scriptPath.c_str());
+                if (Cogent::UI::SecondaryButton("Open in Blueprint & Code", ImVec2(-FLT_MIN, 24.0f))) {
+                    activeWorkspace = WorkspaceMode::BlueprintCode;
+                    workspaceLayoutDirty = true;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+    } else {
+        // No actor selected -> Show Clean Environment & Atmosphere Card!
+        if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
+            ImGui::TextColored(C::TextMuted, "Select any actor in Hierarchy or 3D Viewport to inspect components.");
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            if (Cogent::UI::BeginPropertyTable("##AtmoTbl")) {
+                Cogent::UI::PropertyRow("Sky Zenith");
+                ImGui::ColorEdit3("##SkyZ", settings.skyZenith, ImGuiColorEditFlags_NoInputs);
+                Cogent::UI::PropertyRow("Sky Horizon");
+                ImGui::ColorEdit3("##SkyH", settings.skyHorizon, ImGuiColorEditFlags_NoInputs);
+                Cogent::UI::PropertyRow("Ambient IBL");
+                Cogent::UI::GoldSliderFloat("##AmbI", &settings.ambientIntensity, 0.0f, 3.0f, "%.2f");
+                Cogent::UI::PropertyRow("Distance Fog");
+                Cogent::UI::ToggleSwitch("##FogT", &settings.enableFog);
+                if (settings.enableFog) {
+                    Cogent::UI::PropertyRow("Fog Density");
+                    Cogent::UI::GoldSliderFloat("##FogD", &settings.fogDensity, 0.001f, 0.12f, "%.3f");
+                }
+                Cogent::UI::EndPropertyTable();
+            }
+        }
+        Cogent::UI::ComponentCardEnd();
+    }
+
+    // --- STICKY FOOTER: "+ Add Component" -> Edge-Clamped Floating Pop-Up Drawer (Reference Image #4!) ---
+    if (hasActor) {
+        Cogent::UI::EndStickyScrollBodyAndBeginFooter();
+
+        ImVec2 btnPos = ImGui::GetCursorScreenPos();
+        if (Cogent::UI::OutlineButton("\xEE\x9C\x90  Add Component", ImVec2(-FLT_MIN, 30.0f), false)) {
+            ImGui::OpenPopup("##AddComponentDrawerV2");
+        }
+
+        // Auto-clamp popup position inside MainViewport edges (flips left/up if near screen edge!)
+        ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float popW = 280.0f;
+        const float popH = 380.0f;
+        float px = btnPos.x - 16.0f;
+        float py = btnPos.y - popH - 6.0f; // Open above sticky button cleanly!
+        if (px + popW > vp->WorkPos.x + vp->WorkSize.x - 8.0f) px = vp->WorkPos.x + vp->WorkSize.x - popW - 8.0f;
+        if (px < vp->WorkPos.x + 8.0f) px = vp->WorkPos.x + 8.0f;
+        if (py < vp->WorkPos.y + 8.0f) py = vp->WorkPos.y + 8.0f;
+
+        ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(ImVec2(popW, std::min(popH, vp->WorkSize.y * 0.78f)), ImGuiCond_Appearing);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, C::ModalBg);
+        ImGui::PushStyleColor(ImGuiCol_Border, C::GoldPrimary);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 10.0f));
+
+        if (ImGui::BeginPopup("##AddComponentDrawerV2")) {
+            auto& curObj = gameObjects[selectedIndex];
+            if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+            ImGui::TextColored(C::GoldPrimary, "%s  Add Component", Icons::Plus);
+            if (Theme::GetFonts().semibold) ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+            static char compSearch[64] = "";
+            if (ImGui::IsWindowAppearing()) { compSearch[0] = '\0'; ImGui::SetKeyboardFocusHere(); }
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##CompFilter", "\xEE\x9C\xA1  Search components...", compSearch, sizeof(compSearch));
+            ImGui::Separator();
+
+            std::string q(compSearch);
+            for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            auto matchQ = [&](const char* txt) {
+                if (q.empty()) return true;
+                std::string s(txt);
+                for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                return s.find(q) != std::string::npos;
+            };
+
+            auto drawCat = [&](const char* icon, const char* title) {
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                ImGui::TextColored(C::GoldBorderSoft, "%s  %s", icon, title);
+            };
+            auto compItem = [&](const char* name) -> bool {
+                if (!matchQ(name)) return false;
+                ImGui::Indent(14.0f);
+                bool clicked = ImGui::Selectable(name);
+                ImGui::Unindent(14.0f);
+                if (clicked) {
+                    sceneDirty = true;
+                    PushToast("Component Added", std::string(name) + " -> " + curObj.name, 0);
+                    ImGui::CloseCurrentPopup();
+                }
+                return clicked;
+            };
+
+            ImGui::BeginChild("##AddCompList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
+            {
+                drawCat(Icons::Layers, "Physics");
+                if (compItem("RigidBody & Collider (Jolt)")) { curObj.physics.enabled = true; }
+                if (compItem("Water Volume (Gerstner Waves)")) {
+                    curObj.waterVolume.enabled = true; curObj.surface.tag = SurfaceTagType::Water;
+                    curObj.reflection.enabled = true; curObj.physics.motionType = PhysicsMotionType::Static;
+                    curObj.physics.isSensor = true;
+                }
+                if (compItem("Wind Affected (Binary Sleep)")) { curObj.wind.enabled = true; curObj.wind.materialType = WindMaterialType::Grass; }
+
+                drawCat(Icons::Light, "Rendering");
+                if (compItem("Light Source (Dir/Point/Spot/Area)")) { curObj.isLight = true; }
+                if (compItem("Ray-Traced Reflection (Universal)"))  { curObj.reflection.enabled = true; curObj.metallic = 0.9f; curObj.roughness = 0.08f; }
+                if (compItem("Smart Surface Tag (Ground/Wall)"))    { curObj.surface.tag = SurfaceTagType::Ground; }
+
+                drawCat(Icons::Audio, "Audio");
+                if (compItem("3D Audio Source (miniaudio)"))        { curObj.audio.enabled = true; }
+                if (compItem("FootContact Sound Detector"))         { curObj.footContact.enabled = true; }
+
+                drawCat(Icons::Code, "Blueprint & Scripting");
+                if (compItem("Blueprint Script (<ACTIVE>)"))        { curObj.blueprintPath = "<ACTIVE>"; }
+                if (compItem("Luau Script (.luau)"))                { curObj.scriptPath = "Scripts/PatrolDemo.luau"; }
+
+                drawCat(Icons::Graph, "AI & Pure ML");
+                if (compItem("NavGrid AI Agent (Async A*)"))        { curObj.aiAgent.enabled = true; }
+                if (compItem("Behavior Tree + CogentML (.cml)"))    { curObj.aiAgent.enabled = true; curObj.aiAgent.useBehaviorTreeML = true; }
+                if (compItem("AI Target Beacon"))                   { curObj.aiAgent.isAITarget = true; }
+
+                drawCat(Icons::Person, "Rigging & VFX");
+                if (compItem("Humanoid / Lifeform Skeleton")) {
+                    curObj.skeleton.enabled = true;
+                    curObj.skeleton.archetype = RigArchetype::Humanoid;
+                    Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
+                    pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                }
+                if (compItem("SpringBone Hair / Cloth Wind")) {
+                    curObj.springBone.enabled = true;
+                    curObj.wind.enabled = true;
+                    curObj.wind.materialType = WindMaterialType::Cloth;
+                }
+            }
+            ImGui::EndChild();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    } else {
+        ImGui::EndChild();
+    }
+
+    ImGui::End();
+}

@@ -1,0 +1,433 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "../EditorUI.hpp"
+#include "ThemeComponents.hpp"
+#include "../../Vendor/ImGuizmo/ImGuizmo.h"
+#include <glm/gtc/type_ptr.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cstdio>
+
+namespace C     = Cogent::UI::Colors;
+namespace Icons = Cogent::UI::Icons;
+namespace Theme = Cogent::Editor::Theme;
+
+// ============================================================================
+// 3D VIEWPORT PANEL (Reference Image #3 & #4 — Full ImGuizmo, Picking, Camera,
+// Floating Quick-Overlay Bar, SrgbToLinear HUD, Axis Compass & All 3D Overlays!)
+// ============================================================================
+void EditorUI::RenderViewportPanel(
+    bool showCursor,
+    float deltaTime,
+    Camera& camera,
+    ObjectPushConstant& selectedObject,
+    std::vector<GameObject>& gameObjects,
+    int& selectedIndex,
+    VkDescriptorSet sceneTexture,
+    std::function<void(int)> onSpawn,
+    glm::vec2* outSceneSize,
+    glm::vec2 textureSize
+) {
+    (void)textureSize;
+    ImGuizmo::OPERATION currentGizmoOperation = static_cast<ImGuizmo::OPERATION>(editorGizmoOp);
+    ImGuizmo::MODE      currentGizmoMode      = static_cast<ImGuizmo::MODE>(editorGizmoMode);
+
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 200.0f), ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("3D Viewport", nullptr,
+                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                 ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
+
+    if (ImGui::IsWindowFocused()) activeCenterTab = 0;
+
+    isSceneViewFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    isSceneViewHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (isSceneViewHovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+        ImGui::SetWindowFocus();
+        isSceneViewFocused = true;
+    }
+
+    SyncMultiSelection(selectedIndex, gameObjects.size());
+
+    // Keyboard shortcuts when Viewport focused/hovered
+    if ((isSceneViewHovered || isSceneViewFocused) && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl) {
+        if (ImGui::IsKeyPressed(ImGuiKey_1)) { currentGizmoOperation = ImGuizmo::TRANSLATE; editorGizmoOp = static_cast<int>(currentGizmoOperation); }
+        if (ImGui::IsKeyPressed(ImGuiKey_2)) { currentGizmoOperation = ImGuizmo::ROTATE;    editorGizmoOp = static_cast<int>(currentGizmoOperation); }
+        if (ImGui::IsKeyPressed(ImGuiKey_3)) { currentGizmoOperation = ImGuizmo::SCALE;     editorGizmoOp = static_cast<int>(currentGizmoOperation); }
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab)) {
+            currentGizmoMode = (currentGizmoMode == ImGuizmo::LOCAL) ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+            editorGizmoMode = static_cast<int>(currentGizmoMode);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_G) && !selectedIndices.empty()) {
+            PushUndoState(gameObjects);
+            if (Cogent::Editor::Tools::AutoPositioning::DropToSurface(selectedIndices, gameObjects)) {
+                if (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+                    selectedObject.model = gameObjects[selectedIndex].model;
+                }
+                sceneDirty = true;
+                PushToast("Surface Auto-Drop (G)", "Aligned cleanly to surface below", 0);
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_K) && animationController && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            int cnt = animationController->recordActorTransformAndColor(gameObjects[selectedIndex], animationController->currentTime, true, true, true, false);
+            PushToast("Keyframe Recorded (K)", gameObjects[selectedIndex].name + " (" + std::to_string(cnt) + " tracks)", 0);
+        }
+    }
+
+    // Dynamic framebuffer size & aspect ratio update (Resize / Maximized / F11 safe!)
+    ImVec2 windowSize = ImGui::GetContentRegionAvail();
+    if (outSceneSize) {
+        outSceneSize->x = std::max(1.0f, windowSize.x);
+        outSceneSize->y = std::max(1.0f, windowSize.y);
+    }
+
+    ImVec2 imgMin = ImGui::GetCursorScreenPos();
+    ImVec2 imgSize = windowSize;
+
+    if (sceneTexture && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+        ImVec2 imgMax(imgMin.x + imgSize.x, imgMin.y + imgSize.y);
+        ImGui::GetWindowDrawList()->AddImage((ImTextureID)sceneTexture, imgMin, imgMax, ImVec2(0, 0), ImVec2(1, 1));
+    } else {
+        ImGui::SetCursorPos(ImVec2(16.0f, 16.0f));
+        ImGui::TextColored(C::TextMuted, "Initializing 3D Vulkan Render Target...");
+    }
+
+    bool overFloatingOverlay = false;
+    ImVec2 mouseScreen = ImGui::GetMousePos();
+
+    // 1. Top-Left Telemetry HUD (100% SrgbToLinear!) + Top-Right Quick Overlay Bar + Axis Compass
+    if (imgSize.x > 200.0f && imgSize.y > 120.0f) {
+        ImDrawList* vdl = ImGui::GetWindowDrawList();
+
+        if (settings.showViewportHud) {
+            float fpsHud = (deltaTime > 1e-6f) ? (1.0f / deltaTime) : 0.0f;
+            float msHud  = deltaTime * 1000.0f;
+            ImVec2 hudMin(imgMin.x + 12.0f, imgMin.y + 12.0f);
+            bool showPhysHud = (lastPhysicsBodyCount > 0);
+            bool showLuauHud = (lastLuauActorCount > 0);
+            uint32_t vfxCnt  = (vfxSystem) ? vfxSystem->getActiveParticleCount() : 0u;
+            bool showVfxHud  = (vfxCnt > 0);
+            bool showNetHud  = (collabSession && collabSession->IsConnected());
+            bool showOptHud  = (playAutoOptimizer && playAutoOptimizer->IsEnabled() && isPlaying);
+            float hudH = 80.0f + (showPhysHud ? 17.0f : 0.0f) + (showLuauHud ? 17.0f : 0.0f) +
+                         (showVfxHud ? 17.0f : 0.0f) + (showNetHud ? 17.0f : 0.0f) + (showOptHud ? 17.0f : 0.0f);
+            ImVec2 hudMax(hudMin.x + 186.0f, hudMin.y + hudH);
+            vdl->AddRectFilled(hudMin, hudMax, C::ToU32(C::Hex(0x0B0C0E, 0.78f)), 5.0f);
+            vdl->AddRect(hudMin, hudMax, C::ToU32(C::BorderDefault), 5.0f);
+
+            ImFont* mf = Theme::GetFonts().mono ? Theme::GetFonts().mono : ImGui::GetFont();
+            char buf[64];
+            snprintf(buf, sizeof(buf), "FPS  : %.0f", fpsHud);
+            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 8.0f),  C::ToU32(C::GoldHover), buf);
+            snprintf(buf, sizeof(buf), "MS   : %.2f", msHud);
+            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 25.0f), C::ToU32(C::TextSecondary), buf);
+            snprintf(buf, sizeof(buf), "OBJ  : %zu / %zu", visibleObjectCount, gameObjects.size());
+            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 42.0f), C::ToU32(C::TextSecondary), buf);
+            snprintf(buf, sizeof(buf), "DRAW : %u (%u+%u)", lastDrawCallCount, lastGbufferDrawCalls, lastShadowDrawCalls);
+            vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, hudMin.y + 59.0f), C::ToU32(C::GoldPrimary), buf);
+
+            float ny = hudMin.y + 76.0f;
+            if (showPhysHud) {
+                snprintf(buf, sizeof(buf), "JOLT : %u (%.2fms)", lastPhysicsBodyCount, lastPhysicsStepMs);
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, ny), C::ToU32(C::InfoCyan), buf);
+                ny += 17.0f;
+            }
+            if (showLuauHud) {
+                snprintf(buf, sizeof(buf), "LUAU : %zu (%.2fms)", lastLuauActorCount, lastLuauTickMs);
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, ny), C::ToU32(C::Success), buf);
+                ny += 17.0f;
+            }
+            if (showVfxHud) {
+                snprintf(buf, sizeof(buf), "VFX  : %u GPU", vfxCnt);
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, ny), C::ToU32(C::Warning), buf);
+                ny += 17.0f;
+            }
+            if (showNetHud) {
+                auto ns = collabSession->GetStats();
+                snprintf(buf, sizeof(buf), "NET  : %dp %.1fms", collabSession->GetOnlinePeerCount(), ns.rttMs);
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, ny), C::ToU32(C::Success), buf);
+                ny += 17.0f;
+            }
+            if (showOptHud) {
+                snprintf(buf, sizeof(buf), "OPT  : %s", playAutoOptimizer->GetActiveTierName().c_str());
+                vdl->AddText(mf, 12.5f, ImVec2(hudMin.x + 10.0f, ny), C::ToU32(C::GoldHover), buf);
+            }
+        }
+
+        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | RT | Skel | AI | Cam)
+        if (imgSize.x > 460.0f) {
+            float pillW = 224.0f;
+            float pillH = 28.0f;
+            ImVec2 q0(imgMin.x + imgSize.x - pillW - 76.0f, imgMin.y + 12.0f);
+            ImVec2 q1(q0.x + pillW, q0.y + pillH);
+            if (mouseScreen.x >= q0.x && mouseScreen.x <= q1.x && mouseScreen.y >= q0.y && mouseScreen.y <= q1.y) {
+                overFloatingOverlay = true;
+            }
+            vdl->AddRectFilled(q0, q1, C::ToU32(C::Hex(0x0E1014, 0.84f)), 5.0f);
+            vdl->AddRect(q0, q1, C::ToU32(C::BorderDefault), 5.0f);
+
+            ImGui::SetCursorScreenPos(ImVec2(q0.x + 6.0f, q0.y + 3.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 0.0f));
+            auto qTog = [&](const char* lbl, bool* flag, const char* tip) {
+                if (*flag ? Cogent::UI::OutlineButton(lbl, ImVec2(38.0f, 22.0f), true)
+                          : Cogent::UI::SecondaryButton(lbl, ImVec2(38.0f, 22.0f))) {
+                    *flag = !(*flag);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+            };
+            qTog("Grid", &settings.showInfiniteGrid, "Toggle Infinite Grid");
+            ImGui::SameLine();
+            qTog("RT", &settings.rayTracing, "Toggle Universal Low-Spec RT");
+            ImGui::SameLine();
+            qTog("Rig", &settings.showSkeletonOverlay, "Toggle 3D Skeleton Bones");
+            ImGui::SameLine();
+            qTog("AI", &settings.showAIDebugOverlay, "Toggle AI Paths & Vision FOV");
+            ImGui::SameLine();
+            if (Cogent::UI::SecondaryButton(Icons::Camera, ImVec2(36.0f, 22.0f))) {
+                ImGui::OpenPopup("##VPCamPop");
+            }
+            ImGui::PopStyleVar();
+
+            if (ImGui::BeginPopup("##VPCamPop")) {
+                ImGui::TextColored(C::GoldPrimary, "Viewport Camera");
+                ImGui::Separator();
+                ImGui::PushItemWidth(150.0f);
+                Cogent::UI::GoldSliderFloat("Speed", &settings.cameraSpeed, 1.0f, 25.0f, "%.1f m/s");
+                Cogent::UI::GoldSliderFloat("FOV", &settings.cameraFov, 30.0f, 105.0f, "%.0f deg");
+                ImGui::PopItemWidth();
+                Cogent::UI::ToggleSwitch("##VPPhysB", &settings.showPhysicsBounds);
+                ImGui::SameLine(); ImGui::TextColored(C::TextSecondary, "Physics Colliders");
+                Cogent::UI::ToggleSwitch("##VPNavG", &settings.showNavGridOverlay);
+                ImGui::SameLine(); ImGui::TextColored(C::TextSecondary, "NavGrid Heatmap");
+                ImGui::EndPopup();
+            }
+        }
+
+        // Minimal 3D XYZ Axis Compass (Top-Right, 100% SrgbToLinear!)
+        if (settings.showAxisCompass) {
+            ImVec2 compassC(imgMin.x + imgSize.x - 38.0f, imgMin.y + 38.0f);
+            vdl->AddCircleFilled(compassC, 24.0f, C::ToU32(C::Hex(0x0B0C0E, 0.72f)), 24);
+            vdl->AddCircle(compassC, 24.0f, C::ToU32(C::BorderDefault), 24, 1.0f);
+            glm::mat3 rotView(camera.getViewMatrix());
+            auto drawAxis = [&](glm::vec3 worldAxis, ImVec4 col, const char* lbl) {
+                glm::vec3 v = rotView * worldAxis;
+                ImVec2 endPt(compassC.x + v.x * 16.0f, compassC.y - v.y * 16.0f);
+                ImU32 u = C::ToU32(col);
+                vdl->AddLine(compassC, endPt, u, 1.8f);
+                vdl->AddCircleFilled(endPt, 2.8f, u, 12);
+                vdl->AddText(ImVec2(endPt.x + 3.0f, endPt.y - 6.0f), u, lbl);
+            };
+            drawAxis(glm::vec3(1, 0, 0), C::Danger,   "X");
+            drawAxis(glm::vec3(0, 1, 0), C::Success,  "Y");
+            drawAxis(glm::vec3(0, 0, 1), C::InfoCyan, "Z");
+        }
+
+        // Active Learn Showcase Banner (Top-Center)
+        if (activeLearnDemo != Cogent::Editor::UI::LearnDemoId::None && imgSize.x > 460.0f) {
+            const auto& spec = Cogent::Editor::UI::LearnShowcasePanel::GetDemoSpec(activeLearnDemo);
+            char bannerTxt[160];
+            snprintf(bannerTxt, sizeof(bannerTxt), "SHOWCASE: %s  |  %s", spec.title, spec.badgeMetric);
+            ImVec2 tsz = ImGui::CalcTextSize(bannerTxt);
+            float bx = imgMin.x + (imgSize.x - tsz.x) * 0.5f;
+            float by = imgMin.y + 46.0f;
+            vdl->AddRectFilled(ImVec2(bx - 10.0f, by), ImVec2(bx + tsz.x + 10.0f, by + tsz.y + 8.0f), C::ToU32(C::Hex(0x14130E, 0.88f)), 5.0f);
+            vdl->AddRect(ImVec2(bx - 10.0f, by), ImVec2(bx + tsz.x + 10.0f, by + tsz.y + 8.0f), C::ToU32(C::GoldPrimary), 5.0f);
+            vdl->AddText(ImVec2(bx, by + 4.0f), C::ToU32(C::GoldHover), bannerTxt);
+        }
+    }
+
+    // 2. ImGuizmo Manipulation + Smart Magnetic Guides (100% preserved!)
+    ImVec2 viewportOrigin = imgMin;
+    bool gizmoActive = false;
+    bool remoteLockedSelected = (collabSession && collabSession->IsConnected() &&
+                                 selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+                                 collabSession->IsActorLockedByRemote(gameObjects[selectedIndex].uuid));
+
+    if (showCursor && !remoteLockedSelected && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+        ImGuizmo::SetOrthographic(camera.isOrthographic);
+        ImGuizmo::SetDrawlist();
+        ImGuizmo::Enable(true);
+        ImGuizmo::SetRect(viewportOrigin.x, viewportOrigin.y, imgSize.x, imgSize.y);
+
+        float aspect = imgSize.x / imgSize.y;
+        glm::mat4 viewMatrix = camera.getViewMatrix();
+        glm::mat4 projectionMatrix = camera.isOrthographic
+            ? glm::ortho(-camera.orthographicSize * aspect, camera.orthographicSize * aspect,
+                         -camera.orthographicSize, camera.orthographicSize, -100.0f, 100.0f)
+            : glm::perspective(glm::radians(camera.fovDegrees), aspect, 0.1f, 100.0f);
+
+        float snapStep = (currentGizmoOperation == ImGuizmo::ROTATE) ? 15.0f : settings.gizmoSnapStep;
+        float snapVec[3] = { snapStep, snapStep, snapStep };
+        glm::vec3 preManipPos = glm::vec3(selectedObject.model[3]);
+        bool manipulated = ImGuizmo::Manipulate(
+            glm::value_ptr(viewMatrix), glm::value_ptr(projectionMatrix),
+            currentGizmoOperation, currentGizmoMode,
+            glm::value_ptr(selectedObject.model), nullptr,
+            settings.gizmoSnap ? snapVec : nullptr
+        );
+        if (manipulated) {
+            sceneDirty = true;
+            if (currentGizmoOperation == ImGuizmo::TRANSLATE && settings.smartGuidesEnabled) {
+                lastSnapResult = Cogent::Editor::Tools::AutoPositioning::EvaluateMagneticSnap(
+                    selectedIndex, selectedIndices, gameObjects, selectedObject.model,
+                    settings.smartGuideThreshold, ImGui::GetIO().KeyAlt);
+            } else {
+                lastSnapResult = {};
+            }
+            if (currentGizmoOperation == ImGuizmo::TRANSLATE && selectedIndices.size() > 1) {
+                glm::vec3 groupDelta = glm::vec3(selectedObject.model[3]) - preManipPos;
+                for (int sIdx : selectedIndices) {
+                    if (sIdx == selectedIndex || sIdx < 0 || sIdx >= static_cast<int>(gameObjects.size())) continue;
+                    gameObjects[sIdx].model[3].x += groupDelta.x;
+                    gameObjects[sIdx].model[3].y += groupDelta.y;
+                    gameObjects[sIdx].model[3].z += groupDelta.z;
+                    gameObjects[sIdx].localModel = gameObjects[sIdx].model;
+                    gameObjects[sIdx].aabbMin += groupDelta;
+                    gameObjects[sIdx].aabbMax += groupDelta;
+                }
+            }
+        }
+        bool usingNow = ImGuizmo::IsUsing();
+        if (usingNow && !gizmoWasUsing) PushUndoState(gameObjects);
+        if (!usingNow) lastSnapResult = {};
+        gizmoWasUsing = usingNow;
+        gizmoActive = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
+    } else {
+        lastSnapResult = {};
+    }
+
+    // 3. All 3D Engine Visual Overlays (Smart Guides, Physics, Audio, Collab, Lights, Wind, Skeleton, AI)
+    if (imgSize.x > 16.0f && imgSize.y > 16.0f) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        Cogent::Editor::Tools::AutoPositioning::DrawViewportOverlays(dl, lastSnapResult, selectedIndices, gameObjects, camera, viewportOrigin, imgSize);
+        if (settings.showPhysicsBounds) {
+            Cogent::Editor::Tools::AutoPositioning::DrawPhysicsDebugBounds(dl, gameObjects, camera, viewportOrigin, imgSize);
+        }
+        if (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && gameObjects[selectedIndex].audio.enabled) {
+            Cogent::Editor::Tools::AutoPositioning::DrawAudioSourceGizmo(dl, gameObjects[selectedIndex], camera, viewportOrigin, imgSize);
+        }
+        if (collabSession && collabSession->IsConnected()) {
+            Cogent::Editor::Tools::AutoPositioning::DrawCollaboratorPresence(dl, collabSession->GetPeers(), collabSession->GetActiveLocks(), gameObjects, camera, viewportOrigin, imgSize);
+        }
+        Cogent::Editor::Tools::AutoPositioning::DrawLightGizmos(dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize);
+        if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
+            Cogent::Editor::Tools::AutoPositioning::DrawWindVisuals(dl, gameObjects, windSystem->getBaseWindDirection(),
+                windSystem->GetStats().currentWindSpeed, static_cast<float>(glfwGetTime()), camera, viewportOrigin, imgSize);
+        }
+        if (settings.showSkeletonOverlay) {
+            int clickedRoot = -1, clickedBone = -1;
+            Cogent::Editor::Tools::AutoPositioning::DrawSkeletonVisuals(dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize, &clickedRoot, &clickedBone);
+            if (clickedRoot >= 0 && clickedRoot < static_cast<int>(gameObjects.size()) && clickedBone >= 0) {
+                gameObjects[clickedRoot].skeleton.selectedBoneIdx = clickedBone;
+                selectedIndex = clickedRoot;
+                settings.panelSkeleton = true;
+            }
+        }
+        if ((settings.showAIDebugOverlay || settings.showNavGridOverlay) && aiNavSystem) {
+            auto navSnap = aiNavSystem->getNavGrid();
+            Cogent::Editor::Tools::AutoPositioning::DrawAIVisuals(dl, gameObjects, navSnap.get(), settings.showNavGridOverlay, selectedIndex, camera, viewportOrigin, imgSize);
+        }
+    }
+
+    // 4. Camera Look (RMB), Pan (MMB) & Zoom (Wheel)
+    static bool rmbCameraActive = false;
+    if (isSceneViewHovered && !overFloatingOverlay && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) rmbCameraActive = true;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) rmbCameraActive = false;
+    if (rmbCameraActive) {
+        ImVec2 delta = ImGui::GetIO().MouseDelta;
+        if (delta.x != 0.0f || delta.y != 0.0f) camera.processMouseMovement(delta.x, -delta.y);
+    }
+    if (isSceneViewHovered && !gizmoActive && !overFloatingOverlay) {
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+            ImVec2 delta = ImGui::GetIO().MouseDelta;
+            camera.processPan(delta.x, delta.y);
+        }
+        float wheel = ImGui::GetIO().MouseWheel;
+        if (wheel != 0.0f) camera.processScroll(wheel);
+    }
+
+    // 5. Marquee Box Select (Ctrl+LMB) & Raycast Mouse Picking
+    if (showCursor && !gizmoActive && !overFloatingOverlay && ImGui::IsWindowHovered() && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            marqueeSelecting = true;
+            marqueeStart = mouseScreen;
+            marqueeEnd = marqueeStart;
+        }
+    }
+    if (marqueeSelecting) {
+        marqueeEnd = mouseScreen;
+        ImVec2 rMin((std::min)(marqueeStart.x, marqueeEnd.x), (std::min)(marqueeStart.y, marqueeEnd.y));
+        ImVec2 rMax((std::max)(marqueeStart.x, marqueeEnd.x), (std::max)(marqueeStart.y, marqueeEnd.y));
+        ImDrawList* mdl = ImGui::GetWindowDrawList();
+        mdl->AddRectFilled(rMin, rMax, C::ToU32(C::GoldSubtle), 2.0f);
+        mdl->AddRect(rMin, rMax, C::ToU32(C::GoldPrimary), 2.0f, 0, 1.5f);
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            marqueeSelecting = false;
+            glm::mat4 vpMat = camera.getProjectionMatrix(imgSize.x / imgSize.y) * camera.getViewMatrix();
+            std::vector<int> boxSel;
+            for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+                if (!gameObjects[i].visible) continue;
+                glm::vec3 sz = gameObjects[i].aabbMax - gameObjects[i].aabbMin;
+                if (sz.x > 12.0f && sz.y > 12.0f && sz.z < 0.25f) continue;
+                ImVec2 sp;
+                if (Cogent::Editor::Tools::AutoPositioning::ProjectWorldToViewport((gameObjects[i].aabbMin + gameObjects[i].aabbMax) * 0.5f, vpMat, viewportOrigin, imgSize, sp)) {
+                    if (sp.x >= rMin.x && sp.x <= rMax.x && sp.y >= rMin.y && sp.y <= rMax.y) boxSel.push_back(i);
+                }
+            }
+            if (!boxSel.empty()) {
+                selectedIndices = boxSel;
+                selectedIndex = boxSel.back();
+                PushToast("Marquee Selected", std::to_string(boxSel.size()) + " actors", 0);
+            }
+        }
+    }
+
+    if (showCursor && !gizmoActive && !overFloatingOverlay && !marqueeSelecting && !ImGui::GetIO().KeyCtrl &&
+        ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+        float localX = mouseScreen.x - viewportOrigin.x;
+        float localY = mouseScreen.y - viewportOrigin.y;
+        if (localX >= 0.0f && localX <= imgSize.x && localY >= 0.0f && localY <= imgSize.y) {
+            float ndcX = (localX / imgSize.x) * 2.0f - 1.0f;
+            float ndcY = (localY / imgSize.y) * 2.0f - 1.0f;
+            glm::mat4 invVP = glm::inverse(camera.getProjectionMatrix(imgSize.x / imgSize.y) * camera.getViewMatrix());
+            glm::vec4 nearW = invVP * glm::vec4(ndcX, ndcY, 0.0f, 1.0f); nearW /= nearW.w;
+            glm::vec4 farW  = invVP * glm::vec4(ndcX, ndcY, 1.0f, 1.0f); farW  /= farW.w;
+            int hitIdx = PickObjectByRay(glm::vec3(nearW), glm::normalize(glm::vec3(farW - nearW)), gameObjects);
+            if (ImGui::GetIO().KeyShift && hitIdx >= 0) ToggleMultiSelect(hitIdx, selectedIndex);
+            else {
+                selectedIndex = hitIdx;
+                selectedIndices.clear();
+                if (hitIdx >= 0) selectedIndices.push_back(hitIdx);
+            }
+        }
+    }
+
+    // 6. Right-Click Viewport Spawn Context Menu
+    if (showCursor && !overFloatingOverlay && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+        ImGui::IsWindowHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.0f)) {
+        ImGui::OpenPopup("SpawnContextV2");
+    }
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, C::ModalBg);
+    ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+    if (ImGui::BeginPopup("SpawnContextV2")) {
+        ImGui::TextColored(C::GoldPrimary, "%s  ADD ACTOR", Icons::Plus);
+        ImGui::Separator();
+        if (onSpawn) {
+            if (ImGui::MenuItem("Cube"))     { PushUndoState(gameObjects); onSpawn(MESH_CUBE); sceneDirty = true; }
+            if (ImGui::MenuItem("Sphere"))   { PushUndoState(gameObjects); onSpawn(MESH_SPHERE); sceneDirty = true; }
+            if (ImGui::MenuItem("Capsule"))  { PushUndoState(gameObjects); onSpawn(MESH_CAPSULE); sceneDirty = true; }
+            if (ImGui::MenuItem("Cylinder")) { PushUndoState(gameObjects); onSpawn(MESH_CYLINDER); sceneDirty = true; }
+            if (ImGui::MenuItem("Plane"))    { PushUndoState(gameObjects); onSpawn(MESH_PLANE); sceneDirty = true; }
+            if (ImGui::MenuItem("Empty Actor")) { PushUndoState(gameObjects); onSpawn(MESH_EMPTY); sceneDirty = true; }
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .obj)...")) showAssetImporterModal = true;
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
