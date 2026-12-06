@@ -98,6 +98,7 @@ struct EngineSettings {
     bool  panelAudio              = true;
     bool  panelVFX                = true;
     bool  panelCollab             = true;
+    bool  panelTerrain            = false;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO

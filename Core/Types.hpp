@@ -363,6 +363,11 @@ struct GameObject {
     // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch & Auto-Collider)
     SurfaceTagComponent surface{};
 
+    // [PHASE E - v0.6.0-alpha] Procedural & Node-Sculptable Terrain Role Tags
+    bool isTerrainMesh = false;
+    bool isTerrainNode = false;
+    int  terrainNodeIndex = -1;
+
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
     glm::vec3 aabbMax = glm::vec3(1.0f);
