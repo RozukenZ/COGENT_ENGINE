@@ -1975,6 +1975,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelTerrain = true;
                 ImGui::SetWindowFocus("Terrain Studio");
             }
+            if (ImGui::MenuItem("Wind & Aerodynamics Studio (Binary Camera-Ray)")) {
+                settings.panelWind = true;
+                ImGui::SetWindowFocus("Wind & Aerodynamics Studio");
+            }
             if (ImGui::MenuItem("Learn & Live Showcase (9 Interactive Demos)")) {
                 showLearnShowcaseModal = true;
             }
@@ -2035,6 +2039,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressTerrain = true;
                 settings.panelTerrain = true;
                 PushToast("Terrain Studio Stress Test", "Generating 129x129 Eroded Mountains + 3D Nodes...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: Wind Tunnel + 2,000 Binary-Sleep Flora")) {
+                requestSpawnStressWind = true;
+                settings.panelWind = true;
+                PushToast("Wind Tunnel Stress Test", "Launching Aerodynamics Lab + 2,000 Binary Flora...", 0);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Smart Surface: Stitch All Tagged Groups")) {
@@ -2604,6 +2613,19 @@ void EditorUI::RenderFolderBrowserModal() {
                 viewportOrigin,
                 imgSize
             );
+            // [FASE F v0.7.0-alpha] Draw 3D Wind Tunnel Streamlines & Drag/Lift Aerodynamic Force Vectors
+            if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
+                Cogent::Editor::Tools::AutoPositioning::DrawWindVisuals(
+                    ImGui::GetWindowDrawList(),
+                    gameObjects,
+                    windSystem->getBaseWindDirection(),
+                    windSystem->GetStats().currentWindSpeed,
+                    static_cast<float>(glfwGetTime()),
+                    camera,
+                    viewportOrigin,
+                    imgSize
+                );
+            }
         }
 
         // Camera Mouse Look (RMB drag), Pan (MMB drag), and Zoom (Mouse Wheel)
@@ -3508,6 +3530,67 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE F - v0.7.0-alpha] Wind Affected Component (Hair / Leaf / Grass / Cloth / Dust / Rigid Aero)
+            if (ImGui::CollapsingHeader("Wind Affected Component", curObj.wind.enabled ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::TextColored(C::TextSecondary, "Affected by Wind");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##WndAffSw", &curObj.wind.enabled)) {
+                    if (curObj.wind.enabled && curObj.wind.materialType == WindMaterialType::None) {
+                        curObj.wind.materialType = WindMaterialType::Grass;
+                    }
+                    sceneDirty = true;
+                }
+
+                if (curObj.wind.enabled) {
+                    ImGui::TextColored(C::TextSecondary, "Material Presets");
+                    if (ImGui::SmallButton("Grass")) { curObj.wind.materialType = WindMaterialType::Grass; curObj.wind.flexibility = 0.85f; curObj.wind.stiffness = 0.50f; sceneDirty = true; }
+                    ImGui::SameLine(0, 3);
+                    if (ImGui::SmallButton("Leaf"))  { curObj.wind.materialType = WindMaterialType::Leaf;  curObj.wind.flexibility = 1.15f; curObj.wind.stiffness = 0.30f; sceneDirty = true; }
+                    ImGui::SameLine(0, 3);
+                    if (ImGui::SmallButton("Hair"))  { curObj.wind.materialType = WindMaterialType::Hair;  curObj.wind.flexibility = 1.35f; curObj.wind.stiffness = 0.22f; sceneDirty = true; }
+                    ImGui::SameLine(0, 3);
+                    if (ImGui::SmallButton("Cloth")) { curObj.wind.materialType = WindMaterialType::Cloth; curObj.wind.flexibility = 1.25f; curObj.wind.stiffness = 0.25f; sceneDirty = true; }
+                    if (ImGui::SmallButton("Dust"))  { curObj.wind.materialType = WindMaterialType::Dust;  curObj.wind.flexibility = 1.60f; curObj.wind.stiffness = 0.15f; sceneDirty = true; }
+                    ImGui::SameLine(0, 3);
+                    if (ImGui::SmallButton("Aero Wing")) {
+                        curObj.wind.materialType = WindMaterialType::Rigid;
+                        curObj.wind.dragCoeff = 0.45f; curObj.wind.liftCoeff = 1.35f; curObj.wind.surfaceArea = 2.2f;
+                        curObj.physics.enabled = true; curObj.physics.motionType = PhysicsMotionType::Dynamic;
+                        sceneDirty = true;
+                    }
+
+                    ImGui::PushItemWidth(-1.0f);
+                    const char* wMats[] = { "None", "Grass (Sway)", "Leaf (Flutter)", "Hair (Flowing)", "Cloth (Billow)", "Dust (Drift)", "Rigid Aerodynamic (Jolt Drag+Lift)" };
+                    int wm = static_cast<int>(curObj.wind.materialType);
+                    ImGui::TextColored(C::TextSecondary, "Wind Material");
+                    if (ImGui::Combo("##WndMatType", &wm, wMats, IM_ARRAYSIZE(wMats))) {
+                        curObj.wind.materialType = static_cast<WindMaterialType>(wm);
+                        sceneDirty = true;
+                    }
+                    ImGui::TextColored(C::TextSecondary, "Flexibility");
+                    if (Theme::GoldSliderFloat("WndFlex", &curObj.wind.flexibility, 0.05f, 2.0f, "%.2f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Aerodynamic Drag (Cd)");
+                    if (Theme::GoldSliderFloat("WndCd", &curObj.wind.dragCoeff, 0.05f, 2.5f, "%.2f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Aerodynamic Lift (Cl)");
+                    if (Theme::GoldSliderFloat("WndCl", &curObj.wind.liftCoeff, 0.0f, 2.5f, "%.2f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Surface Area (m2)");
+                    if (Theme::GoldSliderFloat("WndArea", &curObj.wind.surfaceArea, 0.1f, 8.0f, "%.2f m2")) sceneDirty = true;
+                    ImGui::PopItemWidth();
+
+                    ImGui::TextColored(C::TextSecondary, "Cam-Ray Binary Sleep");
+                    ImGui::SameLine(146.0f);
+                    if (Theme::GoldToggleSwitch("##WndSleepSw", &curObj.wind.sleepOffCamera)) sceneDirty = true;
+
+                    ImGui::TextColored(curObj.wind.awakeByCamRay ? C::GoldPrimary : C::TextMuted,
+                        "State: %s | Drag %.1fN | Lift %.1fN",
+                        curObj.wind.awakeByCamRay ? "AWAKE (In Camera Ray)" : "BINARY SLEEP (16 B)",
+                        glm::length(curObj.wind.lastDragForce),
+                        glm::length(curObj.wind.lastLiftForce));
+                }
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
             /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
@@ -3579,6 +3662,12 @@ void EditorUI::RenderFolderBrowserModal() {
                     curObj.physics.motionType = PhysicsMotionType::Static;
                     sceneDirty = true;
                     PushToast("Smart Surface Tagged", curObj.name + " -> Wall", 0);
+                }
+                if (ImGui::MenuItem("Wind Affected (Grass/Leaf/Hair/Aero)")) {
+                    curObj.wind.enabled = true;
+                    curObj.wind.materialType = WindMaterialType::Grass;
+                    sceneDirty = true;
+                    PushToast("Component Added", "Wind Affected attached to " + curObj.name, 0);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Import Mesh / Material Asset...")) {
@@ -3710,6 +3799,11 @@ void EditorUI::RenderFolderBrowserModal() {
             pendingTerrainActions.addNodeRequested = true;
             pendingTerrainActions.addNodeShape     = tAct.addNodeShape;
         }
+    }
+    if (settings.panelWind && windSystem) {
+        auto wAct = windPanel.RenderImGui(&settings.panelWind, *windSystem);
+        if (wAct.spawnWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
+        if (wAct.restoreRestRequested) pendingWindActions.restoreRestRequested = true;
     }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(

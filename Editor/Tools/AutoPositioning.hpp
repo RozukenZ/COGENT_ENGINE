@@ -109,6 +109,18 @@ public:
         const ImVec2& vpSize
     );
 
+    // [PHASE F - v0.7.0] Draws 3D Wind Tunnel Streamlines (color-coded by velocity & deflecting around objects) + Drag/Lift Force Vectors!
+    static void DrawWindVisuals(
+        ImDrawList* dl,
+        const std::vector<GameObject>& objects,
+        const glm::vec3& windDir,
+        float windSpeed,
+        float globalTime,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize
+    );
+
     // One-click Canva-style alignment across selected actors (returns true if any moved)
     static bool AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode);
 

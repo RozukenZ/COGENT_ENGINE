@@ -55,7 +55,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -76,9 +77,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestLights(testLights),
       startWithTestRT(testRT),
       startWithTestSurface(testSurface),
-      startWithTestTerrain(testTerrain)
+      startWithTestTerrain(testTerrain),
+      startWithTestWind(testWind)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -556,6 +558,7 @@ void CogentEngine::initResources() {
     // [PHASE 11] Wire Automatic Play Optimizer & Build Cooker
     editorUI.playAutoOptimizer = &playAutoOptimizer;
     editorUI.terrainGenerator  = &terrainGenerator;
+    editorUI.windSystem        = &windSystem;
 
     if (startWithStress5k) {
         spawnStressTest5000();
@@ -585,6 +588,8 @@ void CogentEngine::initResources() {
         spawnStressTestSurface();
     } else if (startWithTestTerrain) {
         spawnStressTestTerrain();
+    } else if (startWithTestWind) {
+        spawnStressTestWind();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -2283,6 +2288,156 @@ void CogentEngine::spawnStressTestTerrain() {
     LOG_INFO("Phase E Procedural Terrain Stress Scene Ready: 129x129 Eroded Map + 4 Live 3D Nodes + 25 Jolt Boulders.");
 }
 
+void CogentEngine::spawnStressTestWind() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // 1. Wind Tunnel Floor Platform (Z=0)
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& fl = gameObjects.back();
+        fl.name = "Wind Tunnel Floor";
+        fl.color = glm::vec4(0.16f, 0.19f, 0.23f, 1.0f);
+        fl.roughness = 0.72f; fl.metallic = 0.12f;
+        fl.model = glm::scale(glm::mat4(1.0f), glm::vec3(10.0f, 10.0f, 1.0f));
+        fl.localModel = fl.model; fl.prevModel = fl.model;
+        fl.physics.enabled = true; fl.physics.motionType = PhysicsMotionType::Static;
+    }
+
+    // 2. 4 Aerodynamic Rigid Test Bodies in Wind Tunnel Corridor (Prove real Jolt Drag + Lift!)
+    struct AeroSpec { const char* name; int mesh; glm::vec3 pos; glm::vec3 scl; glm::vec4 col; float mass; float cd; float cl; float area; };
+    const AeroSpec aeroBodies[4] = {
+        { "Aero_Wing_HighLift",   MESH_CUBE,   {-3.5f, 1.5f, 1.4f}, {1.6f, 0.7f, 0.16f}, {0.20f, 0.88f, 1.0f, 1.0f},  1.2f, 0.45f, 1.45f, 2.4f },
+        { "Aero_Sail_HighDrag",   MESH_CUBE,   {-3.5f, 3.8f, 1.4f}, {0.2f, 1.4f, 1.4f},  {0.96f, 0.35f, 0.24f, 1.0f}, 1.5f, 1.95f, 0.20f, 2.5f },
+        { "Aero_Streamline_Ball", MESH_SPHERE, {-3.5f, -0.8f, 1.2f},{0.6f, 0.6f, 0.6f},  {0.95f, 0.78f, 0.22f, 1.0f}, 2.0f, 0.22f, 0.05f, 0.9f },
+        { "Aero_Heavy_Anchor",    MESH_CUBE,   {-3.5f, -2.8f, 0.7f},{0.9f, 0.9f, 0.9f},  {0.48f, 0.50f, 0.55f, 1.0f}, 18.0f, 1.05f, 0.0f, 1.0f }
+    };
+    for (const auto& a : aeroBodies) {
+        spawnObject(a.mesh, a.pos);
+        auto& o = gameObjects.back();
+        o.name = a.name;
+        o.color = a.col;
+        o.metallic = 0.55f; o.roughness = 0.25f;
+        o.model = glm::translate(glm::mat4(1.0f), a.pos) * glm::scale(glm::mat4(1.0f), a.scl);
+        o.localModel = o.model; o.prevModel = o.model;
+        o.physics.enabled = true;
+        o.physics.motionType = PhysicsMotionType::Dynamic;
+        o.physics.mass = a.mass;
+        o.physics.friction = 0.28f;
+        o.wind.enabled = true;
+        o.wind.materialType = WindMaterialType::Rigid;
+        o.wind.dragCoeff = a.cd;
+        o.wind.liftCoeff = a.cl;
+        o.wind.surfaceArea = a.area;
+        o.wind.sleepOffCamera = false;
+    }
+
+    // 3. Soft Material Showcase Strip in Front of Tunnel (Hair Strands, Cloth Banner, Floating Dust)
+    for (int i = 0; i < 12; ++i) {
+        glm::vec3 p(-1.5f + i * 0.45f, 5.8f, 1.6f);
+        spawnObject(MESH_CAPSULE, p);
+        auto& h = gameObjects.back();
+        h.name = "HairStrand_" + std::to_string(i + 1);
+        h.color = glm::vec4(0.88f, 0.68f, 0.28f, 1.0f);
+        h.model = glm::translate(glm::mat4(1.0f), p) * glm::scale(glm::mat4(1.0f), glm::vec3(0.08f, 0.08f, 0.75f));
+        h.localModel = h.model; h.prevModel = h.model;
+        h.physics.enabled = false;
+        h.wind.enabled = true; h.wind.materialType = WindMaterialType::Hair;
+        h.wind.flexibility = 1.4f; h.wind.stiffness = 0.22f;
+    }
+    for (int i = 0; i < 8; ++i) {
+        glm::vec3 p(-2.0f + i * 0.65f, 7.2f, 2.2f);
+        spawnObject(MESH_CUBE, p);
+        auto& cl = gameObjects.back();
+        cl.name = "ClothPanel_" + std::to_string(i + 1);
+        cl.color = glm::vec4(0.92f, 0.22f, 0.34f, 1.0f);
+        cl.model = glm::translate(glm::mat4(1.0f), p) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f, 0.05f, 1.4f));
+        cl.localModel = cl.model; cl.prevModel = cl.model;
+        cl.physics.enabled = false;
+        cl.wind.enabled = true; cl.wind.materialType = WindMaterialType::Cloth;
+        cl.wind.flexibility = 1.25f; cl.wind.stiffness = 0.25f;
+    }
+    for (int i = 0; i < 20; ++i) {
+        glm::vec3 p(-4.0f + (i % 5) * 2.0f, -2.0f + (i / 5) * 2.2f, 1.0f + (i % 3) * 0.8f);
+        spawnObject(MESH_SPHERE, p);
+        auto& d = gameObjects.back();
+        d.name = "DustMote_" + std::to_string(i + 1);
+        d.color = glm::vec4(0.95f, 0.90f, 0.75f, 1.0f);
+        d.emissive = 1.4f; d.castShadows = false;
+        d.model = glm::translate(glm::mat4(1.0f), p) * glm::scale(glm::mat4(1.0f), glm::vec3(0.08f));
+        d.localModel = d.model; d.prevModel = d.model;
+        d.physics.enabled = false;
+        d.wind.enabled = true; d.wind.materialType = WindMaterialType::Dust;
+        d.wind.flexibility = 1.6f;
+    }
+
+    // 4. 2,000 360-Degree Camera-Ray Binary-Sleep Grass & Leaf Actors surrounding the camera!
+    // ~85% stay compressed in 16B binary sleep records (0ms anim, 0 GPU vertices drawn) until camera ray hits them!
+    gameObjects.reserve(gameObjects.size() + 2010);
+    int nextId = 0;
+    for (const auto& g : gameObjects) nextId = (std::max)(nextId, g.id + 1);
+    for (int i = 0; i < 2000; ++i) {
+        float ang = (static_cast<float>(i) / 2000.0f) * 6.2831853f * 23.0f;
+        float rad = 6.5f + std::sqrt(static_cast<float>(i) / 2000.0f) * 34.0f;
+        bool isLeaf = (i % 4 == 0);
+        float px = std::cos(ang) * rad;
+        float py = std::sin(ang) * rad;
+        float pz = isLeaf ? (1.2f + (i % 5) * 0.45f) : 0.35f;
+
+        GameObject f{};
+        f.id = nextId++;
+        f.meshID = isLeaf ? MESH_CONE : MESH_CUBE;
+        f.name = isLeaf ? ("Leaf_" + std::to_string(i)) : ("Grass_" + std::to_string(i));
+        glm::vec3 scl = isLeaf ? glm::vec3(0.16f, 0.16f, 0.24f) : glm::vec3(0.08f, 0.08f, 0.72f);
+        f.model = glm::translate(glm::mat4(1.0f), glm::vec3(px, py, pz)) * glm::scale(glm::mat4(1.0f), scl);
+        f.localModel = f.model; f.prevModel = f.model;
+        f.color = isLeaf
+            ? glm::vec4(0.32f, 0.68f, 0.24f, 1.0f)
+            : glm::vec4(0.18f + 0.12f * ((i % 3) * 0.5f), 0.56f, 0.20f, 1.0f);
+        f.roughness = 0.75f; f.metallic = 0.02f;
+        f.castShadows = false;
+        f.physics.enabled = false;
+        f.wind.enabled = true;
+        f.wind.materialType = isLeaf ? WindMaterialType::Leaf : WindMaterialType::Grass;
+        f.wind.flexibility = isLeaf ? 1.15f : 0.88f;
+        f.wind.stiffness   = isLeaf ? 0.30f : 0.48f;
+        f.wind.sleepOffCamera = true;
+        if (f.meshID >= 0 && f.meshID < static_cast<int>(meshes.size())) {
+            f.updateWorldAABB(meshes[f.meshID].getLocalAabbMin(), meshes[f.meshID].getLocalAabbMax());
+        }
+        gameObjects.push_back(std::move(f));
+    }
+
+    // 5. Editable Directional Sun
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 18.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.8f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(35.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(34.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 18.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    windSystem.applyPreset(4); // Wind Tunnel Lab (18 m/s blowing +X!)
+    windSystem.GetConfig().cameraRayBinarySleep = true;
+    windSystem.GetConfig().showWindVisuals = true;
+
+    editorUI.settings.panelWind = true;
+    editorUI.isPlaying = true; // Launch Jolt Aerodynamics live!
+    mainCamera.position = glm::vec3(0.0f, -11.5f, 4.2f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -14.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = -1;
+    LOG_INFO("Phase F Wind Tunnel & 2,000 Camera-Ray Binary-Sleep Flora Scene Ready.");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -2568,6 +2723,22 @@ void CogentEngine::mainLoop() {
             editorUI.requestSpawnStressTerrain = false;
             spawnStressTestTerrain();
         }
+        if (editorUI.requestSpawnStressWind) {
+            editorUI.requestSpawnStressWind = false;
+            spawnStressTestWind();
+        }
+        {
+            auto wAct = editorUI.pendingWindActions;
+            editorUI.pendingWindActions = {};
+            if (wAct.spawnWindTunnelScene) {
+                spawnStressTestWind();
+                editorUI.NotifyToast("Wind Tunnel Launched", "4 Aero Bodies + 2,000 Binary-Sleep Flora", 0);
+            }
+            if (wAct.restoreRestRequested) {
+                windSystem.restoreRestTransforms(gameObjects);
+                editorUI.NotifyToast("Wind Flora Reset", "Restored to exact rest transforms", 0);
+            }
+        }
         {
             auto tAct = editorUI.pendingTerrainActions;
             editorUI.pendingTerrainActions = {};
@@ -2800,6 +2971,47 @@ void CogentEngine::mainLoop() {
         // Update previous models for motion vectors
         for (auto& obj : gameObjects) {
             obj.prevModel = obj.model;
+        }
+
+        // [PHASE F - v0.7.0] Camera-Ray Visibility Binary Wind & Aerodynamics Tick
+        if (currentState == AppState::EDITOR) {
+            if (startWithTestWind) {
+                // Smoothly sweep camera horizontally across the 360-deg Wind Tunnel & Flora ring (clamped dt!)
+                static float sweepTime = 0.0f;
+                sweepTime += (std::min)(deltaTime, 0.05f);
+                mainCamera.yaw = 90.0f + 42.0f * std::sin(sweepTime * 0.9f);
+                mainCamera.processMouseMovement(0.0f, 0.0f);
+            }
+            float wAspect = (renderingViewportSize.y > 0.0f) ? (renderingViewportSize.x / renderingViewportSize.y) : 1.777f;
+            windSystem.update(deltaTime, currentFrame, mainCamera, wAspect, gameObjects, physicsWorld.get(), editorUI.isPlaying);
+
+            if (startWithTestWind) {
+                static float windLogAccum = 0.0f;
+                static uint32_t windFrames = 0;
+                windLogAccum += deltaTime;
+                windFrames++;
+                if (windLogAccum >= 1.0f) {
+                    const auto& ws = windSystem.GetStats();
+                    float wingZ = 0.0f, sailX = 0.0f;
+                    for (const auto& o : gameObjects) {
+                        if (o.name == "Aero_Wing_HighLift") wingZ = o.model[3].z;
+                        if (o.name == "Aero_Sail_HighDrag") sailX = o.model[3].x;
+                    }
+                    char wb[320];
+                    snprintf(wb, sizeof(wb),
+                        "[TEST-WIND] FPS=%d | TotalWind=%u | AwakeCamRay=%u | BinarySleep=%u (%.1fKB) | TickMs=%.3f | AeroBodies=%u | SailX=%.2fm | WingZ=%.2fm | DrawnVis=%zu | Draws=%u",
+                        static_cast<int>(static_cast<float>(windFrames) / windLogAccum),
+                        ws.totalWindActors, ws.awakeByCamRay, ws.sleepingBinary,
+                        static_cast<float>(ws.binaryBytesUsed) / 1024.0f,
+                        ws.tickMs, ws.aeroBodiesPushed,
+                        sailX, wingZ,
+                        visibleObjects.size(),
+                        lastGbufferDrawCalls + lastShadowDrawCalls);
+                    LOG_INFO(std::string(wb));
+                    windLogAccum = 0.0f;
+                    windFrames = 0;
+                }
+            }
         }
 
         // [PHASE 4, 5 & 6] Jolt Physics + Unified Luau VM (Runs .luau Scripts AND Blueprint-to-Luau Transpiled Graphs!)
