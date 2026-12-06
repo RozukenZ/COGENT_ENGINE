@@ -1,0 +1,583 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "SkeletonImportDock.hpp"
+#include "ThemeComponents.hpp"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace Cogent::Editor::UI {
+
+namespace UI    = Cogent::UI;
+namespace C     = Cogent::UI::Colors;
+namespace Theme = Cogent::Editor::Theme;
+
+namespace {
+
+std::string LowerStr(std::string s) {
+    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
+
+struct PreviewBone {
+    std::string name;
+    int parentIdx = -1;
+    glm::vec3 pos{ 0.0f };
+    bool footContact = false;
+    bool springBone  = false;
+    int depth = 0;
+};
+
+void BuildPreviewSkeleton(int presetIdx, bool stress150, std::vector<PreviewBone>& out) {
+    out.clear();
+    if (presetIdx == 0) {
+        // Humanoid Reference Skeleton (Z-Up)
+        out.push_back({ "Root",         -1, {  0.00f,  0.00f, 0.00f }, false, false, 0 });
+        out.push_back({ "Pelvis",        0, {  0.00f,  0.00f, 0.94f }, false, false, 1 });
+        out.push_back({ "Spine_01",      1, {  0.00f,  0.00f, 1.12f }, false, false, 2 });
+        out.push_back({ "Spine_02",      2, {  0.00f,  0.00f, 1.32f }, false, false, 3 });
+        out.push_back({ "Neck",          3, {  0.00f,  0.00f, 1.48f }, false, false, 4 });
+        out.push_back({ "Head",          4, {  0.00f,  0.00f, 1.66f }, false, false, 5 });
+        out.push_back({ "Hair_Back",     5, {  0.00f, -0.14f, 1.60f }, false, true,  6 });
+        out.push_back({ "L_Clavicle",    3, { -0.10f,  0.00f, 1.42f }, false, false, 4 });
+        out.push_back({ "L_UpperArm",    7, { -0.24f,  0.00f, 1.38f }, false, false, 5 });
+        out.push_back({ "L_Forearm",     8, { -0.48f,  0.00f, 1.18f }, false, false, 6 });
+        out.push_back({ "L_Hand",        9, { -0.68f,  0.00f, 1.00f }, false, false, 7 });
+        out.push_back({ "R_Clavicle",    3, {  0.10f,  0.00f, 1.42f }, false, false, 4 });
+        out.push_back({ "R_UpperArm",   11, {  0.24f,  0.00f, 1.38f }, false, false, 5 });
+        out.push_back({ "R_Forearm",    12, {  0.48f,  0.00f, 1.18f }, false, false, 6 });
+        out.push_back({ "R_Hand",       13, {  0.68f,  0.00f, 1.00f }, false, false, 7 });
+        out.push_back({ "L_Thigh",       1, { -0.11f,  0.00f, 0.88f }, false, false, 2 });
+        out.push_back({ "L_Calf",       15, { -0.13f,  0.02f, 0.48f }, false, false, 3 });
+        out.push_back({ "L_Foot",       16, { -0.14f,  0.05f, 0.06f }, true,  false, 4 });
+        out.push_back({ "R_Thigh",       1, {  0.11f,  0.00f, 0.88f }, false, false, 2 });
+        out.push_back({ "R_Calf",       18, {  0.13f,  0.02f, 0.48f }, false, false, 3 });
+        out.push_back({ "R_Foot",       19, {  0.14f,  0.05f, 0.06f }, true,  false, 4 });
+        out.push_back({ "Cape_Mid",      3, {  0.00f, -0.16f, 1.05f }, false, true,  4 });
+        out.push_back({ "Cape_Tip",     21, {  0.00f, -0.24f, 0.62f }, false, true,  5 });
+    } else if (presetIdx == 1) {
+        // Quadruped Lifeform Skeleton
+        out.push_back({ "Root",         -1, {  0.00f,  0.00f, 0.00f }, false, false, 0 });
+        out.push_back({ "Pelvis",        0, {  0.00f, -0.45f, 0.78f }, false, false, 1 });
+        out.push_back({ "Spine_Mid",     1, {  0.00f,  0.00f, 0.82f }, false, false, 2 });
+        out.push_back({ "Chest",         2, {  0.00f,  0.42f, 0.84f }, false, false, 3 });
+        out.push_back({ "Neck",          3, {  0.00f,  0.65f, 1.02f }, false, false, 4 });
+        out.push_back({ "Head",          4, {  0.00f,  0.84f, 1.10f }, false, false, 5 });
+        out.push_back({ "Tail_01",       1, {  0.00f, -0.72f, 0.80f }, false, true,  2 });
+        out.push_back({ "Tail_02",       6, {  0.00f, -1.02f, 0.72f }, false, true,  3 });
+        out.push_back({ "FL_Leg",        3, { -0.22f,  0.38f, 0.44f }, false, false, 4 });
+        out.push_back({ "FL_Paw",        8, { -0.22f,  0.40f, 0.05f }, true,  false, 5 });
+        out.push_back({ "FR_Leg",        3, {  0.22f,  0.38f, 0.44f }, false, false, 4 });
+        out.push_back({ "FR_Paw",       10, {  0.22f,  0.40f, 0.05f }, true,  false, 5 });
+        out.push_back({ "BL_Leg",        1, { -0.22f, -0.42f, 0.44f }, false, false, 2 });
+        out.push_back({ "BL_Paw",       12, { -0.22f, -0.45f, 0.05f }, true,  false, 3 });
+        out.push_back({ "BR_Leg",        1, {  0.22f, -0.42f, 0.44f }, false, false, 2 });
+        out.push_back({ "BR_Paw",       14, {  0.22f, -0.45f, 0.05f }, true,  false, 3 });
+    } else {
+        // Mechanical Walker / Exosuit Rig
+        out.push_back({ "Chassis_Root", -1, {  0.00f,  0.00f, 0.00f }, false, false, 0 });
+        out.push_back({ "Core_Turbine",  0, {  0.00f,  0.00f, 1.08f }, false, false, 1 });
+        out.push_back({ "Sensor_Turret", 1, {  0.00f,  0.08f, 1.56f }, false, false, 2 });
+        out.push_back({ "L_Arm_Mount",   1, { -0.42f,  0.00f, 1.30f }, false, false, 2 });
+        out.push_back({ "L_Cannon",      3, { -0.66f,  0.26f, 1.12f }, false, false, 3 });
+        out.push_back({ "R_Arm_Mount",   1, {  0.42f,  0.00f, 1.30f }, false, false, 2 });
+        out.push_back({ "R_Cannon",      5, {  0.66f,  0.26f, 1.12f }, false, false, 3 });
+        out.push_back({ "L_Hydraulic",   1, { -0.26f, -0.08f, 0.56f }, false, false, 2 });
+        out.push_back({ "L_MechFoot",    7, { -0.28f,  0.08f, 0.06f }, true,  false, 3 });
+        out.push_back({ "R_Hydraulic",   1, {  0.26f, -0.08f, 0.56f }, false, false, 2 });
+        out.push_back({ "R_MechFoot",    9, {  0.28f,  0.08f, 0.06f }, true,  false, 3 });
+    }
+
+    if (stress150) {
+        int baseCnt = static_cast<int>(out.size());
+        for (int i = baseCnt; i < 156; ++i) {
+            int par = (i % 2 == 0) ? std::min(10, baseCnt - 1) : std::min(14, baseCnt - 1);
+            float ang = static_cast<float>(i) * 0.35f;
+            char bn[32];
+            snprintf(bn, sizeof(bn), "SubJoint_%03d", i);
+            glm::vec3 off(std::cos(ang) * 0.08f, std::sin(ang) * 0.08f, -0.02f * static_cast<float>(i % 5));
+            out.push_back({ bn, par, out[par].pos + off, false, (i % 11 == 0), 6 });
+        }
+    }
+}
+
+bool ProjectPoint3D(const glm::vec3& worldPt, const glm::mat4& vpMat, const ImVec2& rMin, const ImVec2& rSz, ImVec2& outScreen) {
+    glm::vec4 clip = vpMat * glm::vec4(worldPt, 1.0f);
+    if (clip.w <= 0.001f) return false;
+    glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    outScreen.x = rMin.x + (ndc.x * 0.5f + 0.5f) * rSz.x;
+    outScreen.y = rMin.y + (0.5f - ndc.y * 0.5f) * rSz.y;
+    return true;
+}
+
+} // anonymous namespace
+
+SkeletonPanelActions SkeletonImportDock::RenderImGui(
+    bool* pOpen,
+    Cogent::Animation::SkeletonSystem& skeletonSystem,
+    std::vector<GameObject>& gameObjects,
+    int selectedObjectIndex,
+    Cogent::Resources::AssetRegistry* assetRegistry,
+    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+{
+    SkeletonPanelActions actions{};
+    if (!pOpen || !*pOpen) return actions;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
+    if (!ImGui::Begin("Model Import & Skeleton Inspector", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        return actions;
+    }
+
+    // Resolve active rigged actor in scene if available
+    int activeRootIdx = -1;
+    if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()) &&
+        gameObjects[selectedObjectIndex].skeleton.enabled) {
+        activeRootIdx = selectedObjectIndex;
+    } else {
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (gameObjects[i].skeleton.enabled) { activeRootIdx = i; break; }
+        }
+    }
+
+    // Build bone list from active scene rig OR preview preset
+    std::vector<PreviewBone> bones;
+    if (activeRootIdx >= 0 && !gameObjects[activeRootIdx].skeleton.bones.empty() && !m_stress150Bones) {
+        const auto& skel = gameObjects[activeRootIdx].skeleton;
+        glm::vec3 rootOrigin = glm::vec3(gameObjects[activeRootIdx].model[3]);
+        bones.reserve(skel.bones.size());
+        for (size_t i = 0; i < skel.bones.size(); ++i) {
+            const auto& b = skel.bones[i];
+            int d = 0;
+            int p = b.parentBoneIndex;
+            while (p >= 0 && d < 12) { d++; p = (p < static_cast<int>(skel.bones.size())) ? skel.bones[p].parentBoneIndex : -1; }
+            bones.push_back({ b.name, b.parentBoneIndex, b.worldPos - rootOrigin, b.hasFootContact, b.hasSpringBone, d });
+        }
+        m_selectedBoneIdx = std::clamp(skel.selectedBoneIdx >= 0 ? skel.selectedBoneIdx : m_selectedBoneIdx,
+                                       0, static_cast<int>(bones.size()) - 1);
+    } else {
+        BuildPreviewSkeleton(m_presetIdx, m_stress150Bones, bones);
+        m_selectedBoneIdx = std::clamp(m_selectedBoneIdx, 0, std::max(0, static_cast<int>(bones.size()) - 1));
+    }
+
+    float totalW = ImGui::GetContentRegionAvail().x;
+    float totalH = ImGui::GetContentRegionAvail().y;
+    const float leftW  = (totalW > 680.0f) ? std::clamp(totalW * 0.22f, 195.0f, 250.0f) : 0.0f;
+    const float rightW = (totalW > 520.0f) ? std::clamp(totalW * 0.26f, 240.0f, 300.0f) : std::max(200.0f, totalW * 0.45f);
+    const float midW   = std::max(140.0f, totalW - leftW - rightW);
+
+    // =========================================================================
+    // 1. LEFT PANE: SKELETON HIERARCHY (Ref #9 — Eye/Lock + Gold Selection)
+    // =========================================================================
+    if (leftW > 0.0f) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+        ImGui::BeginChild("##SkelImpLeft", ImVec2(leftW, totalH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        {
+            if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+            ImGui::TextColored(C::TextPrimary, "Skeleton Hierarchy");
+            if (Theme::GetFonts().semibold) ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+
+            float availX = ImGui::GetContentRegionAvail().x;
+            ImGui::SetNextItemWidth(std::max(60.0f, availX - 30.0f));
+            ImGui::InputTextWithHint("##BoneSearch", "Search bones...", m_boneSearch, sizeof(m_boneSearch));
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::OutlineButton(UI::Icons::Filter, ImVec2(26.0f, 22.0f), m_boneFilterMode != 0)) {
+                m_boneFilterMode = (m_boneFilterMode + 1) % 3;
+            }
+            if (ImGui::IsItemHovered()) {
+                const char* fNames[] = { "Filter: All Bones", "Filter: FootContact", "Filter: SpringBone" };
+                ImGui::SetTooltip("%s (Click to cycle)", fNames[m_boneFilterMode]);
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::Separator();
+
+            std::string q = LowerStr(m_boneSearch);
+            ImGui::BeginChild("##BoneTreeScroll", ImVec2(0.0f, 0.0f), false);
+            for (int i = 0; i < static_cast<int>(bones.size()); ++i) {
+                const auto& b = bones[i];
+                if (m_boneFilterMode == 1 && !b.footContact) continue;
+                if (m_boneFilterMode == 2 && !b.springBone)  continue;
+                if (!q.empty() && LowerStr(b.name).find(q) == std::string::npos) continue;
+
+                ImGui::PushID(i);
+                bool sel = (i == m_selectedBoneIdx);
+                ImVec2 rowMin = ImGui::GetCursorScreenPos();
+                float rowW = ImGui::GetContentRegionAvail().x;
+                float rowH = 24.0f;
+                ImVec2 rowMax(rowMin.x + rowW, rowMin.y + rowH);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+
+                if (sel) {
+                    dl->AddRectFilled(rowMin, rowMax, C::ToU32(C::GoldSubtle), 3.0f);
+                    dl->AddRect(rowMin, rowMax, C::ToU32(C::GoldPrimary), 3.0f, 0, 1.0f);
+                }
+
+                float ind = std::min(56.0f, static_cast<float>(b.depth) * 10.0f);
+                ImGui::SetCursorScreenPos(ImVec2(rowMin.x + 6.0f + ind, rowMin.y + 3.0f));
+
+                ImVec4 txtCol = sel ? C::GoldHover
+                              : (b.footContact ? C::Success
+                              : (b.springBone  ? C::InfoCyan : C::TextPrimary));
+                ImGui::PushStyleColor(ImGuiCol_Text, txtCol);
+                if (ImGui::Selectable((std::string(UI::Icons::Pin) + " " + b.name + "##BN").c_str(), sel, 0, ImVec2(std::max(40.0f, rowW - ind - 52.0f), rowH - 4.0f))) {
+                    m_selectedBoneIdx = i;
+                    if (activeRootIdx >= 0 && i < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
+                        gameObjects[activeRootIdx].skeleton.selectedBoneIdx = i;
+                    }
+                }
+                ImGui::PopStyleColor();
+
+                // Inline Eye (Visibility) & Lock buttons (Ref #9!)
+                int maskIdx = i % 256;
+                ImGui::SetCursorScreenPos(ImVec2(rowMax.x - 42.0f, rowMin.y + 2.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, C::HoverNeutral);
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_Text, m_boneHidden[maskIdx] ? C::TextMuted : C::TextSecondary);
+                if (ImGui::Button(UI::Icons::Eye, ImVec2(19.0f, 20.0f))) m_boneHidden[maskIdx] = !m_boneHidden[maskIdx];
+                ImGui::PopStyleColor();
+                ImGui::SameLine(0.0f, 1.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, m_boneLocked[maskIdx] ? C::GoldPrimary : C::TextMuted);
+                if (ImGui::Button(m_boneLocked[maskIdx] ? UI::Icons::Lock : UI::Icons::Unlock, ImVec2(19.0f, 20.0f))) {
+                    m_boneLocked[maskIdx] = !m_boneLocked[maskIdx];
+                }
+                ImGui::PopStyleColor(4);
+
+                ImGui::SetCursorScreenPos(ImVec2(rowMin.x, rowMax.y + 1.0f));
+                ImGui::Dummy(ImVec2(1.0f, 0.0f));
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 0.0f);
+    }
+
+    // =========================================================================
+    // 2. CENTER PANE: 3D GOLD SKELETON PREVIEW VIEWPORT (Ref #9)
+    // =========================================================================
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
+    ImGui::BeginChild("##SkelImpViewport", ImVec2(midW, totalH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 vMin = ImGui::GetCursorScreenPos();
+        ImVec2 vSz  = ImGui::GetContentRegionAvail();
+        vSz.x = std::max(80.0f, vSz.x);
+        vSz.y = std::max(80.0f, vSz.y);
+        ImVec2 vMax(vMin.x + vSz.x, vMin.y + vSz.y);
+
+        dl->PushClipRect(vMin, vMax, true);
+        dl->AddRectFilledMultiColor(vMin, vMax,
+            C::ToU32(C::Hex(0x111318)), C::ToU32(C::Hex(0x111318)),
+            C::ToU32(C::BgCanvas), C::ToU32(C::BgCanvas));
+
+        // Orbit & Zoom Interaction
+        bool vpHov = ImGui::IsWindowHovered();
+        ImGuiIO& io = ImGui::GetIO();
+        if (vpHov) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
+                m_camYawDeg   += io.MouseDelta.x * 0.45f;
+                m_camPitchDeg  = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.35f, -55.0f, 65.0f);
+            }
+            if (std::abs(io.MouseWheel) > 0.001f) {
+                m_camDistance = std::clamp(m_camDistance - io.MouseWheel * 0.25f, 1.4f, 8.0f);
+            }
+        }
+
+        // Camera Matrices (Z-Up)
+        float yawRad   = glm::radians(m_camYawDeg);
+        float pitchRad = glm::radians(m_camPitchDeg);
+        glm::vec3 target(0.0f, 0.0f, 0.92f);
+        glm::vec3 camPos = target + glm::vec3(
+            std::cos(pitchRad) * std::sin(yawRad) * m_camDistance,
+            -std::cos(pitchRad) * std::cos(yawRad) * m_camDistance,
+            std::sin(pitchRad) * m_camDistance
+        );
+        glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0.0f, 0.0f, 1.0f));
+        glm::mat4 proj = glm::perspective(glm::radians(42.0f), vSz.x / std::max(1.0f, vSz.y), 0.1f, 50.0f);
+        glm::mat4 vpMat = proj * view;
+
+        // 3D Floor Grid
+        if (m_showFloorGrid) {
+            for (int g = -5; g <= 5; ++g) {
+                float fg = static_cast<float>(g) * 0.45f;
+                ImVec2 a, b, c, d;
+                ImU32 col = (g == 0) ? C::ToU32(C::BorderDefault) : C::ToU32(C::BorderSubtle);
+                if (ProjectPoint3D({ fg, -2.25f, 0.0f }, vpMat, vMin, vSz, a) &&
+                    ProjectPoint3D({ fg,  2.25f, 0.0f }, vpMat, vMin, vSz, b)) {
+                    dl->AddLine(a, b, col, 1.0f);
+                }
+                if (ProjectPoint3D({ -2.25f, fg, 0.0f }, vpMat, vMin, vSz, c) &&
+                    ProjectPoint3D({  2.25f, fg, 0.0f }, vpMat, vMin, vSz, d)) {
+                    dl->AddLine(c, d, col, 1.0f);
+                }
+            }
+        }
+
+        // Apply selected bone rotation offset visually for preview
+        std::vector<glm::vec3> posedPos(bones.size());
+        float pulse = 0.012f * std::sin(static_cast<float>(ImGui::GetTime()) * 2.2f);
+        for (size_t i = 0; i < bones.size(); ++i) {
+            glm::vec3 p = bones[i].pos * m_importScale;
+            if (static_cast<int>(i) == m_selectedBoneIdx) {
+                p += glm::vec3(m_boneRotOffset[0], m_boneRotOffset[1], m_boneRotOffset[2]) * 0.002f;
+            }
+            if (bones[i].springBone) p.x += pulse * 2.2f;
+            posedPos[i] = p;
+        }
+
+        // Translucent Charcoal Silhouette Mesh Overlay (Ref #9!)
+        if (m_showMeshOverlay && bones.size() >= 6) {
+            for (size_t i = 1; i < std::min<size_t>(bones.size(), 23); ++i) {
+                int par = bones[i].parentIdx;
+                if (par < 0 || par >= static_cast<int>(posedPos.size())) continue;
+                ImVec2 pa, pb;
+                if (ProjectPoint3D(posedPos[par], vpMat, vMin, vSz, pa) &&
+                    ProjectPoint3D(posedPos[i],   vpMat, vMin, vSz, pb)) {
+                    dl->AddLine(pa, pb, C::ToU32(C::Hex(0x2A2E35, 0.50f)), 18.0f);
+                }
+            }
+            // Head silhouette sphere
+            if (bones.size() > 5) {
+                ImVec2 hp;
+                if (ProjectPoint3D(posedPos[5], vpMat, vMin, vSz, hp)) {
+                    dl->AddCircleFilled(hp, 20.0f * (3.4f / m_camDistance), C::ToU32(C::Hex(0x1C1F24, 0.85f)), 24);
+                    dl->AddCircle(hp, 20.0f * (3.4f / m_camDistance), C::ToU32(C::BorderDefault), 24, 1.2f);
+                }
+            }
+        }
+
+        // Luminous Metallic Gold 3D Bone Hierarchy + Clickable Joints (Ref #9!)
+        if (m_showBonesOverlay) {
+            for (int i = 0; i < static_cast<int>(bones.size()); ++i) {
+                if (m_boneHidden[i % 256]) continue;
+                int par = bones[i].parentIdx;
+                ImVec2 pb;
+                if (!ProjectPoint3D(posedPos[i], vpMat, vMin, vSz, pb)) continue;
+
+                if (par >= 0 && par < static_cast<int>(bones.size()) && !m_boneHidden[par % 256]) {
+                    ImVec2 pa;
+                    if (ProjectPoint3D(posedPos[par], vpMat, vMin, vSz, pa)) {
+                        bool isSelBone = (i == m_selectedBoneIdx || par == m_selectedBoneIdx);
+                        ImVec2 dir(pb.x - pa.x, pb.y - pa.y);
+                        float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+                        if (len > 4.0f) {
+                            ImVec2 n(-dir.y / len, dir.x / len);
+                            float w = isSelBone ? 6.0f : 4.2f;
+                            ImVec2 mid(pa.x + dir.x * 0.22f, pa.y + dir.y * 0.22f);
+                            ImVec2 q[4] = {
+                                pa,
+                                ImVec2(mid.x + n.x * w, mid.y + n.y * w),
+                                pb,
+                                ImVec2(mid.x - n.x * w, mid.y - n.y * w)
+                            };
+                            dl->AddConvexPolyFilled(q, 4, C::ToU32(isSelBone ? C::GoldHover : C::Hex(0xD4AF37, 0.72f)));
+                            dl->AddPolyline(q, 4, C::ToU32(isSelBone ? C::TextPrimary : C::GoldPrimary), ImDrawFlags_Closed, 1.1f);
+                        }
+                    }
+                }
+
+                bool sel = (i == m_selectedBoneIdx);
+                ImVec4 jCol = sel ? C::GoldHover
+                            : (bones[i].footContact ? C::Success
+                            : (bones[i].springBone  ? C::InfoCyan : C::GoldPrimary));
+                float r = sel ? 6.0f : 4.0f;
+                if (sel && m_showGizmoRing) {
+                    dl->AddCircle(pb, 13.0f, C::ToU32(C::GoldPrimary), 20, 1.5f);
+                }
+                dl->AddCircleFilled(pb, r, C::ToU32(jCol), 14);
+                dl->AddCircle(pb, r, C::ToU32(C::BgCanvas), 14, 1.0f);
+
+                if (vpHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    float dx = io.MousePos.x - pb.x;
+                    float dy = io.MousePos.y - pb.y;
+                    if (dx * dx + dy * dy <= 100.0f) {
+                        m_selectedBoneIdx = i;
+                        if (activeRootIdx >= 0 && i < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
+                            gameObjects[activeRootIdx].skeleton.selectedBoneIdx = i;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top-Left Label
+        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 10.0f), C::ToU32(C::TextMuted), "3D VIEWPORT");
+        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 26.0f), C::ToU32(C::GoldHover), m_inspectedAssetName.c_str());
+
+        // Top-Right Quick Viewport Controls (Ref #9!)
+        ImGui::SetCursorScreenPos(ImVec2(vMax.x - 166.0f, vMin.y + 8.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(3.0f, 0.0f));
+        if (UI::OutlineButton(UI::Icons::Magnet, ImVec2(26.0f, 24.0f), m_showFloorGrid))  m_showFloorGrid  = !m_showFloorGrid;
+        ImGui::SameLine();
+        if (UI::OutlineButton(UI::Icons::Pin,    ImVec2(26.0f, 24.0f), m_showBonesOverlay)) m_showBonesOverlay = !m_showBonesOverlay;
+        ImGui::SameLine();
+        if (UI::OutlineButton(UI::Icons::Cube,   ImVec2(26.0f, 24.0f), m_showMeshOverlay))  m_showMeshOverlay  = !m_showMeshOverlay;
+        ImGui::SameLine();
+        if (UI::OutlineButton(UI::Icons::Rotate, ImVec2(26.0f, 24.0f), m_showGizmoRing))    m_showGizmoRing    = !m_showGizmoRing;
+        ImGui::SameLine();
+        if (UI::SecondaryButton(UI::Icons::Refresh, ImVec2(26.0f, 24.0f))) {
+            m_camYawDeg = 24.0f; m_camPitchDeg = 12.0f; m_camDistance = 3.4f;
+        }
+        ImGui::PopStyleVar();
+
+        // Bottom-Left 3D XYZ Axis Compass
+        ImVec2 cOrig(vMin.x + 34.0f, vMax.y - 34.0f);
+        auto drawAxis = [&](const glm::vec3& dir, const ImVec4& col, const char* lbl) {
+            glm::vec3 d = glm::mat3(view) * dir;
+            ImVec2 tip(cOrig.x + d.x * 22.0f, cOrig.y - d.y * 22.0f);
+            dl->AddLine(cOrig, tip, C::ToU32(col), 1.8f);
+            dl->AddText(ImVec2(tip.x + 2.0f, tip.y - 6.0f), C::ToU32(col), lbl);
+        };
+        drawAxis({ 1, 0, 0 }, C::Danger,   "X");
+        drawAxis({ 0, 1, 0 }, C::Success,  "Y");
+        drawAxis({ 0, 0, 1 }, C::InfoCyan, "Z");
+
+        ImGui::SetCursorScreenPos(vMin);
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        dl->PopClipRect();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    ImGui::SameLine(0.0f, 0.0f);
+
+    // =========================================================================
+    // 3. RIGHT PANE: SKELETON & IMPORT STUDIO (5-Layer Standard Anatomy — Ref #9)
+    // =========================================================================
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+    ImGui::BeginChild("##SkelImpRight", ImVec2(rightW, totalH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        // Layer 1: Studio Header
+        UI::StudioHeader(UI::Icons::Person, "Skeleton & Import Studio");
+
+        // Layer 2: Preset Strip
+        const char* presets[3] = { "Humanoid", "Quadruped", "Mechanical" };
+        int pClick = UI::StudioPresetStrip("Preset Strip", presets, 3, m_presetIdx);
+        if (pClick >= 0) {
+            m_presetIdx = pClick;
+            m_selectedBoneIdx = 0;
+        }
+
+        // Layer 3: Live Telemetry Card (Bones / Tris / LODs)
+        static float s_impSpark[24] = { 0.4f, 0.42f, 0.39f, 0.41f, 0.38f, 0.44f, 0.40f, 0.37f, 0.41f, 0.39f, 0.36f, 0.38f,
+                                        0.40f, 0.39f, 0.37f, 0.38f, 0.35f, 0.36f, 0.39f, 0.37f, 0.36f, 0.38f, 0.35f, 0.37f };
+        char m1[32], m2[32], m3[32];
+        snprintf(m1, sizeof(m1), "%zu", bones.size());
+        snprintf(m2, sizeof(m2), m_stress150Bones ? "84.2K" : "42.5K");
+        snprintf(m3, sizeof(m3), "%d", m_generateLODs ? m_lodCount : 1);
+        UI::StudioTelemetryCard("SkelImpTel", "BONES:", m1, "TRIS:", m2, "LODS:", m3, s_impSpark, 24, 0.0f, 1.0f);
+
+        // Layer 4: Scrollable Collapsible Parameter Groups
+        UI::BeginStickyScrollBody("##SkelImpScroll", 46.0f);
+        {
+            if (UI::StudioGroupBegin("ImpBoneXform", "Bone Transform", true)) {
+                if (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(bones.size())) {
+                    ImGui::TextColored(C::GoldHover, "Joint: %s", bones[m_selectedBoneIdx].name.c_str());
+                }
+                if (UI::BeginPropertyTable("##ImpBoneTbl")) {
+                    UI::PropertyRow("X");
+                    UI::GoldSliderFloat("BX", &m_boneRotOffset[0], -180.0f, 180.0f, "%.0f");
+                    UI::PropertyRow("Y");
+                    UI::GoldSliderFloat("BY", &m_boneRotOffset[1], -180.0f, 180.0f, "%.0f");
+                    UI::PropertyRow("Z");
+                    UI::GoldSliderFloat("BZ", &m_boneRotOffset[2], -180.0f, 180.0f, "%.0f");
+                    UI::EndPropertyTable();
+                }
+                if (UI::SecondaryButton("Reset Bone Transform", ImVec2(-FLT_MIN, 22.0f))) {
+                    m_boneRotOffset[0] = m_boneRotOffset[1] = m_boneRotOffset[2] = 0.0f;
+                }
+            }
+            UI::StudioGroupEnd();
+
+            if (UI::StudioGroupBegin("ImpSkinW", "Skin Weights", false)) {
+                if (UI::BeginPropertyTable("##ImpSkinTbl")) {
+                    UI::PropertyRow("Max Inf.");
+                    UI::GoldSliderInt("MaxInf", &m_maxSkinInfluences, 1, 8, "%d bones");
+                    UI::PropertyRow("Threshold");
+                    UI::GoldSliderFloat("WThresh", &m_skinWeightThresh, 0.001f, 0.1f, "%.3f");
+                    UI::PropertyRow("Normalize");
+                    UI::ToggleSwitch("##NormW", &m_autoNormalizeW);
+                    UI::EndPropertyTable();
+                }
+            }
+            UI::StudioGroupEnd();
+
+            if (UI::StudioGroupBegin("ImpRetarget", "Retargeting", false)) {
+                if (UI::BeginPropertyTable("##ImpRetTbl")) {
+                    const char* retProfiles[] = { "COGENT Humanoid", "Mixamo", "UE Mannequin", "Quadruped" };
+                    UI::PropertyRow("Profile");
+                    ImGui::Combo("##RetProf", &m_retargetProfile, retProfiles, 4);
+                    UI::PropertyRow("150-Bone Stress");
+                    UI::ToggleSwitch("##Str150", &m_stress150Bones);
+                    UI::EndPropertyTable();
+                }
+                if (activeRootIdx >= 0 && UI::OutlineButton("Auto-Partition Smart Root", ImVec2(-FLT_MIN, 24.0f), false)) {
+                    actions.autoPartitionRootIdx = activeRootIdx;
+                }
+            }
+            UI::StudioGroupEnd();
+
+            if (UI::StudioGroupBegin("ImpScaleGrp", "Import Scale", true)) {
+                if (UI::BeginPropertyTable("##ImpScaleTbl")) {
+                    UI::PropertyRow("Scale");
+                    UI::GoldSliderFloat("ImpScl", &m_importScale, 0.1f, 5.0f, "%.2f");
+                    UI::PropertyRow("Convert Z-Up");
+                    UI::ToggleSwitch("##ConvZ", &m_convertZUp);
+                    UI::PropertyRow("Auto LODs");
+                    UI::ToggleSwitch("##AutoLOD", &m_generateLODs);
+                    if (m_generateLODs) {
+                        UI::PropertyRow("LOD Count");
+                        UI::GoldSliderInt("LODCnt", &m_lodCount, 1, 6, "%d");
+                    }
+                    UI::EndPropertyTable();
+                }
+            }
+            UI::StudioGroupEnd();
+        }
+        UI::EndStickyScrollBodyAndBeginFooter();
+
+        // Layer 5: Sticky Metallic Gold Primary Action CTA (Ref #9!)
+        if (UI::StudioStickyFooterCTA("Apply & Reimport")) {
+            if (activeRootIdx >= 0) {
+                auto& skel = gameObjects[activeRootIdx].skeleton;
+                skel.archetype = (m_presetIdx == 1) ? RigArchetype::LifeformQuadruped : RigArchetype::Humanoid;
+                skel.heightMeters = std::clamp(1.75f * m_importScale, 0.8f, 3.0f);
+                Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(skel);
+                actions.autoPartitionRootIdx = activeRootIdx;
+            } else {
+                if (m_presetIdx == 1) actions.spawnQuadrupedActor = true;
+                else actions.spawnHumanoidActor = true;
+            }
+            (void)assetRegistry;
+            (void)skeletonSystem;
+            if (onToast) {
+                onToast("Skeleton Reimported", m_inspectedAssetName + " (" + std::to_string(bones.size()) + " bones, Scale " + std::to_string(m_importScale).substr(0, 4) + "x)", 0);
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    return actions;
+}
+
+} // namespace Cogent::Editor::UI

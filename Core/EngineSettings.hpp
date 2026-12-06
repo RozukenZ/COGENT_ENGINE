@@ -107,6 +107,9 @@ struct EngineSettings {
     bool  showAIDebugOverlay      = true;
     bool  showNavGridOverlay      = false;
     bool  panelNAI                = false;
+    // [FASE UI-5] Advanced Inspection Docks
+    bool  panelSkeletonImport     = false;
+    bool  panelAeroWater          = false;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO

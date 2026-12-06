@@ -50,10 +50,12 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.25f, &dockRight, &dockMain);
 
     // Core Panels (Always cleanly anchored!)
-    ImGui::DockBuilderDockWindow("3D Viewport",           dockMain);
-    ImGui::DockBuilderDockWindow("PlayerController.bp",   dockMain);
-    ImGui::DockBuilderDockWindow("Script Editor (.luau)", dockMain);
-    ImGui::DockBuilderDockWindow("Scene Hierarchy",       dockLeft);
+    ImGui::DockBuilderDockWindow("3D Viewport",                       dockMain);
+    ImGui::DockBuilderDockWindow("PlayerController.bp",               dockMain);
+    ImGui::DockBuilderDockWindow("Script Editor (.luau)",             dockMain);
+    ImGui::DockBuilderDockWindow("Model Import & Skeleton Inspector", dockMain);
+    ImGui::DockBuilderDockWindow("Aero & Water Interaction Lab",      dockMain);
+    ImGui::DockBuilderDockWindow("Scene Hierarchy",                   dockLeft);
     ImGui::DockBuilderDockWindow("Inspector",             dockRight);
     ImGui::DockBuilderDockWindow("Content Browser",       dockDown);
     ImGui::DockBuilderDockWindow("Console",               dockDown);
@@ -88,6 +90,8 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     settings.panelNAI            = (mode == WorkspaceMode::AiMl);
     settings.panelAudio          = (mode == WorkspaceMode::AudioVfx);
     settings.panelVFX            = (mode == WorkspaceMode::AudioVfx);
+    settings.panelSkeletonImport = (mode == WorkspaceMode::RigAnim);
+    settings.panelAeroWater      = (mode == WorkspaceMode::World);
 
     if (mode == WorkspaceMode::BlueprintCode) {
         activeCenterTab = 1;
@@ -215,6 +219,9 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio);
         ImGui::MenuItem("VFX Studio", nullptr, &settings.panelVFX);
         ImGui::MenuItem("Collab Studio", nullptr, &settings.panelCollab);
+        ImGui::Separator();
+        ImGui::MenuItem("Model Import & Skeleton Inspector", nullptr, &settings.panelSkeletonImport);
+        ImGui::MenuItem("Aero & Water Interaction Lab", nullptr, &settings.panelAeroWater);
         ImGui::Separator();
         if (ImGui::MenuItem("Reset Current Workspace Layout")) {
             workspaceLayoutDirty = true;

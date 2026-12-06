@@ -108,6 +108,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TimelineMixerPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/StudioPanels.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonImportDock.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonImportDock.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AeroWaterDock.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AeroWaterDock.hpp
     # [OLD CODE - Unified in Fase UI-3 TimelineMixerPanel.cpp / StudioPanels.cpp]
     # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.hpp

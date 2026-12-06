@@ -1,0 +1,69 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <functional>
+#include <string>
+#include <vector>
+#include "../../Animation/SkeletonSystem.hpp"
+#include "../../Core/Types.hpp"
+#include "../../Resources/AssetRegistry.hpp"
+#include "SkeletonPanel.hpp"
+
+namespace Cogent::Editor::UI {
+
+// ============================================================================
+// Dock #9 — Model Import & Skeleton Inspector (Mode: Rig & Anim — Ref #9)
+// 3-Pane Responsive Dock: Skeleton Hierarchy | 3D Gold Bone Viewport | 5-Layer Import Studio
+// ============================================================================
+class SkeletonImportDock {
+public:
+    SkeletonPanelActions RenderImGui(
+        bool* pOpen,
+        Cogent::Animation::SkeletonSystem& skeletonSystem,
+        std::vector<GameObject>& gameObjects,
+        int selectedObjectIndex,
+        Cogent::Resources::AssetRegistry* assetRegistry,
+        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr
+    );
+
+    // Triggered by Content Browser / Asset Importer when inspecting a model
+    void OpenForAsset(const std::string& assetName) {
+        m_inspectedAssetName = assetName;
+    }
+
+private:
+    std::string m_inspectedAssetName = "Hero_Humanoid.fbx";
+    char  m_boneSearch[64]     = "";
+    int   m_boneFilterMode     = 0;     // 0=All, 1=FootContact, 2=SpringBone
+    int   m_presetIdx          = 0;     // 0=Humanoid, 1=Quadruped, 2=Mechanical
+    int   m_selectedBoneIdx    = 1;     // Default Pelvis
+    bool  m_showMeshOverlay    = true;
+    bool  m_showBonesOverlay   = true;
+    bool  m_showFloorGrid      = true;
+    bool  m_showGizmoRing      = true;
+
+    // Preview Orbit Camera
+    float m_camYawDeg          = 24.0f;
+    float m_camPitchDeg        = 12.0f;
+    float m_camDistance        = 3.4f;
+
+    // Import & Rigging Parameters
+    float m_boneRotOffset[3]   = { 0.0f, 0.0f, 0.0f };
+    int   m_maxSkinInfluences  = 4;
+    float m_skinWeightThresh   = 0.01f;
+    bool  m_autoNormalizeW     = true;
+    int   m_retargetProfile    = 0;     // 0=COGENT Humanoid, 1=Mixamo, 2=UE Mannequin, 3=Quadruped
+    float m_importScale        = 1.0f;
+    bool  m_convertZUp         = true;
+    bool  m_generateLODs       = true;
+    int   m_lodCount           = 4;
+    bool  m_stress150Bones     = false;
+
+    // Per-bone UI visibility & lock masks (supports up to 256 bones)
+    bool  m_boneHidden[256]    = {};
+    bool  m_boneLocked[256]    = {};
+};
+
+} // namespace Cogent::Editor::UI

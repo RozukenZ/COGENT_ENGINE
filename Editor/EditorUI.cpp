@@ -4212,6 +4212,23 @@ void EditorUI::RenderFolderBrowserModal() {
         if (naiAct.savePolicyCML)      pendingNAIActions.savePolicyCML      = true;
         if (naiAct.reloadPolicyCML)    pendingNAIActions.reloadPolicyCML    = true;
     }
+    // [FASE UI-5] Advanced Inspection Docks (Ref #9 & #10)
+    if (settings.panelSkeletonImport && skeletonSystem) {
+        auto skImp = skeletonImportDock.RenderImGui(
+            &settings.panelSkeletonImport, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+        if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
+        if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
+        if (skImp.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skImp.autoPartitionRootIdx;
+    }
+    if (settings.panelAeroWater && windSystem && waterSystem) {
+        auto awAct = aeroWaterDock.RenderImGui(
+            &settings.panelAeroWater, deltaTime, *windSystem, *waterSystem, gameObjects,
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+        if (awAct.launchWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
+        if (awAct.launchWaterLabScene)   pendingWaterActions.spawnWaterLabScene  = true;
+        if (awAct.spawnWaterPool)        pendingWaterActions.spawnWaterPool      = true;
+    }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(
             &showLearnShowcaseModal,
