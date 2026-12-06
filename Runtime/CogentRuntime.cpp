@@ -1068,7 +1068,9 @@ void CogentRuntime::mainLoop() {
 
         for (auto& obj : m_gameObjects) obj.prevModel = obj.model;
 
-        // Tick Jolt Physics + AOT Luau VM + miniaudio 3D + PlayAutoOptimizer
+        // Tick Camera-Ray Binary Wind + Jolt Physics + AOT Luau VM + miniaudio 3D + PlayAutoOptimizer
+        float rtAspect = static_cast<float>(m_swapchainExtent.width) / static_cast<float>(std::max(1u, m_swapchainExtent.height));
+        m_windSystem.update(m_deltaTime, static_cast<float>(glfwGetTime()), m_camera, rtAspect, m_gameObjects, m_physics.get(), true);
         if (m_physics) {
             m_physics->step(m_deltaTime, m_gameObjects, m_settings);
         }

@@ -111,6 +111,16 @@ public:
                     << (obj.surface.autoCollider ? 1 : 0) << " "
                     << obj.surface.stitchTolerance << "\n";
             }
+            if (obj.wind.enabled) {
+                out << "WIND "
+                    << static_cast<int>(obj.wind.materialType) << " "
+                    << obj.wind.flexibility << " "
+                    << obj.wind.stiffness << " "
+                    << obj.wind.dragCoeff << " "
+                    << obj.wind.liftCoeff << " "
+                    << obj.wind.surfaceArea << " "
+                    << (obj.wind.sleepOffCamera ? 1 : 0) << "\n";
+            }
         }
 
         out.close();
@@ -236,6 +246,14 @@ public:
                 current.surface.groupId      = grp;
                 current.surface.autoStitch   = (aSt != 0);
                 current.surface.autoCollider = (aCol != 0);
+            } else if (tag == "WIND" && hasCurrent) {
+                int mt = 1, slp = 1;
+                ss >> mt >> current.wind.flexibility >> current.wind.stiffness
+                   >> current.wind.dragCoeff >> current.wind.liftCoeff
+                   >> current.wind.surfaceArea >> slp;
+                current.wind.enabled        = true;
+                current.wind.materialType   = static_cast<WindMaterialType>(mt);
+                current.wind.sleepOffCamera = (slp != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

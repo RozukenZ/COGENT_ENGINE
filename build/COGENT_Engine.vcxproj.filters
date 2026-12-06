@@ -109,6 +109,9 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\TerrainPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WindPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -146,6 +149,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WindSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\RayTracing\RayTracer.cpp">
@@ -270,6 +276,9 @@
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\TerrainPanel.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WindPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabProtocol.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -307,6 +316,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WindSystem.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\RayTracing\ReflectionPass.hpp">

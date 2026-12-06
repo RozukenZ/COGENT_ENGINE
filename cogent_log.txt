@@ -1,143 +1,181 @@
-[2026-12-05 16:35:03] [INFO] COGENT ENGINE STARTED
-[2026-12-05 16:35:03] [INFO] Bootstrapping System...
-[2026-12-05 16:35:03] [INFO] Bootstrapping System...
-[2026-12-05 16:35:03] [INFO] Creating CogentEngine instance...
-[2026-12-05 16:35:03] [INFO] GraphicsDevice constructor called.
-[2026-12-05 16:35:04] [INFO] Calling vkCreateInstance...
-[2026-12-05 16:35:04] [INFO] vkCreateInstance returned successfully.
-[2026-12-05 16:35:04] [INFO] Vulkan Instance Created.
-[2026-12-05 16:35:04] [INFO] CogentEngine constructor executed.
-[2026-12-05 16:35:04] [INFO] CogentEngine instance created. Running app...
-[2026-12-05 16:35:04] [INFO] Job System Initialized
-[2026-12-05 16:35:04] [INFO] Checking GPU: Intel(R) UHD Graphics
-[2026-12-05 16:35:04] [INFO]   - Suitable!
-[2026-12-05 16:35:04] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
-[2026-12-05 16:35:04] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-05 16:35:04] [INFO]   - Suitable!
-[2026-12-05 16:35:04] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
-[2026-12-05 16:35:04] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU | Type=Discrete | HW_RayQuery=Capable
-[2026-12-05 16:35:05] [INFO] Initializing G-Buffer...
-[2026-12-05 16:35:05] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 16:35:05] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-05 16:35:05] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 16:35:05] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-05 16:35:05] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 16:35:05] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 16:35:05] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 16:35:05] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 16:35:05] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 16:35:05] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 16:35:05] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-05 16:35:05] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-05 16:35:05] [INFO] ResourceManager initialized.
-[2026-12-05 16:35:05] [INFO] Loading Default White Texture...
-[2026-12-05 16:35:05] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
-[2026-12-05 16:35:05] [INFO] Building Graphics Pipeline...
-[2026-12-05 16:35:05] [INFO] Generating Primitive Meshes...
-[2026-12-05 16:35:05] [INFO] Phase C Universal RT ReflectionPass initialized (960x531 Half-Res Hybrid SSR->Compute LBVH + Temporal Denoiser | HW_RayQuery=Capable).
-[2026-12-05 16:35:05] [INFO] Resources Initialized Successfully!
-[2026-12-05 16:35:05] [INFO] Initializing ImGui Editor UI...
-[2026-12-05 16:35:05] [INFO] Initializing Ray Tracer...
-[2026-12-05 16:35:05] [INFO] Spawning Demo Scene...
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-05 16:35:05] [INFO] Spawned Object: Plane 0
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-05 16:35:05] [INFO] Spawned Object: Cube 1
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 2
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 3
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 4
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 5
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Empty Actor 6
-[2026-12-05 16:35:05] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
-[2026-12-05 16:35:05] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
-[2026-12-05 16:35:05] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
-[2026-12-05 16:35:05] [INFO] GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: 65536 particles, 5.24 MB VRAM).
-[2026-12-05 16:35:05] [INFO] Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: 192.168.100.43).
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-05 16:35:05] [INFO] Spawned Object: Plane 0
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-05 16:35:05] [INFO] Spawned Object: Cube 1
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 2
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 3
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 4
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 5
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Empty Actor 6
-[2026-12-05 16:35:05] [INFO] [TERRAIN] Generated 129x129 Terrain (32768 tris, 4 3D Sculpt Nodes, H=[-4.546600..25.756151m]) in 9.367500 ms.
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 6
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 7
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 8
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 9
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 10
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 11
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 12
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 13
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 14
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 15
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 16
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 17
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 18
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 19
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 20
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 21
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 22
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 23
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 24
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 25
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 26
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 27
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 28
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 29
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Sphere 30
-[2026-12-05 16:35:05] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-05 16:35:05] [INFO] Spawned Object: Empty Actor 31
-[2026-12-05 16:35:05] [INFO] Phase E Procedural Terrain Stress Scene Ready: 129x129 Eroded Map + 4 Live 3D Nodes + 25 Jolt Boulders.
-[2026-12-05 16:35:05] [INFO] --- DIAGNOSTIC CHECK ---
-[2026-12-05 16:35:05] [INFO] --- ALL SYSTEMS GO ---
-[2026-12-05 16:35:05] [INFO] [PlayAutoOptimizer] Tier 1 (High): Deferred SSS Paused, Cull=260m
-[2026-12-05 16:35:05] [INFO] Jolt Physics Simulation Started: 27 bodies (25 dynamic, 2 static/kinematic).
-[2026-12-05 16:35:05] [INFO] [TEST-TERRAIN] FPS=0 | Grid=129x129 | Tris=32768 | Nodes=4 | GenMs=9.37 | ResculptMs=2.00 | PeakH=29.4m | Bodies=27 | TerrainHits=0 | WaterHits=0 | MinBoulderZ=3.43
-[2026-12-05 16:35:06] [INFO] [TEST-TERRAIN] FPS=94 | Grid=129x129 | Tris=32768 | Nodes=4 | GenMs=9.37 | ResculptMs=2.00 | PeakH=29.4m | Bodies=27 | TerrainHits=79 | WaterHits=2 | MinBoulderZ=-0.09
-[2026-12-05 16:35:07] [INFO] [TEST-TERRAIN] FPS=103 | Grid=129x129 | Tris=32768 | Nodes=4 | GenMs=9.37 | ResculptMs=2.00 | PeakH=29.4m | Bodies=27 | TerrainHits=261 | WaterHits=6 | MinBoulderZ=-0.76
-[2026-12-05 16:35:08] [INFO] [TEST-TERRAIN] FPS=101 | Grid=129x129 | Tris=32768 | Nodes=4 | GenMs=9.37 | ResculptMs=2.00 | PeakH=29.4m | Bodies=27 | TerrainHits=495 | WaterHits=12 | MinBoulderZ=-0.79
-[2026-12-05 16:35:09] [INFO] [TEST-TERRAIN] FPS=103 | Grid=129x129 | Tris=32768 | Nodes=4 | GenMs=9.37 | ResculptMs=2.00 | PeakH=29.4m | Bodies=27 | TerrainHits=661 | WaterHits=15 | MinBoulderZ=-0.79
-[2026-12-05 16:35:10] [INFO] Cleaning up resources...
-[2026-12-05 16:35:10] [INFO] miniaudio Audio Engine shutdown cleanly.
-[2026-12-05 16:35:10] [INFO] Luau VM shutdown cleanly.
-[2026-12-05 16:35:10] [INFO] Jolt Physics shutdown cleanly.
-[2026-12-05 16:35:10] [INFO] Real-Time Collaboration shutdown cleanly.
-[2026-12-05 16:35:10] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY
+[2026-12-06 07:41:28] [INFO] COGENT ENGINE STARTED
+[2026-12-06 07:41:28] [INFO] Bootstrapping System...
+[2026-12-06 07:41:28] [INFO] Bootstrapping System...
+[2026-12-06 07:41:28] [INFO] Creating CogentEngine instance...
+[2026-12-06 07:41:28] [INFO] GraphicsDevice constructor called.
+[2026-12-06 07:41:30] [INFO] Calling vkCreateInstance...
+[2026-12-06 07:41:30] [INFO] vkCreateInstance returned successfully.
+[2026-12-06 07:41:30] [INFO] Vulkan Instance Created.
+[2026-12-06 07:41:30] [INFO] CogentEngine constructor executed.
+[2026-12-06 07:41:30] [INFO] CogentEngine instance created. Running app...
+[2026-12-06 07:41:30] [INFO] Job System Initialized
+[2026-12-06 07:41:30] [INFO] Checking GPU: Intel(R) UHD Graphics
+[2026-12-06 07:41:30] [INFO]   - Suitable!
+[2026-12-06 07:41:30] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
+[2026-12-06 07:41:30] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-06 07:41:30] [INFO]   - Suitable!
+[2026-12-06 07:41:30] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
+[2026-12-06 07:41:30] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU | Type=Discrete | HW_RayQuery=Capable
+[2026-12-06 07:41:30] [INFO] Initializing G-Buffer...
+[2026-12-06 07:41:30] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 07:41:30] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-06 07:41:30] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 07:41:30] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-06 07:41:30] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 07:41:30] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 07:41:30] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 07:41:30] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 07:41:30] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 07:41:30] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 07:41:30] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 07:41:30] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 07:41:30] [INFO] ResourceManager initialized.
+[2026-12-06 07:41:30] [INFO] Loading Default White Texture...
+[2026-12-06 07:41:30] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
+[2026-12-06 07:41:30] [INFO] Building Graphics Pipeline...
+[2026-12-06 07:41:30] [INFO] Generating Primitive Meshes...
+[2026-12-06 07:41:31] [INFO] Phase C Universal RT ReflectionPass initialized (960x531 Half-Res Hybrid SSR->Compute LBVH + Temporal Denoiser | HW_RayQuery=Capable).
+[2026-12-06 07:41:31] [INFO] Resources Initialized Successfully!
+[2026-12-06 07:41:31] [INFO] Initializing ImGui Editor UI...
+[2026-12-06 07:41:31] [INFO] Initializing Ray Tracer...
+[2026-12-06 07:41:31] [INFO] Spawning Demo Scene...
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-06 07:41:31] [INFO] Spawned Object: Plane 0
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 1
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 2
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 3
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 4
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 5
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: -1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Empty Actor 6
+[2026-12-06 07:41:31] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
+[2026-12-06 07:41:31] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
+[2026-12-06 07:41:31] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
+[2026-12-06 07:41:31] [INFO] GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: 65536 particles, 5.24 MB VRAM).
+[2026-12-06 07:41:31] [INFO] Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: 192.168.100.43).
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-06 07:41:31] [INFO] Spawned Object: Plane 0
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 1
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 2
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 3
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 4
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 5
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: -1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Empty Actor 6
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-06 07:41:31] [INFO] Spawned Object: Plane 0
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 1
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 2
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 3
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 4
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 5
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 6
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 7
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 8
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 9
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 10
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 11
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 12
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 13
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 14
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 15
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 2
+[2026-12-06 07:41:31] [INFO] Spawned Object: Capsule 16
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 17
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 18
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 19
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 20
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 21
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 22
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 23
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 07:41:31] [INFO] Spawned Object: Cube 24
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 25
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 26
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 27
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 28
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 29
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 30
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 31
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 32
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 33
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 34
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 35
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 36
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 37
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 38
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 39
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 40
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 41
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 42
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 43
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Sphere 44
+[2026-12-06 07:41:31] [INFO] Attempting to Spawn Object with MeshID: -1
+[2026-12-06 07:41:31] [INFO] Spawned Object: Empty Actor 2045
+[2026-12-06 07:41:31] [INFO] Phase F Wind Tunnel & 2,000 Camera-Ray Binary-Sleep Flora Scene Ready.
+[2026-12-06 07:41:31] [INFO] --- DIAGNOSTIC CHECK ---
+[2026-12-06 07:41:31] [INFO] --- ALL SYSTEMS GO ---
+[2026-12-06 07:41:31] [INFO] [PlayAutoOptimizer] Tier 1 (High): Deferred SSS Paused, Cull=260m
+[2026-12-06 07:41:31] [INFO] [TEST-WIND] FPS=0 | TotalWind=2044 | AwakeCamRay=751 | BinarySleep=1293 (31.9KB) | TickMs=0.248 | AeroBodies=0 | SailX=-3.50m | WingZ=1.40m | DrawnVis=0 | Draws=0
+[2026-12-06 07:41:31] [INFO] Jolt Physics Simulation Started: 5 bodies (4 dynamic, 1 static/kinematic).
+[2026-12-06 07:41:32] [INFO] [TEST-WIND] FPS=113 | TotalWind=2044 | AwakeCamRay=683 | BinarySleep=1361 (31.9KB) | TickMs=0.274 | AeroBodies=4 | SailX=30.90m | WingZ=29.82m | DrawnVis=561 | Draws=17
+[2026-12-06 07:41:33] [INFO] [TEST-WIND] FPS=119 | TotalWind=2044 | AwakeCamRay=661 | BinarySleep=1383 (31.9KB) | TickMs=0.296 | AeroBodies=4 | SailX=142.77m | WingZ=121.77m | DrawnVis=537 | Draws=17
+[2026-12-06 07:41:34] [INFO] [TEST-WIND] FPS=119 | TotalWind=2044 | AwakeCamRay=716 | BinarySleep=1328 (31.9KB) | TickMs=0.253 | AeroBodies=4 | SailX=325.32m | WingZ=270.37m | DrawnVis=596 | Draws=17
+[2026-12-06 07:41:35] [INFO] Cleaning up resources...
+[2026-12-06 07:41:35] [INFO] miniaudio Audio Engine shutdown cleanly.
+[2026-12-06 07:41:35] [INFO] Luau VM shutdown cleanly.
+[2026-12-06 07:41:35] [INFO] Jolt Physics shutdown cleanly.
+[2026-12-06 07:41:35] [INFO] Real-Time Collaboration shutdown cleanly.
+[2026-12-06 07:41:35] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY

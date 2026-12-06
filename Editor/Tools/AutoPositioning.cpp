@@ -641,6 +641,112 @@ void AutoPositioning::DrawLightGizmos(
     dl->PopClipRect();
 }
 
+void AutoPositioning::DrawWindVisuals(
+    ImDrawList* dl,
+    const std::vector<GameObject>& objects,
+    const glm::vec3& windDir,
+    float windSpeed,
+    float globalTime,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize)
+{
+    if (!dl || vpSize.x < 16.0f || vpSize.y < 16.0f || windSpeed <= 0.05f) return;
+
+    float aspect = vpSize.x / vpSize.y;
+    glm::mat4 proj = camera.getProjectionMatrix(aspect);
+    proj[1][1] *= -1.0f;
+    glm::mat4 viewProj = proj * camera.getViewMatrix();
+
+    glm::vec3 dir = (glm::length(windDir) > 1e-4f) ? glm::normalize(windDir) : glm::vec3(1.0f, 0.0f, 0.0f);
+    glm::vec3 upRef = (std::fabs(dir.z) < 0.95f) ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+    glm::vec3 side  = glm::normalize(glm::cross(upRef, dir));
+    glm::vec3 up    = glm::normalize(glm::cross(dir, side));
+
+    // Velocity-mapped streamline color: Calm Cyan -> Moderate Emerald -> Strong Gold -> Gale Crimson
+    float speedNorm = std::clamp(windSpeed / 30.0f, 0.0f, 1.0f);
+    int rC = static_cast<int>(std::clamp(speedNorm * 2.0f, 0.0f, 1.0f) * 245.0f + 10.0f);
+    int gC = static_cast<int>((1.0f - std::max(0.0f, speedNorm - 0.55f) * 1.8f) * 215.0f);
+    int bC = static_cast<int>((1.0f - speedNorm) * 240.0f);
+    ImU32 streamCol = IM_COL32(rC, gC, bC, 135);
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    // 1. Animated 3D Wind Tunnel Streamlines (3x5 ribbons deflecting around nearby aerodynamic objects!)
+    glm::vec3 center = glm::vec3(0.0f, 1.0f, 2.2f);
+    float animShift = std::fmod(globalTime * std::clamp(windSpeed * 0.45f, 1.0f, 12.0f), 2.5f);
+    for (int iz = -1; iz <= 1; ++iz) {
+        for (int iy = -2; iy <= 2; ++iy) {
+            glm::vec3 baseStart = center + side * (iy * 2.1f) + up * (iz * 1.35f) - dir * 8.0f;
+            ImVec2 prev{}; bool prevOk = false;
+            constexpr int kSteps = 14;
+            for (int s = 0; s <= kSteps; ++s) {
+                float t = static_cast<float>(s) * 1.25f + animShift;
+                glm::vec3 pt = baseStart + dir * t;
+                // Gentle aerodynamic deflection around active rigid wind-tunnel objects
+                for (const auto& o : objects) {
+                    if (!o.visible || !o.wind.enabled || o.wind.materialType != WindMaterialType::Rigid) continue;
+                    glm::vec3 oc = glm::vec3(o.model[3]);
+                    glm::vec3 diff = pt - oc;
+                    float dist = glm::length(diff);
+                    if (dist < 2.2f && dist > 0.05f) {
+                        float push = (1.0f - dist / 2.2f) * 0.85f;
+                        pt += (diff / dist) * push;
+                    }
+                }
+                pt += up * (std::sin(globalTime * 3.0f + t * 0.6f + iy) * 0.12f * speedNorm);
+                ImVec2 sp;
+                bool ok = ProjectWorldToViewport(pt, viewProj, vpOrigin, vpSize, sp);
+                if (s > 0 && ok && prevOk) {
+                    dl->AddLine(prev, sp, streamCol, 1.4f);
+                }
+                prev = sp; prevOk = ok;
+            }
+        }
+    }
+
+    // 2. Per-Actor Aerodynamic Force Vectors (Red/Gold = Drag Force, Cyan = Lift Force + Newtons Label!)
+    int labeledCount = 0;
+    for (const auto& o : objects) {
+        if (!o.visible || !o.wind.enabled || !o.wind.awakeByCamRay) continue;
+        if (o.wind.materialType != WindMaterialType::Rigid && labeledCount >= 6) continue;
+
+        glm::vec3 pos = glm::vec3(o.model[3]);
+        float dragN = glm::length(o.wind.lastDragForce);
+        float liftN = glm::length(o.wind.lastLiftForce);
+        if (dragN < 0.05f && liftN < 0.05f) continue;
+
+        ImVec2 sPos, sDrag, sLift;
+        if (!ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sPos)) continue;
+
+        if (dragN >= 0.05f) {
+            float len = std::clamp(std::log(1.0f + dragN) * 0.65f, 0.35f, 3.2f);
+            glm::vec3 tip = pos + glm::normalize(o.wind.lastDragForce) * len;
+            if (ProjectWorldToViewport(tip, viewProj, vpOrigin, vpSize, sDrag)) {
+                dl->AddLine(sPos, sDrag, IM_COL32(255, 95, 65, 230), 2.4f);
+                dl->AddCircleFilled(sDrag, 3.5f, IM_COL32(255, 165, 65, 240), 8);
+            }
+        }
+        if (liftN >= 0.05f) {
+            float len = std::clamp(std::log(1.0f + liftN) * 0.65f, 0.30f, 2.8f);
+            glm::vec3 tip = pos + glm::normalize(o.wind.lastLiftForce) * len;
+            if (ProjectWorldToViewport(tip, viewProj, vpOrigin, vpSize, sLift)) {
+                dl->AddLine(sPos, sLift, IM_COL32(60, 220, 255, 230), 2.2f);
+                dl->AddCircleFilled(sLift, 3.2f, IM_COL32(120, 240, 255, 240), 8);
+            }
+        }
+
+        if (o.wind.materialType == WindMaterialType::Rigid && labeledCount < 10) {
+            char lbl[96];
+            snprintf(lbl, sizeof(lbl), "Drag %.0fN | Lift %.0fN", dragN, liftN);
+            dl->AddText(ImVec2(sPos.x + 8.0f, sPos.y - 16.0f), IM_COL32(255, 224, 130, 240), lbl);
+            labeledCount++;
+        }
+    }
+
+    dl->PopClipRect();
+}
+
 bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
     std::vector<int> valid;
     for (int idx : selectedIndices) {

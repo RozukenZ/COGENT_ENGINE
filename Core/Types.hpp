@@ -237,6 +237,33 @@ struct SurfaceTagComponent {
     bool           hiddenByStitch   = false; // True on source tile actor currently merged (non-destructive!)
 };
 
+// [PHASE F - v0.7.0-alpha] Camera-Ray Visibility Binary Wind & Aerodynamics Component
+enum class WindMaterialType : int {
+    None  = 0,
+    Grass = 1, // High-frequency sway & bend along wind vector
+    Leaf  = 2, // Leaf flutter & gust torsion
+    Hair  = 3, // Flowing directional hair strand sway
+    Cloth = 4, // Flag/cloth wave ripple & billow
+    Dust  = 5, // Lightweight aerodynamic drift & vortex swirl
+    Rigid = 6  // Rigid aerodynamic body (receives real Jolt Drag + Lift forces!)
+};
+
+struct WindAffectedComponent {
+    bool             enabled          = false;
+    WindMaterialType materialType     = WindMaterialType::Grass;
+    float            flexibility      = 0.75f; // 0..2 bend/flutter amplitude
+    float            stiffness        = 0.45f; // Spring return stiffness
+    float            dragCoeff        = 0.85f; // Aerodynamic Cd (0.1 streamlined .. 2.0 parachute)
+    float            liftCoeff        = 0.25f; // Aerodynamic Cl (upward lift under crosswind)
+    float            surfaceArea      = 1.0f;  // Cross-sectional area A (m^2)
+    bool             sleepOffCamera   = true;  // Compress to 16B binary sleep & skip render outside camera ray!
+    bool             awakeByCamRay    = false; // Runtime live state: hit by camera visibility ray
+    bool             hasRestTransform = false;
+    glm::mat4        restModel        = glm::mat4(1.0f);
+    glm::vec3        lastDragForce    = glm::vec3(0.0f); // For 3D Wind Tunnel aerodynamic debug vectors!
+    glm::vec3        lastLiftForce    = glm::vec3(0.0f);
+};
+
 struct PhysicsComponent {
     bool              enabled        = true;
     PhysicsMotionType motionType     = PhysicsMotionType::Dynamic;
@@ -367,6 +394,9 @@ struct GameObject {
     bool isTerrainMesh = false;
     bool isTerrainNode = false;
     int  terrainNodeIndex = -1;
+
+    // [PHASE F - v0.7.0-alpha] Camera-Ray Visibility Binary Wind & Aerodynamics Component
+    WindAffectedComponent wind{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

@@ -26,6 +26,7 @@
 #include "UI/CollabPanel.hpp"
 #include "UI/LearnShowcasePanel.hpp"
 #include "UI/TerrainPanel.hpp"
+#include "UI/WindPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
@@ -118,6 +119,11 @@ public:
     Cogent::Geometry::TerrainGenerator* terrainGenerator = nullptr;
     Cogent::Editor::UI::TerrainPanelActions pendingTerrainActions{};
     bool requestSpawnStressTerrain = false;
+
+    // [PHASE F - v0.7.0] Camera-Ray Visibility Binary Wind & Aerodynamics Bridge
+    Cogent::Physics::WindSystem* windSystem = nullptr;
+    Cogent::Editor::UI::WindPanelActions pendingWindActions{};
+    bool requestSpawnStressWind = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -262,6 +268,7 @@ private:
     Cogent::Editor::UI::CollabPanel collabPanel;
     Cogent::Editor::UI::LearnShowcasePanel learnPanel;
     Cogent::Editor::UI::TerrainPanel terrainPanel;
+    Cogent::Editor::UI::WindPanel windPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack
