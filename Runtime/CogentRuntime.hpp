@@ -40,6 +40,7 @@
 #include "../Physics/WindSystem.hpp"
 #include "../Physics/WaterSystem.hpp"
 #include "../Animation/SkeletonSystem.hpp"
+#include "../AI/Navigation/AINavSystem.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
@@ -158,6 +159,7 @@ private:
     Cogent::Physics::WindSystem                    m_windSystem;
     Cogent::Physics::WaterSystem                   m_waterSystem;
     Cogent::Animation::SkeletonSystem              m_skeletonSystem;
+    Cogent::AI::AINavSystem                        m_aiNavSystem;
     Cogent::Geometry::SmartSurfaceStitcher         m_surfaceStitcher;
     Cogent::Audio::AudioEngine                 m_audio;
 

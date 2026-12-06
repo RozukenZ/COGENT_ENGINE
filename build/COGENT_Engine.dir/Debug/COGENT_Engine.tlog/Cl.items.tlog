@@ -37,11 +37,14 @@ D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\TerrainPanel.cpp;D:\MyProject\Backup
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WindPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\WindPanel.obj
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WaterPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\WaterPanel.obj
 D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\SkeletonPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\SkeletonPanel.obj
+D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AIPanel.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\AIPanel.obj
 D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\CollabSession.obj
 D:\MyProject\Backup_COGENT_ENGINE\Tools\CogentRelayServer\RelayServer.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\RelayServer.obj
 D:\MyProject\Backup_COGENT_ENGINE\Renderer\VFX\VFXSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\VFXSystem.obj
 D:\MyProject\Backup_COGENT_ENGINE\Animation\AnimationClip.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\AnimationClip.obj
 D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\SkeletonSystem.obj
+D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\NavGrid.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\NavGrid.obj
+D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\AINavSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\AINavSystem.obj
 D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\AudioEngine.obj
 D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\BlueprintRuntime.obj
 D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintToLuau.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Engine.dir\Debug\BlueprintToLuau.obj

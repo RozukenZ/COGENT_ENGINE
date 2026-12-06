@@ -29,6 +29,7 @@
 #include "UI/WindPanel.hpp"
 #include "UI/WaterPanel.hpp"
 #include "UI/SkeletonPanel.hpp"
+#include "UI/AIPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
@@ -136,6 +137,11 @@ public:
     Cogent::Animation::SkeletonSystem* skeletonSystem = nullptr;
     Cogent::Editor::UI::SkeletonPanelActions pendingSkeletonActions{};
     bool requestSpawnStressSkeleton = false;
+
+    // [PHASE I - v0.9.0] Built-In Object AI (Async NavGrid A* Pathfinding, RVO & Perception)
+    Cogent::AI::AINavSystem* aiNavSystem = nullptr;
+    Cogent::Editor::UI::AIPanelActions pendingAIActions{};
+    bool requestSpawnStressAI = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -283,6 +289,7 @@ private:
     Cogent::Editor::UI::WindPanel windPanel;
     Cogent::Editor::UI::WaterPanel waterPanel;
     Cogent::Editor::UI::SkeletonPanel skeletonPanel;
+    Cogent::Editor::UI::AIPanel aiPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

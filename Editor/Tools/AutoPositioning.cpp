@@ -854,6 +854,132 @@ void AutoPositioning::DrawSkeletonVisuals(
     dl->PopClipRect();
 }
 
+void AutoPositioning::DrawAIVisuals(
+    ImDrawList* dl,
+    const std::vector<GameObject>& objects,
+    const Cogent::AI::NavGrid* navGrid,
+    bool showNavGrid,
+    int selectedIdx,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize
+) {
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+    const float aspect = vpSize.x / vpSize.y;
+    glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    // 1. Optional Baked NavGrid Cell Overlay (Emerald = Walkable, Crimson = Blocked Wall, Cyan = Water Cost)
+    if (showNavGrid && navGrid && navGrid->isValid()) {
+        const int w = navGrid->getWidth();
+        const int h = navGrid->getHeight();
+        const auto& cells = navGrid->getCells();
+        // Stride by 2 if very dense so Viewport stays crisp & fast!
+        const int step = (w * h > 2500) ? 2 : 1;
+        for (int y = 0; y < h; y += step) {
+            for (int x = 0; x < w; x += step) {
+                const auto& c = cells[static_cast<size_t>(y) * w + x];
+                glm::vec3 wp = navGrid->cellToWorld(x, y);
+                wp.z += 0.06f;
+                ImVec2 sp;
+                if (!ProjectWorldToViewport(wp, viewProj, vpOrigin, vpSize, sp)) continue;
+                ImU32 col = c.walkable
+                    ? (c.isWater ? IM_COL32(56, 189, 248, 120) : IM_COL32(34, 197, 94, 75))
+                    : IM_COL32(239, 68, 68, 130);
+                dl->AddCircleFilled(sp, c.walkable ? 2.0f : 2.6f, col, 6);
+            }
+        }
+    }
+
+    // 2. Per-Agent Smoothed A* Path Polylines, Vision FOV Cones & Live State Pills
+    int drawnCones = 0;
+    int drawnPaths = 0;
+    for (int oi = 0; oi < static_cast<int>(objects.size()); ++oi) {
+        const auto& obj = objects[oi];
+        if (!obj.visible || !obj.aiAgent.enabled || !obj.aiAgent.showDebugPath) continue;
+        const auto& ai = obj.aiAgent;
+        const bool isSel = (oi == selectedIdx);
+        glm::vec3 pos = glm::vec3(obj.model[3]);
+        glm::vec3 pathStart = pos + glm::vec3(0.0f, 0.0f, 0.25f);
+
+        // Draw A* smoothed path (up to 30 agents or always for selected agent!)
+        if ((isSel || drawnPaths < 30) && !ai.currentPath.empty()) {
+            ImU32 pathCol = (ai.activeState == AIStateRuntime::Chasing)
+                ? IM_COL32(255, 92, 92, isSel ? 240 : 165)
+                : (ai.activeState == AIStateRuntime::Fleeing)
+                    ? IM_COL32(250, 204, 21, isSel ? 240 : 165)
+                    : IM_COL32(56, 210, 255, isSel ? 235 : 140);
+
+            ImVec2 prevSp;
+            bool prevOk = ProjectWorldToViewport(pathStart, viewProj, vpOrigin, vpSize, prevSp);
+            int startWp = std::clamp(ai.currentWaypoint, 0, static_cast<int>(ai.currentPath.size()));
+            for (int wi = startWp; wi < static_cast<int>(ai.currentPath.size()); ++wi) {
+                glm::vec3 wp = ai.currentPath[wi] + glm::vec3(0.0f, 0.0f, 0.22f);
+                ImVec2 sp;
+                bool ok = ProjectWorldToViewport(wp, viewProj, vpOrigin, vpSize, sp);
+                if (ok && prevOk) {
+                    dl->AddLine(prevSp, sp, pathCol, isSel ? 2.6f : 1.5f);
+                }
+                if (ok) {
+                    dl->AddCircleFilled(sp, isSel ? 3.8f : 2.4f, pathCol, 8);
+                }
+                prevSp = sp;
+                prevOk = ok;
+            }
+            drawnPaths++;
+        }
+
+        // Draw Vision FOV Cone (selected agent or first 12 agents + any agent currently seeing target!)
+        if (isSel || ai.seesTarget || drawnCones < 12) {
+            glm::vec3 fwd = glm::vec3(obj.model[1]);
+            fwd.z = 0.0f;
+            float fl = glm::length(fwd);
+            fwd = (fl > 1e-4f) ? (fwd / fl) : glm::vec3(0.0f, 1.0f, 0.0f);
+            float baseYaw = std::atan2(fwd.y, fwd.x);
+            float halfRad = glm::radians(ai.visionFovDeg * 0.5f);
+            float coneLen = std::min(ai.visionRange, isSel ? ai.visionRange : 7.5f);
+
+            ImU32 coneCol = ai.seesTarget
+                ? IM_COL32(248, 70, 70, 215)
+                : (ai.hearsTarget ? IM_COL32(250, 190, 45, 185) : IM_COL32(52, 211, 153, 125));
+
+            glm::vec3 eye = pos + glm::vec3(0.0f, 0.0f, 0.45f);
+            ImVec2 sEye;
+            if (ProjectWorldToViewport(eye, viewProj, vpOrigin, vpSize, sEye)) {
+                constexpr int kArcSteps = 8;
+                ImVec2 prevArc;
+                bool prevArcOk = false;
+                for (int s = 0; s <= kArcSteps; ++s) {
+                    float frac = static_cast<float>(s) / static_cast<float>(kArcSteps);
+                    float ang = baseYaw - halfRad + frac * (2.0f * halfRad);
+                    glm::vec3 tip = eye + glm::vec3(std::cos(ang) * coneLen, std::sin(ang) * coneLen, 0.0f);
+                    ImVec2 sTip;
+                    bool ok = ProjectWorldToViewport(tip, viewProj, vpOrigin, vpSize, sTip);
+                    if (s == 0 || s == kArcSteps) {
+                        if (ok) dl->AddLine(sEye, sTip, coneCol, isSel ? 2.0f : 1.2f);
+                    }
+                    if (s > 0 && ok && prevArcOk) {
+                        dl->AddLine(prevArc, sTip, coneCol, isSel ? 2.0f : 1.2f);
+                    }
+                    prevArc = sTip;
+                    prevArcOk = ok;
+                }
+
+                if (isSel || ai.seesTarget) {
+                    const char* stLbl = (ai.activeState == AIStateRuntime::Chasing) ? "CHASE!"
+                                      : (ai.activeState == AIStateRuntime::Fleeing) ? "FLEE"
+                                      : (ai.activeState == AIStateRuntime::Patrolling) ? "PATROL" : "IDLE";
+                    dl->AddText(ImVec2(sEye.x + 6.0f, sEye.y - 16.0f), coneCol, stLbl);
+                }
+            }
+            drawnCones++;
+        }
+    }
+
+    dl->PopClipRect();
+}
+
 bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
     std::vector<int> valid;
     for (int idx : selectedIndices) {

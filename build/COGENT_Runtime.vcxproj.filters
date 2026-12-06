@@ -97,6 +97,12 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\NavGrid.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\AINavSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

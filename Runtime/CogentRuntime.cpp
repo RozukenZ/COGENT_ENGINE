@@ -1084,6 +1084,7 @@ void CogentRuntime::mainLoop() {
         if (m_physics) {
             m_physics->step(m_deltaTime, m_gameObjects, m_settings);
         }
+        m_aiNavSystem.update(m_deltaTime, true, m_gameObjects, nullptr);
         m_skeletonSystem.update(m_deltaTime, true, m_gameObjects, &m_windSystem, &m_waterSystem,
             [this](const Cogent::Animation::FootstepEvent& ev) {
                 m_audio.playOneShot(ev.wavPath, AudioBusType::SFX, ev.volume, true, ev.worldPos);

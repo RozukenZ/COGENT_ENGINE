@@ -118,6 +118,9 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\SkeletonPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AIPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -131,6 +134,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\NavGrid.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\AINavSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp">
@@ -297,6 +306,9 @@
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\SkeletonPanel.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\AIPanel.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabProtocol.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -313,6 +325,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\NavGrid.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\AI\Navigation\AINavSystem.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.hpp">
