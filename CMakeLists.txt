@@ -110,6 +110,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TerrainPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WindPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WindPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WaterPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WaterPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.hpp
@@ -119,6 +123,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.cpp
@@ -138,6 +144,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/RayTracer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Engine/CogentEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
@@ -272,6 +280,8 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp
@@ -291,6 +301,7 @@ target_include_directories(COGENT_Runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Scene"
     "${CMAKE_CURRENT_SOURCE_DIR}/Geometry"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
     "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Optimization"
     "${CMAKE_CURRENT_SOURCE_DIR}/Runtime"

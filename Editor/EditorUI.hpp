@@ -27,6 +27,8 @@
 #include "UI/LearnShowcasePanel.hpp"
 #include "UI/TerrainPanel.hpp"
 #include "UI/WindPanel.hpp"
+#include "UI/WaterPanel.hpp"
+#include "UI/SkeletonPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
@@ -124,6 +126,16 @@ public:
     Cogent::Physics::WindSystem* windSystem = nullptr;
     Cogent::Editor::UI::WindPanelActions pendingWindActions{};
     bool requestSpawnStressWind = false;
+
+    // [PHASE G - v0.7.1] Built-In Water Physics (Gerstner Waves, Multi-Point Buoyancy & Auto-Splash)
+    Cogent::Physics::WaterSystem* waterSystem = nullptr;
+    Cogent::Editor::UI::WaterPanelActions pendingWaterActions{};
+    bool requestSpawnStressWater = false;
+
+    // [PHASE H - v0.8.0] Humanoid/Lifeform Skeleton, Smart Root Auto-Partition, FootContact & SpringBone Wind
+    Cogent::Animation::SkeletonSystem* skeletonSystem = nullptr;
+    Cogent::Editor::UI::SkeletonPanelActions pendingSkeletonActions{};
+    bool requestSpawnStressSkeleton = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -269,6 +281,8 @@ private:
     Cogent::Editor::UI::LearnShowcasePanel learnPanel;
     Cogent::Editor::UI::TerrainPanel terrainPanel;
     Cogent::Editor::UI::WindPanel windPanel;
+    Cogent::Editor::UI::WaterPanel waterPanel;
+    Cogent::Editor::UI::SkeletonPanel skeletonPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

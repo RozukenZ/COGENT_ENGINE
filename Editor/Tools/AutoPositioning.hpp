@@ -121,6 +121,18 @@ public:
         const ImVec2& vpSize
     );
 
+    // [PHASE H - v0.8.0] Draws live 3D Unity/Unreal Skeleton bones & clickable joints (Gold=Core, Emerald=FootContact+Ripple, Cyan=SpringBone Wind)
+    static void DrawSkeletonVisuals(
+        ImDrawList* dl,
+        const std::vector<GameObject>& objects,
+        int selectedRootIdx,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize,
+        int* outClickedRootIdx = nullptr,
+        int* outClickedBoneIdx = nullptr
+    );
+
     // One-click Canva-style alignment across selected actors (returns true if any moved)
     static bool AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode);
 

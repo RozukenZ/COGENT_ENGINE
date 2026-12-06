@@ -38,6 +38,8 @@
 #include "../Resources/AssetRegistry.hpp"
 #include "../Physics/PhysicsWorld.hpp"
 #include "../Physics/WindSystem.hpp"
+#include "../Physics/WaterSystem.hpp"
+#include "../Animation/SkeletonSystem.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
@@ -154,6 +156,8 @@ private:
     Cogent::Optimization::PlayAutoOptimizer    m_autoOptimizer;
     std::unique_ptr<Cogent::Physics::PhysicsWorld> m_physics;
     Cogent::Physics::WindSystem                    m_windSystem;
+    Cogent::Physics::WaterSystem                   m_waterSystem;
+    Cogent::Animation::SkeletonSystem              m_skeletonSystem;
     Cogent::Geometry::SmartSurfaceStitcher         m_surfaceStitcher;
     Cogent::Audio::AudioEngine                 m_audio;
 

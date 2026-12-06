@@ -63,10 +63,14 @@ public:
 
     void endSimulation();
 
-    // Runtime forces / queries (usable by Editor, Blueprints & Luau scripts)
+    // Runtime forces / queries (usable by Editor, Blueprints, Luau, Wind & Water Buoyancy!)
     void addImpulse(int objIndex, const glm::vec3& impulse);
     void addForce(int objIndex, const glm::vec3& force);
+    void addForceAtPosition(int objIndex, const glm::vec3& force, const glm::vec3& worldPos);
+    void addTorque(int objIndex, const glm::vec3& torque);
     void setLinearVelocity(int objIndex, const glm::vec3& velocity);
+    glm::vec3 getLinearVelocity(int objIndex) const;
+    glm::vec3 getAngularVelocity(int objIndex) const;
     bool raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit) const;
 
     std::vector<CollisionEvent> consumeCollisionEvents();

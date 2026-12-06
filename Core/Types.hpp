@@ -235,6 +235,7 @@ struct SurfaceTagComponent {
     float          stitchTolerance  = 0.35f; // Max gap distance (m) bridged automatically between neighbors
     bool           isGeneratedChunk = false; // True on generated stitched chunk actor
     bool           hiddenByStitch   = false; // True on source tile actor currently merged (non-destructive!)
+    std::string    materialTag      = "Stone"; // [PHASE H] Footstep sound material ("Stone", "Grass", "Water", "Wood")
 };
 
 // [PHASE F - v0.7.0-alpha] Camera-Ray Visibility Binary Wind & Aerodynamics Component
@@ -262,6 +263,128 @@ struct WindAffectedComponent {
     glm::mat4        restModel        = glm::mat4(1.0f);
     glm::vec3        lastDragForce    = glm::vec3(0.0f); // For 3D Wind Tunnel aerodynamic debug vectors!
     glm::vec3        lastLiftForce    = glm::vec3(0.0f);
+};
+
+// [PHASE G - v0.7.1-alpha] Built-In Water Physics (Gerstner Waves, Archimedes Buoyancy & Auto-Splash)
+struct WaterVolumeComponent {
+    bool      enabled         = false;
+    float     density         = 1000.0f; // Fluid density kg/m^3 (1000 fresh water, 1025 ocean)
+    float     waveAmplitude   = 0.28f;   // Gerstner wave amplitude (meters)
+    float     waveLength      = 7.5f;    // Primary wavelength (meters)
+    float     waveSpeed       = 1.6f;    // Wave phase velocity multiplier
+    float     waveSteepness   = 0.35f;   // Gerstner trochoid steepness
+    float     waterDrag       = 2.6f;    // Linear hydrodynamic drag
+    float     angularDrag     = 3.2f;    // Rotational damping in water
+    glm::vec2 flowVelocity    = glm::vec2(0.8f, 0.2f); // Current flow (m/s)
+    bool      autoSplashVFX   = true;    // Automatically spawn GPU VFX splash burst on entry
+    bool      autoSplashAudio = true;    // Automatically trigger 3D spatial splash SFX on entry
+};
+
+struct BuoyancyComponent {
+    bool  enabled        = true;  // Dynamic rigidbodies automatically float/sink when entering WaterVolume!
+    float buoyancyFactor = 1.45f; // <1.0 sinks (stone/iron), 1.0 neutral, 1.3..2.5 floats (wood/boat)
+    bool  multiPointHull = true;  // 8-corner hull buoyancy sampling for authentic wave pitch & roll!
+    bool  inWater        = false; // Runtime telemetry: currently submerged
+    float submergedRatio = 0.0f;  // Runtime telemetry: 0..1 fraction submerged
+    float splashCooldown = 0.0f;  // Prevents rapid re-splash spam
+};
+
+// [PHASE H - v0.8.0-alpha] Skeleton / Rigging ("Humanoid" / "Lifeform"), Smart Root Auto-Partition,
+// FootContact Sound Detector, and SpringBone Hair/Cloth Wind Integration
+enum class RigArchetype : int {
+    None              = 0,
+    Humanoid          = 1, // Unity/Unreal-style 22-bone Humanoid rig (Hips..Head, Arms, Legs, Feet, Hair, Cloth)
+    LifeformQuadruped = 2, // 4-legged Lifeform creature rig (Pelvis..Head, Tail, 4 Legs + 4 Feet)
+    LifeformAvian     = 3  // Winged Lifeform rig (Body, Head, Tail, Left/Right Wings, Left/Right Feet)
+};
+
+enum class BodyPartRole : int {
+    None      = 0,
+    Root      = 1,
+    Pelvis    = 2,
+    Torso     = 3,
+    Head      = 4,
+    LeftArm   = 5,
+    RightArm  = 6,
+    LeftLeg   = 7,
+    RightLeg  = 8,
+    LeftFoot  = 9,
+    RightFoot = 10,
+    Hair      = 11,
+    Cloth     = 12,
+    Tail      = 13,
+    Wing      = 14
+};
+
+enum class SkeletonAnimState : int {
+    Idle = 0,
+    Walk = 1,
+    Run  = 2,
+    Wave = 3
+};
+
+enum class FootSurfaceKind : int {
+    Stone = 0,
+    Grass = 1,
+    Water = 2,
+    Wood  = 3
+};
+
+struct SkeletonBoneRuntime {
+    std::string  name;
+    int          parentBoneIndex = -1;
+    BodyPartRole role            = BodyPartRole::None;
+    glm::vec3    localRestPos    = glm::vec3(0.0f);
+    glm::vec3    worldPos        = glm::vec3(0.0f);
+    glm::vec3    worldDir        = glm::vec3(0.0f, 0.0f, 1.0f);
+    int          boundActorId    = -1; // Child GameObject::id partitioned & driven by this bone
+    bool         hasFootContact  = false;
+    bool         hasSpringBone   = false;
+    float        contactFlash    = 0.0f; // Brief 0..1 highlight flash when foot hits ground/water
+};
+
+struct SkeletonRootComponent {
+    bool              enabled          = false;
+    RigArchetype      archetype        = RigArchetype::Humanoid;
+    SkeletonAnimState animState        = SkeletonAnimState::Walk;
+    float             heightMeters     = 1.80f; // Character stature (Z-up)
+    float             moveSpeed        = 1.85f; // Autonomous locomotion speed (m/s) when autoWalk is enabled
+    bool              autoWalk         = false; // Walks forward/patrols along patrolAxis in Play Mode
+    float             patrolMinX       = -10.0f;
+    float             patrolMaxX       =  12.0f;
+    float             patrolDir        =   1.0f;
+    bool              showSkeletonInVP = true;  // Render live 3D Unity/Unreal bone overlay in Viewport
+    bool              autoPartitioned  = false; // True once Smart Root Auto-Partition has mapped/built body parts
+    int               selectedBoneIdx  = -1;    // Clicked bone in Viewport or Skeleton Studio
+    float             gaitPhase        = 0.0f;  // Runtime locomotion phase (radians)
+    std::vector<SkeletonBoneRuntime> bones;
+};
+
+struct FootContactComponent {
+    bool            enabled          = false;
+    bool            isLeftFoot       = true;
+    float           triggerHeight    = 0.14f; // Distance to ground/water surface to register touchdown (m)
+    float           cooldownSec      = 0.24f; // Minimum time between consecutive footsteps
+    float           volume           = 0.85f;
+    bool            playSpatial3D    = true;
+    FootSurfaceKind lastSurface      = FootSurfaceKind::Stone;
+    bool            wasGrounded      = true;
+    float           cooldownTimer    = 0.0f;
+    uint32_t        stepCount        = 0;
+    glm::vec3       lastContactPos   = glm::vec3(0.0f);
+};
+
+struct SpringBoneComponent {
+    bool      enabled          = false;
+    BodyPartRole partRole      = BodyPartRole::Hair; // Hair, Cloth, Tail
+    float     stiffness        = 24.0f;  // Spring return stiffness
+    float     damping          = 5.5f;   // Velocity damping
+    float     windInfluence    = 1.15f;  // Coupling multiplier to Phase F WindSystem!
+    float     gravityWeight    = 0.45f;  // Downward drape (-Z)
+    float     maxAngleDeg      = 58.0f;  // Max deflection clamp
+    glm::vec3 tipOffset        = glm::vec3(0.0f); // Runtime damped displacement vector
+    glm::vec3 tipVelocity      = glm::vec3(0.0f); // Runtime velocity
+    float     currentAngleDeg  = 0.0f;            // Live sway angle for HUD/telemetry
 };
 
 struct PhysicsComponent {
@@ -397,6 +520,16 @@ struct GameObject {
 
     // [PHASE F - v0.7.0-alpha] Camera-Ray Visibility Binary Wind & Aerodynamics Component
     WindAffectedComponent wind{};
+
+    // [PHASE G - v0.7.1-alpha] Built-In Water Volume & Multi-Point Buoyancy Components
+    WaterVolumeComponent waterVolume{};
+    BuoyancyComponent    buoyancy{};
+
+    // [PHASE H - v0.8.0-alpha] Humanoid/Lifeform Skeleton Root, Smart Body Partition, Foot Contact Sound & SpringBone Hair/Cloth Wind
+    SkeletonRootComponent skeleton{};
+    FootContactComponent  footContact{};
+    SpringBoneComponent   springBone{};
+    BodyPartRole          bodyPartRole = BodyPartRole::None;
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

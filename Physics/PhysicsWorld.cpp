@@ -638,6 +638,27 @@ void PhysicsWorld::addForce(int objIndex, const glm::vec3& force) {
     );
 }
 
+void PhysicsWorld::addForceAtPosition(int objIndex, const glm::vec3& force, const glm::vec3& worldPos) {
+    if (!impl->simulating || !impl->physicsSystem) return;
+    auto it = impl->objIndexToRecord.find(objIndex);
+    if (it == impl->objIndexToRecord.end()) return;
+    impl->physicsSystem->GetBodyInterface().AddForce(
+        impl->bodies[it->second].bodyId,
+        JPH::Vec3(force.x, force.y, force.z),
+        JPH::RVec3(worldPos.x, worldPos.y, worldPos.z)
+    );
+}
+
+void PhysicsWorld::addTorque(int objIndex, const glm::vec3& torque) {
+    if (!impl->simulating || !impl->physicsSystem) return;
+    auto it = impl->objIndexToRecord.find(objIndex);
+    if (it == impl->objIndexToRecord.end()) return;
+    impl->physicsSystem->GetBodyInterface().AddTorque(
+        impl->bodies[it->second].bodyId,
+        JPH::Vec3(torque.x, torque.y, torque.z)
+    );
+}
+
 void PhysicsWorld::setLinearVelocity(int objIndex, const glm::vec3& velocity) {
     if (!impl->simulating || !impl->physicsSystem) return;
     auto it = impl->objIndexToRecord.find(objIndex);
@@ -646,6 +667,22 @@ void PhysicsWorld::setLinearVelocity(int objIndex, const glm::vec3& velocity) {
         impl->bodies[it->second].bodyId,
         JPH::Vec3(velocity.x, velocity.y, velocity.z)
     );
+}
+
+glm::vec3 PhysicsWorld::getLinearVelocity(int objIndex) const {
+    if (!impl->simulating || !impl->physicsSystem) return glm::vec3(0.0f);
+    auto it = impl->objIndexToRecord.find(objIndex);
+    if (it == impl->objIndexToRecord.end()) return glm::vec3(0.0f);
+    JPH::Vec3 v = impl->physicsSystem->GetBodyInterface().GetLinearVelocity(impl->bodies[it->second].bodyId);
+    return glm::vec3(v.GetX(), v.GetY(), v.GetZ());
+}
+
+glm::vec3 PhysicsWorld::getAngularVelocity(int objIndex) const {
+    if (!impl->simulating || !impl->physicsSystem) return glm::vec3(0.0f);
+    auto it = impl->objIndexToRecord.find(objIndex);
+    if (it == impl->objIndexToRecord.end()) return glm::vec3(0.0f);
+    JPH::Vec3 w = impl->physicsSystem->GetBodyInterface().GetAngularVelocity(impl->bodies[it->second].bodyId);
+    return glm::vec3(w.GetX(), w.GetY(), w.GetZ());
 }
 
 bool PhysicsWorld::raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit) const {

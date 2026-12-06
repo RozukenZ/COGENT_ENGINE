@@ -1979,6 +1979,14 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelWind = true;
                 ImGui::SetWindowFocus("Wind & Aerodynamics Studio");
             }
+            if (ImGui::MenuItem("Water Physics Studio (Gerstner + Buoyancy)")) {
+                settings.panelWater = true;
+                ImGui::SetWindowFocus("Water Physics Studio");
+            }
+            if (ImGui::MenuItem("Skeleton & Smart Root Studio (Humanoid/Lifeform)")) {
+                settings.panelSkeleton = true;
+                ImGui::SetWindowFocus("Skeleton & Smart Root Studio");
+            }
             if (ImGui::MenuItem("Learn & Live Showcase (9 Interactive Demos)")) {
                 showLearnShowcaseModal = true;
             }
@@ -2044,6 +2052,16 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressWind = true;
                 settings.panelWind = true;
                 PushToast("Wind Tunnel Stress Test", "Launching Aerodynamics Lab + 2,000 Binary Flora...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: Water Physics, Gerstner Waves & Buoyancy")) {
+                requestSpawnStressWater = true;
+                settings.panelWater = true;
+                PushToast("Water Physics Stress Test", "Launching Gerstner Ocean + 24 Buoyant/Sinking Bodies...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: Skeleton Humanoid/Lifeform + Footstep & Wind")) {
+                requestSpawnStressSkeleton = true;
+                settings.panelSkeleton = true;
+                PushToast("Skeleton & Rigging Lab", "Spawning Humanoid + Lifeform across Stone/Grass/Water...", 0);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Smart Surface: Stitch All Tagged Groups")) {
@@ -2625,6 +2643,25 @@ void EditorUI::RenderFolderBrowserModal() {
                     viewportOrigin,
                     imgSize
                 );
+            }
+            // [FASE H v0.8.0-alpha] Draw Live 3D Unity/Unreal Skeleton Bones & Clickable Joints
+            if (settings.showSkeletonOverlay) {
+                int clickedRoot = -1, clickedBone = -1;
+                Cogent::Editor::Tools::AutoPositioning::DrawSkeletonVisuals(
+                    ImGui::GetWindowDrawList(),
+                    gameObjects,
+                    selectedIndex,
+                    camera,
+                    viewportOrigin,
+                    imgSize,
+                    &clickedRoot,
+                    &clickedBone
+                );
+                if (clickedRoot >= 0 && clickedRoot < static_cast<int>(gameObjects.size()) && clickedBone >= 0) {
+                    gameObjects[clickedRoot].skeleton.selectedBoneIdx = clickedBone;
+                    selectedIndex = clickedRoot;
+                    settings.panelSkeleton = true;
+                }
             }
         }
 
@@ -3591,6 +3628,143 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE G - v0.7.1-alpha] Built-In Water Physics (Water Volume & Multi-Point Buoyancy)
+            if (ImGui::CollapsingHeader("Water Physics & Buoyancy", (curObj.waterVolume.enabled || curObj.buoyancy.inWater) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::TextColored(C::TextSecondary, "Is Water Volume");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##WatVolSw", &curObj.waterVolume.enabled)) {
+                    if (curObj.waterVolume.enabled) {
+                        curObj.surface.tag = SurfaceTagType::Water;
+                        curObj.reflection.enabled = true;
+                        curObj.physics.motionType = PhysicsMotionType::Static;
+                        curObj.physics.isSensor = true;
+                    }
+                    sceneDirty = true;
+                }
+
+                if (curObj.waterVolume.enabled) {
+                    ImGui::PushItemWidth(-1.0f);
+                    ImGui::TextColored(C::TextSecondary, "Wave Amplitude (m)");
+                    if (Theme::GoldSliderFloat("WvAmp", &curObj.waterVolume.waveAmplitude, 0.0f, 1.5f, "%.2f m")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Wave Length (m)");
+                    if (Theme::GoldSliderFloat("WvLen", &curObj.waterVolume.waveLength, 1.5f, 25.0f, "%.1f m")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Wave Speed");
+                    if (Theme::GoldSliderFloat("WvSpd", &curObj.waterVolume.waveSpeed, 0.0f, 4.0f, "%.2f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Fluid Density (kg/m3)");
+                    if (Theme::GoldSliderFloat("WvDens", &curObj.waterVolume.density, 400.0f, 1800.0f, "%.0f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Flow Current X / Y (m/s)");
+                    if (ImGui::DragFloat2("##WvFlow", &curObj.waterVolume.flowVelocity.x, 0.05f, -8.0f, 8.0f, "%.2f")) sceneDirty = true;
+                    ImGui::PopItemWidth();
+                } else {
+                    ImGui::TextColored(C::TextSecondary, "Floats / Buoyancy");
+                    ImGui::SameLine(136.0f);
+                    if (Theme::GoldToggleSwitch("##BuoySw", &curObj.buoyancy.enabled)) sceneDirty = true;
+
+                    if (curObj.buoyancy.enabled) {
+                        ImGui::TextColored(C::TextSecondary, "Presets");
+                        if (ImGui::SmallButton("Boat"))   { curObj.buoyancy.buoyancyFactor = 2.05f; curObj.buoyancy.multiPointHull = true; sceneDirty = true; }
+                        ImGui::SameLine(0, 4);
+                        if (ImGui::SmallButton("Wood"))   { curObj.buoyancy.buoyancyFactor = 1.55f; curObj.buoyancy.multiPointHull = true; sceneDirty = true; }
+                        ImGui::SameLine(0, 4);
+                        if (ImGui::SmallButton("Dive"))   { curObj.buoyancy.buoyancyFactor = 1.00f; sceneDirty = true; }
+                        ImGui::SameLine(0, 4);
+                        if (ImGui::SmallButton("Stone"))  { curObj.buoyancy.buoyancyFactor = 0.40f; sceneDirty = true; }
+
+                        ImGui::PushItemWidth(-1.0f);
+                        ImGui::TextColored(C::TextSecondary, "Buoyancy Factor (>1 Floats)");
+                        if (Theme::GoldSliderFloat("BuoyFac", &curObj.buoyancy.buoyancyFactor, 0.1f, 3.0f, "%.2fx")) sceneDirty = true;
+                        ImGui::PopItemWidth();
+
+                        ImGui::TextColored(C::TextSecondary, "8-Point Hull Torque");
+                        ImGui::SameLine(136.0f);
+                        if (Theme::GoldToggleSwitch("##BuoyMP", &curObj.buoyancy.multiPointHull)) sceneDirty = true;
+
+                        ImGui::TextColored(curObj.buoyancy.inWater ? C::GoldPrimary : C::TextMuted,
+                            "Status: %s (Submerged: %.0f%%)",
+                            curObj.buoyancy.inWater ? "IN WATER" : "DRY",
+                            curObj.buoyancy.submergedRatio * 100.0f);
+                    }
+                }
+            }
+
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE H - v0.8.0-alpha] Skeleton / Rigging ("Humanoid" / "Lifeform"), FootContact & SpringBone Wind
+            if (ImGui::CollapsingHeader("Skeleton, FootContact & SpringBone",
+                (curObj.skeleton.enabled || curObj.footContact.enabled || curObj.springBone.enabled) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::TextColored(C::TextSecondary, "Skeleton Root Rig");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##SkelRootSw", &curObj.skeleton.enabled)) {
+                    if (curObj.skeleton.enabled) {
+                        if (curObj.skeleton.archetype == RigArchetype::None) curObj.skeleton.archetype = RigArchetype::Humanoid;
+                        Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
+                        pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                    }
+                    sceneDirty = true;
+                }
+                if (curObj.skeleton.enabled) {
+                    const char* archItems[] = { "None", "Humanoid", "Lifeform Quadruped", "Lifeform Avian" };
+                    int av = static_cast<int>(curObj.skeleton.archetype);
+                    ImGui::PushItemWidth(-1.0f);
+                    if (ImGui::Combo("##SkelArch", &av, archItems, 4)) {
+                        curObj.skeleton.archetype = static_cast<RigArchetype>(av);
+                        if (curObj.skeleton.archetype != RigArchetype::None) {
+                            Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
+                            pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                        }
+                        sceneDirty = true;
+                    }
+                    const char* animItems[] = { "Idle", "Walk", "Run", "Wave" };
+                    int anv = static_cast<int>(curObj.skeleton.animState);
+                    if (ImGui::Combo("##SkelAnim", &anv, animItems, 4)) {
+                        curObj.skeleton.animState = static_cast<SkeletonAnimState>(anv);
+                        sceneDirty = true;
+                    }
+                    ImGui::PopItemWidth();
+                    if (ImGui::SmallButton("Auto-Partition Root")) {
+                        pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                    }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("Build Limbs")) {
+                        pendingSkeletonActions.buildArticulatedIdx = selectedIndex;
+                    }
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("Open Studio")) {
+                        settings.panelSkeleton = true;
+                    }
+                }
+
+                ImGui::Separator();
+                ImGui::TextColored(C::TextSecondary, "FootContact SFX");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##FootConSw", &curObj.footContact.enabled)) sceneDirty = true;
+                if (curObj.footContact.enabled) {
+                    ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.62f, 1.0f),
+                        "Surface: %s | Steps: %u",
+                        Cogent::Animation::SkeletonSystem::SurfaceKindName(curObj.footContact.lastSurface),
+                        curObj.footContact.stepCount);
+                }
+
+                ImGui::TextColored(C::TextSecondary, "SpringBone Wind");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##SprBoneSw", &curObj.springBone.enabled)) {
+                    if (curObj.springBone.enabled) {
+                        curObj.wind.enabled = true;
+                        curObj.wind.materialType = (curObj.springBone.partRole == BodyPartRole::Hair) ? WindMaterialType::Hair : WindMaterialType::Cloth;
+                    }
+                    sceneDirty = true;
+                }
+                if (curObj.springBone.enabled) {
+                    ImGui::PushItemWidth(-1.0f);
+                    Theme::GoldSliderFloat("SprWind", &curObj.springBone.windInfluence, 0.0f, 3.0f, "%.2fx");
+                    ImGui::PopItemWidth();
+                    ImGui::TextColored(ImVec4(0.38f, 0.85f, 1.0f, 1.0f),
+                        "Live Wind Sway: %.1f deg", curObj.springBone.currentAngleDeg);
+                }
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
             /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
@@ -3668,6 +3842,15 @@ void EditorUI::RenderFolderBrowserModal() {
                     curObj.wind.materialType = WindMaterialType::Grass;
                     sceneDirty = true;
                     PushToast("Component Added", "Wind Affected attached to " + curObj.name, 0);
+                }
+                if (ImGui::MenuItem("Water Volume (Gerstner Waves + Auto Buoyancy)")) {
+                    curObj.waterVolume.enabled = true;
+                    curObj.surface.tag = SurfaceTagType::Water;
+                    curObj.reflection.enabled = true;
+                    curObj.physics.motionType = PhysicsMotionType::Static;
+                    curObj.physics.isSensor = true;
+                    sceneDirty = true;
+                    PushToast("Component Added", "Water Volume attached to " + curObj.name, 0);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Import Mesh / Material Asset...")) {
@@ -3804,6 +3987,22 @@ void EditorUI::RenderFolderBrowserModal() {
         auto wAct = windPanel.RenderImGui(&settings.panelWind, *windSystem);
         if (wAct.spawnWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
         if (wAct.restoreRestRequested) pendingWindActions.restoreRestRequested = true;
+    }
+    if (settings.panelWater && waterSystem) {
+        auto wtAct = waterPanel.RenderImGui(&settings.panelWater, *waterSystem, gameObjects);
+        if (wtAct.spawnWaterLabScene) pendingWaterActions.spawnWaterLabScene = true;
+        if (wtAct.spawnWaterPool)     pendingWaterActions.spawnWaterPool     = true;
+    }
+    if (settings.panelSkeleton && skeletonSystem) {
+        auto skAct = skeletonPanel.RenderImGui(&settings.panelSkeleton, *skeletonSystem, gameObjects, selectedIndex, settings.showSkeletonOverlay);
+        if (skAct.spawnSkeletonLabScene)  pendingSkeletonActions.spawnSkeletonLabScene = true;
+        if (skAct.spawnHumanoidActor)     pendingSkeletonActions.spawnHumanoidActor    = true;
+        if (skAct.spawnQuadrupedActor)    pendingSkeletonActions.spawnQuadrupedActor   = true;
+        if (skAct.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skAct.autoPartitionRootIdx;
+        if (skAct.buildArticulatedIdx  >= 0) pendingSkeletonActions.buildArticulatedIdx  = skAct.buildArticulatedIdx;
+        if (skAct.selectActorIndex     >= 0 && skAct.selectActorIndex < static_cast<int>(gameObjects.size())) {
+            selectedIndex = skAct.selectActorIndex;
+        }
     }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(
