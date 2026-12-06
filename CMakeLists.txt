@@ -105,27 +105,30 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/BlueprintRegistry.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TimelineMixerPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/StudioPanels.cpp
+    # [OLD CODE - Unified in Fase UI-3 TimelineMixerPanel.cpp / StudioPanels.cpp]
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AudioPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/VFXPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/LearnShowcasePanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/LearnShowcasePanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TerrainPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TerrainPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TerrainPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WindPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WindPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WindPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WaterPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WaterPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WaterPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NAIPanel.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NAIPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NAIPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp

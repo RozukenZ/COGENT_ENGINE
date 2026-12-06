@@ -38,6 +38,9 @@ namespace Colors {
             a
         );
     }
+    constexpr ImVec4 RgbLinear(float r, float g, float b, float a = 1.0f) {
+        return ImVec4(SrgbToLinear(r), SrgbToLinear(g), SrgbToLinear(b), a);
+    }
 
     inline ImU32 ToU32(const ImVec4& c) {
         return ImGui::ColorConvertFloat4ToU32(c);

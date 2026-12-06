@@ -408,4 +408,145 @@ inline void ModalEnd() {
     ImGui::PopStyleColor(2);
 }
 
+// ============================================================================
+// UNIFIED 5-LAYER STUDIO ANATOMY KIT (Template #7 — Ref #7)
+// Layer 1: StudioHeader
+// Layer 2: StudioPresetStrip (Auto-wrapping responsive chips — 0 H-scroll!)
+// Layer 3: StudioTelemetryCard (3 metrics left + live gold sparkline right)
+// Layer 4: StudioGroupBegin/End (Collapsible parameter cards inside StickyScrollBody)
+// Layer 5: StudioStickyFooterCTA (Pinned full-width Metallic Gold CTA)
+// ============================================================================
+inline void PushSparklineSample(float* ring, int count, float value) {
+    if (!ring || count < 2) return;
+    for (int i = 0; i + 1 < count; ++i) ring[i] = ring[i + 1];
+    ring[count - 1] = value;
+}
+
+inline void StudioHeader(const char* icon, const char* title, const char* versionTag = "v0.9.5-beta") {
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    ImGui::PushStyleColor(ImGuiCol_Text, Colors::GoldPrimary);
+    if (icon && icon[0]) {
+        ImGui::TextUnformatted(icon);
+        ImGui::SameLine(0.0f, 8.0f);
+    }
+    ImGui::PopStyleColor();
+
+    if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+    ImGui::TextColored(Colors::TextPrimary, "%s", title);
+    if (Theme::GetFonts().heading) ImGui::PopFont();
+
+    if (versionTag && versionTag[0]) {
+        ImVec2 vtSz = ImGui::CalcTextSize(versionTag);
+        if (w > 180.0f) {
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 6.0f, ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - vtSz.x - 2.0f));
+            ImGui::TextColored(Colors::TextMuted, "%s", versionTag);
+        }
+    }
+    ImVec2 pEnd = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine(
+        ImVec2(p0.x, pEnd.y + 2.0f), ImVec2(p0.x + w, pEnd.y + 2.0f),
+        Colors::ToU32(Colors::BorderDefault), 1.0f);
+    ImGui::Dummy(ImVec2(0.0f, 5.0f));
+}
+
+inline int StudioPresetStrip(const char* headerLabel, const char* const* presets, int count, int activeIdx) {
+    int clickedIdx = -1;
+    if (headerLabel && headerLabel[0]) {
+        if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
+        ImGui::TextColored(Colors::TextMuted, "%s", headerLabel);
+        if (Theme::GetFonts().caption) ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    }
+    float maxRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f, 5.0f));
+    for (int i = 0; i < count; ++i) {
+        ImGui::PushID(i);
+        if (i > 0) {
+            float nextW = ImGui::CalcTextSize(presets[i]).x + 22.0f;
+            float curRight = ImGui::GetItemRectMax().x;
+            if (curRight + 5.0f + nextW <= maxRight) {
+                ImGui::SameLine();
+            }
+        }
+        if (PresetChip(presets[i], i == activeIdx)) {
+            clickedIdx = i;
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopStyleVar();
+    ImGui::Dummy(ImVec2(0.0f, 5.0f));
+    return clickedIdx;
+}
+
+inline void StudioTelemetryCard(
+    const char* id,
+    const char* k1, const char* v1,
+    const char* k2, const char* v2,
+    const char* k3, const char* v3,
+    const float* sparkData, int sparkCount, float sparkMin, float sparkMax,
+    ImVec4 sparkColor = Colors::GoldPrimary)
+{
+    ImGui::PushID(id);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Colors::SurfaceL1);
+    ImGui::PushStyleColor(ImGuiCol_Border, Colors::BorderDefault);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, Metrics::RadiusCard);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+
+    ImGui::BeginChild("##TelCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    float availW = ImGui::GetContentRegionAvail().x;
+    bool sideBySide = (availW >= 225.0f);
+
+    if (sideBySide) {
+        if (ImGui::BeginTable("##TelTbl", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoPadOuterX)) {
+            ImGui::TableSetupColumn("Metrics", ImGuiTableColumnFlags_WidthStretch, 0.52f);
+            ImGui::TableSetupColumn("Spark",   ImGuiTableColumnFlags_WidthStretch, 0.48f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            auto metricRow = [](const char* k, const char* v, const ImVec4& vCol) {
+                ImGui::TextColored(Colors::TextMuted, "%s", k);
+                ImGui::SameLine(56.0f);
+                if (Theme::GetFonts().mono) ImGui::PushFont(Theme::GetFonts().mono);
+                ImGui::TextColored(vCol, "%s", v);
+                if (Theme::GetFonts().mono) ImGui::PopFont();
+            };
+            metricRow(k1, v1, Colors::TextPrimary);
+            metricRow(k2, v2, Colors::GoldHover);
+            metricRow(k3, v3, Colors::TextSecondary);
+
+            ImGui::TableSetColumnIndex(1);
+            if (sparkData && sparkCount >= 2) {
+                DrawSparkline(sparkData, sparkCount, sparkMin, sparkMax, ImVec2(-1.0f, 52.0f), sparkColor);
+            }
+            ImGui::EndTable();
+        }
+    } else {
+        ImGui::TextColored(Colors::TextMuted, "%s %s", k1, v1);
+        ImGui::TextColored(Colors::GoldHover, "%s %s", k2, v2);
+        ImGui::TextColored(Colors::TextSecondary, "%s %s", k3, v3);
+        if (sparkData && sparkCount >= 2) {
+            DrawSparkline(sparkData, sparkCount, sparkMin, sparkMax, ImVec2(-1.0f, 36.0f), sparkColor);
+        }
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    ImGui::PopID();
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+}
+
+inline bool StudioGroupBegin(const char* id, const char* title, bool defaultOpen = true) {
+    return ComponentCardBegin(id, nullptr, title, nullptr, nullptr, defaultOpen);
+}
+
+inline void StudioGroupEnd() {
+    ComponentCardEnd();
+}
+
+inline bool StudioStickyFooterCTA(const char* label) {
+    return PrimaryButton(label, ImVec2(-FLT_MIN, 34.0f));
+}
+
 } // namespace Cogent::UI
