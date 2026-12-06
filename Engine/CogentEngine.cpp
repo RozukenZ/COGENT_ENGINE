@@ -54,7 +54,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -74,9 +75,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestLearn(testLearn),
       startWithTestLights(testLights),
       startWithTestRT(testRT),
-      startWithTestSurface(testSurface)
+      startWithTestSurface(testSurface),
+      startWithTestTerrain(testTerrain)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -553,6 +555,7 @@ void CogentEngine::initResources() {
 
     // [PHASE 11] Wire Automatic Play Optimizer & Build Cooker
     editorUI.playAutoOptimizer = &playAutoOptimizer;
+    editorUI.terrainGenerator  = &terrainGenerator;
 
     if (startWithStress5k) {
         spawnStressTest5000();
@@ -580,6 +583,8 @@ void CogentEngine::initResources() {
         spawnStressTestRT();
     } else if (startWithTestSurface) {
         spawnStressTestSurface();
+    } else if (startWithTestTerrain) {
+        spawnStressTestTerrain();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -2188,6 +2193,96 @@ void CogentEngine::spawnStressTestSurface() {
     LOG_INFO("Phase D Smart Surface Stress Scene Ready: 160 Modular Tiles Stitched + 20 Dynamic Jolt Spheres Dropping.");
 }
 
+void CogentEngine::spawnStressTestTerrain() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+
+    // 1. Configure 129x129 (32,768 tris) Hydraulic-Eroded + Logarithmic Mountain Map with 4 3D Sculpt Nodes!
+    auto& cfg = terrainGenerator.GetConfig();
+    cfg.algorithm       = Cogent::Geometry::TerrainAlgorithm::HydraulicErosion;
+    cfg.resolutionIdx   = 2;     // 129 x 129 = 32,768 triangles!
+    cfg.worldSize       = 60.0f;
+    cfg.maxHeight       = 13.5f;
+    cfg.seed            = 2026;
+    cfg.octaves         = 5;
+    cfg.frequency       = 0.048f;
+    cfg.logStrength     = 6.5f;
+    cfg.erosionDrops    = 3000;
+    cfg.spawnWater      = true;
+    cfg.waterLevel      = 2.1f;
+    cfg.autoCollider    = true;
+    cfg.showNodeHandles = true;
+
+    terrainGenerator.GetNodes() = {
+        { "Central Peak",   glm::vec3(-5.0f,  4.0f, 15.0f), 14.0f, 1.0f, Cogent::Geometry::TerrainNodeShape::SmoothPeak,   0 },
+        { "Alpine Spire",   glm::vec3(12.0f,  8.0f, 17.5f), 11.0f, 1.0f, Cogent::Geometry::TerrainNodeShape::AlpineCone,   0 },
+        { "Log Mesa",       glm::vec3(-12.0f, -6.0f, 10.0f), 10.0f, 1.0f, Cogent::Geometry::TerrainNodeShape::LogPlateau,  0 },
+        { "Crater Lake",    glm::vec3( 4.0f, -8.0f, -1.5f), 11.0f, 1.0f, Cogent::Geometry::TerrainNodeShape::ValleyCrater, 0 }
+    };
+
+    terrainGenerator.GenerateTerrain(graphicsDevice, gameObjects, meshes, true);
+
+    // 2. Verify LIVE 3D Node Drag Re-Sculpting (raise Node #1 by +4.5m and sync immediately!)
+    for (auto& g : gameObjects) {
+        if (g.isTerrainNode && g.terrainNodeIndex == 0) {
+            g.model[3].z += 4.5f;
+            g.localModel = g.model;
+            break;
+        }
+    }
+    terrainGenerator.SyncDraggedNodesAndResculpt(graphicsDevice, gameObjects, meshes);
+
+    // 3. Drop 25 Dynamic Jolt Physics Spheres across sculpted mountain slopes, plateau & crater lake!
+    for (int i = 0; i < 25; ++i) {
+        int gx = (i % 5) - 2;
+        int gy = (i / 5) - 2;
+        float sx = static_cast<float>(gx) * 5.2f;
+        float sy = static_cast<float>(gy) * 5.2f;
+        float groundZ = terrainGenerator.SampleHeightAt(sx, sy);
+        float sz = groundZ + 3.8f + (i % 3) * 0.7f;
+
+        spawnObject(MESH_SPHERE, glm::vec3(sx, sy, sz));
+        auto& sp = gameObjects.back();
+        sp.name = "TerrainBoulder_" + std::to_string(i + 1);
+        sp.color = glm::vec4(0.92f, 0.58f + 0.08f * (i % 4), 0.18f, 1.0f);
+        sp.metallic = 0.45f;
+        sp.roughness = 0.35f;
+        sp.model = glm::translate(glm::mat4(1.0f), glm::vec3(sx, sy, sz)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f));
+        sp.localModel = sp.model;
+        sp.prevModel = sp.model;
+        sp.physics.enabled = true;
+        sp.physics.motionType = PhysicsMotionType::Dynamic;
+        sp.physics.shapeType = ColliderShapeType::Sphere;
+        sp.physics.restitution = 0.32f;
+    }
+
+    // 4. Editable Directional Sun
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 25.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.95f, 0.86f);
+        sun.lightIntensity = 3.0f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(42.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(40.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 25.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    editorUI.settings.panelTerrain = true;
+    editorUI.settings.rayTracing   = true;
+    editorUI.isPlaying = true; // Drop 25 boulders onto live 32K-tri Jolt MeshShape terrain collider!
+    mainCamera.position = glm::vec3(0.0f, -34.0f, 19.0f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -25.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = -1;
+    LOG_INFO("Phase E Procedural Terrain Stress Scene Ready: 129x129 Eroded Map + 4 Live 3D Nodes + 25 Jolt Boulders.");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -2468,6 +2563,39 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestSpawnStressSurface) {
             editorUI.requestSpawnStressSurface = false;
             spawnStressTestSurface();
+        }
+        if (editorUI.requestSpawnStressTerrain) {
+            editorUI.requestSpawnStressTerrain = false;
+            spawnStressTestTerrain();
+        }
+        {
+            auto tAct = editorUI.pendingTerrainActions;
+            editorUI.pendingTerrainActions = {};
+            if (tAct.generateRequested) {
+                terrainGenerator.GenerateTerrain(graphicsDevice, gameObjects, meshes, false);
+                editorUI.NotifyToast("Terrain Generated",
+                    std::to_string(terrainGenerator.GetStats().gridResolution) + "x"
+                    + std::to_string(terrainGenerator.GetStats().gridResolution) + " ("
+                    + std::to_string(terrainGenerator.GetStats().triangleCount) + " tris)", 0);
+            }
+            if (tAct.clearRequested) {
+                terrainGenerator.ClearTerrain(graphicsDevice, gameObjects, meshes);
+                selectedObjectIndex = -1;
+                editorUI.NotifyToast("Terrain Cleared", "", 0);
+            }
+            if (tAct.addNodeRequested) {
+                float offX = static_cast<float>((static_cast<int>(terrainGenerator.GetNodes().size()) % 5) - 2) * 5.0f;
+                float offY = static_cast<float>((static_cast<int>(terrainGenerator.GetNodes().size()) / 5) - 1) * 5.0f;
+                float defZ = (tAct.addNodeShape == Cogent::Geometry::TerrainNodeShape::ValleyCrater) ? -1.0f : (terrainGenerator.GetConfig().maxHeight * 1.1f);
+                terrainGenerator.AddControlNode(tAct.addNodeShape, glm::vec3(offX, offY, defZ), 11.0f, graphicsDevice, gameObjects, meshes);
+                editorUI.NotifyToast("3D Sculpt Node Added", "Select node & drag Z with [1] Move Gizmo", 0);
+            }
+            if (tAct.resculptRequested) {
+                // Force immediate resculpt after node radius/shape/height slider edit
+                if (terrainGenerator.GetStats().hasActiveTerrain) {
+                    terrainGenerator.GenerateTerrain(graphicsDevice, gameObjects, meshes, true);
+                }
+            }
         }
         if (reflectionPass) {
             editorUI.rtTelemetry = reflectionPass->getTelemetry();
@@ -2803,6 +2931,40 @@ void CogentEngine::mainLoop() {
                         surfFrames = 0;
                     }
                 }
+                if (startWithTestTerrain) {
+                    static uint64_t terSolidHits = 0;
+                    static uint64_t terWaterHits = 0;
+                    static float terLogAccum = 0.0f;
+                    static uint32_t terFrames = 0;
+                    for (const auto& ev : frameCols) {
+                        if (ev.isSensor) terWaterHits++;
+                        else terSolidHits++;
+                    }
+                    terLogAccum += deltaTime;
+                    terFrames++;
+                    if (terLogAccum >= 1.0f) {
+                        float minBoulderZ = 999.0f;
+                        for (const auto& o : gameObjects) {
+                            if (o.name.rfind("TerrainBoulder_", 0) == 0) {
+                                minBoulderZ = (std::min)(minBoulderZ, o.model[3].z);
+                            }
+                        }
+                        const auto& ts = terrainGenerator.GetStats();
+                        char tb[320];
+                        snprintf(tb, sizeof(tb),
+                            "[TEST-TERRAIN] FPS=%d | Grid=%dx%d | Tris=%u | Nodes=%u | GenMs=%.2f | ResculptMs=%.2f | PeakH=%.1fm | Bodies=%u | TerrainHits=%llu | WaterHits=%llu | MinBoulderZ=%.2f",
+                            static_cast<int>(static_cast<float>(terFrames) / terLogAccum),
+                            ts.gridResolution, ts.gridResolution, ts.triangleCount, ts.nodeCount,
+                            ts.genTimeMs, ts.lastSculptMs, ts.maxHeight,
+                            physicsWorld->getActiveBodyCount(),
+                            static_cast<unsigned long long>(terSolidHits),
+                            static_cast<unsigned long long>(terWaterHits),
+                            minBoulderZ);
+                        LOG_INFO(std::string(tb));
+                        terLogAccum = 0.0f;
+                        terFrames = 0;
+                    }
+                }
             }
 
             // [OLD CODE] blueprintRuntime.tick(bpCtx, frameCols);
@@ -2961,6 +3123,11 @@ void CogentEngine::mainLoop() {
                  sel.metallic = selectedObject.metallic;
                  sel.roughness = selectedObject.roughness;
                  sel.emissive = selectedObject.emissive;
+
+                 // [PHASE E - v0.6.0] Live 3D Mountain Control Node Sculpting when dragging with ImGuizmo!
+                 if (sel.isTerrainNode && !editorUI.isPlaying && terrainGenerator.GetStats().hasActiveTerrain) {
+                     terrainGenerator.SyncDraggedNodesAndResculpt(graphicsDevice, gameObjects, meshes);
+                 }
             }
         }
 

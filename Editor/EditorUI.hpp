@@ -25,6 +25,7 @@
 #include "UI/VFXPanel.hpp"
 #include "UI/CollabPanel.hpp"
 #include "UI/LearnShowcasePanel.hpp"
+#include "UI/TerrainPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
@@ -112,6 +113,11 @@ public:
     bool requestUnstitchSurfaces = false;
     bool requestSpawnStressSurface = false;
     Cogent::Geometry::SurfaceStitchStats surfaceStats{};
+
+    // [PHASE E - v0.6.0] Procedural & Node-Sculptable Terrain Studio Bridge
+    Cogent::Geometry::TerrainGenerator* terrainGenerator = nullptr;
+    Cogent::Editor::UI::TerrainPanelActions pendingTerrainActions{};
+    bool requestSpawnStressTerrain = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -255,6 +261,7 @@ private:
     Cogent::Editor::UI::VFXPanel vfxPanel;
     Cogent::Editor::UI::CollabPanel collabPanel;
     Cogent::Editor::UI::LearnShowcasePanel learnPanel;
+    Cogent::Editor::UI::TerrainPanel terrainPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

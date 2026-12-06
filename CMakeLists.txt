@@ -106,6 +106,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CollabPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/LearnShowcasePanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/LearnShowcasePanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TerrainPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TerrainPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.hpp
@@ -128,6 +130,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/RayTracer.cpp
@@ -261,6 +265,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp

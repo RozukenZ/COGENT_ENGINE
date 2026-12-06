@@ -82,6 +82,9 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\TerrainGenerator.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

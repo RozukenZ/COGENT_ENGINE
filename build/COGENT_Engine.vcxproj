@@ -436,6 +436,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\CollabPanel.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\LearnShowcasePanel.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\LearnShowcasePanel.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\TerrainPanel.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\TerrainPanel.hpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabProtocol.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.hpp" />
@@ -458,6 +460,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\PrimitiveMesh.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\TerrainGenerator.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Geometry\TerrainGenerator.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\RayTracing\RayTracer.cpp" />

@@ -1971,6 +1971,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelCollab = true;
                 ImGui::SetWindowFocus("Collab Studio");
             }
+            if (ImGui::MenuItem("Terrain & Map Generator (Procedural + 3D Nodes)")) {
+                settings.panelTerrain = true;
+                ImGui::SetWindowFocus("Terrain Studio");
+            }
             if (ImGui::MenuItem("Learn & Live Showcase (9 Interactive Demos)")) {
                 showLearnShowcaseModal = true;
             }
@@ -2026,6 +2030,11 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Stress Test: Smart Surface Auto-Stitch (160 Blocks)")) {
                 requestSpawnStressSurface = true;
                 PushToast("Smart Surface Stress Test", "Stitching 100 Ground + 36 Water + 24 Wall + Jolt Drop...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: Procedural Terrain & 3D Mountain Nodes (129x129)")) {
+                requestSpawnStressTerrain = true;
+                settings.panelTerrain = true;
+                PushToast("Terrain Studio Stress Test", "Generating 129x129 Eroded Mountains + 3D Nodes...", 0);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Smart Surface: Stitch All Tagged Groups")) {
@@ -3687,6 +3696,20 @@ void EditorUI::RenderFolderBrowserModal() {
             [this]() { requestRunCollabSelfTest = true; },
             [this](const std::string& title, const std::string& detail, int kind) { PushToast(title, detail, kind); }
         );
+    }
+    if (settings.panelTerrain && terrainGenerator) {
+        auto tAct = terrainPanel.RenderImGui(&settings.panelTerrain, *terrainGenerator, gameObjects, selectedIndex);
+        if (tAct.selectActorIndex >= 0 && tAct.selectActorIndex < static_cast<int>(gameObjects.size())) {
+            selectedIndex = tAct.selectActorIndex;
+            selectedIndices = { tAct.selectActorIndex };
+        }
+        if (tAct.generateRequested) pendingTerrainActions.generateRequested = true;
+        if (tAct.resculptRequested) pendingTerrainActions.resculptRequested = true;
+        if (tAct.clearRequested)    pendingTerrainActions.clearRequested    = true;
+        if (tAct.addNodeRequested) {
+            pendingTerrainActions.addNodeRequested = true;
+            pendingTerrainActions.addNodeShape     = tAct.addNodeShape;
+        }
     }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(
