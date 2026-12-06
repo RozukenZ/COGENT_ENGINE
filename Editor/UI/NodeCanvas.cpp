@@ -769,6 +769,7 @@ float DistPointToCubicBezier(const ImVec2& pt, const ImVec2& p0, const ImVec2& p
         }
     }
 
+#if 0 // [OLD CODE - Upgraded in Fase UI-4 NodeGraphPanel.cpp]
     void NodeCanvas::RenderImGui() {
         namespace Theme = Cogent::Editor::Theme;
         namespace C = Theme::Colors;
@@ -1650,5 +1651,6 @@ float DistPointToCubicBezier(const ImVec2& pt, const ImVec2& p0, const ImVec2& p
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
+#endif // [OLD CODE - Upgraded in Fase UI-4 NodeGraphPanel.cpp]
 
 } // namespace Cogent::Editor::UI

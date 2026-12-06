@@ -102,6 +102,7 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/DockingSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/PropertyInspector.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NodeCanvas.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NodeGraphPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/BlueprintRegistry.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ScriptEditorPanel.hpp

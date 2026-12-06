@@ -52,6 +52,13 @@ namespace Cogent::Editor::UI {
         std::string strVal;
     };
 
+    enum class NodeDebugState : int {
+        None   = 0,
+        Active = 1, // Green #2ECC71 (Running / Active / Success)
+        Error  = 2, // Red   #E74C3C (Error / Failed)
+        Paused = 3  // Gold  #F1C40F / #D4AF37 (Breakpoint / Paused)
+    };
+
     struct EditorNode {
         uint32_t id = 0;
         std::string typeId;           // e.g. "event.tick", "physics.add_impulse"
@@ -61,6 +68,10 @@ namespace Cogent::Editor::UI {
         Vec2 position = { 0.0f, 0.0f }; // Position on infinite canvas
         std::vector<NodePin> inputs;
         std::vector<NodePin> outputs;
+
+        // [FASE UI-4] Live Visual Debugger Metadata (Ref #5)
+        bool           hasBreakpoint = false;
+        NodeDebugState debugState    = NodeDebugState::None;
     };
 
     class NodeCanvas {
@@ -103,8 +114,20 @@ namespace Cogent::Editor::UI {
         // Simulates Canvas UI state
         void RenderMockCanvas() const;
 
-        // Render actual ImGui 2D Interactive Blueprint Studio v2
+        // Render actual ImGui 2D Interactive Node Graph & Live Visual Debugger (Fase UI-4, Ref #5)
         void RenderImGui();
+
+        // Live Visual Debugger Controls (Fase UI-4)
+        void SetLiveDebugActive(bool active) { _liveDebugActive = active; }
+        bool IsLiveDebugActive() const { return _liveDebugActive; }
+        void SetGraphViewMode(int mode) { _graphViewMode = mode; } // 0=Blueprint, 1=Behavior Tree
+        int  GetGraphViewMode() const { return _graphViewMode; }
+        void SetNodeDebugState(uint32_t nodeId, NodeDebugState st) {
+            if (auto* n = FindNode(nodeId)) n->debugState = st;
+        }
+        void ClearAllDebugStates() {
+            for (auto& n : _nodes) n.debugState = NodeDebugState::None;
+        }
 
         EditorNode* FindNode(uint32_t id);
         const EditorNode* FindNode(uint32_t id) const;
@@ -164,6 +187,15 @@ namespace Cogent::Editor::UI {
         bool _lastCompiledOk = true;
         std::string _compileStatusMsg = "Ready";
         std::string _graphName = "PlayerController.bp";
+
+        // [FASE UI-4] Live Visual Debugger, Behavior Tree View & Minimap State
+        bool _liveDebugActive   = true;
+        int  _graphViewMode     = 0;   // 0 = Blueprint Graph, 1 = Behavior Tree Live Debugger
+        bool _showMinimap       = true;
+        int  _btInspectedActor  = -1;
+        std::string _btSelectedNodeName;
+        Vec2 _btScrolling       = { 40.0f, 36.0f };
+        float _btZoom           = 1.0f;
 
         void RefreshPinConnectionFlags();
         bool IsNodeSelected(uint32_t nodeId) const;
