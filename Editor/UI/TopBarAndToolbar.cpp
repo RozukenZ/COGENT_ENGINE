@@ -55,6 +55,8 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     ImGui::DockBuilderDockWindow("Script Editor (.luau)",             dockMain);
     ImGui::DockBuilderDockWindow("Model Import & Skeleton Inspector", dockMain);
     ImGui::DockBuilderDockWindow("Aero & Water Interaction Lab",      dockMain);
+    ImGui::DockBuilderDockWindow("NavMesh & Pathfinding Inspector",   dockMain);
+    ImGui::DockBuilderDockWindow("Animation State Machine",           dockMain);
     ImGui::DockBuilderDockWindow("Scene Hierarchy",                   dockLeft);
     ImGui::DockBuilderDockWindow("Inspector",             dockRight);
     ImGui::DockBuilderDockWindow("Content Browser",       dockDown);
@@ -90,8 +92,10 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     settings.panelNAI            = (mode == WorkspaceMode::AiMl);
     settings.panelAudio          = (mode == WorkspaceMode::AudioVfx);
     settings.panelVFX            = (mode == WorkspaceMode::AudioVfx);
-    settings.panelSkeletonImport = (mode == WorkspaceMode::RigAnim);
-    settings.panelAeroWater      = (mode == WorkspaceMode::World);
+    settings.panelSkeletonImport   = (mode == WorkspaceMode::RigAnim);
+    settings.panelAnimStateMachine = (mode == WorkspaceMode::RigAnim);
+    settings.panelAeroWater        = (mode == WorkspaceMode::World);
+    settings.panelNavMeshDock      = (mode == WorkspaceMode::AiMl);
 
     if (mode == WorkspaceMode::BlueprintCode) {
         activeCenterTab = 1;
@@ -222,6 +226,8 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::Separator();
         ImGui::MenuItem("Model Import & Skeleton Inspector", nullptr, &settings.panelSkeletonImport);
         ImGui::MenuItem("Aero & Water Interaction Lab", nullptr, &settings.panelAeroWater);
+        ImGui::MenuItem("NavMesh & Pathfinding Inspector", nullptr, &settings.panelNavMeshDock);
+        ImGui::MenuItem("Animation State Machine", nullptr, &settings.panelAnimStateMachine);
         ImGui::Separator();
         if (ImGui::MenuItem("Reset Current Workspace Layout")) {
             workspaceLayoutDirty = true;

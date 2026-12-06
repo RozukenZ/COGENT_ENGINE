@@ -4229,6 +4229,19 @@ void EditorUI::RenderFolderBrowserModal() {
         if (awAct.launchWaterLabScene)   pendingWaterActions.spawnWaterLabScene  = true;
         if (awAct.spawnWaterPool)        pendingWaterActions.spawnWaterPool      = true;
     }
+    // [FASE UI-6] Dock #11 NavMesh Inspector & Scene #12 Animation State Machine (Ref #11 & #12)
+    if (settings.panelNavMeshDock && aiNavSystem) {
+        auto nmAct = navMeshDock.RenderImGui(
+            &settings.panelNavMeshDock, deltaTime, *aiNavSystem, gameObjects, settings.showNavGridOverlay,
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+        if (nmAct.bakeNavGridNow)    pendingAIActions.bakeNavGridNow    = true;
+        if (nmAct.spawnAIStressMaze) pendingAIActions.spawnAIStressMaze = true;
+    }
+    if (settings.panelAnimStateMachine) {
+        animStateMachineScene.RenderImGui(
+            &settings.panelAnimStateMachine, deltaTime, animationController, gameObjects, selectedIndex,
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+    }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(
             &showLearnShowcaseModal,

@@ -33,6 +33,8 @@
 #include "UI/NAIPanel.hpp"
 #include "UI/SkeletonImportDock.hpp"
 #include "UI/AeroWaterDock.hpp"
+#include "UI/NavMeshDock.hpp"
+#include "UI/AnimStateMachineScene.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "UI/ThemeComponents.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
@@ -323,6 +325,8 @@ private:
     Cogent::Editor::UI::NAIPanel naiPanel;
     Cogent::Editor::UI::SkeletonImportDock skeletonImportDock;
     Cogent::Editor::UI::AeroWaterDock aeroWaterDock;
+    Cogent::Editor::UI::NavMeshDock navMeshDock;
+    Cogent::Editor::UI::AnimStateMachineScene animStateMachineScene;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack
