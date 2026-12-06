@@ -165,6 +165,20 @@ public:
             if (obj.bodyPartRole != BodyPartRole::None) {
                 out << "BODY_PART " << static_cast<int>(obj.bodyPartRole) << "\n";
             }
+            if (obj.aiAgent.enabled || obj.aiAgent.isAITarget) {
+                out << "AI_AGENT "
+                    << (obj.aiAgent.enabled ? 1 : 0) << " "
+                    << static_cast<int>(obj.aiAgent.mode) << " "
+                    << obj.aiAgent.moveSpeed << " "
+                    << obj.aiAgent.agentRadius << " "
+                    << obj.aiAgent.visionRange << " "
+                    << obj.aiAgent.visionFovDeg << " "
+                    << obj.aiAgent.hearingRange << " "
+                    << (obj.aiAgent.isAITarget ? 1 : 0) << " "
+                    << obj.aiAgent.patrolPointB.x << " "
+                    << obj.aiAgent.patrolPointB.y << " "
+                    << obj.aiAgent.patrolPointB.z << "\n";
+            }
         }
 
         out.close();
@@ -332,6 +346,15 @@ public:
                 int pr = 0;
                 ss >> pr;
                 current.bodyPartRole = static_cast<BodyPartRole>(pr);
+            } else if (tag == "AI_AGENT" && hasCurrent) {
+                int en = 0, md = 1, tgt = 0;
+                ss >> en >> md >> current.aiAgent.moveSpeed >> current.aiAgent.agentRadius
+                   >> current.aiAgent.visionRange >> current.aiAgent.visionFovDeg
+                   >> current.aiAgent.hearingRange >> tgt
+                   >> current.aiAgent.patrolPointB.x >> current.aiAgent.patrolPointB.y >> current.aiAgent.patrolPointB.z;
+                current.aiAgent.enabled    = (en != 0);
+                current.aiAgent.mode       = static_cast<AIBehaviorMode>(md);
+                current.aiAgent.isAITarget = (tgt != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

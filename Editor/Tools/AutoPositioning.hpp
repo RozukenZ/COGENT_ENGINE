@@ -6,6 +6,7 @@
 #include "../../Core/Types.hpp"
 #include "../../Core/Camera.hpp"
 #include "../../Network/CollabProtocol.hpp"
+#include "../../AI/Navigation/NavGrid.hpp"
 #include "../../Vendor/imgui/imgui.h"
 
 namespace Cogent::Editor::Tools {
@@ -131,6 +132,18 @@ public:
         const ImVec2& vpSize,
         int* outClickedRootIdx = nullptr,
         int* outClickedBoneIdx = nullptr
+    );
+
+    // [PHASE I - v0.9.0] Draws baked NavGrid walkable/blocked cells, A* smoothed paths & Vision FOV Cones (Emerald/Crimson)!
+    static void DrawAIVisuals(
+        ImDrawList* dl,
+        const std::vector<GameObject>& objects,
+        const Cogent::AI::NavGrid* navGrid,
+        bool showNavGrid,
+        int selectedIdx,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize
     );
 
     // One-click Canva-style alignment across selected actors (returns true if any moved)

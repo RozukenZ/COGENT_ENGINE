@@ -387,6 +387,56 @@ struct SpringBoneComponent {
     float     currentAngleDeg  = 0.0f;            // Live sway angle for HUD/telemetry
 };
 
+// [PHASE I - v0.9.0-alpha] Built-In Object AI (AIAgentComponent, Async NavGrid A* Pathfinding, RVO & Perception)
+enum class AIBehaviorMode : int {
+    Idle   = 0,
+    Patrol = 1, // Walks back & forth between homePosition and patrolPointB via A* NavGrid
+    Chase  = 2, // Actively pursues targetActorId (or nearest AI Target Beacon) via async A*
+    Flee   = 3, // Evades away from target when inside vision/hearing perception range
+    Guard  = 4, // Holds homePosition; switches to Chase when target enters Vision FOV or Hearing!
+    Wander = 5  // Continuously picks reachable NavGrid waypoints across the map
+};
+
+enum class AIStateRuntime : int {
+    Idle      = 0,
+    Patrolling = 1,
+    Chasing   = 2,
+    Fleeing   = 3,
+    Searching = 4,
+    Arrived   = 5
+};
+
+struct AIAgentComponent {
+    bool           enabled           = false;
+    AIBehaviorMode mode              = AIBehaviorMode::Patrol;
+    float          moveSpeed         = 3.2f;   // Meters/sec
+    float          turnSpeedDeg      = 360.0f; // Degrees/sec
+    float          agentRadius       = 0.45f;  // RVO collision avoidance radius (m)
+    float          visionRange       = 14.0f;  // Vision FOV cone distance (m)
+    float          visionFovDeg      = 110.0f; // Vision cone full angle (degrees)
+    float          hearingRange      = 6.5f;   // Omnidirectional hearing radius (m)
+    int            targetActorId     = -1;     // -1 = auto-target AI_Target actor
+    bool           isAITarget        = false;  // Marks an actor as a detectable Player/Target beacon for AI agents
+    glm::vec3      homePosition      = glm::vec3(0.0f);
+    glm::vec3      patrolPointB      = glm::vec3(8.0f, 0.0f, 0.0f);
+    bool           hasHome           = false;
+    bool           patrolGoingToB    = true;
+    bool           showDebugPath     = true;
+
+    // Live Runtime State (updated by AINavSystem)
+    AIStateRuntime activeState       = AIStateRuntime::Idle;
+    bool           seesTarget        = false;
+    bool           hearsTarget       = false;
+    float          distToTarget      = 999.0f;
+    float          repathTimer       = 0.0f;
+    bool           pathPending       = false;
+    uint32_t       waypointsReached  = 0;
+    glm::vec3      velocity          = glm::vec3(0.0f);
+    glm::vec3      currentGoal       = glm::vec3(0.0f);
+    int            currentWaypoint   = 0;
+    std::vector<glm::vec3> currentPath;
+};
+
 struct PhysicsComponent {
     bool              enabled        = true;
     PhysicsMotionType motionType     = PhysicsMotionType::Dynamic;
@@ -530,6 +580,9 @@ struct GameObject {
     FootContactComponent  footContact{};
     SpringBoneComponent   springBone{};
     BodyPartRole          bodyPartRole = BodyPartRole::None;
+
+    // [PHASE I - v0.9.0-alpha] Built-In Object AI (Async NavGrid A* Pathfinding, RVO Avoidance & Vision/Hearing Perception)
+    AIAgentComponent      aiAgent{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

@@ -1987,6 +1987,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelSkeleton = true;
                 ImGui::SetWindowFocus("Skeleton & Smart Root Studio");
             }
+            if (ImGui::MenuItem("AI Navigation & Perception Studio (Async A* + RVO)")) {
+                settings.panelAI = true;
+                ImGui::SetWindowFocus("AI Navigation & Perception Studio");
+            }
             if (ImGui::MenuItem("Learn & Live Showcase (9 Interactive Demos)")) {
                 showLearnShowcaseModal = true;
             }
@@ -2062,6 +2066,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressSkeleton = true;
                 settings.panelSkeleton = true;
                 PushToast("Skeleton & Rigging Lab", "Spawning Humanoid + Lifeform across Stone/Grass/Water...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: 100 AI Agents Async NavGrid Maze (--stressai)")) {
+                requestSpawnStressAI = true;
+                settings.panelAI = true;
+                PushToast("Built-In AI Maze Stress Test", "Baking NavGrid + Launching 100 Async A* Agents...", 0);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Smart Surface: Stitch All Tagged Groups")) {
@@ -2662,6 +2671,20 @@ void EditorUI::RenderFolderBrowserModal() {
                     selectedIndex = clickedRoot;
                     settings.panelSkeleton = true;
                 }
+            }
+            // [FASE I v0.9.0-alpha] Draw Baked NavGrid Cells, Smoothed A* Paths & Vision FOV Cones
+            if ((settings.showAIDebugOverlay || settings.showNavGridOverlay) && aiNavSystem) {
+                auto navSnap = aiNavSystem->getNavGrid();
+                Cogent::Editor::Tools::AutoPositioning::DrawAIVisuals(
+                    ImGui::GetWindowDrawList(),
+                    gameObjects,
+                    navSnap.get(),
+                    settings.showNavGridOverlay,
+                    selectedIndex,
+                    camera,
+                    viewportOrigin,
+                    imgSize
+                );
             }
         }
 
@@ -3765,6 +3788,47 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
             }
 
+            ImGui::Dummy(ImVec2(0, 6));
+
+            // [PHASE I - v0.9.0-alpha] Built-In Object AI (Pathfinding, RVO Avoidance & Vision/Hearing Perception)
+            if (ImGui::CollapsingHeader("Built-In AI Agent (NavGrid + Perception)",
+                (curObj.aiAgent.enabled || curObj.aiAgent.isAITarget) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::TextColored(C::TextSecondary, "Enable AI Agent");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##AIAgSw", &curObj.aiAgent.enabled)) sceneDirty = true;
+
+                ImGui::TextColored(C::TextSecondary, "Is AI Target Beacon");
+                ImGui::SameLine(136.0f);
+                if (Theme::GoldToggleSwitch("##AITgtSw", &curObj.aiAgent.isAITarget)) sceneDirty = true;
+
+                if (curObj.aiAgent.enabled) {
+                    const char* modeItems[] = { "Idle", "Patrol", "Chase", "Flee", "Guard", "Wander" };
+                    int mv = static_cast<int>(curObj.aiAgent.mode);
+                    ImGui::PushItemWidth(-1.0f);
+                    if (ImGui::Combo("##AIMode", &mv, modeItems, 6)) {
+                        curObj.aiAgent.mode = static_cast<AIBehaviorMode>(mv);
+                        sceneDirty = true;
+                    }
+                    ImGui::TextColored(C::TextSecondary, "Move Speed (m/s)");
+                    if (Theme::GoldSliderFloat("AISpd", &curObj.aiAgent.moveSpeed, 0.5f, 10.0f, "%.2f")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Vision Range (m)");
+                    if (Theme::GoldSliderFloat("AIVisR", &curObj.aiAgent.visionRange, 2.0f, 35.0f, "%.1f m")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Vision FOV (deg)");
+                    if (Theme::GoldSliderFloat("AIFOV", &curObj.aiAgent.visionFovDeg, 20.0f, 240.0f, "%.0f deg")) sceneDirty = true;
+                    ImGui::TextColored(C::TextSecondary, "Hearing Radius (m)");
+                    if (Theme::GoldSliderFloat("AIHear", &curObj.aiAgent.hearingRange, 1.0f, 20.0f, "%.1f m")) sceneDirty = true;
+                    ImGui::PopItemWidth();
+
+                    ImGui::TextColored(curObj.aiAgent.seesTarget ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f) : ImVec4(0.32f, 0.94f, 0.62f, 1.0f),
+                        "State: %s | See:%s | Hear:%s | WPs:%u",
+                        Cogent::AI::AINavSystem::RuntimeStateName(curObj.aiAgent.activeState),
+                        curObj.aiAgent.seesTarget ? "YES" : "no",
+                        curObj.aiAgent.hearsTarget ? "YES" : "no",
+                        curObj.aiAgent.waypointsReached);
+                    if (ImGui::SmallButton("Open AI Studio")) settings.panelAI = true;
+                }
+            }
+
             ImGui::Dummy(ImVec2(0, 14));
             /* [OLD CODE] Single button opened only Asset Importer:
             if (Theme::GoldOutlineButton("+ Add Component", ImVec2(-1.0f, 30.0f), false)) {
@@ -4003,6 +4067,13 @@ void EditorUI::RenderFolderBrowserModal() {
         if (skAct.selectActorIndex     >= 0 && skAct.selectActorIndex < static_cast<int>(gameObjects.size())) {
             selectedIndex = skAct.selectActorIndex;
         }
+    }
+    if (settings.panelAI && aiNavSystem) {
+        auto aiAct = aiPanel.RenderImGui(&settings.panelAI, *aiNavSystem, gameObjects, settings.showAIDebugOverlay, settings.showNavGridOverlay);
+        if (aiAct.spawnAIStressMaze)   pendingAIActions.spawnAIStressMaze   = true;
+        if (aiAct.bakeNavGridNow)      pendingAIActions.bakeNavGridNow      = true;
+        if (aiAct.spawnPatrolAgent)    pendingAIActions.spawnPatrolAgent    = true;
+        if (aiAct.spawnChaserHumanoid) pendingAIActions.spawnChaserHumanoid = true;
     }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(

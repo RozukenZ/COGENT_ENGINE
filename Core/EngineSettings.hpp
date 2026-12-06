@@ -103,6 +103,9 @@ struct EngineSettings {
     bool  panelWater              = false;
     bool  panelSkeleton           = false;
     bool  showSkeletonOverlay     = true;
+    bool  panelAI                 = false;
+    bool  showAIDebugOverlay      = true;
+    bool  showNavGridOverlay      = false;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO

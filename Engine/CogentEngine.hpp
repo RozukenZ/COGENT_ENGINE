@@ -59,6 +59,7 @@
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
 #include "../Animation/SkeletonSystem.hpp"
+#include "../AI/Navigation/AINavSystem.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Renderer/VFX/VFXSystem.hpp"
 #include "../Network/CollabSession.hpp"
@@ -93,7 +94,8 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false);
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false, bool testWater = false);
-    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false, bool testWater = false, bool testSkeleton = false);
+    // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false, bool testWater = false, bool testSkeleton = false);
+    CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false, bool testWater = false, bool testSkeleton = false, bool stressAI = false);
     void run();
 
 private:
@@ -162,6 +164,7 @@ private:
     void spawnStressTestWind();
     void spawnStressTestWater();
     void spawnStressTestSkeleton();
+    void spawnStressTestAI();
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
@@ -295,11 +298,13 @@ private:
     bool startWithTestWind = false;
     bool startWithTestWater = false;
     bool startWithTestSkeleton = false;
+    bool startWithStressAI = false;
     Cogent::Geometry::SmartSurfaceStitcher surfaceStitcher;
     Cogent::Geometry::TerrainGenerator     terrainGenerator;
     Cogent::Physics::WindSystem            windSystem;
     Cogent::Physics::WaterSystem           waterSystem;
     Cogent::Animation::SkeletonSystem      skeletonSystem;
+    Cogent::AI::AINavSystem                aiNavSystem;
     glm::vec3 activeSunDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
 
     // [PHASE 4] Jolt Physics v5.2.0 World & Play-Mode Transform Snapshot

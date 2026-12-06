@@ -114,6 +114,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/WaterPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.hpp
@@ -125,6 +127,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.cpp
@@ -198,6 +204,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
     "${CMAKE_CURRENT_SOURCE_DIR}/Scripting"
     "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/AI"
     "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Network"
     "${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer"
@@ -282,6 +289,8 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp
@@ -302,6 +311,7 @@ target_include_directories(COGENT_Runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Geometry"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
     "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/AI"
     "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Optimization"
     "${CMAKE_CURRENT_SOURCE_DIR}/Runtime"

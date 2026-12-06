@@ -126,6 +126,10 @@ namespace Cogent::Threading {
             return _totalJobsExecuted.load(std::memory_order_relaxed);
         }
 
+        bool IsInitialized() const {
+            return _initialized;
+        }
+
     private:
         JobSystem() : _initialized(false), _shutDown(false), _activeJobs(0), _totalJobsExecuted(0) {}
         ~JobSystem() { Shutdown(); }

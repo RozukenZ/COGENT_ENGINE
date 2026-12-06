@@ -1,0 +1,98 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <vector>
+#include <memory>
+#include <mutex>
+#include <atomic>
+#include <cstdint>
+#include <glm/glm.hpp>
+#include "../../Core/Types.hpp"
+#include "NavGrid.hpp"
+
+namespace Cogent::AI {
+
+struct AINavConfig {
+    bool  enabled               = true;
+    bool  asyncJobPathfinding   = true;  // Offload A* path batches onto Cogent::Threading::JobSystem workers!
+    float cellSize              = 0.75f; // Auto-baked NavGrid resolution (m)
+    float repathIntervalSec     = 0.75f; // Re-evaluate moving target paths smoothly
+    float rvoSeparationWeight   = 2.6f;  // Reciprocal Velocity Obstacle crowd avoidance strength
+    int   maxRepathsPerFrame    = 24;    // Smooth amortized cap per frame
+};
+
+struct AINavTelemetry {
+    uint32_t activeAgents         = 0;
+    uint32_t navTotalCells        = 0;
+    uint32_t navWalkableCells     = 0;
+    uint32_t navBlockedCells      = 0;
+    float    navBakeMs            = 0.0f;
+    uint64_t pathsSolvedTotal     = 0;
+    uint64_t asyncJobsDispatched  = 0;
+    uint32_t agentsSeeingTarget   = 0;
+    uint32_t agentsHearingTarget  = 0;
+    uint64_t totalWaypointsReached = 0;
+    float    lastTickMs           = 0.0f;
+};
+
+// ============================================================================
+// [PHASE I - v0.9.0-alpha] Built-In Object AI System
+// Auto-Baked NavGrid + Async JobSystem A* + Funnel Smoothing + RVO + Perception
+// ============================================================================
+class AINavSystem {
+public:
+    AINavSystem();
+    ~AINavSystem();
+
+    static const char* BehaviorModeName(AIBehaviorMode m);
+    static const char* RuntimeStateName(AIStateRuntime s);
+
+    // Rebuilds NavGrid snapshot from scene Ground/Terrain/Walls/Water (thread-safe shared_ptr swap!)
+    void bakeNavGrid(
+        const std::vector<GameObject>& objects,
+        const Cogent::Geometry::TerrainGenerator* terrain = nullptr
+    );
+
+    void resetTelemetry();
+
+    // Steps Perception (Vision FOV + Wall LOS + Hearing), Async A* Pathfinding,
+    // Spatial-Hash RVO Crowd Avoidance, and Actor Movement (plus Skeleton sync if present!)
+    void update(
+        float deltaTime,
+        bool isPlaying,
+        std::vector<GameObject>& objects,
+        const Cogent::Geometry::TerrainGenerator* terrain = nullptr
+    );
+
+    AINavConfig& GetConfig() { return m_config; }
+    const AINavConfig& GetConfig() const { return m_config; }
+    const AINavTelemetry& GetTelemetry() const { return m_telemetry; }
+    std::shared_ptr<const NavGrid> getNavGrid() const { return m_navGrid; }
+
+private:
+    struct PathRequest {
+        int       actorId = -1;
+        glm::vec3 start{0.0f};
+        glm::vec3 goal{0.0f};
+    };
+
+    struct PathResult {
+        int                    actorId = -1;
+        bool                   success = false;
+        std::vector<glm::vec3> path;
+    };
+
+    AINavConfig                    m_config{};
+    AINavTelemetry                 m_telemetry{};
+    std::shared_ptr<NavGrid>       m_navGrid;
+    AStarScratch                   m_syncScratch;
+
+    std::mutex                     m_resultsMutex;
+    std::vector<PathResult>        m_completedPaths;
+    std::atomic<uint32_t>          m_pendingJobs{0};
+    uint32_t                       m_frameSeed = 1u;
+};
+
+} // namespace Cogent::AI

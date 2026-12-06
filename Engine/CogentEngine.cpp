@@ -58,7 +58,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton, bool stressAI)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -82,9 +83,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestTerrain(testTerrain),
       startWithTestWind(testWind),
       startWithTestWater(testWater),
-      startWithTestSkeleton(testSkeleton)
+      startWithTestSkeleton(testSkeleton),
+      startWithStressAI(stressAI)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || testWater || testSkeleton || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || testWater || testSkeleton || stressAI || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -565,6 +567,7 @@ void CogentEngine::initResources() {
     editorUI.windSystem        = &windSystem;
     editorUI.waterSystem       = &waterSystem;
     editorUI.skeletonSystem    = &skeletonSystem;
+    editorUI.aiNavSystem       = &aiNavSystem;
     Cogent::Physics::WaterSystem::EnsureSplashAudioAsset("AudioAssets/WaterSplash_3D.wav");
     Cogent::Animation::SkeletonSystem::EnsureFootstepAudioAssets();
 
@@ -602,6 +605,8 @@ void CogentEngine::initResources() {
         spawnStressTestWater();
     } else if (startWithTestSkeleton) {
         spawnStressTestSkeleton();
+    } else if (startWithStressAI) {
+        spawnStressTestAI();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -2773,6 +2778,196 @@ void CogentEngine::spawnStressTestSkeleton() {
     LOG_INFO("Phase H Skeleton & Smart Root Lab Ready: 6 Humanoids + 2 Lifeforms across Stone/Grass/Wood/Water with FootContact SFX & SpringBone Wind.");
 }
 
+void CogentEngine::spawnStressTestAI() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+    selectedObjectIndex = -1;
+    aiNavSystem.resetTelemetry();
+    skeletonSystem.resetStats();
+
+    // 1. Tactical Arena Floor (48m x 48m)
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& fl = gameObjects.back();
+        fl.name = "AI_Arena_Floor";
+        fl.model = glm::scale(glm::mat4(1.0f), glm::vec3(4.8f, 4.8f, 1.0f));
+        fl.localModel = fl.model; fl.prevModel = fl.model;
+        fl.color = glm::vec4(0.14f, 0.16f, 0.20f, 1.0f);
+        fl.metallic = 0.08f; fl.roughness = 0.78f;
+        fl.surface.tag = SurfaceTagType::Ground;
+        fl.surface.materialTag = "Stone";
+        fl.physics.motionType = PhysicsMotionType::Static;
+        fl.buoyancy.enabled = false;
+    }
+
+    // 2. Interior Tactical Maze Walls (24 symmetric walls with open corridors so A* paths weave cleanly!)
+    struct WallSpec { float x, y, sx, sy; };
+    const WallSpec walls[] = {
+        { -14.0f,  -8.0f, 1.2f, 10.0f }, { -14.0f,   8.0f, 1.2f, 10.0f },
+        {  14.0f,  -8.0f, 1.2f, 10.0f }, {  14.0f,   8.0f, 1.2f, 10.0f },
+        {  -7.0f, -14.0f, 9.0f,  1.2f }, {   7.0f, -14.0f, 9.0f,  1.2f },
+        {  -7.0f,  14.0f, 9.0f,  1.2f }, {   7.0f,  14.0f, 9.0f,  1.2f },
+        {  -6.5f,  -5.5f, 1.2f,  7.0f }, {   6.5f,  -5.5f, 1.2f,  7.0f },
+        {  -6.5f,   5.5f, 1.2f,  7.0f }, {   6.5f,   5.5f, 1.2f,  7.0f },
+        {   0.0f,  -8.5f, 7.0f,  1.2f }, {   0.0f,   8.5f, 7.0f,  1.2f },
+        { -10.5f,   0.0f, 4.5f,  1.2f }, {  10.5f,   0.0f, 4.5f,  1.2f },
+        {   0.0f,   0.0f, 2.2f,  2.2f }, // Center Tactical Pillar
+    };
+    int wi = 0;
+    for (const auto& ws : walls) {
+        spawnObject(MESH_CUBE, glm::vec3(ws.x, ws.y, 1.1f));
+        auto& w = gameObjects.back();
+        w.name = "MazeWall_" + std::to_string(wi++);
+        w.model = glm::translate(glm::mat4(1.0f), glm::vec3(ws.x, ws.y, 1.1f))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(ws.sx, ws.sy, 2.2f));
+        w.localModel = w.model; w.prevModel = w.model;
+        w.color = glm::vec4(0.28f, 0.31f, 0.38f, 1.0f);
+        w.metallic = 0.22f; w.roughness = 0.55f;
+        w.surface.tag = SurfaceTagType::Wall;
+        w.physics.motionType = PhysicsMotionType::Static;
+        w.buoyancy.enabled = false;
+    }
+
+    // 3. Moving Golden AI Target Beacon (Player/Objective surrogate orbiting the inner corridor!)
+    spawnObject(MESH_SPHERE, glm::vec3(3.5f, 0.0f, 0.85f));
+    int targetId = -1;
+    {
+        auto& tgt = gameObjects.back();
+        tgt.name = "AI_Target_Beacon";
+        targetId = tgt.id;
+        tgt.model = glm::translate(glm::mat4(1.0f), glm::vec3(3.5f, 0.0f, 0.85f))
+                  * glm::scale(glm::mat4(1.0f), glm::vec3(0.95f));
+        tgt.localModel = tgt.model; tgt.prevModel = tgt.model;
+        tgt.color = glm::vec4(1.0f, 0.82f, 0.20f, 1.0f);
+        tgt.emissive = 4.2f;
+        tgt.metallic = 0.7f; tgt.roughness = 0.2f;
+        tgt.physics.enabled = false;
+        tgt.buoyancy.enabled = false;
+        tgt.aiAgent.isAITarget = true;
+    }
+
+    // 4. Auto-Bake NavGrid BEFORE placing 100 agents so every single agent spawns on a verified walkable cell!
+    aiNavSystem.GetConfig().enabled = true;
+    aiNavSystem.GetConfig().asyncJobPathfinding = true;
+    aiNavSystem.GetConfig().cellSize = 0.75f;
+    aiNavSystem.GetConfig().maxRepathsPerFrame = 32;
+    aiNavSystem.bakeNavGrid(gameObjects, &terrainGenerator);
+    auto navSnap = aiNavSystem.getNavGrid();
+
+    // 5. Spawn 100 AI Agents (4 Articulated Humanoid Squad Leaders + 96 Tactical Capsule Agents!)
+    auto spawnRigChild = [this](int meshID, const glm::vec3& pos, const std::string& nm, int parentId) -> int {
+        spawnObject(meshID, pos);
+        int idx = static_cast<int>(gameObjects.size()) - 1;
+        gameObjects[idx].name = nm;
+        gameObjects[idx].parentId = parentId;
+        gameObjects[idx].physics.enabled = false;
+        gameObjects[idx].buoyancy.enabled = false;
+        return idx;
+    };
+
+    for (int i = 0; i < 100; ++i) {
+        glm::vec3 spawnPos = navSnap->sampleWalkablePoint(static_cast<uint32_t>(i * 73 + 11));
+        glm::vec3 patrolB  = navSnap->sampleWalkablePoint(static_cast<uint32_t>(i * 197 + 43));
+
+        AIBehaviorMode mode = AIBehaviorMode::Patrol;
+        glm::vec4 col(0.20f, 0.78f, 0.96f, 1.0f); // Cyan = Patrol/Wander
+        if (i < 24) {
+            mode = AIBehaviorMode::Chase;
+            col  = glm::vec4(0.92f, 0.24f, 0.26f, 1.0f); // Crimson = Chaser
+        } else if (i < 36) {
+            mode = AIBehaviorMode::Guard;
+            col  = glm::vec4(0.95f, 0.74f, 0.18f, 1.0f); // Gold = Guard
+        } else if (i < 44) {
+            mode = AIBehaviorMode::Flee;
+            col  = glm::vec4(0.32f, 0.90f, 0.56f, 1.0f); // Emerald = Flee
+        } else if (i < 72) {
+            mode = AIBehaviorMode::Patrol;
+            col  = glm::vec4(0.24f, 0.72f, 0.96f, 1.0f);
+        } else {
+            mode = AIBehaviorMode::Wander;
+            col  = glm::vec4(0.68f, 0.48f, 0.96f, 1.0f); // Violet = Wander
+        }
+
+        if (i < 4) {
+            // 4 Articulated Humanoid AI Squad Leaders (Fase H + Fase I synergy!)
+            spawnObject(MESH_EMPTY, glm::vec3(spawnPos.x, spawnPos.y, 0.0f));
+            int rIdx = static_cast<int>(gameObjects.size()) - 1;
+            auto& ag = gameObjects[rIdx];
+            ag.name = "AI_Humanoid_Leader_" + std::to_string(i);
+            ag.physics.enabled = false;
+            ag.buoyancy.enabled = false;
+            ag.skeleton.enabled = true;
+            ag.skeleton.archetype = RigArchetype::Humanoid;
+            ag.skeleton.animState = SkeletonAnimState::Walk;
+            ag.skeleton.autoWalk = false;
+            ag.skeleton.showSkeletonInVP = false; // Keep AI path overlay uncluttered
+            ag.aiAgent.enabled = true;
+            ag.aiAgent.mode = mode;
+            ag.aiAgent.moveSpeed = 3.4f;
+            ag.aiAgent.visionRange = 16.0f;
+            ag.aiAgent.visionFovDeg = 125.0f;
+            ag.aiAgent.hearingRange = 7.5f;
+            ag.aiAgent.targetActorId = targetId;
+            ag.aiAgent.homePosition = spawnPos;
+            ag.aiAgent.patrolPointB = patrolB;
+            ag.aiAgent.hasHome = true;
+            Cogent::Animation::SkeletonSystem::BuildArticulatedCharacter(rIdx, gameObjects, spawnRigChild);
+        } else {
+            spawnObject(MESH_CAPSULE, glm::vec3(spawnPos.x, spawnPos.y, 0.65f));
+            auto& ag = gameObjects.back();
+            ag.name = "AI_Agent_" + std::to_string(i);
+            ag.model = glm::translate(glm::mat4(1.0f), glm::vec3(spawnPos.x, spawnPos.y, 0.65f))
+                     * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f, 0.55f, 0.65f));
+            ag.localModel = ag.model; ag.prevModel = ag.model;
+            ag.color = col;
+            ag.metallic = 0.25f; ag.roughness = 0.45f;
+            ag.physics.enabled = false; // Driven cleanly by AINavSystem + RVO
+            ag.buoyancy.enabled = false;
+            ag.aiAgent.enabled = true;
+            ag.aiAgent.mode = mode;
+            ag.aiAgent.moveSpeed = 2.8f + static_cast<float>(i % 5) * 0.32f;
+            ag.aiAgent.visionRange = 14.5f;
+            ag.aiAgent.visionFovDeg = 115.0f;
+            ag.aiAgent.hearingRange = 6.5f;
+            ag.aiAgent.targetActorId = targetId;
+            ag.aiAgent.homePosition = spawnPos;
+            ag.aiAgent.patrolPointB = patrolB;
+            ag.aiAgent.hasHome = true;
+        }
+    }
+
+    // 6. Directional Sun
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 22.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.8f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(35.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(42.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 22.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    editorUI.settings.panelAI = true;
+    editorUI.settings.showAIDebugOverlay = true;
+    editorUI.settings.showNavGridOverlay = false;
+    editorUI.isPlaying = true;
+
+    mainCamera.position = glm::vec3(0.0f, -29.0f, 24.0f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -40.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+
+    const auto& nt = aiNavSystem.GetTelemetry();
+    LOG_INFO("Phase I Built-In AI Maze Ready: 100 AI Agents (4 Humanoid Leaders + 96 Agents), NavGrid=" +
+             std::to_string(nt.navTotalCells) + " cells (" + std::to_string(nt.navWalkableCells) + " walkable, bake=" +
+             std::to_string(nt.navBakeMs) + "ms).");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -3069,6 +3264,61 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestSpawnStressSkeleton) {
             editorUI.requestSpawnStressSkeleton = false;
             spawnStressTestSkeleton();
+        }
+        if (editorUI.requestSpawnStressAI) {
+            editorUI.requestSpawnStressAI = false;
+            spawnStressTestAI();
+        }
+        {
+            auto aiAct = editorUI.pendingAIActions;
+            editorUI.pendingAIActions = {};
+            if (aiAct.spawnAIStressMaze) {
+                spawnStressTestAI();
+                editorUI.NotifyToast("100-Agent AI Maze", "Async NavGrid A* + RVO + Perception Live", 0);
+            }
+            if (aiAct.bakeNavGridNow) {
+                aiNavSystem.bakeNavGrid(gameObjects, &terrainGenerator);
+                const auto& nt = aiNavSystem.GetTelemetry();
+                editorUI.NotifyToast("NavGrid Baked", std::to_string(nt.navWalkableCells) + " walkable / " + std::to_string(nt.navBlockedCells) + " wall cells", 0);
+            }
+            if (aiAct.spawnPatrolAgent || aiAct.spawnChaserHumanoid) {
+                glm::vec3 spPos = mainCamera.position + mainCamera.front * 6.0f;
+                spPos.z = 0.0f;
+                if (aiAct.spawnChaserHumanoid) {
+                    auto spawnRigChild = [this](int meshID, const glm::vec3& pos, const std::string& nm, int parentId) -> int {
+                        spawnObject(meshID, pos);
+                        int idx = static_cast<int>(gameObjects.size()) - 1;
+                        gameObjects[idx].name = nm;
+                        gameObjects[idx].parentId = parentId;
+                        gameObjects[idx].physics.enabled = false;
+                        gameObjects[idx].buoyancy.enabled = false;
+                        return idx;
+                    };
+                    spawnObject(MESH_EMPTY, spPos);
+                    int rIdx = static_cast<int>(gameObjects.size()) - 1;
+                    auto& ag = gameObjects[rIdx];
+                    ag.name = "AI_Humanoid_" + std::to_string(ag.id);
+                    ag.physics.enabled = false; ag.buoyancy.enabled = false;
+                    ag.skeleton.enabled = true; ag.skeleton.archetype = RigArchetype::Humanoid;
+                    ag.skeleton.autoWalk = false;
+                    ag.aiAgent.enabled = true; ag.aiAgent.mode = AIBehaviorMode::Chase;
+                    Cogent::Animation::SkeletonSystem::BuildArticulatedCharacter(rIdx, gameObjects, spawnRigChild);
+                    selectedObjectIndex = rIdx;
+                } else {
+                    spawnObject(MESH_CAPSULE, glm::vec3(spPos.x, spPos.y, 0.65f));
+                    auto& ag = gameObjects.back();
+                    ag.name = "AI_Patrol_" + std::to_string(ag.id);
+                    ag.color = glm::vec4(0.22f, 0.78f, 0.96f, 1.0f);
+                    ag.physics.enabled = false; ag.buoyancy.enabled = false;
+                    ag.aiAgent.enabled = true; ag.aiAgent.mode = AIBehaviorMode::Patrol;
+                    ag.aiAgent.homePosition = spPos;
+                    ag.aiAgent.patrolPointB = spPos + glm::vec3(8.0f, 0.0f, 0.0f);
+                    ag.aiAgent.hasHome = true;
+                    selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                }
+                aiNavSystem.bakeNavGrid(gameObjects, &terrainGenerator);
+                editorUI.NotifyToast("AI Agent Spawned", "Ready for Async NavGrid A* navigation", 0);
+            }
         }
         {
             auto skAct = editorUI.pendingSkeletonActions;
@@ -3412,6 +3662,47 @@ void CogentEngine::mainLoop() {
                     }
                 }
             );
+
+            // [PHASE I - v0.9.0] Built-In Object AI (Async NavGrid A*, Funnel Smoothing, RVO Crowd & Vision/Hearing Perception)
+            if (editorUI.isPlaying) {
+                static float aiBeaconTime = 0.0f;
+                aiBeaconTime += std::clamp(deltaTime, 0.0005f, 0.05f);
+                for (auto& o : gameObjects) {
+                    if (o.aiAgent.isAITarget && o.name == "AI_Target_Beacon") {
+                        // Orbit smoothly along the clear inner corridor ring (radius 4.0m around center pillar)
+                        float bx = std::cos(aiBeaconTime * 0.65f) * 4.2f;
+                        float by = std::sin(aiBeaconTime * 0.65f) * 4.2f;
+                        o.prevModel = o.model;
+                        o.model = glm::translate(glm::mat4(1.0f), glm::vec3(bx, by, 0.85f + 0.15f * std::sin(aiBeaconTime * 3.0f)))
+                                * glm::scale(glm::mat4(1.0f), glm::vec3(0.95f));
+                        o.localModel = o.model;
+                    }
+                }
+            }
+            aiNavSystem.update(deltaTime, editorUI.isPlaying, gameObjects, &terrainGenerator);
+
+            if (startWithStressAI) {
+                static float aiLogAccum = 0.0f;
+                static uint32_t aiFrames = 0;
+                aiLogAccum += deltaTime;
+                aiFrames++;
+                if (aiLogAccum >= 1.0f) {
+                    const auto& at = aiNavSystem.GetTelemetry();
+                    char aib[320];
+                    snprintf(aib, sizeof(aib),
+                        "[TEST-AI] FPS=%d | Agents=%u | NavCells=%u (Walk=%u, Block=%u, Bake=%.2fms) | PathsSolved=%llu | AsyncJobs=%llu | Seeing=%u | Hearing=%u | Waypoints=%llu | AITickMs=%.3f",
+                        static_cast<int>(static_cast<float>(aiFrames) / aiLogAccum),
+                        at.activeAgents, at.navTotalCells, at.navWalkableCells, at.navBlockedCells, at.navBakeMs,
+                        static_cast<unsigned long long>(at.pathsSolvedTotal),
+                        static_cast<unsigned long long>(at.asyncJobsDispatched),
+                        at.agentsSeeingTarget, at.agentsHearingTarget,
+                        static_cast<unsigned long long>(at.totalWaypointsReached),
+                        at.lastTickMs);
+                    LOG_INFO(std::string(aib));
+                    aiLogAccum = 0.0f;
+                    aiFrames = 0;
+                }
+            }
 
             // [PHASE H - v0.8.0] Humanoid/Lifeform Skeleton Solver, FootContact Sound Detector & SpringBone Wind
             skeletonSystem.update(
