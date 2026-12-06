@@ -28,5 +28,7 @@ D:\MyProject\Backup_COGENT_ENGINE\Geometry\SmartSurfaceStitcher.cpp;D:\MyProject
 D:\MyProject\Backup_COGENT_ENGINE\Geometry\TerrainGenerator.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\TerrainGenerator.obj
 D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\PhysicsWorld.obj
 D:\MyProject\Backup_COGENT_ENGINE\Physics\WindSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\WindSystem.obj
+D:\MyProject\Backup_COGENT_ENGINE\Physics\WaterSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\WaterSystem.obj
+D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\SkeletonSystem.obj
 D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\AudioEngine.obj
 D:\MyProject\Backup_COGENT_ENGINE\Optimization\PlayAutoOptimizer.cpp;D:\MyProject\Backup_COGENT_ENGINE\build\COGENT_Runtime.dir\Release\PlayAutoOptimizer.obj

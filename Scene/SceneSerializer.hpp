@@ -121,6 +121,50 @@ public:
                     << obj.wind.surfaceArea << " "
                     << (obj.wind.sleepOffCamera ? 1 : 0) << "\n";
             }
+            if (obj.waterVolume.enabled) {
+                out << "WATER_VOL "
+                    << obj.waterVolume.density << " "
+                    << obj.waterVolume.waveAmplitude << " "
+                    << obj.waterVolume.waveLength << " "
+                    << obj.waterVolume.waveSpeed << " "
+                    << obj.waterVolume.waterDrag << " "
+                    << obj.waterVolume.angularDrag << " "
+                    << obj.waterVolume.flowVelocity.x << " "
+                    << obj.waterVolume.flowVelocity.y << "\n";
+            }
+            if (!obj.buoyancy.enabled || std::abs(obj.buoyancy.buoyancyFactor - 1.45f) > 0.01f || !obj.buoyancy.multiPointHull) {
+                out << "BUOYANCY "
+                    << (obj.buoyancy.enabled ? 1 : 0) << " "
+                    << obj.buoyancy.buoyancyFactor << " "
+                    << (obj.buoyancy.multiPointHull ? 1 : 0) << "\n";
+            }
+            if (obj.skeleton.enabled) {
+                out << "SKELETON "
+                    << static_cast<int>(obj.skeleton.archetype) << " "
+                    << static_cast<int>(obj.skeleton.animState) << " "
+                    << obj.skeleton.heightMeters << " "
+                    << obj.skeleton.moveSpeed << " "
+                    << (obj.skeleton.autoWalk ? 1 : 0) << " "
+                    << (obj.skeleton.showSkeletonInVP ? 1 : 0) << "\n";
+            }
+            if (obj.footContact.enabled) {
+                out << "FOOT_CONTACT "
+                    << (obj.footContact.isLeftFoot ? 1 : 0) << " "
+                    << obj.footContact.triggerHeight << " "
+                    << obj.footContact.cooldownSec << " "
+                    << obj.footContact.volume << "\n";
+            }
+            if (obj.springBone.enabled) {
+                out << "SPRING_BONE "
+                    << static_cast<int>(obj.springBone.partRole) << " "
+                    << obj.springBone.stiffness << " "
+                    << obj.springBone.damping << " "
+                    << obj.springBone.windInfluence << " "
+                    << obj.springBone.maxAngleDeg << "\n";
+            }
+            if (obj.bodyPartRole != BodyPartRole::None) {
+                out << "BODY_PART " << static_cast<int>(obj.bodyPartRole) << "\n";
+            }
         }
 
         out.close();
@@ -254,6 +298,40 @@ public:
                 current.wind.enabled        = true;
                 current.wind.materialType   = static_cast<WindMaterialType>(mt);
                 current.wind.sleepOffCamera = (slp != 0);
+            } else if (tag == "WATER_VOL" && hasCurrent) {
+                ss >> current.waterVolume.density >> current.waterVolume.waveAmplitude
+                   >> current.waterVolume.waveLength >> current.waterVolume.waveSpeed
+                   >> current.waterVolume.waterDrag >> current.waterVolume.angularDrag
+                   >> current.waterVolume.flowVelocity.x >> current.waterVolume.flowVelocity.y;
+                current.waterVolume.enabled = true;
+            } else if (tag == "BUOYANCY" && hasCurrent) {
+                int en = 1, mp = 1;
+                ss >> en >> current.buoyancy.buoyancyFactor >> mp;
+                current.buoyancy.enabled        = (en != 0);
+                current.buoyancy.multiPointHull = (mp != 0);
+            } else if (tag == "SKELETON" && hasCurrent) {
+                int arch = 1, anim = 1, aw = 0, show = 1;
+                ss >> arch >> anim >> current.skeleton.heightMeters >> current.skeleton.moveSpeed >> aw >> show;
+                current.skeleton.enabled          = true;
+                current.skeleton.archetype        = static_cast<RigArchetype>(arch);
+                current.skeleton.animState        = static_cast<SkeletonAnimState>(anim);
+                current.skeleton.autoWalk         = (aw != 0);
+                current.skeleton.showSkeletonInVP = (show != 0);
+            } else if (tag == "FOOT_CONTACT" && hasCurrent) {
+                int lf = 1;
+                ss >> lf >> current.footContact.triggerHeight >> current.footContact.cooldownSec >> current.footContact.volume;
+                current.footContact.enabled    = true;
+                current.footContact.isLeftFoot = (lf != 0);
+            } else if (tag == "SPRING_BONE" && hasCurrent) {
+                int pr = static_cast<int>(BodyPartRole::Hair);
+                ss >> pr >> current.springBone.stiffness >> current.springBone.damping
+                   >> current.springBone.windInfluence >> current.springBone.maxAngleDeg;
+                current.springBone.enabled  = true;
+                current.springBone.partRole = static_cast<BodyPartRole>(pr);
+            } else if (tag == "BODY_PART" && hasCurrent) {
+                int pr = 0;
+                ss >> pr;
+                current.bodyPartRole = static_cast<BodyPartRole>(pr);
             }
         }
         if (hasCurrent) loaded.push_back(current);

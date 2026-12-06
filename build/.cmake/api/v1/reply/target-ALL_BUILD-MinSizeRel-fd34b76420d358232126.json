@@ -1,0 +1,215 @@
+{
+	"backtrace" : 0,
+	"backtraceGraph" : 
+	{
+		"commands" : [],
+		"files" : 
+		[
+			"CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			}
+		]
+	},
+	"codemodelVersion" : 
+	{
+		"major" : 2,
+		"minor" : 9
+	},
+	"dependencies" : 
+	[
+		{
+			"id" : "Luau.Common::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "test_nvs::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_analyzer::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "Luau.Ast::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "test_telemetry::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_has::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "Jolt::@340409a64d94a5a9f8c5"
+		},
+		{
+			"id" : "test_glfw::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_cts::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "COGENT_Engine::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "CogentRelayServer::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "COGENT_Runtime::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_res::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_visibility::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_ai::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_performance::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_raytracing::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_nai_runtime::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_framegen::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Require::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Inliner::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Analysis::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Config::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "isocline::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df"
+		}
+	],
+	"id" : "ALL_BUILD::@6890427a1f51a3e7e1df",
+	"isGeneratorProvided" : true,
+	"name" : "ALL_BUILD",
+	"orderDependencies" : 
+	[
+		{
+			"id" : "Luau.Common::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.CLI.lib::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "test_nvs::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_analyzer::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "Luau.Ast::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "test_telemetry::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_has::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "Jolt::@340409a64d94a5a9f8c5"
+		},
+		{
+			"id" : "test_glfw::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_cts::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "COGENT_Engine::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "CogentRelayServer::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "COGENT_Runtime::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_res::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_visibility::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_ai::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_performance::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_raytracing::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_nai_runtime::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "test_framegen::@6890427a1f51a3e7e1df"
+		},
+		{
+			"id" : "Luau.CodeGen::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Require::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Inliner::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Analysis::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "Luau.Config::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "isocline::@2dd8898b6a17c2d98310"
+		}
+	],
+	"paths" : 
+	{
+		"build" : ".",
+		"source" : "."
+	},
+	"sources" : [],
+	"type" : "UTILITY"
+}

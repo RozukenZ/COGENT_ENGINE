@@ -100,6 +100,9 @@ struct EngineSettings {
     bool  panelCollab             = true;
     bool  panelTerrain            = false;
     bool  panelWind               = false;
+    bool  panelWater              = false;
+    bool  panelSkeleton           = false;
+    bool  showSkeletonOverlay     = true;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO

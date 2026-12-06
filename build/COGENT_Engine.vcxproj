@@ -440,6 +440,10 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\TerrainPanel.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WindPanel.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WindPanel.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WaterPanel.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\WaterPanel.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\SkeletonPanel.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Editor\UI\SkeletonPanel.hpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabProtocol.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Network\CollabSession.hpp" />
@@ -449,6 +453,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Renderer\VFX\VFXSystem.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\AnimationClip.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\AnimationClip.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Scripting\BlueprintRuntime.cpp" />
@@ -468,6 +474,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\PhysicsWorld.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WindSystem.cpp" />
     <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WindSystem.hpp" />
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WaterSystem.cpp" />
+    <ClInclude Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WaterSystem.hpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\RayTracing\RayTracer.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Engine\CogentEngine.cpp" />
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Core\Graphics\GraphicsDevice.cpp" />

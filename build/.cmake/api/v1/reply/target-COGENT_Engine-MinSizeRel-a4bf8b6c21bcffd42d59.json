@@ -1,0 +1,1527 @@
+{
+	"artifacts" : 
+	[
+		{
+			"path" : "MinSizeRel/COGENT_Engine.exe"
+		},
+		{
+			"path" : "MinSizeRel/COGENT_Engine.pdb"
+		}
+	],
+	"backtrace" : 1,
+	"backtraceGraph" : 
+	{
+		"commands" : 
+		[
+			"add_executable",
+			"target_link_libraries",
+			"add_compile_definitions",
+			"target_include_directories"
+		],
+		"files" : 
+		[
+			"CMakeLists.txt",
+			"Vendor/luau/CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 176,
+				"parent" : 0
+			},
+			{
+				"command" : 1,
+				"file" : 0,
+				"line" : 222,
+				"parent" : 0
+			},
+			{
+				"file" : 1
+			},
+			{
+				"command" : 1,
+				"file" : 1,
+				"line" : 119,
+				"parent" : 3
+			},
+			{
+				"command" : 1,
+				"file" : 1,
+				"line" : 138,
+				"parent" : 3
+			},
+			{
+				"command" : 2,
+				"file" : 0,
+				"line" : 9,
+				"parent" : 0
+			},
+			{
+				"command" : 3,
+				"file" : 0,
+				"line" : 180,
+				"parent" : 0
+			}
+		]
+	},
+	"codemodelVersion" : 
+	{
+		"major" : 2,
+		"minor" : 9
+	},
+	"compileDependencies" : 
+	[
+		{
+			"backtrace" : 2,
+			"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Jolt::@340409a64d94a5a9f8c5"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		}
+	],
+	"compileGroups" : 
+	[
+		{
+			"compileCommandFragments" : 
+			[
+				{
+					"fragment" : "/DWIN32 /D_WINDOWS /GR /EHsc /O1 /Ob1 /DNDEBUG -std:c++17 -MD"
+				},
+				{
+					"backtrace" : 2,
+					"fragment" : "/arch:AVX2"
+				}
+			],
+			"defines" : 
+			[
+				{
+					"backtrace" : 2,
+					"define" : "JPH_OBJECT_STREAM"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_AVX"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_AVX2"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_F16C"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_FMADD"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_LZCNT"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_SSE4_1"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_SSE4_2"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_TZCNT"
+				},
+				{
+					"backtrace" : 6,
+					"define" : "_CRT_SECURE_NO_WARNINGS"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "_HAS_EXCEPTIONS=0"
+				}
+			],
+			"includes" : 
+			[
+				{
+					"backtrace" : 7,
+					"path" : "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/SDK/tinyobjloader"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/SDK/GLM"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Core"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Core/Graphics"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Renderer"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Renderer/Graph"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Renderer/VFX"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Resources"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/imgui"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/ImGuizmo"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Editor"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Scene"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Geometry"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/RayTracing"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Physics"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Scripting"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Animation"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Audio"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Network"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Tools/CogentRelayServer"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Optimization"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Tools"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/miniaudio"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Engine"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/VMA"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/ufbx"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/cgltf"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/JoltPhysics/Build/.."
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Compiler/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Ast/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Common/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Bytecode/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/VM/include"
+				},
+				{
+					"backtrace" : 7,
+					"isSystem" : true,
+					"path" : "D:/SDK/Vulkan/include"
+				}
+			],
+			"language" : "CXX",
+			"languageStandard" : 
+			{
+				"backtraces" : 
+				[
+					2
+				],
+				"standard" : "17"
+			},
+			"sourceIndexes" : 
+			[
+				0,
+				1,
+				2,
+				3,
+				5,
+				7,
+				8,
+				9,
+				10,
+				12,
+				15,
+				17,
+				19,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				40,
+				42,
+				44,
+				46,
+				48,
+				50,
+				52,
+				54,
+				56,
+				58,
+				61,
+				63,
+				65,
+				67,
+				69,
+				71,
+				73,
+				75,
+				77,
+				79,
+				80,
+				82,
+				84,
+				86,
+				88,
+				90,
+				92,
+				93,
+				94,
+				95,
+				96,
+				97,
+				98,
+				99,
+				100,
+				101,
+				102,
+				103,
+				105,
+				106,
+				107,
+				108,
+				109,
+				110,
+				111,
+				112,
+				113,
+				114
+			]
+		},
+		{
+			"compileCommandFragments" : 
+			[
+				{
+					"fragment" : "/DWIN32 /D_WINDOWS /O1 /Ob1 /DNDEBUG -MD"
+				},
+				{
+					"backtrace" : 2,
+					"fragment" : "/arch:AVX2"
+				}
+			],
+			"defines" : 
+			[
+				{
+					"backtrace" : 2,
+					"define" : "JPH_OBJECT_STREAM"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_AVX"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_AVX2"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_F16C"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_FMADD"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_LZCNT"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_SSE4_1"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_SSE4_2"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "JPH_USE_TZCNT"
+				},
+				{
+					"backtrace" : 6,
+					"define" : "_CRT_SECURE_NO_WARNINGS"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "_HAS_EXCEPTIONS=0"
+				}
+			],
+			"includes" : 
+			[
+				{
+					"backtrace" : 7,
+					"path" : "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/SDK/tinyobjloader"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/SDK/GLM"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Core"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Core/Graphics"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Renderer"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Renderer/Graph"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Renderer/VFX"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Resources"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/imgui"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/ImGuizmo"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Editor"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Scene"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Geometry"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/RayTracing"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Physics"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Scripting"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Animation"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Audio"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Network"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Tools/CogentRelayServer"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Optimization"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Tools"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/miniaudio"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Engine"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/VMA"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/ufbx"
+				},
+				{
+					"backtrace" : 7,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/cgltf"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/JoltPhysics/Build/.."
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Compiler/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Ast/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Common/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/Bytecode/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/VM/include"
+				},
+				{
+					"backtrace" : 7,
+					"isSystem" : true,
+					"path" : "D:/SDK/Vulkan/include"
+				}
+			],
+			"language" : "C",
+			"sourceIndexes" : 
+			[
+				11
+			]
+		}
+	],
+	"dependencies" : 
+	[
+		{
+			"backtrace" : 2,
+			"id" : "Luau.Common::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.Ast::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.Bytecode::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Jolt::@340409a64d94a5a9f8c5"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		},
+		{
+			"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df"
+		}
+	],
+	"id" : "COGENT_Engine::@6890427a1f51a3e7e1df",
+	"link" : 
+	{
+		"commandFragments" : 
+		[
+			{
+				"fragment" : "/DWIN32 /D_WINDOWS /GR /EHsc /O1 /Ob1 /DNDEBUG -MD",
+				"role" : "flags"
+			},
+			{
+				"fragment" : "/machine:x64 /INCREMENTAL:NO",
+				"role" : "flags"
+			},
+			{
+				"fragment" : "/subsystem:console",
+				"role" : "flags"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "/NATVIS:D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/tools/natvis/Ast.natvis",
+				"role" : "flags"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "/NATVIS:D:/MyProject/Backup_COGENT_ENGINE/Vendor/luau/tools/natvis/VM.natvis",
+				"role" : "flags"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "D:\\SDK\\Vulkan\\Lib\\vulkan-1.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "D:\\SDK\\GLFW\\glfw-3.4.bin.WIN64\\lib-vc2022\\glfw3.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "Vendor\\JoltPhysics\\Build\\MinSizeRel\\Jolt.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "Vendor\\luau\\MinSizeRel\\Luau.Compiler.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "Vendor\\luau\\MinSizeRel\\Luau.VM.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "ws2_32.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 4,
+				"fragment" : "Vendor\\luau\\MinSizeRel\\Luau.Ast.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 4,
+				"fragment" : "Vendor\\luau\\MinSizeRel\\Luau.Bytecode.lib",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 5,
+				"fragment" : "Vendor\\luau\\MinSizeRel\\Luau.Common.lib",
+				"role" : "libraries"
+			},
+			{
+				"fragment" : "kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib",
+				"role" : "libraries"
+			}
+		],
+		"language" : "CXX"
+	},
+	"linkLibraries" : 
+	[
+		{
+			"backtrace" : 2,
+			"id" : "Vulkan::Vulkan::@6890427a1f51a3e7e1df"
+		},
+		{
+			"backtrace" : 2,
+			"fragment" : "D:/SDK/GLFW/glfw-3.4.bin.WIN64/lib-vc2022/glfw3.lib"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Jolt::@340409a64d94a5a9f8c5"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.Compiler::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "Luau.VM::@2dd8898b6a17c2d98310"
+		},
+		{
+			"backtrace" : 2,
+			"fragment" : "ws2_32"
+		}
+	],
+	"name" : "COGENT_Engine",
+	"nameOnDisk" : "COGENT_Engine.exe",
+	"paths" : 
+	{
+		"build" : ".",
+		"source" : "."
+	},
+	"sourceGroups" : 
+	[
+		{
+			"name" : "Source Files",
+			"sourceIndexes" : 
+			[
+				0,
+				1,
+				2,
+				3,
+				5,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				15,
+				17,
+				19,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				40,
+				42,
+				44,
+				46,
+				48,
+				50,
+				52,
+				54,
+				56,
+				58,
+				61,
+				63,
+				65,
+				67,
+				69,
+				71,
+				73,
+				75,
+				77,
+				79,
+				80,
+				82,
+				84,
+				86,
+				88,
+				90,
+				92,
+				93,
+				94,
+				95,
+				96,
+				97,
+				98,
+				99,
+				100,
+				101,
+				102,
+				103,
+				105,
+				106,
+				107,
+				108,
+				109,
+				110,
+				111,
+				112,
+				113,
+				114
+			]
+		},
+		{
+			"name" : "Header Files",
+			"sourceIndexes" : 
+			[
+				4,
+				6,
+				13,
+				14,
+				16,
+				18,
+				20,
+				21,
+				22,
+				23,
+				39,
+				41,
+				43,
+				45,
+				47,
+				49,
+				51,
+				53,
+				55,
+				57,
+				59,
+				60,
+				62,
+				64,
+				66,
+				68,
+				70,
+				72,
+				74,
+				76,
+				78,
+				81,
+				83,
+				85,
+				87,
+				89,
+				91,
+				104
+			]
+		}
+	],
+	"sources" : 
+	[
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "main.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/EmbeddedShaders.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/GBuffer.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/RenderPipeline.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Renderer/RenderPipeline.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/LightingPass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Renderer/LightingPass.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Resources/Model.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Resources/Texture.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Resources/AssetRegistry.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Resources/AssetImporter.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 1,
+			"path" : "Vendor/ufbx/ufbx.c",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Resources/Streaming/Streamer.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Core/Types.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Core/Version.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/CPakArchive.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Core/CPakArchive.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Optimization/PlayAutoOptimizer.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Optimization/PlayAutoOptimizer.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Tools/BuildCooker.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Tools/BuildCooker.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Core/VulkanUtils.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Core/Camera.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Core/Logger.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Memory/MemoryManager.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui_draw.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui_demo.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui_impl_glfw.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui_impl_vulkan.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui_tables.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/imgui/imgui_widgets.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/EditorUI.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/Tools/AutoPositioning.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/UIContext.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/CommandPalette.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/DockingSystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/PropertyInspector.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/NodeCanvas.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/BlueprintRegistry.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/ScriptEditorPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/ScriptEditorPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/AnimationPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/AnimationPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/AudioPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/AudioPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/VFXPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/VFXPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/CollabPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/CollabPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/LearnShowcasePanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/LearnShowcasePanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/TerrainPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/TerrainPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/WindPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/WindPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/WaterPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/WaterPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Editor/UI/SkeletonPanel.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Editor/UI/SkeletonPanel.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Network/CollabProtocol.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Network/CollabSession.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Network/CollabSession.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Tools/CogentRelayServer/RelayServer.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Tools/CogentRelayServer/RelayServer.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/VFX/VFXSystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Renderer/VFX/VFXSystem.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Animation/AnimationClip.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Animation/AnimationClip.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Animation/SkeletonSystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Animation/SkeletonSystem.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Audio/AudioEngine.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Audio/AudioEngine.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Scripting/BlueprintRuntime.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Scripting/BlueprintRuntime.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Scripting/BlueprintToLuau.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Scripting/BlueprintToLuau.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Scripting/Luau/LuauRuntime.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Scripting/Luau/LuauRuntime.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Vendor/ImGuizmo/ImGuizmo.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Geometry/PrimitiveMesh.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Geometry/PrimitiveMesh.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Geometry/SmartSurfaceStitcher.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Geometry/SmartSurfaceStitcher.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Geometry/TerrainGenerator.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Geometry/TerrainGenerator.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Physics/PhysicsWorld.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Physics/PhysicsWorld.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Physics/WindSystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Physics/WindSystem.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Physics/WaterSystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Physics/WaterSystem.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "RayTracing/RayTracer.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Engine/CogentEngine.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Graphics/GraphicsDevice.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Graphics/Swapchain.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Graphics/DescriptorManager.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Graphics/PipelineCache.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Diagnostics/GpuProfiler.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/Graphics/ShaderSystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/Graph/RenderGraph.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/HDRPipeline.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/DeferredLightingPass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/RayTracing/ReflectionPass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"path" : "Renderer/RayTracing/ReflectionPass.hpp",
+			"sourceGroupIndex" : 1
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/ShadowPass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/Lighting/LightCulling.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/ScreenSpaceShadows.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/SSAO.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/TAAPass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/Visibility/VisibilitySystem.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/InstanceBuffer.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/ANSR/ANSRPass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Renderer/PostProcess/AutoExposurePass.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "Core/VulkanUtils.cpp",
+			"sourceGroupIndex" : 0
+		}
+	],
+	"type" : "EXECUTABLE"
+}

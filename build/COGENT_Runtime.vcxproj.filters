@@ -91,6 +91,12 @@
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WindSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Physics\WaterSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Animation\SkeletonSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\MyProject\Backup_COGENT_ENGINE\Audio\AudioEngine.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

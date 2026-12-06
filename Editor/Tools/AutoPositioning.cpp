@@ -747,6 +747,113 @@ void AutoPositioning::DrawWindVisuals(
     dl->PopClipRect();
 }
 
+void AutoPositioning::DrawSkeletonVisuals(
+    ImDrawList* dl,
+    const std::vector<GameObject>& objects,
+    int selectedRootIdx,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize,
+    int* outClickedRootIdx,
+    int* outClickedBoneIdx
+) {
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+    const float aspect = vpSize.x / vpSize.y;
+    glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+
+    ImVec2 mousePos = ImGui::GetMousePos();
+    bool mouseInVP = (mousePos.x >= vpOrigin.x && mousePos.x <= vpOrigin.x + vpSize.x &&
+                      mousePos.y >= vpOrigin.y && mousePos.y <= vpOrigin.y + vpSize.y);
+    bool leftClick = mouseInVP && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered();
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    float bestPickDist = 14.0f;
+    int bestRoot = -1;
+    int bestBone = -1;
+
+    for (int oi = 0; oi < static_cast<int>(objects.size()); ++oi) {
+        const auto& obj = objects[oi];
+        if (!obj.skeleton.enabled || !obj.skeleton.showSkeletonInVP || obj.skeleton.bones.empty()) continue;
+
+        const bool isSelectedRig = (oi == selectedRootIdx);
+        const auto& bones = obj.skeleton.bones;
+
+        // 1. Draw parent -> child bone links
+        for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+            const auto& b = bones[bi];
+            if (b.parentBoneIndex < 0 || b.parentBoneIndex >= static_cast<int>(bones.size())) continue;
+
+            ImVec2 pA, pB;
+            if (!ProjectWorldToViewport(bones[b.parentBoneIndex].worldPos, viewProj, vpOrigin, vpSize, pA)) continue;
+            if (!ProjectWorldToViewport(b.worldPos, viewProj, vpOrigin, vpSize, pB)) continue;
+
+            ImU32 boneCol = isSelectedRig ? IM_COL32(240, 180, 41, 235) : IM_COL32(215, 165, 55, 165);
+            if (b.hasFootContact) boneCol = IM_COL32(34, 197, 94, 240);
+            else if (b.hasSpringBone) boneCol = IM_COL32(56, 189, 248, 240);
+
+            // Tapered octahedral bone feel: thicker shadow + bright core link
+            dl->AddLine(pA, pB, IM_COL32(10, 12, 16, 175), isSelectedRig ? 4.4f : 3.0f);
+            dl->AddLine(pA, pB, boneCol, isSelectedRig ? 2.4f : 1.7f);
+        }
+
+        // 2. Draw clickable joint spheres, FootContact sound ripple rings, and selected bone tag
+        for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+            const auto& b = bones[bi];
+            ImVec2 sp;
+            if (!ProjectWorldToViewport(b.worldPos, viewProj, vpOrigin, vpSize, sp)) continue;
+
+            bool isSelectedBone = (isSelectedRig && obj.skeleton.selectedBoneIdx == bi);
+            float rad = isSelectedBone ? 6.0f : (b.hasFootContact || b.hasSpringBone ? 4.6f : 3.5f);
+
+            ImU32 fillCol = IM_COL32(245, 200, 80, 230);
+            if (b.hasFootContact) fillCol = IM_COL32(52, 211, 153, 245);
+            else if (b.hasSpringBone) fillCol = IM_COL32(56, 189, 248, 245);
+            if (isSelectedBone) fillCol = IM_COL32(255, 255, 255, 255);
+
+            dl->AddCircleFilled(sp, rad + 1.4f, IM_COL32(12, 14, 18, 200), 12);
+            dl->AddCircleFilled(sp, rad, fillCol, 12);
+
+            // Footstep contact sound ripple pulse!
+            if (b.hasFootContact && b.contactFlash > 0.01f) {
+                float rPulse = 8.0f + (1.0f - b.contactFlash) * 26.0f;
+                int alpha = static_cast<int>(b.contactFlash * 230.0f);
+                dl->AddCircle(sp, rPulse, IM_COL32(52, 240, 180, alpha), 20, 2.2f);
+                dl->AddCircle(sp, rPulse * 0.55f, IM_COL32(255, 220, 90, alpha), 16, 1.5f);
+            }
+
+            // Pick test for direct click in Viewport
+            float dx = mousePos.x - sp.x;
+            float dy = mousePos.y - sp.y;
+            float dist = std::sqrt(dx * dx + dy * dy);
+            if (dist < bestPickDist) {
+                bestPickDist = dist;
+                bestRoot = oi;
+                bestBone = bi;
+            }
+
+            if (isSelectedBone || (mouseInVP && dist < 11.0f)) {
+                char tag[96];
+                snprintf(tag, sizeof(tag), "%s%s%s",
+                         b.name.c_str(),
+                         b.hasFootContact ? " [FootSFX]" : "",
+                         b.hasSpringBone  ? " [SpringWind]" : "");
+                ImVec2 ts = ImGui::CalcTextSize(tag);
+                ImVec2 p0(sp.x + 8.0f, sp.y - 10.0f);
+                dl->AddRectFilled(ImVec2(p0.x - 4.0f, p0.y - 2.0f), ImVec2(p0.x + ts.x + 5.0f, p0.y + ts.y + 2.0f), IM_COL32(16, 18, 24, 220), 4.0f);
+                dl->AddText(p0, IM_COL32(250, 232, 165, 255), tag);
+            }
+        }
+    }
+
+    if (leftClick && bestRoot >= 0 && bestBone >= 0) {
+        if (outClickedRootIdx) *outClickedRootIdx = bestRoot;
+        if (outClickedBoneIdx) *outClickedBoneIdx = bestBone;
+    }
+
+    dl->PopClipRect();
+}
+
 bool AutoPositioning::AlignSelected(const std::vector<int>& selectedIndices, std::vector<GameObject>& objects, AlignMode mode) {
     std::vector<int> valid;
     for (int idx : selectedIndices) {

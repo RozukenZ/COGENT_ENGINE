@@ -1068,12 +1068,26 @@ void CogentRuntime::mainLoop() {
 
         for (auto& obj : m_gameObjects) obj.prevModel = obj.model;
 
-        // Tick Camera-Ray Binary Wind + Jolt Physics + AOT Luau VM + miniaudio 3D + PlayAutoOptimizer
+        // Tick Camera-Ray Binary Wind + Built-In Water Buoyancy + Jolt Physics + AOT Luau VM + miniaudio 3D + PlayAutoOptimizer
         float rtAspect = static_cast<float>(m_swapchainExtent.width) / static_cast<float>(std::max(1u, m_swapchainExtent.height));
-        m_windSystem.update(m_deltaTime, static_cast<float>(glfwGetTime()), m_camera, rtAspect, m_gameObjects, m_physics.get(), true);
+        float rtNow = static_cast<float>(glfwGetTime());
+        m_windSystem.update(m_deltaTime, rtNow, m_camera, rtAspect, m_gameObjects, m_physics.get(), true);
+        m_waterSystem.update(m_deltaTime, rtNow, m_settings.gravity[2], m_gameObjects, m_physics.get(), true,
+            [this](const Cogent::Physics::WaterSplashEvent& ev) {
+                if (ev.triggerVFX && m_vfxSystem) {
+                    m_vfxSystem->triggerBurst("water_splash", ev.position, 140u);
+                }
+                if (ev.triggerAudio) {
+                    m_audio.playOneShot("AudioAssets/WaterSplash_3D.wav", AudioBusType::SFX, 0.7f, true, ev.position);
+                }
+            });
         if (m_physics) {
             m_physics->step(m_deltaTime, m_gameObjects, m_settings);
         }
+        m_skeletonSystem.update(m_deltaTime, true, m_gameObjects, &m_windSystem, &m_waterSystem,
+            [this](const Cogent::Animation::FootstepEvent& ev) {
+                m_audio.playOneShot(ev.wavPath, AudioBusType::SFX, ev.volume, true, ev.worldPos);
+            });
         tickAotLuauVM(m_deltaTime, static_cast<float>(glfwGetTime()));
 
         // Recompute AABBs for frustum culling

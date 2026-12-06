@@ -56,7 +56,9 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -78,9 +80,11 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestRT(testRT),
       startWithTestSurface(testSurface),
       startWithTestTerrain(testTerrain),
-      startWithTestWind(testWind)
+      startWithTestWind(testWind),
+      startWithTestWater(testWater),
+      startWithTestSkeleton(testSkeleton)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || testWater || testSkeleton || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -559,6 +563,10 @@ void CogentEngine::initResources() {
     editorUI.playAutoOptimizer = &playAutoOptimizer;
     editorUI.terrainGenerator  = &terrainGenerator;
     editorUI.windSystem        = &windSystem;
+    editorUI.waterSystem       = &waterSystem;
+    editorUI.skeletonSystem    = &skeletonSystem;
+    Cogent::Physics::WaterSystem::EnsureSplashAudioAsset("AudioAssets/WaterSplash_3D.wav");
+    Cogent::Animation::SkeletonSystem::EnsureFootstepAudioAssets();
 
     if (startWithStress5k) {
         spawnStressTest5000();
@@ -590,6 +598,10 @@ void CogentEngine::initResources() {
         spawnStressTestTerrain();
     } else if (startWithTestWind) {
         spawnStressTestWind();
+    } else if (startWithTestWater) {
+        spawnStressTestWater();
+    } else if (startWithTestSkeleton) {
+        spawnStressTestSkeleton();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -688,7 +700,14 @@ void CogentEngine::updateSceneHierarchyAndAABBs() {
     for (size_t i = 0; i < gameObjects.size(); ++i) {
         auto& obj = gameObjects[i];
         int pIdx = findById(obj.parentId);
-        if (pIdx >= 0 && pIdx != static_cast<int>(i)) {
+        // [OLD CODE] if (pIdx >= 0 && pIdx != static_cast<int>(i)) {
+        // [OLD CODE]     obj.model = gameObjects[pIdx].model * obj.localModel;
+        // [OLD CODE] } else {
+        // [OLD CODE]     obj.localModel = obj.model;
+        // [OLD CODE] }
+        bool skeletonDriven = (pIdx >= 0 && pIdx != static_cast<int>(i) &&
+                               gameObjects[pIdx].skeleton.enabled && obj.bodyPartRole != BodyPartRole::None);
+        if (pIdx >= 0 && pIdx != static_cast<int>(i) && !skeletonDriven) {
             obj.model = gameObjects[pIdx].model * obj.localModel;
         } else {
             obj.localModel = obj.model;
@@ -2438,6 +2457,322 @@ void CogentEngine::spawnStressTestWind() {
     LOG_INFO("Phase F Wind Tunnel & 2,000 Camera-Ray Binary-Sleep Flora Scene Ready.");
 }
 
+void CogentEngine::spawnStressTestWater() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+    waterSystem.resetTelemetry();
+
+    // 1. Seabed Floor at Z = -4.2m (catches heavy sinking stones/anchors!)
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, -4.2f));
+    {
+        auto& bed = gameObjects.back();
+        bed.name = "Ocean Seabed Floor";
+        bed.color = glm::vec4(0.18f, 0.24f, 0.26f, 1.0f);
+        bed.roughness = 0.90f; bed.metallic = 0.02f;
+        bed.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -4.2f))
+                  * glm::scale(glm::mat4(1.0f), glm::vec3(6.0f, 6.0f, 1.0f));
+        bed.localModel = bed.model; bed.prevModel = bed.model;
+        bed.physics.enabled = true; bed.physics.motionType = PhysicsMotionType::Static;
+        bed.buoyancy.enabled = false;
+    }
+
+    // 2. Reflective Built-In Ocean Water Volume at Z = 0.0m (40m x 40m, 4-Wave Gerstner + RT Reflection!)
+    spawnObject(MESH_PLANE, glm::vec3(0.0f, 0.0f, 0.0f));
+    {
+        auto& w = gameObjects.back();
+        w.name = "Gerstner Ocean Water Volume";
+        w.color = glm::vec4(0.06f, 0.42f, 0.68f, 1.0f);
+        w.metallic = 0.90f; w.roughness = 0.05f;
+        w.model = glm::scale(glm::mat4(1.0f), glm::vec3(4.2f, 4.2f, 1.0f)); // 42m x 42m
+        w.localModel = w.model; w.prevModel = w.model;
+        w.castShadows = false;
+        w.reflection.enabled = true;
+        w.reflection.intensity = 1.25f;
+        w.surface.tag = SurfaceTagType::Water;
+        w.surface.autoStitch = false;
+        w.waterVolume.enabled = true;
+        w.waterVolume.density = 1025.0f;
+        w.waterVolume.waveAmplitude = 0.36f;
+        w.waterVolume.waveLength = 8.5f;
+        w.waterVolume.waveSpeed = 1.65f;
+        w.waterVolume.waterDrag = 2.6f;
+        w.waterVolume.angularDrag = 3.2f;
+        w.waterVolume.flowVelocity = glm::vec2(1.1f, 0.25f);
+        w.waterVolume.autoSplashVFX = true;
+        w.waterVolume.autoSplashAudio = true;
+        w.physics.enabled = true;
+        w.physics.motionType = PhysicsMotionType::Static;
+        w.physics.isSensor = true;
+    }
+
+    // 3. Drop 24 Dynamic RigidBodies: 8 Floating Boats + 10 Floating Crates/Buoys + 6 Heavy Sinking Stones!
+    for (int i = 0; i < 8; ++i) {
+        float px = -7.0f + (i % 4) * 3.8f;
+        float py = -2.5f + (i / 4) * 4.5f;
+        float pz = 3.2f + (i % 3) * 0.8f;
+        spawnObject(MESH_CUBE, glm::vec3(px, py, pz));
+        auto& boat = gameObjects.back();
+        boat.name = "BoatHull_" + std::to_string(i + 1);
+        boat.color = glm::vec4(0.76f, 0.48f, 0.22f, 1.0f);
+        boat.roughness = 0.55f; boat.metallic = 0.08f;
+        boat.model = glm::translate(glm::mat4(1.0f), glm::vec3(px, py, pz))
+                   * glm::scale(glm::mat4(1.0f), glm::vec3(2.1f, 1.0f, 0.55f));
+        boat.localModel = boat.model; boat.prevModel = boat.model;
+        boat.physics.enabled = true; boat.physics.motionType = PhysicsMotionType::Dynamic;
+        boat.physics.mass = 2.2f;
+        boat.buoyancy.enabled = true;
+        boat.buoyancy.buoyancyFactor = 2.05f; // High float!
+        boat.buoyancy.multiPointHull = true;
+    }
+    for (int i = 0; i < 10; ++i) {
+        float px = -8.5f + (i % 5) * 3.6f;
+        float py = 5.5f + (i / 5) * 3.2f;
+        float pz = 3.8f + (i % 4) * 0.7f;
+        spawnObject((i % 2 == 0) ? MESH_SPHERE : MESH_CUBE, glm::vec3(px, py, pz));
+        auto& cr = gameObjects.back();
+        cr.name = "FloatBuoy_" + std::to_string(i + 1);
+        cr.color = (i % 2 == 0) ? glm::vec4(0.96f, 0.42f, 0.14f, 1.0f) : glm::vec4(0.90f, 0.76f, 0.28f, 1.0f);
+        cr.roughness = 0.35f; cr.metallic = 0.20f;
+        cr.model = glm::translate(glm::mat4(1.0f), glm::vec3(px, py, pz))
+                 * glm::scale(glm::mat4(1.0f), glm::vec3(0.72f));
+        cr.localModel = cr.model; cr.prevModel = cr.model;
+        cr.physics.enabled = true; cr.physics.motionType = PhysicsMotionType::Dynamic;
+        cr.physics.mass = 1.4f;
+        cr.buoyancy.enabled = true;
+        cr.buoyancy.buoyancyFactor = 1.65f; // Floats cleanly!
+        cr.buoyancy.multiPointHull = true;
+    }
+    for (int i = 0; i < 6; ++i) {
+        float px = -5.5f + i * 2.2f;
+        float py = -6.5f;
+        float pz = 3.5f + (i % 3) * 0.6f;
+        spawnObject(MESH_SPHERE, glm::vec3(px, py, pz));
+        auto& st = gameObjects.back();
+        st.name = "SinkAnchor_" + std::to_string(i + 1);
+        st.color = glm::vec4(0.32f, 0.34f, 0.38f, 1.0f);
+        st.roughness = 0.45f; st.metallic = 0.85f;
+        st.model = glm::translate(glm::mat4(1.0f), glm::vec3(px, py, pz))
+                 * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f));
+        st.localModel = st.model; st.prevModel = st.model;
+        st.physics.enabled = true; st.physics.motionType = PhysicsMotionType::Dynamic;
+        st.physics.mass = 8.5f;
+        st.buoyancy.enabled = true;
+        st.buoyancy.buoyancyFactor = 0.38f; // Sinks to seabed!
+        st.buoyancy.multiPointHull = false;
+    }
+
+    // 4. Editable Directional Sun
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 18.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.88f);
+        sun.lightIntensity = 3.0f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(36.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 18.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    if (vfxSystem) {
+        // [OLD CODE] vfxSystem->applyPreset(Cogent::Renderer::VFX::VFXPresetId::BluePlasma, false);
+        vfxSystem->applyPreset(Cogent::Renderer::VFX::VFXPresetId::CyberSnow, false);
+        auto& cfg = vfxSystem->getConfig();
+        cfg.enabled = true;
+        cfg.particleCount = 4096;
+        cfg.colorStart = glm::vec3(0.82f, 0.96f, 1.00f);
+        cfg.colorEnd   = glm::vec3(0.18f, 0.62f, 0.90f);
+        cfg.gravityZ   = -8.5f;
+    }
+
+    editorUI.settings.panelWater = true;
+    editorUI.settings.rayTracing = true;
+    editorUI.isPlaying = true; // Drop all 24 bodies into the Gerstner Ocean live!
+    mainCamera.position = glm::vec3(0.0f, -16.5f, 7.2f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -20.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = -1;
+    LOG_INFO("Phase G Built-In Water Physics Lab Ready: Gerstner Ocean + 18 Floating Boats/Buoys + 6 Sinking Anchors.");
+}
+
+void CogentEngine::spawnStressTestSkeleton() {
+    resetToCleanDemoScene();
+    gameObjects.clear();
+    playVelZ.clear();
+    selectedObjectIndex = -1;
+    skeletonSystem.resetStats();
+    Cogent::Animation::SkeletonSystem::EnsureFootstepAudioAssets();
+    Cogent::Physics::WaterSystem::EnsureSplashAudioAsset("AudioAssets/WaterSplash_3D.wav");
+
+    // 1. Multi-Surface Footstep Walkway: Stone Plaza -> Lush Grass Meadow -> Wood Deck -> Reflective Water Shallows!
+    // Zone A: Stone Plaza (X = -11 .. -3)
+    spawnObject(MESH_CUBE, glm::vec3(-7.0f, 0.0f, -0.25f));
+    {
+        auto& z = gameObjects.back();
+        z.name = "Surface_Stone_Plaza";
+        z.model = glm::translate(glm::mat4(1.0f), glm::vec3(-7.0f, 0.0f, -0.25f))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 12.0f, 0.50f));
+        z.localModel = z.model; z.prevModel = z.model;
+        z.color = glm::vec4(0.46f, 0.48f, 0.52f, 1.0f);
+        z.metallic = 0.08f; z.roughness = 0.68f;
+        z.surface.tag = SurfaceTagType::Ground;
+        z.surface.materialTag = "Stone";
+        z.physics.motionType = PhysicsMotionType::Static;
+        z.buoyancy.enabled = false;
+    }
+
+    // Zone B: Lush Grass Field (X = -3 .. +5)
+    spawnObject(MESH_CUBE, glm::vec3(1.0f, 0.0f, -0.25f));
+    {
+        auto& z = gameObjects.back();
+        z.name = "Surface_Grass_Meadow";
+        z.model = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, -0.25f))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 12.0f, 0.50f));
+        z.localModel = z.model; z.prevModel = z.model;
+        z.color = glm::vec4(0.18f, 0.52f, 0.22f, 1.0f);
+        z.metallic = 0.02f; z.roughness = 0.85f;
+        z.surface.tag = SurfaceTagType::Ground;
+        z.surface.materialTag = "Grass";
+        z.physics.motionType = PhysicsMotionType::Static;
+        z.buoyancy.enabled = false;
+    }
+
+    // Zone C: Wood Bridge Dock (X = +5 .. +9)
+    spawnObject(MESH_CUBE, glm::vec3(7.0f, 0.0f, -0.22f));
+    {
+        auto& z = gameObjects.back();
+        z.name = "Surface_Wood_Deck";
+        z.model = glm::translate(glm::mat4(1.0f), glm::vec3(7.0f, 0.0f, -0.22f))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(4.0f, 12.0f, 0.44f));
+        z.localModel = z.model; z.prevModel = z.model;
+        z.color = glm::vec4(0.48f, 0.30f, 0.16f, 1.0f);
+        z.metallic = 0.04f; z.roughness = 0.72f;
+        z.surface.tag = SurfaceTagType::Ground;
+        z.surface.materialTag = "Wood";
+        z.physics.motionType = PhysicsMotionType::Static;
+        z.buoyancy.enabled = false;
+    }
+
+    // Zone D: Reflective Water Shallows (X = +9 .. +17) with Gerstner Waves
+    spawnObject(MESH_PLANE, glm::vec3(13.0f, 0.0f, 0.02f));
+    {
+        auto& w = gameObjects.back();
+        w.name = "Surface_Water_Shallows";
+        w.model = glm::translate(glm::mat4(1.0f), glm::vec3(13.0f, 0.0f, 0.02f))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(0.80f, 1.20f, 1.0f));
+        w.localModel = w.model; w.prevModel = w.model;
+        w.color = glm::vec4(0.06f, 0.44f, 0.72f, 1.0f);
+        w.metallic = 0.90f; w.roughness = 0.05f;
+        w.reflection.enabled = true; w.reflection.intensity = 1.35f;
+        w.surface.tag = SurfaceTagType::Water;
+        w.surface.materialTag = "Water";
+        w.waterVolume.enabled = true;
+        w.waterVolume.waveAmplitude = 0.08f;
+        w.waterVolume.waveLength = 4.5f;
+        w.physics.motionType = PhysicsMotionType::Static;
+        w.physics.isSensor = true;
+        w.buoyancy.enabled = false;
+    }
+
+    // Helper lambda to spawn child body parts for SkeletonSystem::BuildArticulatedCharacter
+    auto spawnRigChild = [this](int meshID, const glm::vec3& pos, const std::string& nm, int parentId) -> int {
+        spawnObject(meshID, pos);
+        int idx = static_cast<int>(gameObjects.size()) - 1;
+        gameObjects[idx].name = nm;
+        gameObjects[idx].parentId = parentId;
+        gameObjects[idx].physics.enabled = false;
+        gameObjects[idx].buoyancy.enabled = false;
+        return idx;
+    };
+
+    // 2. Spawn 8 Rigged Characters (6 Humanoids + 2 Quadruped Lifeforms = 176 live bones!)
+    // Placed across Stone, Grass, Wood, and Water so FootContact detects ALL 4 surfaces immediately!
+    struct RigSpawnSpec {
+        const char* name;
+        RigArchetype arch;
+        SkeletonAnimState anim;
+        float x, y, minX, maxX, speed, height;
+    };
+    const RigSpawnSpec specs[] = {
+        { "Hero_Humanoid_01",     RigArchetype::Humanoid,          SkeletonAnimState::Walk, -4.5f,  0.0f, -9.5f, 14.5f, 2.2f, 1.85f },
+        { "Runner_Humanoid_02",   RigArchetype::Humanoid,          SkeletonAnimState::Run,  -1.0f,  2.2f, -9.5f, 14.5f, 2.5f, 1.78f },
+        { "Walker_WoodWater_03",  RigArchetype::Humanoid,          SkeletonAnimState::Walk,  6.2f, -2.0f,  4.0f, 14.8f, 2.0f, 1.80f },
+        { "Wader_Water_04",       RigArchetype::Humanoid,          SkeletonAnimState::Walk, 11.2f,  1.2f,  8.5f, 15.2f, 1.8f, 1.75f },
+        { "StoneGuard_05",        RigArchetype::Humanoid,          SkeletonAnimState::Walk, -7.8f, -2.4f, -10.2f,-3.2f, 1.9f, 1.88f },
+        { "GrassScout_06",        RigArchetype::Humanoid,          SkeletonAnimState::Run,   1.8f, -3.2f, -2.5f,  6.0f, 2.1f, 1.72f },
+        { "Wolf_Lifeform_01",     RigArchetype::LifeformQuadruped, SkeletonAnimState::Run,   3.5f,  3.2f, -4.0f, 13.5f, 2.4f, 1.55f },
+        { "Hound_Lifeform_02",    RigArchetype::LifeformQuadruped, SkeletonAnimState::Walk, 10.0f, -3.4f,  4.5f, 14.5f, 1.9f, 1.45f },
+    };
+
+    int heroRootIdx = -1;
+    for (const auto& sp : specs) {
+        spawnObject(MESH_EMPTY, glm::vec3(sp.x, sp.y, 0.0f));
+        int rootIdx = static_cast<int>(gameObjects.size()) - 1;
+        if (heroRootIdx < 0) heroRootIdx = rootIdx;
+        auto& r = gameObjects[rootIdx];
+        r.name = sp.name;
+        r.physics.enabled = false;
+        r.buoyancy.enabled = false;
+        r.skeleton.enabled = true;
+        r.skeleton.archetype = sp.arch;
+        r.skeleton.animState = sp.anim;
+        r.skeleton.heightMeters = sp.height;
+        r.skeleton.autoWalk = true;
+        r.skeleton.moveSpeed = sp.speed;
+        r.skeleton.patrolMinX = sp.minX;
+        r.skeleton.patrolMaxX = sp.maxX;
+        r.skeleton.patrolDir = 1.0f;
+        r.skeleton.showSkeletonInVP = true;
+        Cogent::Animation::SkeletonSystem::BuildArticulatedCharacter(rootIdx, gameObjects, spawnRigChild);
+    }
+
+    // 3. Directional Sun & Pleasant Cross-Breeze so Hair & Cape SpringBones billow!
+    spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 16.0f));
+    {
+        auto& sun = gameObjects.back();
+        sun.name = "Directional Sun";
+        sun.isLight = true; sun.lightType = 0;
+        sun.lightColor = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.lightIntensity = 2.9f;
+        sun.castShadows = false; sun.physics.enabled = false;
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(42.0f), glm::vec3(0, 0, 1))
+                      * glm::rotate(glm::mat4(1.0f), glm::radians(38.0f), glm::vec3(0, 1, 0));
+        sun.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 16.0f)) * rot;
+        sun.localModel = sun.model; sun.prevModel = sun.model;
+    }
+
+    // Activate breezy wind for visible SpringBone Hair & Cape motion
+    windSystem.GetConfig().enabled = true;
+    windSystem.GetConfig().baseSpeed = 12.5f;
+    windSystem.GetConfig().azimuthDeg = 20.0f;
+    windSystem.GetConfig().gustStrength = 0.55f;
+    windSystem.GetConfig().showWindVisuals = false; // Keep viewport focused on 3D Skeleton overlay!
+
+    if (vfxSystem) {
+        vfxSystem->applyPreset(Cogent::Renderer::VFX::VFXPresetId::CyberSnow, false);
+        auto& cfg = vfxSystem->getConfig();
+        cfg.enabled = true;
+        cfg.particleCount = 2048;
+        cfg.colorStart = glm::vec3(0.84f, 0.96f, 1.00f);
+        cfg.colorEnd   = glm::vec3(0.20f, 0.66f, 0.92f);
+    }
+
+    editorUI.settings.panelSkeleton = true;
+    editorUI.settings.showSkeletonOverlay = true;
+    editorUI.isPlaying = true;
+    mainCamera.position = glm::vec3(2.0f, -15.5f, 6.2f);
+    mainCamera.yaw = 90.0f;
+    mainCamera.pitch = -18.0f;
+    mainCamera.processMouseMovement(0.0f, 0.0f);
+    selectedObjectIndex = heroRootIdx;
+
+    LOG_INFO("Phase H Skeleton & Smart Root Lab Ready: 6 Humanoids + 2 Lifeforms across Stone/Grass/Wood/Water with FootContact SFX & SpringBone Wind.");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -2727,6 +3062,79 @@ void CogentEngine::mainLoop() {
             editorUI.requestSpawnStressWind = false;
             spawnStressTestWind();
         }
+        if (editorUI.requestSpawnStressWater) {
+            editorUI.requestSpawnStressWater = false;
+            spawnStressTestWater();
+        }
+        if (editorUI.requestSpawnStressSkeleton) {
+            editorUI.requestSpawnStressSkeleton = false;
+            spawnStressTestSkeleton();
+        }
+        {
+            auto skAct = editorUI.pendingSkeletonActions;
+            editorUI.pendingSkeletonActions = {};
+            auto spawnRigChild = [this](int meshID, const glm::vec3& pos, const std::string& nm, int parentId) -> int {
+                spawnObject(meshID, pos);
+                int idx = static_cast<int>(gameObjects.size()) - 1;
+                gameObjects[idx].name = nm;
+                gameObjects[idx].parentId = parentId;
+                gameObjects[idx].physics.enabled = false;
+                gameObjects[idx].buoyancy.enabled = false;
+                return idx;
+            };
+            if (skAct.spawnSkeletonLabScene) {
+                spawnStressTestSkeleton();
+                editorUI.NotifyToast("Skeleton & Smart Root Lab", "8 Rigs walking Stone/Grass/Wood/Water", 0);
+            }
+            if (skAct.spawnHumanoidActor || skAct.spawnQuadrupedActor) {
+                glm::vec3 spPos = mainCamera.position + mainCamera.front * 5.0f;
+                spPos.z = 0.0f;
+                spawnObject(MESH_EMPTY, spPos);
+                int rIdx = static_cast<int>(gameObjects.size()) - 1;
+                auto& r = gameObjects[rIdx];
+                r.name = skAct.spawnHumanoidActor ? ("Humanoid_" + std::to_string(r.id)) : ("Lifeform_" + std::to_string(r.id));
+                r.physics.enabled = false;
+                r.buoyancy.enabled = false;
+                r.skeleton.enabled = true;
+                r.skeleton.archetype = skAct.spawnHumanoidActor ? RigArchetype::Humanoid : RigArchetype::LifeformQuadruped;
+                r.skeleton.animState = SkeletonAnimState::Walk;
+                r.skeleton.autoWalk = true;
+                r.skeleton.patrolMinX = spPos.x - 5.0f;
+                r.skeleton.patrolMaxX = spPos.x + 5.0f;
+                int parts = Cogent::Animation::SkeletonSystem::BuildArticulatedCharacter(rIdx, gameObjects, spawnRigChild);
+                selectedObjectIndex = rIdx;
+                editorUI.NotifyToast("Articulated Rig Spawned", r.name + " (" + std::to_string(parts) + " partitioned parts)", 0);
+            }
+            if (skAct.autoPartitionRootIdx >= 0 && skAct.autoPartitionRootIdx < static_cast<int>(gameObjects.size())) {
+                int cnt = Cogent::Animation::SkeletonSystem::AutoPartitionRoot(skAct.autoPartitionRootIdx, gameObjects);
+                editorUI.NotifyToast("Smart Root Auto-Partition", "Mapped " + std::to_string(cnt) + " body parts + FootContact/SpringBone", 0);
+            }
+            if (skAct.buildArticulatedIdx >= 0 && skAct.buildArticulatedIdx < static_cast<int>(gameObjects.size())) {
+                int cnt = Cogent::Animation::SkeletonSystem::BuildArticulatedCharacter(skAct.buildArticulatedIdx, gameObjects, spawnRigChild);
+                editorUI.NotifyToast("Articulated Body Built", "Created & bound " + std::to_string(cnt) + " articulated limbs", 0);
+            }
+        }
+        {
+            auto wtAct = editorUI.pendingWaterActions;
+            editorUI.pendingWaterActions = {};
+            if (wtAct.spawnWaterLabScene) {
+                spawnStressTestWater();
+                editorUI.NotifyToast("Water Buoyancy Lab", "Gerstner Waves + 24 Floating/Sinking Bodies", 0);
+            }
+            if (wtAct.spawnWaterPool) {
+                spawnObject(MESH_PLANE, mainCamera.position + mainCamera.front * 6.0f);
+                auto& wp = gameObjects.back();
+                wp.name = "Water Volume " + std::to_string(wp.id);
+                wp.color = glm::vec4(0.06f, 0.42f, 0.68f, 1.0f);
+                wp.metallic = 0.90f; wp.roughness = 0.05f;
+                wp.reflection.enabled = true; wp.reflection.intensity = 1.25f;
+                wp.surface.tag = SurfaceTagType::Water;
+                wp.waterVolume.enabled = true;
+                wp.physics.motionType = PhysicsMotionType::Static;
+                wp.physics.isSensor = true;
+                editorUI.NotifyToast("Water Volume Added", wp.name + " (Buoyancy + RT Reflect ON)", 0);
+            }
+        }
         {
             auto wAct = editorUI.pendingWindActions;
             editorUI.pendingWindActions = {};
@@ -2984,6 +3392,94 @@ void CogentEngine::mainLoop() {
             }
             float wAspect = (renderingViewportSize.y > 0.0f) ? (renderingViewportSize.x / renderingViewportSize.y) : 1.777f;
             windSystem.update(deltaTime, currentFrame, mainCamera, wAspect, gameObjects, physicsWorld.get(), editorUI.isPlaying);
+
+            // [PHASE G - v0.7.1] Built-In Water Physics (Gerstner Waves, Multi-Point Buoyancy & Auto-Splash VFX/Audio)
+            waterSystem.update(
+                deltaTime,
+                currentFrame,
+                editorUI.settings.gravity[2],
+                gameObjects,
+                physicsWorld.get(),
+                editorUI.isPlaying,
+                [this](const Cogent::Physics::WaterSplashEvent& ev) {
+                    if (ev.triggerVFX && vfxSystem) {
+                        uint32_t cnt = static_cast<uint32_t>(std::clamp(ev.impactSpeed * 45.0f, 60.0f, 360.0f));
+                        vfxSystem->triggerBurst("water_splash", ev.position, cnt);
+                    }
+                    if (ev.triggerAudio) {
+                        float vol = std::clamp(ev.impactSpeed * 0.14f, 0.2f, 0.95f);
+                        audioEngine.playOneShot("AudioAssets/WaterSplash_3D.wav", AudioBusType::SFX, vol, true, ev.position);
+                    }
+                }
+            );
+
+            // [PHASE H - v0.8.0] Humanoid/Lifeform Skeleton Solver, FootContact Sound Detector & SpringBone Wind
+            skeletonSystem.update(
+                deltaTime,
+                editorUI.isPlaying,
+                gameObjects,
+                &windSystem,
+                &waterSystem,
+                [this](const Cogent::Animation::FootstepEvent& ev) {
+                    audioEngine.playOneShot(ev.wavPath, AudioBusType::SFX, ev.volume, true, ev.worldPos);
+                    if (ev.surfaceKind == FootSurfaceKind::Water && vfxSystem) {
+                        vfxSystem->triggerBurst("water_splash", ev.worldPos, 72u);
+                    }
+                }
+            );
+
+            if (startWithTestSkeleton) {
+                static float skelLogAccum = 0.0f;
+                static uint32_t skelFrames = 0;
+                skelLogAccum += deltaTime;
+                skelFrames++;
+                if (skelLogAccum >= 1.0f) {
+                    const auto& st = skeletonSystem.getTelemetry();
+                    char skb[320];
+                    snprintf(skb, sizeof(skb),
+                        "[TEST-SKEL] FPS=%d | Rigs=%u | Bones=%u | FootSteps=%u (Stone=%u, Grass=%u, Wood=%u, Water=%u) | SpringBones=%u | MaxSpringDeg=%.1f | TickMs=%.3f",
+                        static_cast<int>(static_cast<float>(skelFrames) / skelLogAccum),
+                        st.activeRigs, st.totalBones, st.totalFootsteps,
+                        st.stepsStone, st.stepsGrass, st.stepsWood, st.stepsWater,
+                        st.activeSpringBones, st.maxSpringAngleDeg, st.lastTickMs);
+                    LOG_INFO(std::string(skb));
+                    skelLogAccum = 0.0f;
+                    skelFrames = 0;
+                }
+            }
+
+            if (startWithTestWater) {
+                static float waterLogAccum = 0.0f;
+                static uint32_t waterFrames = 0;
+                waterLogAccum += deltaTime;
+                waterFrames++;
+                if (waterLogAccum >= 1.0f) {
+                    float sumFloatZ = 0.0f, sumSinkZ = 0.0f;
+                    int cntFloat = 0, cntSink = 0;
+                    for (const auto& o : gameObjects) {
+                        if (o.name.rfind("BoatHull_", 0) == 0 || o.name.rfind("FloatBuoy_", 0) == 0) {
+                            sumFloatZ += o.model[3].z; cntFloat++;
+                        } else if (o.name.rfind("SinkAnchor_", 0) == 0) {
+                            sumSinkZ += o.model[3].z; cntSink++;
+                        }
+                    }
+                    float avgFloatZ = (cntFloat > 0) ? (sumFloatZ / cntFloat) : 0.0f;
+                    float avgSinkZ  = (cntSink  > 0) ? (sumSinkZ  / cntSink)  : 0.0f;
+                    const auto& ws = waterSystem.GetStats();
+                    char wtb[320];
+                    snprintf(wtb, sizeof(wtb),
+                        "[TEST-WATER] FPS=%d | WaterVols=%u | Submerged=%u (Float=%u, Sink=%u) | AvgFloatZ=%.2fm | AvgSinkZ=%.2fm | Splashes=%llu | VFX=%u | TickMs=%.3f",
+                        static_cast<int>(static_cast<float>(waterFrames) / waterLogAccum),
+                        ws.waterVolumeCount, ws.submergedBodies, ws.floatingBodies, ws.sinkingBodies,
+                        avgFloatZ, avgSinkZ,
+                        static_cast<unsigned long long>(ws.totalSplashes),
+                        vfxSystem ? vfxSystem->getActiveParticleCount() : 0u,
+                        ws.tickMs);
+                    LOG_INFO(std::string(wtb));
+                    waterLogAccum = 0.0f;
+                    waterFrames = 0;
+                }
+            }
 
             if (startWithTestWind) {
                 static float windLogAccum = 0.0f;

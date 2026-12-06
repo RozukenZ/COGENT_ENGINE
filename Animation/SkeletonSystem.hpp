@@ -1,0 +1,102 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <vector>
+#include <string>
+#include <functional>
+#include <cstdint>
+#include <glm/glm.hpp>
+#include "../Core/Types.hpp"
+#include "../Physics/WindSystem.hpp"
+#include "../Physics/WaterSystem.hpp"
+
+namespace Cogent::Animation {
+
+struct FootstepEvent {
+    int             actorIndex  = -1;
+    int             boneIndex   = -1;
+    glm::vec3       worldPos    = glm::vec3(0.0f);
+    FootSurfaceKind surfaceKind = FootSurfaceKind::Stone;
+    float           volume      = 0.85f;
+    std::string     wavPath;
+};
+
+struct SkeletonTelemetry {
+    uint32_t activeRigs         = 0;
+    uint32_t totalBones         = 0;
+    uint32_t activeFootContacts = 0;
+    uint32_t activeSpringBones  = 0;
+    uint32_t totalFootsteps     = 0;
+    uint32_t stepsStone         = 0;
+    uint32_t stepsGrass         = 0;
+    uint32_t stepsWater         = 0;
+    uint32_t stepsWood          = 0;
+    float    maxSpringAngleDeg  = 0.0f;
+    float    lastTickMs         = 0.0f;
+};
+
+// ============================================================================
+// [PHASE H - v0.8.0-alpha] Skeleton / Rigging ("Humanoid" / "Lifeform"),
+// Smart Root Auto-Partition, FootContact Surface Sound Detector & SpringBone Wind
+// ============================================================================
+class SkeletonSystem {
+public:
+    using FootstepCallback = std::function<void(const FootstepEvent&)>;
+    using SpawnChildCallback = std::function<int(int meshID, const glm::vec3& pos, const std::string& name, int parentId)>;
+
+    static const char* ArchetypeName(RigArchetype a);
+    static const char* BodyPartRoleName(BodyPartRole r);
+    static const char* AnimStateName(SkeletonAnimState s);
+    static const char* SurfaceKindName(FootSurfaceKind k);
+    static std::string FootstepWavForSurface(FootSurfaceKind k);
+
+    // Synthesizes 4 crisp studio procedural footstep WAV files in AudioAssets/ if missing
+    static void EnsureFootstepAudioAssets();
+
+    // Populates canonical Unity/Unreal-style bone hierarchy (Humanoid 23 bones, Quadruped 19, Avian 15)
+    static void BuildBoneHierarchy(SkeletonRootComponent& skel);
+
+    // Smart Root Auto-Partition: reads child actors of rootIdx (by name heuristics or vertical/lateral bounds),
+    // classifies important body parts (Head, Torso, Arms, Legs, Feet, Hair, Cloth), binds bones, and auto-attaches
+    // FootContactComponent (feet) + SpringBoneComponent (hair/cloth/tail)!
+    static int AutoPartitionRoot(int rootIdx, std::vector<GameObject>& objects);
+
+    // Spawns clean articulated 3D body-part child actors for a Humanoid or Lifeform root and binds them automatically
+    static int BuildArticulatedCharacter(
+        int rootIdx,
+        std::vector<GameObject>& objects,
+        const SpawnChildCallback& spawnChild
+    );
+
+    // Detects the ground/water height and surface material directly beneath a world XY foot coordinate
+    static void SampleSurfaceUnderFoot(
+        const glm::vec3& footWorldPos,
+        const std::vector<GameObject>& objects,
+        float waterTime,
+        float& outSurfaceZ,
+        FootSurfaceKind& outSurfaceKind
+    );
+
+    void resetStats();
+
+    // Updates all active Humanoid/Lifeform rigs, locomotion FK, FootContact sound detection,
+    // and SpringBone Hair/Cloth secondary physics coupled directly to Phase F WindSystem!
+    void update(
+        float deltaTime,
+        bool isPlaying,
+        std::vector<GameObject>& objects,
+        const Cogent::Physics::WindSystem* windSystem,
+        const Cogent::Physics::WaterSystem* waterSystem,
+        const FootstepCallback& onFootstep = nullptr
+    );
+
+    const SkeletonTelemetry& getTelemetry() const { return m_telemetry; }
+
+private:
+    SkeletonTelemetry m_telemetry{};
+    float             m_time = 0.0f;
+};
+
+} // namespace Cogent::Animation
