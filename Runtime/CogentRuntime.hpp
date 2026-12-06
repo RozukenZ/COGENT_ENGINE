@@ -41,6 +41,7 @@
 #include "../Physics/WaterSystem.hpp"
 #include "../Animation/SkeletonSystem.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
+#include "../AI/NAIManager.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"

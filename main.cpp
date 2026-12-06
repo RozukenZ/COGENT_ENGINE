@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
     bool testWater = false;
     bool testSkeleton = false;
     bool stressAI = false;
+    bool testNAI = false;
     std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--editor") == 0) {
@@ -88,6 +89,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--stressai") == 0 || std::strcmp(argv[i], "--testai") == 0) {
             startInEditor = true;
             stressAI = true;
+        } else if (std::strcmp(argv[i], "--testnai") == 0) {
+            startInEditor = true;
+            testNAI = true;
         } else if (std::strcmp(argv[i], "--import") == 0 && i + 1 < argc) {
             startInEditor = true;
             initialImports.push_back(argv[++i]);
@@ -129,7 +133,8 @@ int main(int argc, char** argv) {
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater);
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater, testSkeleton);
-        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater, testSkeleton, stressAI);
+        // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater, testSkeleton, stressAI);
+        CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater, testSkeleton, stressAI, testNAI);
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;

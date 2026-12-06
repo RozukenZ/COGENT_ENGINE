@@ -1991,6 +1991,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelAI = true;
                 ImGui::SetWindowFocus("AI Navigation & Perception Studio");
             }
+            if (ImGui::MenuItem("NAI Pure ML & Behavior Tree Studio (.cml)")) {
+                settings.panelNAI = true;
+                ImGui::SetWindowFocus("NAI Pure ML & Behavior Tree Studio");
+            }
             if (ImGui::MenuItem("Learn & Live Showcase (9 Interactive Demos)")) {
                 showLearnShowcaseModal = true;
             }
@@ -2071,6 +2075,11 @@ void EditorUI::RenderFolderBrowserModal() {
                 requestSpawnStressAI = true;
                 settings.panelAI = true;
                 PushToast("Built-In AI Maze Stress Test", "Baking NavGrid + Launching 100 Async A* Agents...", 0);
+            }
+            if (ImGui::MenuItem("Stress Test: 100 NPCs Pure On-Device ML + Behavior Tree (--testnai)")) {
+                requestSpawnStressNAI = true;
+                settings.panelNAI = true;
+                PushToast("NAI Pure ML Stress Test", "Launching 100 NPCs with Behavior Trees + CogentML (.cml)...", 0);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Smart Surface: Stitch All Tagged Groups")) {
@@ -3825,7 +3834,22 @@ void EditorUI::RenderFolderBrowserModal() {
                         curObj.aiAgent.seesTarget ? "YES" : "no",
                         curObj.aiAgent.hearsTarget ? "YES" : "no",
                         curObj.aiAgent.waypointsReached);
+                    ImGui::TextColored(C::TextSecondary, "Use Behavior Tree + ML");
+                    ImGui::SameLine(148.0f);
+                    if (Theme::GoldToggleSwitch("##AIMLBT", &curObj.aiAgent.useBehaviorTreeML)) sceneDirty = true;
+                    if (curObj.aiAgent.useBehaviorTreeML) {
+                        ImGui::PushItemWidth(-1.0f);
+                        Theme::GoldSliderFloat("AIHP", &curObj.aiAgent.agentHealth, 0.0f, 1.0f, "HP %.2f");
+                        ImGui::PopItemWidth();
+                        static const char* kMLActs[4] = { "PATROL", "CHASE", "FLEE", "GUARD" };
+                        ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f),
+                            "CogentML: %s (%.0f%%)",
+                            kMLActs[std::clamp(curObj.aiAgent.lastMLAction, 0, 3)],
+                            curObj.aiAgent.lastMLConfidence * 100.0f);
+                    }
                     if (ImGui::SmallButton("Open AI Studio")) settings.panelAI = true;
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::SmallButton("Open NAI BT+ML")) settings.panelNAI = true;
                 }
             }
 
@@ -4074,6 +4098,13 @@ void EditorUI::RenderFolderBrowserModal() {
         if (aiAct.bakeNavGridNow)      pendingAIActions.bakeNavGridNow      = true;
         if (aiAct.spawnPatrolAgent)    pendingAIActions.spawnPatrolAgent    = true;
         if (aiAct.spawnChaserHumanoid) pendingAIActions.spawnChaserHumanoid = true;
+    }
+    if (settings.panelNAI) {
+        auto naiAct = naiPanel.RenderImGui(&settings.panelNAI, gameObjects, selectedIndex, playAutoOptimizer);
+        if (naiAct.spawnNAIStressTest) pendingNAIActions.spawnNAIStressTest = true;
+        if (naiAct.retrainPolicyML)    pendingNAIActions.retrainPolicyML    = true;
+        if (naiAct.savePolicyCML)      pendingNAIActions.savePolicyCML      = true;
+        if (naiAct.reloadPolicyCML)    pendingNAIActions.reloadPolicyCML    = true;
     }
     if (showLearnShowcaseModal) {
         learnPanel.RenderEditorWindow(

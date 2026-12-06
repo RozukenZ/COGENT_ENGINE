@@ -30,6 +30,7 @@
 #include "UI/WaterPanel.hpp"
 #include "UI/SkeletonPanel.hpp"
 #include "UI/AIPanel.hpp"
+#include "UI/NAIPanel.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
@@ -142,6 +143,10 @@ public:
     Cogent::AI::AINavSystem* aiNavSystem = nullptr;
     Cogent::Editor::UI::AIPanelActions pendingAIActions{};
     bool requestSpawnStressAI = false;
+
+    // [PHASE J - v1.0.0-RC] Pure Built-In ML Engine (CogentML .cml) + Visual Behavior Tree & Blackboard
+    Cogent::Editor::UI::NAIPanelActions pendingNAIActions{};
+    bool requestSpawnStressNAI = false;
 
     // [PHASE 2] Universal Asset Importer & Registry Bridge
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
@@ -290,6 +295,7 @@ private:
     Cogent::Editor::UI::WaterPanel waterPanel;
     Cogent::Editor::UI::SkeletonPanel skeletonPanel;
     Cogent::Editor::UI::AIPanel aiPanel;
+    Cogent::Editor::UI::NAIPanel naiPanel;
     bool showCommandPalette = false;
 
     // Undo / Redo Scene Snapshot Stack

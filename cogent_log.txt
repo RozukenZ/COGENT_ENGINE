@@ -1,418 +1,73 @@
-[2026-12-06 08:42:31] [INFO] COGENT ENGINE STARTED
-[2026-12-06 08:42:31] [INFO] Bootstrapping System...
-[2026-12-06 08:42:31] [INFO] Bootstrapping System...
-[2026-12-06 08:42:31] [INFO] Creating CogentEngine instance...
-[2026-12-06 08:42:31] [INFO] GraphicsDevice constructor called.
-[2026-12-06 08:42:33] [INFO] Calling vkCreateInstance...
-[2026-12-06 08:42:33] [INFO] vkCreateInstance returned successfully.
-[2026-12-06 08:42:33] [INFO] Vulkan Instance Created.
-[2026-12-06 08:42:33] [INFO] CogentEngine constructor executed.
-[2026-12-06 08:42:33] [INFO] CogentEngine instance created. Running app...
-[2026-12-06 08:42:33] [INFO] Job System Initialized
-[2026-12-06 08:42:33] [INFO] Checking GPU: Intel(R) UHD Graphics
-[2026-12-06 08:42:33] [INFO]   - Suitable!
-[2026-12-06 08:42:33] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
-[2026-12-06 08:42:33] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-06 08:42:33] [INFO]   - Suitable!
-[2026-12-06 08:42:33] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
-[2026-12-06 08:42:33] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU | Type=Discrete | HW_RayQuery=Capable
-[2026-12-06 08:42:33] [INFO] Initializing G-Buffer...
-[2026-12-06 08:42:33] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-06 08:42:33] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-06 08:42:33] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-06 08:42:33] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-06 08:42:33] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-06 08:42:33] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-06 08:42:33] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-06 08:42:33] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-06 08:42:33] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-06 08:42:33] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-06 08:42:33] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-06 08:42:33] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-06 08:42:33] [INFO] ResourceManager initialized.
-[2026-12-06 08:42:33] [INFO] Loading Default White Texture...
-[2026-12-06 08:42:33] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
-[2026-12-06 08:42:33] [INFO] Building Graphics Pipeline...
-[2026-12-06 08:42:33] [INFO] Generating Primitive Meshes...
-[2026-12-06 08:42:34] [INFO] Phase C Universal RT ReflectionPass initialized (960x531 Half-Res Hybrid SSR->Compute LBVH + Temporal Denoiser | HW_RayQuery=Capable).
-[2026-12-06 08:42:34] [INFO] Resources Initialized Successfully!
-[2026-12-06 08:42:34] [INFO] Initializing ImGui Editor UI...
-[2026-12-06 08:42:34] [INFO] Initializing Ray Tracer...
-[2026-12-06 08:42:34] [INFO] Spawning Demo Scene...
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-06 08:42:34] [INFO] Spawned Object: Plane 0
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 1
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 2
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 3
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 4
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 5
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 6
-[2026-12-06 08:42:34] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
-[2026-12-06 08:42:34] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
-[2026-12-06 08:42:34] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
-[2026-12-06 08:42:34] [INFO] GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: 65536 particles, 5.24 MB VRAM).
-[2026-12-06 08:42:34] [INFO] Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: 192.168.100.43).
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-06 08:42:34] [INFO] Spawned Object: Plane 0
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 1
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 2
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 3
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 4
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 5
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 6
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-06 08:42:34] [INFO] Spawned Object: Plane 0
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 1
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 2
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 3
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 4
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 5
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 6
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 7
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 8
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 9
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 10
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 11
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 12
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 13
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 14
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 15
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 16
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 17
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 18
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 19
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 20
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 21
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 22
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 5
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cone 23
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 24
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 25
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 26
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 27
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 28
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 29
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 30
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 31
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 32
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 33
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 34
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 5
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cone 35
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 36
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 37
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 38
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 39
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 40
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 41
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 42
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 43
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 44
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 45
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 46
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 5
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cone 47
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 48
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 49
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 50
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 51
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 52
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 53
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 54
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 55
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 56
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 57
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Sphere 58
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 5
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cone 59
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 60
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 61
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 62
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 63
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 4
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cylinder 64
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 65
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-06 08:42:34] [INFO] Spawned Object: Cube 66
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 67
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 68
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 69
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 70
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 71
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 72
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 73
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 74
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 75
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 76
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 77
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 78
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 79
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 80
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 81
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 82
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 83
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 84
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 85
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 86
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 87
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 88
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 89
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 90
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 91
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 92
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 93
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 94
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 95
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 96
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 97
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 98
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 99
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 100
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 101
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 102
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 103
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 104
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 105
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 106
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 107
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 108
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 109
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 110
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 111
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 112
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 113
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 114
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 115
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 116
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 117
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 118
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 119
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 120
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 121
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 122
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 123
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 124
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 125
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 126
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 127
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 128
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 129
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 130
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 131
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 132
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 133
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 134
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 135
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 136
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 137
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 138
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 139
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 140
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 141
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 142
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 143
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 144
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 145
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 146
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 147
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 148
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 149
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 150
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 151
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 152
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 153
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 154
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 155
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 156
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 157
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 158
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 159
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 160
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 161
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: 2
-[2026-12-06 08:42:34] [INFO] Spawned Object: Capsule 162
-[2026-12-06 08:42:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-06 08:42:34] [INFO] Spawned Object: Empty Actor 163
-[2026-12-06 08:42:34] [INFO] Phase I Built-In AI Maze Ready: 100 AI Agents (4 Humanoid Leaders + 96 Agents), NavGrid=4096 cells (3212 walkable, bake=0.027000ms).
-[2026-12-06 08:42:34] [INFO] --- DIAGNOSTIC CHECK ---
-[2026-12-06 08:42:34] [INFO] --- ALL SYSTEMS GO ---
-[2026-12-06 08:42:34] [INFO] [PlayAutoOptimizer] Tier 1 (High): Deferred SSS Paused, Cull=260m
-[2026-12-06 08:42:34] [INFO] [TEST-AI] FPS=0 | Agents=100 | NavCells=4096 (Walk=3212, Block=884, Bake=0.03ms) | PathsSolved=0 | AsyncJobs=1 | Seeing=2 | Hearing=3 | Waypoints=0 | AITickMs=0.056
-[2026-12-06 08:42:34] [INFO] Jolt Physics Simulation Started: 18 bodies (0 dynamic, 18 static/kinematic).
-[2026-12-06 08:42:35] [INFO] [TEST-AI] FPS=114 | Agents=100 | NavCells=4096 (Walk=3212, Block=884, Bake=0.03ms) | PathsSolved=105 | AsyncJobs=8 | Seeing=3 | Hearing=6 | Waypoints=12 | AITickMs=0.066
-[2026-12-06 08:42:36] [INFO] [TEST-AI] FPS=117 | Agents=100 | NavCells=4096 (Walk=3212, Block=884, Bake=0.03ms) | PathsSolved=133 | AsyncJobs=19 | Seeing=4 | Hearing=5 | Waypoints=48 | AITickMs=0.122
-[2026-12-06 08:42:37] [INFO] [TEST-AI] FPS=119 | Agents=100 | NavCells=4096 (Walk=3212, Block=884, Bake=0.03ms) | PathsSolved=184 | AsyncJobs=52 | Seeing=5 | Hearing=5 | Waypoints=127 | AITickMs=0.095
-[2026-12-06 08:42:38] [INFO] [TEST-AI] FPS=118 | Agents=100 | NavCells=4096 (Walk=3212, Block=884, Bake=0.03ms) | PathsSolved=245 | AsyncJobs=91 | Seeing=12 | Hearing=7 | Waypoints=200 | AITickMs=0.106
-[2026-12-06 08:42:38] [INFO] Cleaning up resources...
-[2026-12-06 08:42:38] [INFO] miniaudio Audio Engine shutdown cleanly.
-[2026-12-06 08:42:38] [INFO] Luau VM shutdown cleanly.
-[2026-12-06 08:42:38] [INFO] Jolt Physics shutdown cleanly.
-[2026-12-06 08:42:38] [INFO] Real-Time Collaboration shutdown cleanly.
-[2026-12-06 08:42:39] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY
+[2026-12-06 09:04:52] [INFO] COGENT ENGINE STARTED
+[2026-12-06 09:04:52] [INFO] Bootstrapping System...
+[2026-12-06 09:04:52] [INFO] Bootstrapping System...
+[2026-12-06 09:04:52] [INFO] Creating CogentEngine instance...
+[2026-12-06 09:04:52] [INFO] GraphicsDevice constructor called.
+[2026-12-06 09:04:54] [INFO] Calling vkCreateInstance...
+[2026-12-06 09:04:54] [INFO] vkCreateInstance returned successfully.
+[2026-12-06 09:04:54] [INFO] Vulkan Instance Created.
+[2026-12-06 09:04:54] [INFO] CogentEngine constructor executed.
+[2026-12-06 09:04:54] [INFO] CogentEngine instance created. Running app...
+[2026-12-06 09:04:54] [INFO] Job System Initialized
+[2026-12-06 09:04:54] [INFO] Checking GPU: Intel(R) UHD Graphics
+[2026-12-06 09:04:54] [INFO]   - Suitable!
+[2026-12-06 09:04:54] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
+[2026-12-06 09:04:54] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-06 09:04:54] [INFO]   - Suitable!
+[2026-12-06 09:04:54] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
+[2026-12-06 09:04:54] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU | Type=Discrete | HW_RayQuery=Capable
+[2026-12-06 09:04:54] [INFO] Initializing G-Buffer...
+[2026-12-06 09:04:54] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 09:04:54] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-06 09:04:54] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 09:04:54] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-06 09:04:54] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 09:04:54] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 09:04:54] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 09:04:54] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 09:04:54] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 09:04:54] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 09:04:54] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-06 09:04:54] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-06 09:04:54] [INFO] ResourceManager initialized.
+[2026-12-06 09:04:54] [INFO] Loading Default White Texture...
+[2026-12-06 09:04:54] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
+[2026-12-06 09:04:54] [INFO] Building Graphics Pipeline...
+[2026-12-06 09:04:54] [INFO] Generating Primitive Meshes...
+[2026-12-06 09:04:54] [INFO] Phase C Universal RT ReflectionPass initialized (960x531 Half-Res Hybrid SSR->Compute LBVH + Temporal Denoiser | HW_RayQuery=Capable).
+[2026-12-06 09:04:55] [INFO] Resources Initialized Successfully!
+[2026-12-06 09:04:55] [INFO] Initializing ImGui Editor UI...
+[2026-12-06 09:04:55] [INFO] Initializing Ray Tracer...
+[2026-12-06 09:04:55] [INFO] Spawning Demo Scene...
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-06 09:04:55] [INFO] Spawned Object: Plane 0
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-06 09:04:55] [INFO] Spawned Object: Cube 1
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 09:04:55] [INFO] Spawned Object: Sphere 2
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 09:04:55] [INFO] Spawned Object: Sphere 3
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 09:04:55] [INFO] Spawned Object: Sphere 4
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-06 09:04:55] [INFO] Spawned Object: Sphere 5
+[2026-12-06 09:04:55] [INFO] Attempting to Spawn Object with MeshID: -1
+[2026-12-06 09:04:55] [INFO] Spawned Object: Empty Actor 6
+[2026-12-06 09:04:55] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
+[2026-12-06 09:04:55] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
+[2026-12-06 09:04:55] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 4 Mixing Buses).
+[2026-12-06 09:04:55] [INFO] GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: 65536 particles, 5.24 MB VRAM).
+[2026-12-06 09:04:55] [INFO] Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: 192.168.100.43).
+[2026-12-06 09:04:55] [INFO] [TEST-BUILD] Starting Phase 11 Auto-Optimizer + Build Cooker (.cpak + COGENT_Runtime.exe) Self-Test...
+[2026-12-06 09:04:55] [INFO] SceneSerializer: Saved 7 objects to ./Export_Phase11_Test\_cooked_scene.tmp
+[2026-12-06 09:04:55] [INFO] [BuildCooker] Export SUCCESS -> ./Export_Phase11_Test\game.cpak | Entries=4 | AOT_Bytecode=1 | DeadStripped=13 | ACMR=2.239286->1.017857 | LOD=1120/552/320 | Size=1693B (saved 27%) | Time=46.175598ms
+[2026-12-06 09:04:55] [INFO] [PlayAutoOptimizer] Tier 1 (High): Deferred SSS Paused, Cull=260m
+[2026-12-06 09:04:55] [INFO] [TEST-BUILD] PASS: PakEntries=4 | AOT_BC=1 (144B) | DeadStripped=13 | ACMR=2.24->1.02 | LOD=1120/552/320 | Raw=2332B -> Pak=1693B (Saved 27.4%) | RuntimeCopied=1 | AutoOpt=1/1 | Time=46.2ms
+[2026-12-06 09:04:55] [INFO] --- DIAGNOSTIC CHECK ---
+[2026-12-06 09:04:55] [INFO] --- ALL SYSTEMS GO ---
+[2026-12-06 09:04:58] [INFO] Cleaning up resources...
+[2026-12-06 09:04:58] [INFO] miniaudio Audio Engine shutdown cleanly.
+[2026-12-06 09:04:58] [INFO] Luau VM shutdown cleanly.
+[2026-12-06 09:04:58] [INFO] Jolt Physics shutdown cleanly.
+[2026-12-06 09:04:58] [INFO] Real-Time Collaboration shutdown cleanly.
+[2026-12-06 09:04:58] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY

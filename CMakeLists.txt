@@ -116,6 +116,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AIPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NAIPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NAIPanel.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabProtocol.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Network/CollabSession.hpp
@@ -131,6 +133,12 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/ML/NeuralNet.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/ML/NeuralNet.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Runtime/NAIRuntime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Runtime/NAIRuntime.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/NAIManager.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/BehaviorTree.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scripting/BlueprintRuntime.cpp
@@ -291,6 +299,8 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/ML/NeuralNet.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Runtime/NAIRuntime.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp

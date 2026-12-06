@@ -59,7 +59,8 @@ void CogentEngine::mouse_callback(GLFWwindow* window, double xposIn, double ypos
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater)
 // [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton)
-CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton, bool stressAI)
+// [OLD CODE] CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton, bool stressAI)
+CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<std::string> initialImports, bool stressTestPhys, bool testBlueprint, bool stressTestLuau, bool testAnimation, bool testAudio, bool stressTestVFX, bool testCollab, bool testBuild, bool testLearn, bool testLights, bool testRT, bool testSurface, bool testTerrain, bool testWind, bool testWater, bool testSkeleton, bool stressAI, bool testNAI)
 #ifndef NDEBUG
     : graphicsDevice(true),
 #else
@@ -84,9 +85,10 @@ CogentEngine::CogentEngine(bool startInEditor, bool stressTest5k, std::vector<st
       startWithTestWind(testWind),
       startWithTestWater(testWater),
       startWithTestSkeleton(testSkeleton),
-      startWithStressAI(stressAI)
+      startWithStressAI(stressAI),
+      startWithTestNAI(testNAI)
 {
-    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || testWater || testSkeleton || stressAI || !startupImportPaths.empty()) {
+    if (startInEditor || stressTest5k || stressTestPhys || testBlueprint || stressTestLuau || testAnimation || testAudio || stressTestVFX || testCollab || testBuild || testLearn || testLights || testRT || testSurface || testTerrain || testWind || testWater || testSkeleton || stressAI || testNAI || !startupImportPaths.empty()) {
         currentState = AppState::EDITOR;
     }
     LOG_INFO("CogentEngine constructor executed.");
@@ -568,6 +570,7 @@ void CogentEngine::initResources() {
     editorUI.waterSystem       = &waterSystem;
     editorUI.skeletonSystem    = &skeletonSystem;
     editorUI.aiNavSystem       = &aiNavSystem;
+    Cogent::AI::NAIManager::Get().Initialize("MLModels/TacticalPolicy.cml");
     Cogent::Physics::WaterSystem::EnsureSplashAudioAsset("AudioAssets/WaterSplash_3D.wav");
     Cogent::Animation::SkeletonSystem::EnsureFootstepAudioAssets();
 
@@ -607,6 +610,8 @@ void CogentEngine::initResources() {
         spawnStressTestSkeleton();
     } else if (startWithStressAI) {
         spawnStressTestAI();
+    } else if (startWithTestNAI) {
+        spawnStressTestNAI();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -2968,6 +2973,37 @@ void CogentEngine::spawnStressTestAI() {
              std::to_string(nt.navBakeMs) + "ms).");
 }
 
+void CogentEngine::spawnStressTestNAI() {
+    // Reuse the 100-Agent Tactical Maze & enable Pure On-Device CogentML (.cml) + Behavior Trees on ALL 100 NPCs!
+    spawnStressTestAI();
+    auto& nai = Cogent::AI::NAIManager::Get();
+    nai.ResetTelemetry();
+    nai.Initialize("MLModels/TacticalPolicy.cml");
+
+    int idx = 0;
+    int firstNpcIdx = -1;
+    for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+        auto& o = gameObjects[i];
+        if (!o.aiAgent.enabled) continue;
+        if (firstNpcIdx < 0) firstNpcIdx = i;
+        o.aiAgent.useBehaviorTreeML = true;
+        // Diverse health distribution so CogentML TacticalPolicy genuinely exercises Chase, Flee, Guard & Patrol!
+        o.aiAgent.agentHealth = (idx % 5 == 0) ? 0.18f : (0.55f + 0.45f * static_cast<float>(idx % 4) / 3.0f);
+        idx++;
+    }
+
+    selectedObjectIndex = firstNpcIdx;
+    editorUI.settings.panelAI  = false;
+    editorUI.settings.panelNAI = true;
+    editorUI.settings.showAIDebugOverlay = true;
+    editorUI.isPlaying = true;
+
+    const auto& nt = nai.GetTelemetry();
+    LOG_INFO("Phase J NAI Pure On-Device ML + Behavior Tree Lab Ready: 100 NPCs powered by " +
+             nai.GetPolicyPath() + " (" + std::to_string(nt.modelParamCount) + " params, " +
+             std::to_string(nt.modelSizeKB) + " KB, 0 Prompting / 0 External Deploy).");
+}
+
 void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
@@ -3268,6 +3304,30 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestSpawnStressAI) {
             editorUI.requestSpawnStressAI = false;
             spawnStressTestAI();
+        }
+        if (editorUI.requestSpawnStressNAI) {
+            editorUI.requestSpawnStressNAI = false;
+            spawnStressTestNAI();
+        }
+        {
+            auto naiAct = editorUI.pendingNAIActions;
+            editorUI.pendingNAIActions = {};
+            if (naiAct.spawnNAIStressTest) {
+                spawnStressTestNAI();
+                editorUI.NotifyToast("NAI Pure ML Lab", "100 NPCs executing Behavior Trees + CogentML (.cml)", 0);
+            }
+            if (naiAct.retrainPolicyML) {
+                float loss = Cogent::AI::NAIManager::Get().RetrainTacticalPolicyLive(160u);
+                editorUI.NotifyToast("CogentML Trained Live", "Saved MLModels/TacticalPolicy.cml (Loss: " + std::to_string(loss) + ")", 0);
+            }
+            if (naiAct.savePolicyCML) {
+                Cogent::AI::NAIManager::Get().SavePolicyToDisk();
+                editorUI.NotifyToast("Saved .cml Model", "MLModels/TacticalPolicy.cml written to disk", 0);
+            }
+            if (naiAct.reloadPolicyCML) {
+                bool ok = Cogent::AI::NAIManager::Get().ReloadPolicyFromDisk();
+                editorUI.NotifyToast(ok ? "Reloaded .cml Model" : "Reload Failed", "MLModels/TacticalPolicy.cml", ok ? 0 : 2);
+            }
         }
         {
             auto aiAct = editorUI.pendingAIActions;
@@ -3679,6 +3739,34 @@ void CogentEngine::mainLoop() {
                     }
                 }
             }
+            // [PHASE J - v1.0.0-RC] Pure On-Device ML (CogentML .cml) + Visual Behavior Tree + Blackboard Update
+            Cogent::AI::NAIManager::Get().UpdateAgentTrees(deltaTime, editorUI.isPlaying, gameObjects);
+
+            if (startWithTestNAI) {
+                static float naiLogAccum = 0.0f;
+                static uint32_t naiFrames = 0;
+                naiLogAccum += deltaTime;
+                naiFrames++;
+                if (naiLogAccum >= 1.0f) {
+                    const auto& nt = Cogent::AI::NAIManager::Get().GetTelemetry();
+                    char nb[360];
+                    snprintf(nb, sizeof(nb),
+                        "[TEST-NAI] FPS=%d | NPCs=%u | BTTicks=%llu (TickMs=%.3f) | MLInferences=%llu (AsyncBatches=%llu, AvgUs=%.2f) | Actions(Patrol=%u, Chase=%u, Flee=%u, Guard=%u) | PredMs=%.2f | Model=%.2fKB",
+                        static_cast<int>(static_cast<float>(naiFrames) / naiLogAccum),
+                        nt.activeAgentTrees,
+                        static_cast<unsigned long long>(nt.btTicksTotal), nt.btTickMs,
+                        static_cast<unsigned long long>(nt.mlInferencesTotal),
+                        static_cast<unsigned long long>(nt.asyncBatchesSent),
+                        nt.avgInferenceUs,
+                        nt.countPatrol, nt.countChase, nt.countFlee, nt.countGuard,
+                        playAutoOptimizer.GetPredictedFrameMs(),
+                        nt.modelSizeKB);
+                    LOG_INFO(std::string(nb));
+                    naiLogAccum = 0.0f;
+                    naiFrames = 0;
+                }
+            }
+
             aiNavSystem.update(deltaTime, editorUI.isPlaying, gameObjects, &terrainGenerator);
 
             if (startWithStressAI) {
@@ -4168,6 +4256,7 @@ void CogentEngine::cleanup() {
         physicsWorld->shutdown();
         physicsWorld.reset();
     }
+    Cogent::AI::NAIManager::Get().Shutdown();
     Cogent::Threading::JobSystem::Get().Shutdown();
 
     // [FIX] Shut down EditorUI ONCE before destroying Vulkan device/surface (and unregister Logger callback!)

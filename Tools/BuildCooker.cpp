@@ -299,7 +299,8 @@ BuildCookReport BuildCooker::CookAndExport(
             allReferenced.insert(usedBlueprints.begin(), usedBlueprints.end());
             allReferenced.insert(usedAudio.begin(), usedAudio.end());
 
-            const char* scanDirs[] = { "AudioAssets", "Scripts", "Assets", "Blueprints" };
+            // [OLD CODE] const char* scanDirs[] = { "AudioAssets", "Scripts", "Assets", "Blueprints" };
+        const char* scanDirs[] = { "AudioAssets", "Scripts", "Assets", "Blueprints", "MLModels" };
             for (const char* d : scanDirs) {
                 if (!fs::exists(d, ec) || !fs::is_directory(d, ec)) continue;
                 for (const auto& entry : fs::recursive_directory_iterator(d, ec)) {

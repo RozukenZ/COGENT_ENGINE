@@ -1,5 +1,5 @@
 {
-  "engine": "COGENT Engine v0.4.2-alpha",
+  "engine": "COGENT Engine v1.0.0-RC",
   "projectName": "COGENT_DemoGame",
   "platform": "Windows",
   "configuration": "Shipping Release",
@@ -7,12 +7,12 @@
   "standaloneRuntime": "COGENT_Runtime.exe",
   "packagedEntries": 4,
   "cookedBytecodeScripts": 1,
-  "deadAssetsStripped": 7,
+  "deadAssetsStripped": 13,
   "meshesOptimized": 3,
   "acmrBefore": 2.23929,
   "acmrAfter": 1.01786,
   "lodTriangles": [1120, 552, 320],
-  "rawBytes": 2305,
-  "packedBytes": 1690,
-  "compressionSavedPct": 26.6811
+  "rawBytes": 2332,
+  "packedBytes": 1693,
+  "compressionSavedPct": 27.4014
 }

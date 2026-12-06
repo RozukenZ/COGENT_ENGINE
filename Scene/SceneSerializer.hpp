@@ -177,7 +177,9 @@ public:
                     << (obj.aiAgent.isAITarget ? 1 : 0) << " "
                     << obj.aiAgent.patrolPointB.x << " "
                     << obj.aiAgent.patrolPointB.y << " "
-                    << obj.aiAgent.patrolPointB.z << "\n";
+                    << obj.aiAgent.patrolPointB.z << " "
+                    << (obj.aiAgent.useBehaviorTreeML ? 1 : 0) << " "
+                    << obj.aiAgent.agentHealth << "\n";
             }
         }
 
@@ -347,11 +349,14 @@ public:
                 ss >> pr;
                 current.bodyPartRole = static_cast<BodyPartRole>(pr);
             } else if (tag == "AI_AGENT" && hasCurrent) {
-                int en = 0, md = 1, tgt = 0;
+                int en = 0, md = 1, tgt = 0, mlEn = 0;
+                float hp = 1.0f;
                 ss >> en >> md >> current.aiAgent.moveSpeed >> current.aiAgent.agentRadius
                    >> current.aiAgent.visionRange >> current.aiAgent.visionFovDeg
                    >> current.aiAgent.hearingRange >> tgt
                    >> current.aiAgent.patrolPointB.x >> current.aiAgent.patrolPointB.y >> current.aiAgent.patrolPointB.z;
+                if (ss >> mlEn) current.aiAgent.useBehaviorTreeML = (mlEn != 0);
+                if (ss >> hp)   current.aiAgent.agentHealth = hp;
                 current.aiAgent.enabled    = (en != 0);
                 current.aiAgent.mode       = static_cast<AIBehaviorMode>(md);
                 current.aiAgent.isAITarget = (tgt != 0);

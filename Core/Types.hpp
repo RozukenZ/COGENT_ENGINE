@@ -435,6 +435,12 @@ struct AIAgentComponent {
     glm::vec3      currentGoal       = glm::vec3(0.0f);
     int            currentWaypoint   = 0;
     std::vector<glm::vec3> currentPath;
+
+    // [PHASE J - v1.0.0-RC] Pure On-Device ML Policy & Behavior Tree Binding (Zero Prompting / Zero Deploy!)
+    bool           useBehaviorTreeML = false; // Drives AI decisions via Behavior Tree + CogentML .cml Policy
+    float          agentHealth       = 1.0f;  // Normalized 0..1 HP fed into ML Tactical Policy
+    int            lastMLAction      = 0;     // 0=Patrol, 1=Chase, 2=Flee, 3=Guard
+    float          lastMLConfidence  = 0.0f;  // Softmax confidence 0..1
 };
 
 struct PhysicsComponent {

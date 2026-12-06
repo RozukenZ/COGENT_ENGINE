@@ -106,6 +106,7 @@ struct EngineSettings {
     bool  panelAI                 = false;
     bool  showAIDebugOverlay      = true;
     bool  showNavGridOverlay      = false;
+    bool  panelNAI                = false;
     bool  requestResetLayout      = false;
 
     // 4. AUDIO

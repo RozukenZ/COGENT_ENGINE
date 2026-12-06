@@ -3,6 +3,7 @@
 #include "OptimizerAI.hpp"
 #include "SceneAnalyzer.hpp"
 #include "../Core/EngineSettings.hpp"
+#include "../AI/ML/NeuralNet.hpp"
 #include <cstdint>
 #include <string>
 
@@ -36,6 +37,7 @@ public:
     int         GetActiveTier() const { return m_activeTier; }
     std::string GetActiveTierName() const;
     float       GetEmaFrameMs() const { return m_emaFrameMs; }
+    float       GetPredictedFrameMs() const { return m_predictedFrameMs; }
     float       GetDistanceCullRadius() const { return m_distanceCullRadius; }
     uint32_t    GetDrawCallsSaved() const { return m_drawCallsSaved; }
     uint32_t    GetAutoAdjustCount() const { return m_autoAdjustCount; }
@@ -45,6 +47,9 @@ private:
     void ApplyTier(int tier, Cogent::Core::EngineSettings& settings);
 
     OptimizerAI m_ai;
+    Cogent::AI::ML::NeuralNet m_framePredictor; // [PHASE J] Online Predictive Frame-Time ML (4->12->8->1)
+    bool        m_predictorReady     = false;
+    float       m_predictedFrameMs   = 8.0f;
     bool        m_enabled            = true;
     bool        m_sessionActive      = false;
     int         m_targetFps          = 60;

@@ -600,6 +600,13 @@ void CogentRuntime::initResources() {
 
     // PlayAutoOptimizer
     m_autoOptimizer.BeginPlaySession(m_settings);
+
+    // [PHASE J - v1.0.0-RC] Pure On-Device ML (.cml) loaded directly from game.cpak (or disk fallback)!
+    Cogent::AI::NAIManager::Get().Initialize("MLModels/TacticalPolicy.cml");
+    std::vector<uint8_t> cmlBytes;
+    if (m_pak.ReadEntry("MLModels/TacticalPolicy.cml", cmlBytes) && !cmlBytes.empty()) {
+        Cogent::AI::NAIManager::Get().LoadPolicyFromMemory(cmlBytes.data(), cmlBytes.size());
+    }
 }
 
 void CogentRuntime::initAotLuauVM() {
@@ -1084,6 +1091,7 @@ void CogentRuntime::mainLoop() {
         if (m_physics) {
             m_physics->step(m_deltaTime, m_gameObjects, m_settings);
         }
+        Cogent::AI::NAIManager::Get().UpdateAgentTrees(m_deltaTime, true, m_gameObjects);
         m_aiNavSystem.update(m_deltaTime, true, m_gameObjects, nullptr);
         m_skeletonSystem.update(m_deltaTime, true, m_gameObjects, &m_windSystem, &m_waterSystem,
             [this](const Cogent::Animation::FootstepEvent& ev) {
@@ -1143,6 +1151,7 @@ void CogentRuntime::cleanup() {
     VkDevice dev = m_graphicsDevice.getDevice();
     if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
 
+    Cogent::AI::NAIManager::Get().Shutdown();
     shutdownAotLuauVM();
     m_audio.shutdown();
     if (m_physics) { m_physics->shutdown(); m_physics.reset(); }
