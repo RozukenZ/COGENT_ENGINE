@@ -89,6 +89,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/EditorUI.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/Tools/AutoPositioning.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/UIContext.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ThemeComponents.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/HubScreen.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/TopBarAndToolbar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/Modals.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/CommandPalette.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/DockingSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/PropertyInspector.cpp

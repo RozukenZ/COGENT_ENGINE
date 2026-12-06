@@ -170,12 +170,15 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
     // propertyInspector.RenderImGui();
     // nodeCanvas.RenderImGui();
 
-    // 10. Floating Panels — Quick Command Palette (Ctrl+K or Ctrl+Shift+P, Reference #6)
+    // 10. Floating Panels — Quick Command Palette (Ctrl+K or Ctrl+Shift+P, Reference #8)
     if ((ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_P)) ||
         (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K))) {
         showCommandPalette = true;
     }
 
+    RenderCommandPaletteOverlay(gameObjects, selectedIndex, onSpawn);
+
+#if 0 // [OLD CODE - Extracted to Editor/UI/Modals.cpp (Fase UI-1)]
     if (showCommandPalette) {
         ImGui::OpenPopup("Quick Command Palette");
     }
@@ -277,6 +280,7 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
     }
+#endif // [OLD CODE - End CommandPalette]
     
     if (showSettings) {
         RenderSettingsPanel();
@@ -381,6 +385,7 @@ void EditorUI::ApplyModernDarkTheme() {
 //                              MODERN RENDER FUNCTIONS
 // ==================================================================================
 
+#if 0 // [OLD CODE - Extracted to Editor/UI/HubScreen.cpp & Modals.cpp (Fase UI-1)]
 void EditorUI::RenderLoadingScreen(AppState& currentState) {
     namespace Theme = Cogent::Editor::Theme;
     namespace C = Theme::Colors;
@@ -1648,6 +1653,7 @@ void EditorUI::RenderFolderBrowserModal() {
     // Kembalikan style rounding modal
     ImGui::PopStyleVar();
 }
+#endif // [OLD CODE - End HubScreen & FolderBrowser]
 
 // ==================================================================================
 //                          MODERN EDITOR WORKSPACE
@@ -1681,6 +1687,96 @@ void EditorUI::RenderFolderBrowserModal() {
     namespace Theme = Cogent::Editor::Theme;
     namespace C = Theme::Colors;
 
+    // [FASE UI-1 - v0.9.5-beta] 1. Top Menu Bar + 6 Workspace Modes + Fixed 40px Toolbar + Fixed 24px Status Bar
+    RenderWorkspaceTopBarAndMenu(deltaTime, camera, gameObjects, selectedIndex, onSpawn);
+    RenderActionToolbar(camera, selectedObject, gameObjects, selectedIndex);
+    RenderBottomStatusBar(deltaTime, gameObjects);
+
+    // 2. Host Root DockSpace strictly inside the exact inner work rect (Windowed <-> Maximized <-> F11 Fullscreen safe!)
+    ImGuiViewport* mainVp = ImGui::GetMainViewport();
+    const float menuH = ImGui::GetFrameHeight();
+    const float topOffset = menuH + 40.0f; // MenuBar + Fixed 40px Action Toolbar
+    const float botOffset = 24.0f;         // Fixed 24px Bottom Status Bar
+
+    ImGui::SetNextWindowPos(ImVec2(mainVp->Pos.x, mainVp->Pos.y + topOffset));
+    ImGui::SetNextWindowSize(ImVec2(mainVp->Size.x, std::max(120.0f, mainVp->Size.y - topOffset - botOffset)));
+    ImGui::SetNextWindowViewport(mainVp->ID);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                 ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+                                 ImGuiWindowFlags_NoBackground;
+    ImGui::Begin("##CogentDockHostV4", nullptr, hostFlags);
+    ImGui::PopStyleVar(3);
+
+    ImGuiID dockspace_id = ImGui::GetID("CogentDockSpace_ObsidianV4");
+    if (firstRun || workspaceLayoutDirty || settings.requestResetLayout) {
+        RebuildWorkspaceDockLayout(dockspace_id, activeWorkspace);
+        firstRun = false;
+        workspaceLayoutDirty = false;
+        settings.requestResetLayout = false;
+    }
+    ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::End();
+
+    // Global Editor Keyboard Shortcuts (Ctrl+S, Ctrl+O, Ctrl+Z, Ctrl+Y, Ctrl+D, Delete, Ctrl+K, F11)
+    if (!ImGui::GetIO().WantTextInput) {
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K)) showCommandPalette = true;
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
+            if (Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
+                sceneDirty = false;
+                PushToast("Scene Saved", sceneFilePath, 0);
+            }
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O)) {
+            PushUndoState(gameObjects);
+            if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
+                selectedIndex = gameObjects.empty() ? -1 : 0;
+                sceneDirty = false;
+                requestResolveSceneAssets = true;
+                PushToast("Scene Loaded", sceneFilePath, 0);
+            }
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) { Undo(gameObjects, selectedIndex); PushToast("Undo Applied", "", 0); }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) { Redo(gameObjects, selectedIndex); PushToast("Redo Applied", "", 0); }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            PushUndoState(gameObjects);
+            GameObject copy = gameObjects[selectedIndex];
+            int maxId = 0;
+            for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
+            copy.id = maxId + 1;
+            copy.name += " (Copy)";
+            copy.model = glm::translate(copy.model, glm::vec3(1.0f, 0.0f, 0.0f));
+            copy.localModel = copy.model;
+            copy.prevModel = copy.model;
+            gameObjects.push_back(copy);
+            selectedIndex = static_cast<int>(gameObjects.size()) - 1;
+            sceneDirty = true;
+            PushToast("Object Duplicated", copy.name, 0);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            PushUndoState(gameObjects);
+            int deletedId = gameObjects[selectedIndex].id;
+            std::string delName = gameObjects[selectedIndex].name;
+            for (auto& o : gameObjects) { if (o.parentId == deletedId) o.parentId = -1; }
+            gameObjects.erase(gameObjects.begin() + selectedIndex);
+            selectedIndex = -1;
+            sceneDirty = true;
+            PushToast("Object Deleted", delName, 2);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F11)) {
+            settings.displayMode = settings.fullscreen ? 0 : 1;
+            settings.fullscreen = (settings.displayMode != 0);
+            settings.pendingDisplayUpdate = true;
+        }
+    }
+
+    ImGuizmo::OPERATION currentGizmoOperation = static_cast<ImGuizmo::OPERATION>(editorGizmoOp);
+    ImGuizmo::MODE      currentGizmoMode      = static_cast<ImGuizmo::MODE>(editorGizmoMode);
+
+#if 0 // [OLD CODE - Extracted to TopBarAndToolbar.cpp (Fase UI-1)]
     ImGuiID dockspace_id = ImGui::GetID("CogentDockSpace_ObsidianV3");
 
     if (settings.requestResetLayout) {
@@ -2354,6 +2450,7 @@ void EditorUI::RenderFolderBrowserModal() {
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
+#endif // [OLD CODE - End Old MenuBar & Toolbar]
 
     // 4. 3D Viewport (The Central Node — ALL ImGuizmo, Picking, Camera Look/Pan/Zoom preserved!)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
@@ -2373,11 +2470,12 @@ void EditorUI::RenderFolderBrowserModal() {
 
         // Gizmo mode & Auto-Positioning shortcuts when Scene View is hovered/focused
         if ((isSceneViewHovered || isSceneViewFocused) && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl) {
-            if (ImGui::IsKeyPressed(ImGuiKey_1)) currentGizmoOperation = ImGuizmo::TRANSLATE;
-            if (ImGui::IsKeyPressed(ImGuiKey_2)) currentGizmoOperation = ImGuizmo::ROTATE;
-            if (ImGui::IsKeyPressed(ImGuiKey_3)) currentGizmoOperation = ImGuizmo::SCALE;
+            if (ImGui::IsKeyPressed(ImGuiKey_1)) { currentGizmoOperation = ImGuizmo::TRANSLATE; editorGizmoOp = static_cast<int>(currentGizmoOperation); }
+            if (ImGui::IsKeyPressed(ImGuiKey_2)) { currentGizmoOperation = ImGuizmo::ROTATE;    editorGizmoOp = static_cast<int>(currentGizmoOperation); }
+            if (ImGui::IsKeyPressed(ImGuiKey_3)) { currentGizmoOperation = ImGuizmo::SCALE;     editorGizmoOp = static_cast<int>(currentGizmoOperation); }
             if (ImGui::IsKeyPressed(ImGuiKey_Tab)) {
                 currentGizmoMode = (currentGizmoMode == ImGuizmo::LOCAL) ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+                editorGizmoMode = static_cast<int>(currentGizmoMode);
             }
             if (ImGui::IsKeyPressed(ImGuiKey_G) && !selectedIndices.empty()) {
                 PushUndoState(gameObjects);
@@ -4612,6 +4710,7 @@ void EditorUI::RenderConsole() {
 // ==================================================================================
 //                  STANDARDIZED MODALS, SETTINGS & TOAST NOTIFICATIONS
 // ==================================================================================
+#if 0 // [OLD CODE - Extracted to Editor/UI/Modals.cpp (Fase UI-1)]
 void EditorUI::RenderSettingsPanel() {
     namespace Theme = Cogent::Editor::Theme;
     namespace C = Theme::Colors;
@@ -4651,6 +4750,7 @@ void EditorUI::RenderSettingsPanel() {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 }
+#endif // [OLD CODE - End Old RenderSettingsPanel]
 
 void EditorUI::RenderSettingsContent(bool embeddedInHub) {
     namespace Theme = Cogent::Editor::Theme;
@@ -5742,6 +5842,7 @@ void EditorUI::LoadProjectsList() {
     }
 }
 
+#if 0 // [OLD CODE - Extracted to Editor/UI/Modals.cpp (Fase UI-1)]
 void EditorUI::RenderBuildExportModal() {
     namespace Theme = Cogent::Editor::Theme;
     namespace C = Theme::Colors;
@@ -6046,6 +6147,7 @@ void EditorUI::RenderUnsavedChangesModal() {
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
 }
+#endif // [OLD CODE - End Old Build/Import/Unsaved Modals]
 
 void EditorUI::PushToast(const std::string& title, const std::string& detail, int kind, float progress) {
     EditorToast t;
@@ -6061,6 +6163,7 @@ void EditorUI::PushToast(const std::string& title, const std::string& detail, in
     }
 }
 
+#if 0 // [OLD CODE - Extracted to Editor/UI/Modals.cpp (Fase UI-1)]
 void EditorUI::RenderToasts(float deltaTime) {
     if (toasts.empty()) return;
     namespace Theme = Cogent::Editor::Theme;
@@ -6114,6 +6217,7 @@ void EditorUI::RenderToasts(float deltaTime) {
         yCursor -= (cardH + 10.0f);
     }
 }
+#endif // [OLD CODE - End Old RenderToasts]
 
 void EditorUI::SyncMultiSelection(int selectedIndex, size_t objectCount) {
     selectedIndices.erase(

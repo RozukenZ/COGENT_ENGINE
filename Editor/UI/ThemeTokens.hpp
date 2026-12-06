@@ -72,10 +72,14 @@ namespace Colors {
     constexpr ImVec4 TextMuted      = Hex(0x5C626E, 1.00f);
     constexpr ImVec4 TextOnGold     = Hex(0x0B0C0E, 1.00f);
 
-    // Semantic Status (Muted AAA Saturation)
-    constexpr ImVec4 Success        = Hex(0x5CC98C, 1.00f);
-    constexpr ImVec4 Warning        = Hex(0xE0B44A, 1.00f);
-    constexpr ImVec4 Danger         = Hex(0xD95B5B, 1.00f);
+    // Semantic Status (100% SrgbToLinear — Exact Obsidian + Gold Reference Spec!)
+    constexpr ImVec4 Success        = Hex(0x2ECC71, 1.00f); // Emerald Active / Running / Success
+    constexpr ImVec4 Warning        = Hex(0xF1C40F, 1.00f); // Amber / Breakpoint / Paused
+    constexpr ImVec4 Danger         = Hex(0xE74C3C, 1.00f); // Crimson / Error / Failed
+    constexpr ImVec4 InfoCyan       = Hex(0x38BDF8, 1.00f); // Desaturated Telemetry Cyan
+    constexpr ImVec4 SuccessSubtle  = Hex(0x2ECC71, 0.16f);
+    constexpr ImVec4 WarningSubtle  = Hex(0xF1C40F, 0.16f);
+    constexpr ImVec4 DangerSubtle   = Hex(0xE74C3C, 0.16f);
 
     // Blueprint Graph Wire & Pin Palette
     constexpr ImVec4 WireExec       = Hex(0xD4AF37, 1.00f); // Execution Flow (Warm Gold)
@@ -134,8 +138,12 @@ inline void LoadEditorFonts(ImGuiIO& io) {
         "C:/Windows/Fonts/consola.ttf",
         "C:/Windows/Fonts/lucon.ttf"
     };
+    const char* iconCandidates[] = {
+        "C:/Windows/Fonts/SegoeIcons.ttf",
+        "C:/Windows/Fonts/segmdl2.ttf"
+    };
 
-    std::string regularPath, boldPath, monoPath;
+    std::string regularPath, boldPath, monoPath, iconPath;
     for (const char* p : regularCandidates) {
         if (fs::exists(p)) { regularPath = p; break; }
     }
@@ -145,6 +153,22 @@ inline void LoadEditorFonts(ImGuiIO& io) {
     for (const char* p : monoCandidates) {
         if (fs::exists(p)) { monoPath = p; break; }
     }
+    for (const char* p : iconCandidates) {
+        if (fs::exists(p)) { iconPath = p; break; }
+    }
+
+    static const ImWchar kIconRanges[] = { 0xE700, 0xF8FF, 0 };
+    auto mergeIcons = [&](float iconPx) {
+        if (iconPath.empty()) return;
+        ImFontConfig icfg;
+        icfg.MergeMode        = true;
+        icfg.PixelSnapH       = true;
+        icfg.OversampleH      = 2;
+        icfg.OversampleV      = 2;
+        icfg.GlyphMinAdvanceX = iconPx;
+        icfg.GlyphOffset      = ImVec2(0.0f, 1.5f);
+        io.Fonts->AddFontFromFileTTF(iconPath.c_str(), iconPx, &icfg, kIconRanges);
+    };
 
     ImFontConfig cfg;
     cfg.OversampleH = 2;
@@ -153,7 +177,9 @@ inline void LoadEditorFonts(ImGuiIO& io) {
 
     if (!regularPath.empty()) {
         f.regular = io.Fonts->AddFontFromFileTTF(regularPath.c_str(), 15.0f, &cfg);
+        mergeIcons(14.0f);
         f.caption = io.Fonts->AddFontFromFileTTF(regularPath.c_str(), 13.0f, &cfg);
+        mergeIcons(12.0f);
     } else {
         f.regular = io.Fonts->AddFontDefault();
         f.caption = f.regular;
@@ -162,7 +188,9 @@ inline void LoadEditorFonts(ImGuiIO& io) {
     const std::string& boldSrc = !boldPath.empty() ? boldPath : regularPath;
     if (!boldSrc.empty()) {
         f.semibold = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 15.0f, &cfg);
+        mergeIcons(14.0f);
         f.heading  = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 19.0f, &cfg);
+        mergeIcons(17.0f);
         f.display  = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 26.0f, &cfg);
     } else {
         f.semibold = f.regular;

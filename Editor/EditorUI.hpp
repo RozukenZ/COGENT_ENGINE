@@ -32,6 +32,7 @@
 #include "UI/AIPanel.hpp"
 #include "UI/NAIPanel.hpp"
 #include "UI/ThemeTokens.hpp"
+#include "UI/ThemeComponents.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Optimization/PlayAutoOptimizer.hpp"
@@ -41,6 +42,16 @@ enum class AppState {
     LOADING,
     PROJECT_MENU,
     EDITOR
+};
+
+// [UI OVERHAUL - v0.9.5-beta] 6 Anti-Clutter Workspace Modes (Top Bar Switcher)
+enum class WorkspaceMode : int {
+    Scene         = 0,
+    World         = 1,
+    RigAnim       = 2,
+    BlueprintCode = 3,
+    AiMl          = 4,
+    AudioVfx      = 5
 };
 
 class EditorUI {
@@ -183,6 +194,12 @@ private:
     void RenderBuildExportModal();
     void RenderAssetImporterModal();
     void RenderUnsavedChangesModal();
+    void RenderNewProjectModal(AppState& currentState, ProjectMode& projectMode, bool& showCursor);
+    void RenderCommandPaletteOverlay(std::vector<GameObject>& gameObjects, int& selectedIndex, std::function<void(int)> onSpawn);
+    void RenderWorkspaceTopBarAndMenu(float deltaTime, Camera& camera, std::vector<GameObject>& gameObjects, int& selectedIndex, std::function<void(int)> onSpawn);
+    void RenderActionToolbar(Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex);
+    void RenderBottomStatusBar(float deltaTime, const std::vector<GameObject>& gameObjects);
+    void RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mode);
     void RenderToasts(float deltaTime);
     void PushToast(const std::string& title, const std::string& detail = "", int kind = 0, float progress = -1.0f);
     void LoadBlueprintPreset(int presetIdx);
@@ -221,6 +238,10 @@ private:
     int newProjectPhysics  = 0;   // 0=Windows x64, 1=Linux x64, 2=Android
 
     // Scene Editor / Viewport Tab & Content Browser UI State
+    WorkspaceMode activeWorkspace = WorkspaceMode::Scene;
+    bool workspaceLayoutDirty = true;
+    int editorGizmoOp = 7;        // ImGuizmo::TRANSLATE (shared across Toolbar & 3D Viewport!)
+    int editorGizmoMode = 1;      // ImGuizmo::WORLD
     int activeCenterTab = 0;      // 0 = 3D Viewport, 1 = Blueprint Graph (PlayerController.bp)
     bool isPaused = false;
     char contentSearchBuffer[128] = "";
