@@ -32,10 +32,22 @@ std::string MakeUniqueFilePath(const fs::path& dir, const std::string& baseName,
     fs::path candidate = dir / (baseName + ext);
     int idx = 1;
     while (fs::exists(candidate, ec) && idx < 9999) {
-        candidate = dir / (baseName + "_" + std::to_string(idx) + ext);
+        candidate = dir / (baseName + " (" + std::to_string(idx) + ")" + ext);
         idx++;
     }
     return candidate.generic_string();
+}
+
+// [FIX-20] Clean numbered duplicate filename: "File (1).ext", "File (2).ext" without stacking "_Copy"
+std::string MakeUniqueDuplicateFilePath(const fs::path& dir, const std::string& rawStem, const std::string& ext) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::string base = EditorUI::StripDuplicateNameSuffix(rawStem);
+    for (int idx = 1; idx < 9999; ++idx) {
+        fs::path candidate = dir / (base + " (" + std::to_string(idx) + ")" + ext);
+        if (!fs::exists(candidate, ec)) return candidate.generic_string();
+    }
+    return (dir / (base + " (1)" + ext)).generic_string();
 }
 
 void OpenFolderInExplorer(const std::string& dirPath) {
@@ -491,7 +503,8 @@ void EditorUI::RenderContentBrowser(std::vector<GameObject>& gameObjects, int& s
                         if (!t.isFolder && ImGui::MenuItem("Duplicate")) {
                             std::error_code ec;
                             fs::path src(t.diskPath);
-                            std::string dst = MakeUniqueFilePath(src.parent_path(), src.stem().string() + "_Copy", src.extension().string());
+                            // [OLD CODE] std::string dst = MakeUniqueFilePath(src.parent_path(), src.stem().string() + "_Copy", src.extension().string());
+                            std::string dst = MakeUniqueDuplicateFilePath(src.parent_path(), src.stem().string(), src.extension().string());
                             if (fs::copy_file(src, dst, ec)) {
                                 forceRescan = true;
                                 PushToast("Duplicated Asset", fs::path(dst).filename().string(), 0);

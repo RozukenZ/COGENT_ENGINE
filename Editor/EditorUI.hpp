@@ -184,6 +184,8 @@ public:
     void Update(AppState& currentState, ProjectMode& projectMode, bool& showCursor, float& deltaTime, Camera& camera, ObjectPushConstant& selectedObject, std::vector<GameObject>& gameObjects, int& selectedIndex, VkDescriptorSet sceneTexture = VK_NULL_HANDLE, std::function<void(int)> onSpawn = nullptr, glm::vec2* outSceneSize = nullptr, glm::vec2 textureSize = {0,0});
     void Draw(VkCommandBuffer commandBuffer);
     void Cleanup(VkDevice device);
+    static std::string StripDuplicateNameSuffix(const std::string& rawName);
+    static std::string MakeUniqueActorName(const std::string& rawName, const std::vector<GameObject>& objects);
     
 
 private:
@@ -222,6 +224,7 @@ private:
     void SyncMultiSelection(int selectedIndex, size_t objectCount);
     void ToggleMultiSelect(int idx, int& selectedIndex);
     bool IsActorSelected(int idx, int selectedIndex) const;
+    int  DuplicateActorInPlace(std::vector<GameObject>& gameObjects, int sourceIdx, int& selectedIndex, ObjectPushConstant& selectedObject);
 
     VkDescriptorPool imguiPool = VK_NULL_HANDLE;
     float loadingProgress = 0.0f;
@@ -241,6 +244,12 @@ private:
     
     // Hierarchy State
     char hierarchySearchBuffer[128] = "";
+    int  pendingHierarchyDupIndex    = -1; // [FIX-19] Deferred in-place duplicate from Hierarchy RMB menu
+    int  pendingHierarchyDeleteIndex = -1; // [FIX-19] Deferred delete from Hierarchy RMB menu
+    int  hierarchyRenamingIndex      = -1; // [FIX-19] Inline rename target in Hierarchy (RMB Rename / F2)
+    char hierarchyRenameBuffer[128]  = "";
+    int  copiedActorId               = -1; // [FIX-20] Clipboard actor ID for Ctrl+C / Ctrl+V
+    bool pendingPasteCopiedActor     = false; // [FIX-20] Deferred Edit->Paste trigger
     
     // Project Hub State
     bool showNewProjectModal = false; // Hanya flag visual

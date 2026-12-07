@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -676,7 +677,38 @@ void AnimStateMachineScene::RenderImGui(
                     ctrl.activeStateId  = st->id;
                 }
                 if (ImGui::MenuItem("Duplicate State")) {
-                    std::string copyName = st->name + "_Copy";
+                    // [OLD CODE] std::string copyName = st->name + "_Copy";
+                    // [FIX-20] Strip trailing (Copy)/_Copy/(N) and pick lowest free "Base (N)"
+                    std::string base = st->name;
+                    auto trimR = [](std::string& s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back(); };
+                    trimR(base);
+                    bool stripped = true;
+                    while (stripped && !base.empty()) {
+                        stripped = false;
+                        trimR(base);
+                        if (base.size() >= 5 && (base.substr(base.size() - 5) == "_Copy" || base.substr(base.size() - 5) == "_copy")) {
+                            base.erase(base.size() - 5); stripped = true; continue;
+                        }
+                        if (base.size() >= 7 && (base.substr(base.size() - 7) == " (Copy)" || base.substr(base.size() - 7) == " (copy)")) {
+                            base.erase(base.size() - 7); stripped = true; continue;
+                        }
+                        if (base.size() >= 4 && base.back() == ')') {
+                            size_t i = base.size() - 1, dEnd = i;
+                            while (i > 0 && std::isdigit(static_cast<unsigned char>(base[i - 1]))) --i;
+                            if (i < dEnd && i >= 2 && base[i - 1] == '(' && (base[i - 2] == ' ' || base[i - 2] == '_')) {
+                                base.erase(i - 2); stripped = true; continue;
+                            }
+                        }
+                    }
+                    trimR(base);
+                    if (base.empty()) base = st->name;
+                    std::string copyName = base + " (1)";
+                    for (int n = 1; n < 10000; ++n) {
+                        std::string cand = base + " (" + std::to_string(n) + ")";
+                        bool exists = false;
+                        for (const auto& s : ctrl.states) { if (s.name == cand) { exists = true; break; } }
+                        if (!exists) { copyName = cand; break; }
+                    }
                     std::string copyClip = st->clipName;
                     float cx = st->posX + 36.0f, cy = st->posY + 36.0f;
                     auto& ns = ctrl.addState(copyName, cx, cy, copyClip);

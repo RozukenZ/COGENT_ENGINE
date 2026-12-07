@@ -9,8 +9,11 @@
 #include "../../Core/Platform/NativeFileDialog.hpp"
 #include "../../Scene/SceneSerializer.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 
 namespace C     = Cogent::UI::Colors;
 namespace Icons = Cogent::UI::Icons;
@@ -114,14 +117,93 @@ void EditorUI::RenderNewProjectModal(AppState& currentState, ProjectMode& projec
     ImGui::SameLine(0.0f, 10.0f);
 
     // Column 3: Configuration Form (Responsive Inputs)
+    namespace fs = std::filesystem;
+    if (selectedPath.empty() || selectedPath == ".") {
+        selectedPath = "./Projects";
+    }
+
+    auto trimCopy = [](const std::string& s) -> std::string {
+        size_t a = 0;
+        while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+        size_t b = s.size();
+        while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        return s.substr(a, b - a);
+    };
+    auto lowerCopy = [](std::string s) -> std::string {
+        for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    };
+
+    const std::string trimmedName = trimCopy(std::string(projectNameBuffer));
+    const std::string lowerName   = lowerCopy(trimmedName);
+    const std::string trimmedBase = trimCopy(selectedPath);
+    const fs::path baseDirPath    = trimmedBase.empty() ? fs::path("./Projects") : fs::path(trimmedBase);
+    const fs::path targetDirPath  = trimmedName.empty() ? baseDirPath : (baseDirPath / trimmedName);
+
+    // [FIX-21] Real-Time Unity/Unreal Standard Project Name & Disk Path Validator
+    std::string validationError;
+    if (trimmedName.empty()) {
+        validationError = "Project name cannot be empty.";
+    } else {
+        const char* illegalChars = "|/\\:*?\"<>";
+        for (char ch : trimmedName) {
+            if (static_cast<unsigned char>(ch) < 32 || std::strchr(illegalChars, ch) != nullptr) {
+                validationError = "Invalid character in name (cannot use | \\ / : * ? \" < >).";
+                break;
+            }
+        }
+        if (validationError.empty() && (trimmedName.back() == '.' || trimmedName.front() == '.')) {
+            validationError = "Project name cannot start or end with a dot (.).";
+        }
+        if (validationError.empty()) {
+            static const char* kReserved[] = {
+                "con", "prn", "aux", "nul",
+                "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+                "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"
+            };
+            for (const char* r : kReserved) {
+                if (lowerName == r) {
+                    validationError = "Project name uses a reserved system name.";
+                    break;
+                }
+            }
+        }
+        if (validationError.empty()) {
+            for (const auto& existing : userProjects) {
+                if (lowerCopy(trimCopy(existing.name)) == lowerName) {
+                    validationError = "Project \"" + trimmedName + "\" already exists. Choose a unique name.";
+                    break;
+                }
+            }
+        }
+        if (validationError.empty()) {
+            std::error_code ec;
+            if (fs::exists(targetDirPath, ec)) {
+                validationError = "Folder already exists on disk: " + targetDirPath.generic_string();
+            } else {
+                const std::string normTarget = lowerCopy(targetDirPath.lexically_normal().generic_string());
+                for (const auto& existing : userProjects) {
+                    const std::string normExisting = lowerCopy(fs::path(existing.path).lexically_normal().generic_string());
+                    if (!normExisting.empty() && normExisting == normTarget) {
+                        validationError = "Target project path is already registered.";
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    const bool hasValidationError = !validationError.empty();
+
     ImGui::BeginChild("##NPForm", ImVec2(col3W, bodyH), false);
     {
         ImGui::TextColored(C::TextSecondary, "Project Name");
         ImGui::SetNextItemWidth(-FLT_MIN);
+        if (hasValidationError) ImGui::PushStyleColor(ImGuiCol_Border, C::Danger);
         ImGui::InputText("##NPName", projectNameBuffer, sizeof(projectNameBuffer));
+        if (hasValidationError) ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-        ImGui::TextColored(C::TextSecondary, "File Path");
+        ImGui::TextColored(C::TextSecondary, "Location Folder");
         float browseW = 68.0f;
         ImGui::SetNextItemWidth(std::max(60.0f, ImGui::GetContentRegionAvail().x - browseW - 6.0f));
         static char pathBuf[256] = "";
@@ -131,8 +213,21 @@ void EditorUI::RenderNewProjectModal(AppState& currentState, ProjectMode& projec
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (Cogent::UI::SecondaryButton("Browse", ImVec2(browseW, 26.0f))) {
+#ifdef _WIN32
+            std::string picked = Cogent::Platform::PickFolderNative(L"Select Project Root Location");
+            if (!picked.empty()) selectedPath = picked;
+#else
             openFolderPopup = true;
+#endif
         }
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::PushTextWrapPos(0.0f);
+        if (hasValidationError) {
+            ImGui::TextColored(C::Danger, "! %s", validationError.c_str());
+        } else {
+            ImGui::TextColored(C::TextMuted, "Path: %s", targetDirPath.generic_string().c_str());
+        }
+        ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
         ImGui::TextColored(C::TextSecondary, "Renderer Backend");
@@ -153,21 +248,57 @@ void EditorUI::RenderNewProjectModal(AppState& currentState, ProjectMode& projec
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
     float fBtnW = 240.0f;
     ImGui::SetCursorPosX(std::max(12.0f, ImGui::GetWindowContentRegionMax().x - fBtnW));
-    if (Cogent::UI::PrimaryButton("Create Project", ImVec2(138.0f, 30.0f))) {
+    ImGui::BeginDisabled(hasValidationError);
+    if (Cogent::UI::PrimaryButton("Create Project", ImVec2(138.0f, 30.0f)) && !hasValidationError) {
+        /* [OLD CODE - allowed duplicate names and never created project directories on disk]
         std::string pname = (projectNameBuffer[0] != '\0') ? std::string(projectNameBuffer) : "UntitledProject";
         userProjects.insert(userProjects.begin(), {
             pname, selectedPath + "/" + pname,
             (newProjectCategory == 1) ? "2D Game" : "3D Vulkan PBR",
             "Just now", newProjectCategory == 1, false, newProjectTemplate % 3, newProjectTemplate
         });
-        SaveProjectsList();
-        projectMode = (newProjectCategory == 1) ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
-        settings.pendingTemplateLoad = newProjectTemplate;
-        showNewProjectModal = false;
-        currentState = AppState::EDITOR;
-        showCursor = true;
-        PushToast("Project Created", pname + " ready in Editor", 0);
+        */
+        std::error_code ec;
+        bool dirCreated = fs::create_directories(targetDirPath, ec) || fs::exists(targetDirPath, ec);
+        if (!dirCreated || ec) {
+            PushToast("Project Creation Failed", "Could not create folder: " + targetDirPath.generic_string(), 2);
+        } else {
+            // Create standard COGENT project directory tree on disk
+            const char* subDirs[] = { "Scenes", "Assets", "Scripts", "Blueprints", "AudioAssets", "Animations" };
+            for (const char* sd : subDirs) {
+                std::error_code subEc;
+                fs::create_directories(targetDirPath / sd, subEc);
+            }
+            // Write project.cogent manifest
+            std::ofstream manifest(targetDirPath / "project.cogent");
+            if (manifest.is_open()) {
+                manifest << "{\n"
+                         << "  \"name\": \"" << trimmedName << "\",\n"
+                         << "  \"engineVersion\": \"" << COGENT_VERSION_TAG << "\",\n"
+                         << "  \"mode\": \"" << ((newProjectCategory == 1) ? "2D" : "3D") << "\",\n"
+                         << "  \"templateId\": " << newProjectTemplate << ",\n"
+                         << "  \"renderer\": " << newProjectRenderer << ",\n"
+                         << "  \"targetPlatform\": " << newProjectPhysics << "\n"
+                         << "}\n";
+            }
+
+            const std::string projPathStr = targetDirPath.generic_string();
+            userProjects.insert(userProjects.begin(), {
+                trimmedName, projPathStr,
+                (newProjectCategory == 1) ? "2D Game" : "3D Vulkan PBR",
+                "Just now", newProjectCategory == 1, false, newProjectTemplate % 3, newProjectTemplate
+            });
+            SaveProjectsList();
+            sceneFilePath = (targetDirPath / "Scenes" / "Main.cogent").generic_string();
+            projectMode = (newProjectCategory == 1) ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
+            settings.pendingTemplateLoad = newProjectTemplate;
+            showNewProjectModal = false;
+            currentState = AppState::EDITOR;
+            showCursor = true;
+            PushToast("Project Created", trimmedName + " -> " + projPathStr, 0);
+        }
     }
+    ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 8.0f);
     if (Cogent::UI::SecondaryButton("Cancel", ImVec2(86.0f, 30.0f))) {
         showNewProjectModal = false;

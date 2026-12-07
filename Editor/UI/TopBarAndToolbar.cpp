@@ -221,6 +221,18 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !undoStack.empty())) Undo(gameObjects, selectedIndex);
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !redoStack.empty())) Redo(gameObjects, selectedIndex);
         ImGui::Separator();
+        const bool hasSel = (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()));
+        if (ImGui::MenuItem("Copy", "Ctrl+C", false, hasSel)) {
+            copiedActorId = gameObjects[selectedIndex].id;
+            PushToast("Copied Actor", gameObjects[selectedIndex].name, 0);
+        }
+        if (ImGui::MenuItem("Paste", "Ctrl+V", false, copiedActorId >= 0)) {
+            pendingPasteCopiedActor = true;
+        }
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, hasSel)) {
+            pendingHierarchyDupIndex = selectedIndex;
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Engine Settings...")) showSettings = true;
         ImGui::EndMenu();
     }

@@ -156,44 +156,80 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
 
     char lbl[160];
     snprintf(lbl, sizeof(lbl), "%s  %s", ActorTypeIcon(obj), obj.name.c_str());
-    bool opened = ImGui::TreeNodeEx("##Node", flags, "%s", lbl);
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar();
-
-    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-        if (ImGui::GetIO().KeyShift) ToggleMultiSelect(index, selectedIndex);
-        else {
-            selectedIndex = index;
-            selectedIndices = { index };
+    bool opened = false;
+    if (hierarchyRenamingIndex == index) {
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar();
+        ImGui::SetNextItemWidth(std::max(80.0f, availW - 32.0f));
+        if (ImGui::IsWindowAppearing() || ImGui::IsKeyPressed(ImGuiKey_F2)) ImGui::SetKeyboardFocusHere();
+        bool commit = ImGui::InputText("##HierInlineRename", hierarchyRenameBuffer, sizeof(hierarchyRenameBuffer),
+                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        if (commit || (!ImGui::IsItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+            std::string trimmed(hierarchyRenameBuffer);
+            if (!trimmed.empty()) {
+                obj.name = trimmed;
+                sceneDirty = true;
+            }
+            hierarchyRenamingIndex = -1;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            hierarchyRenamingIndex = -1;
         }
-    }
-    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        glm::vec3 pos = glm::vec3(obj.model[3]);
-        camera.position = pos - camera.front * 6.0f + glm::vec3(0.0f, 0.0f, 1.5f);
-    }
+    } else {
+        opened = ImGui::TreeNodeEx("##Node", flags, "%s", lbl);
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar();
 
-    // Inline Eye Visibility Toggle aligned right
-    ImGui::SameLine(std::max(120.0f, availW - 22.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_Text, obj.visible ? C::TextSecondary : C::TextMuted);
-    if (ImGui::SmallButton(Icons::Eye)) {
-        obj.visible = !obj.visible;
-        sceneDirty = true;
-    }
-    ImGui::PopStyleColor(3);
-
-    // Context menu
-    if (ImGui::BeginPopupContextItem("##HierCtx")) {
-        if (ImGui::MenuItem("Focus Camera")) {
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+            if (ImGui::GetIO().KeyShift) ToggleMultiSelect(index, selectedIndex);
+            else {
+                selectedIndex = index;
+                selectedIndices = { index };
+            }
+        }
+        if (isSel && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_F2)) {
+            hierarchyRenamingIndex = index;
+            snprintf(hierarchyRenameBuffer, sizeof(hierarchyRenameBuffer), "%s", obj.name.c_str());
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             glm::vec3 pos = glm::vec3(obj.model[3]);
             camera.position = pos - camera.front * 6.0f + glm::vec3(0.0f, 0.0f, 1.5f);
         }
-        if (ImGui::MenuItem("Toggle Visibility")) {
+
+        // Inline Eye Visibility Toggle aligned right
+        ImGui::SameLine(std::max(120.0f, availW - 22.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, obj.visible ? C::TextSecondary : C::TextMuted);
+        if (ImGui::SmallButton(Icons::Eye)) {
             obj.visible = !obj.visible;
             sceneDirty = true;
         }
-        ImGui::EndPopup();
+        ImGui::PopStyleColor(3);
+
+        // Context menu (Fix-19: Duplicate, Rename, Focus, Visibility, Delete)
+        if (ImGui::BeginPopupContextItem("##HierCtx")) {
+            if (ImGui::MenuItem("Duplicate (Ctrl+D)")) {
+                pendingHierarchyDupIndex = index;
+            }
+            if (ImGui::MenuItem("Rename (F2)")) {
+                hierarchyRenamingIndex = index;
+                snprintf(hierarchyRenameBuffer, sizeof(hierarchyRenameBuffer), "%s", obj.name.c_str());
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Focus Camera")) {
+                glm::vec3 pos = glm::vec3(obj.model[3]);
+                camera.position = pos - camera.front * 6.0f + glm::vec3(0.0f, 0.0f, 1.5f);
+            }
+            if (ImGui::MenuItem("Toggle Visibility")) {
+                obj.visible = !obj.visible;
+                sceneDirty = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete (Del)")) {
+                pendingHierarchyDeleteIndex = index;
+            }
+            ImGui::EndPopup();
+        }
     }
 
     if (opened && !children.empty()) {

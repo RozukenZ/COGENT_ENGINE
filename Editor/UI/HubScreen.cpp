@@ -7,8 +7,10 @@
 #include "../../Core/Logger.hpp"
 #include "../../Core/Version.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 namespace C     = Cogent::UI::Colors;
 namespace Icons = Cogent::UI::Icons;
@@ -263,6 +265,34 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                 }
                 ImGui::SameLine(0.0f, 8.0f);
                 if (Cogent::UI::OutlineButton("\xEE\x9C\x90  New Project", ImVec2(142.0f, 30.0f), true)) {
+                    // [FIX-21] Suggest a clean unique default name if current name already exists
+                    if (selectedPath.empty() || selectedPath == ".") selectedPath = "./Projects";
+                    auto nameTaken = [&](const std::string& cand) -> bool {
+                        std::string low = cand;
+                        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                        for (const auto& p : userProjects) {
+                            std::string pl = p.name;
+                            std::transform(pl.begin(), pl.end(), pl.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                            if (pl == low) return true;
+                        }
+                        std::error_code ec;
+                        return std::filesystem::exists(std::filesystem::path(selectedPath) / cand, ec);
+                    };
+                    std::string cur(projectNameBuffer);
+                    if (cur.empty() || nameTaken(cur)) {
+                        std::string base = EditorUI::StripDuplicateNameSuffix(cur.empty() ? "MyNewGame" : cur);
+                        if (!nameTaken(base)) {
+                            snprintf(projectNameBuffer, sizeof(projectNameBuffer), "%s", base.c_str());
+                        } else {
+                            for (int n = 1; n < 1000; ++n) {
+                                std::string cand = base + " (" + std::to_string(n) + ")";
+                                if (!nameTaken(cand)) {
+                                    snprintf(projectNameBuffer, sizeof(projectNameBuffer), "%s", cand.c_str());
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     showNewProjectModal = true;
                 }
             }

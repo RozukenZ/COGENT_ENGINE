@@ -4,7 +4,9 @@
 #include <iostream>
 #include <cmath>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <unordered_set>
 #include <fstream>
 #include <sstream>
 #include "ImGuizmo.h"
@@ -1775,53 +1777,57 @@ void EditorUI::RenderFolderBrowserModal() {
         }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) { Undo(gameObjects, selectedIndex); PushToast("Undo Applied", "", 0); }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) { Redo(gameObjects, selectedIndex); PushToast("Redo Applied", "", 0); }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            copiedActorId = gameObjects[selectedIndex].id;
+            PushToast("Copied Actor", gameObjects[selectedIndex].name, 0);
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) && copiedActorId >= 0) {
+            int srcIdx = -1;
+            for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+                if (gameObjects[i].id == copiedActorId) { srcIdx = i; break; }
+            }
+            if (srcIdx >= 0) {
+                DuplicateActorInPlace(gameObjects, srcIdx, selectedIndex, selectedObject);
+            }
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            DuplicateActorInPlace(gameObjects, selectedIndex, selectedIndex, selectedObject);
+        }
+        /* [OLD CODE - Fix-07 forced +X offset & did not clone child hierarchy]
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
-            // [FIX-07] Smart Duplicate: regenerate UUID, update AABB + selectedObject immediately, and repeat neighbor spacing stride!
             static uint64_t lastDupSrcUuid = 0;
             static uint64_t lastDupDstUuid = 0;
             const GameObject& src = gameObjects[selectedIndex];
             glm::vec3 srcExtent = src.aabbMax - src.aabbMin;
-            glm::vec3 dupOffset(std::max(1.0f, srcExtent.x + 1.0f), 0.0f, 0.0f); // Default: exact 1.00 m edge-to-edge gap!
-
-            // If user duplicated A -> got B -> moved B -> presses Ctrl+D on B, repeat the exact A->B vector automatically!
+            glm::vec3 dupOffset(std::max(1.0f, srcExtent.x + 1.0f), 0.0f, 0.0f);
             if (src.uuid == lastDupDstUuid && lastDupSrcUuid != 0) {
                 for (const auto& o : gameObjects) {
                     if (o.uuid == lastDupSrcUuid) {
                         glm::vec3 stride = glm::vec3(src.model[3]) - glm::vec3(o.model[3]);
-                        if (glm::length(stride) > 0.05f && glm::length(stride) < 30.0f) {
-                            dupOffset = stride;
-                        }
+                        if (glm::length(stride) > 0.05f && glm::length(stride) < 30.0f) dupOffset = stride;
                         break;
                     }
                 }
             }
-
             GameObject copy = src;
             copy.uuid = Cogent::Core::GenerateUUID();
             int maxId = 0;
             for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
             copy.id = maxId + 1;
             copy.name += " (Copy)";
-            copy.model[3].x += dupOffset.x;
-            copy.model[3].y += dupOffset.y;
-            copy.model[3].z += dupOffset.z;
-            copy.localModel = copy.model;
-            copy.prevModel = copy.model;
-            copy.aabbMin += dupOffset;
-            copy.aabbMax += dupOffset;
-
-            lastDupSrcUuid = src.uuid;
-            lastDupDstUuid = copy.uuid;
-
+            copy.model[3].x += dupOffset.x; copy.model[3].y += dupOffset.y; copy.model[3].z += dupOffset.z;
+            copy.localModel = copy.model; copy.prevModel = copy.model;
+            copy.aabbMin += dupOffset; copy.aabbMax += dupOffset;
+            lastDupSrcUuid = src.uuid; lastDupDstUuid = copy.uuid;
             gameObjects.push_back(copy);
             selectedIndex = static_cast<int>(gameObjects.size()) - 1;
-            selectedIndices.clear();
-            selectedIndices.push_back(selectedIndex);
+            selectedIndices.clear(); selectedIndices.push_back(selectedIndex);
             selectedObject = gameObjects[selectedIndex].getPushConstant();
             sceneDirty = true;
             PushToast("Object Duplicated (Auto-Spaced)", copy.name, 0);
         }
+        */
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
             int deletedId = gameObjects[selectedIndex].id;
@@ -1959,6 +1965,8 @@ void EditorUI::RenderFolderBrowserModal() {
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Duplicate Selected", "Ctrl+D", false, selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()))) {
+                DuplicateActorInPlace(gameObjects, selectedIndex, selectedIndex, selectedObject);
+                /* [OLD CODE - stacked "(Copy)" & forced +1 X offset]
                 PushUndoState(gameObjects);
                 GameObject copy = gameObjects[selectedIndex];
                 int maxId = 0;
@@ -1972,6 +1980,7 @@ void EditorUI::RenderFolderBrowserModal() {
                 selectedIndex = static_cast<int>(gameObjects.size()) - 1;
                 sceneDirty = true;
                 PushToast("Object Duplicated", copy.name, 0);
+                */
             }
             if (ImGui::MenuItem("Delete Selected", "Del", false, selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()))) {
                 PushUndoState(gameObjects);
@@ -2358,53 +2367,57 @@ void EditorUI::RenderFolderBrowserModal() {
             Redo(gameObjects, selectedIndex);
             PushToast("Redo Applied", "", 0);
         }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            copiedActorId = gameObjects[selectedIndex].id;
+            PushToast("Copied Actor", gameObjects[selectedIndex].name, 0);
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) && copiedActorId >= 0) {
+            int srcIdx = -1;
+            for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+                if (gameObjects[i].id == copiedActorId) { srcIdx = i; break; }
+            }
+            if (srcIdx >= 0) {
+                DuplicateActorInPlace(gameObjects, srcIdx, selectedIndex, selectedObject);
+            }
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            DuplicateActorInPlace(gameObjects, selectedIndex, selectedIndex, selectedObject);
+        }
+        /* [OLD CODE - Fix-07 forced +X offset & did not clone child hierarchy]
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
-            // [FIX-07] Smart Duplicate: regenerate UUID, update AABB + selectedObject immediately, and repeat neighbor spacing stride!
             static uint64_t lastDupSrcUuid = 0;
             static uint64_t lastDupDstUuid = 0;
             const GameObject& src = gameObjects[selectedIndex];
             glm::vec3 srcExtent = src.aabbMax - src.aabbMin;
-            glm::vec3 dupOffset(std::max(1.0f, srcExtent.x + 1.0f), 0.0f, 0.0f); // Default: exact 1.00 m edge-to-edge gap!
-
-            // If user duplicated A -> got B -> moved B -> presses Ctrl+D on B, repeat the exact A->B vector automatically!
+            glm::vec3 dupOffset(std::max(1.0f, srcExtent.x + 1.0f), 0.0f, 0.0f);
             if (src.uuid == lastDupDstUuid && lastDupSrcUuid != 0) {
                 for (const auto& o : gameObjects) {
                     if (o.uuid == lastDupSrcUuid) {
                         glm::vec3 stride = glm::vec3(src.model[3]) - glm::vec3(o.model[3]);
-                        if (glm::length(stride) > 0.05f && glm::length(stride) < 30.0f) {
-                            dupOffset = stride;
-                        }
+                        if (glm::length(stride) > 0.05f && glm::length(stride) < 30.0f) dupOffset = stride;
                         break;
                     }
                 }
             }
-
             GameObject copy = src;
             copy.uuid = Cogent::Core::GenerateUUID();
             int maxId = 0;
             for (const auto& o : gameObjects) maxId = std::max(maxId, o.id);
             copy.id = maxId + 1;
             copy.name += " (Copy)";
-            copy.model[3].x += dupOffset.x;
-            copy.model[3].y += dupOffset.y;
-            copy.model[3].z += dupOffset.z;
-            copy.localModel = copy.model;
-            copy.prevModel = copy.model;
-            copy.aabbMin += dupOffset;
-            copy.aabbMax += dupOffset;
-
-            lastDupSrcUuid = src.uuid;
-            lastDupDstUuid = copy.uuid;
-
+            copy.model[3].x += dupOffset.x; copy.model[3].y += dupOffset.y; copy.model[3].z += dupOffset.z;
+            copy.localModel = copy.model; copy.prevModel = copy.model;
+            copy.aabbMin += dupOffset; copy.aabbMax += dupOffset;
+            lastDupSrcUuid = src.uuid; lastDupDstUuid = copy.uuid;
             gameObjects.push_back(copy);
             selectedIndex = static_cast<int>(gameObjects.size()) - 1;
-            selectedIndices.clear();
-            selectedIndices.push_back(selectedIndex);
+            selectedIndices.clear(); selectedIndices.push_back(selectedIndex);
             selectedObject = gameObjects[selectedIndex].getPushConstant();
             sceneDirty = true;
             PushToast("Object Duplicated (Auto-Spaced)", copy.name, 0);
         }
+        */
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             PushUndoState(gameObjects);
             int deletedId = gameObjects[selectedIndex].id;
@@ -4235,6 +4248,37 @@ void EditorUI::RenderFolderBrowserModal() {
     // 6. Scene Hierarchy (Left Dock)
     if (settings.panelHierarchy) {
         RenderHierarchy(gameObjects, selectedIndex, camera, onSpawn);
+        // [FIX-19] Execute deferred Hierarchy context-menu actions safely after tree iteration
+        if (pendingHierarchyDupIndex >= 0 && pendingHierarchyDupIndex < static_cast<int>(gameObjects.size())) {
+            DuplicateActorInPlace(gameObjects, pendingHierarchyDupIndex, selectedIndex, selectedObject);
+        }
+        pendingHierarchyDupIndex = -1;
+        if (pendingPasteCopiedActor) {
+            pendingPasteCopiedActor = false;
+            if (copiedActorId >= 0) {
+                int srcIdx = -1;
+                for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+                    if (gameObjects[i].id == copiedActorId) { srcIdx = i; break; }
+                }
+                if (srcIdx >= 0) DuplicateActorInPlace(gameObjects, srcIdx, selectedIndex, selectedObject);
+            }
+        }
+        if (pendingHierarchyDeleteIndex >= 0 && pendingHierarchyDeleteIndex < static_cast<int>(gameObjects.size())) {
+            PushUndoState(gameObjects);
+            int deletedId = gameObjects[pendingHierarchyDeleteIndex].id;
+            std::string delName = gameObjects[pendingHierarchyDeleteIndex].name;
+            for (auto& o : gameObjects) { if (o.parentId == deletedId) o.parentId = -1; }
+            gameObjects.erase(gameObjects.begin() + pendingHierarchyDeleteIndex);
+            if (selectedIndex == pendingHierarchyDeleteIndex) {
+                selectedIndex = -1;
+                selectedIndices.clear();
+            } else if (selectedIndex > pendingHierarchyDeleteIndex) {
+                selectedIndex--;
+            }
+            sceneDirty = true;
+            PushToast("Object Deleted", delName, 2);
+        }
+        pendingHierarchyDeleteIndex = -1;
     }
 
     // 7. Content Browser & Console (Bottom Dock)
@@ -5975,14 +6019,21 @@ void EditorUI::LoadBlueprintPreset(int presetIdx) {
 void EditorUI::SaveProjectsList() const {
     std::ofstream out("projects.cfg");
     if (!out.is_open()) return;
+    auto sanitize = [](std::string s) {
+        std::replace(s.begin(), s.end(), '|', '_');
+        std::replace(s.begin(), s.end(), '\n', ' ');
+        std::replace(s.begin(), s.end(), '\r', ' ');
+        return s;
+    };
     for (const auto& p : userProjects) {
-        out << p.name << "|" << p.path << "|" << p.subtitle << "|" << p.lastModified << "|"
+        out << sanitize(p.name) << "|" << sanitize(p.path) << "|" << sanitize(p.subtitle) << "|" << sanitize(p.lastModified) << "|"
             << (p.is2D ? 1 : 0) << "|" << (p.pinned ? 1 : 0) << "|" << p.themeVariant << "|" << p.templateId << "\n";
     }
 }
 
 void EditorUI::LoadProjectsList() {
     userProjects.clear();
+    std::unordered_set<std::string> seenLowerNames; // [FIX-21] Deduplicate legacy projects.cfg case-insensitively
     std::ifstream in("projects.cfg");
     if (in.is_open()) {
         std::string line;
@@ -5993,6 +6044,10 @@ void EditorUI::LoadProjectsList() {
             std::vector<std::string> parts;
             while (std::getline(ss, seg, '|')) parts.push_back(seg);
             if (parts.size() >= 8) {
+                std::string lowName = parts[0];
+                for (char& ch : lowName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (lowName.empty() || !seenLowerNames.insert(lowName).second) continue;
+
                 Cogent::Core::ProjectEntry e{};
                 e.name         = parts[0];
                 e.path         = parts[1];
@@ -6441,4 +6496,170 @@ void EditorUI::ToggleMultiSelect(int idx, int& selectedIndex) {
 bool EditorUI::IsActorSelected(int idx, int selectedIndex) const {
     if (idx == selectedIndex) return true;
     return std::find(selectedIndices.begin(), selectedIndices.end(), idx) != selectedIndices.end();
+}
+
+// [FIX-20] Unity-Style Canonical Unique Name Allocator:
+// Strips stacked " (Copy)", "_Copy", "_Copy_<N>", and " (<N>)" suffixes to recover base name,
+// then picks the lowest free positive integer: "Name (1)", "Name (2)", "Name (3)"...
+std::string EditorUI::StripDuplicateNameSuffix(const std::string& rawName) {
+    auto trimRight = [](std::string& s) {
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    };
+    auto endsWithCaseInsensitive = [](const std::string& s, const char* suffix) -> bool {
+        size_t slen = std::strlen(suffix);
+        if (s.size() < slen) return false;
+        size_t off = s.size() - slen;
+        for (size_t i = 0; i < slen; ++i) {
+            unsigned char a = static_cast<unsigned char>(s[off + i]);
+            unsigned char b = static_cast<unsigned char>(suffix[i]);
+            if (std::tolower(a) != std::tolower(b)) return false;
+        }
+        return true;
+    };
+
+    std::string base = rawName;
+    trimRight(base);
+
+    bool changed = true;
+    while (changed && !base.empty()) {
+        changed = false;
+        trimRight(base);
+
+        // 1. Strip trailing " (Copy)" or "_Copy"
+        if (endsWithCaseInsensitive(base, " (copy)")) {
+            base.erase(base.size() - 7);
+            changed = true;
+            continue;
+        }
+        if (endsWithCaseInsensitive(base, "_copy")) {
+            base.erase(base.size() - 5);
+            changed = true;
+            continue;
+        }
+
+        // 2. Strip trailing " (<digits>)" or "_(<digits>)"
+        if (base.size() >= 4 && base.back() == ')') {
+            size_t i = base.size() - 1;
+            size_t digitEnd = i;
+            while (i > 0 && std::isdigit(static_cast<unsigned char>(base[i - 1]))) {
+                --i;
+            }
+            if (i < digitEnd && i >= 2 && base[i - 1] == '(' && (base[i - 2] == ' ' || base[i - 2] == '_')) {
+                base.erase(i - 2);
+                changed = true;
+                continue;
+            }
+        }
+
+        // 3. Strip legacy trailing "_Copy_<digits>"
+        if (base.size() >= 7 && std::isdigit(static_cast<unsigned char>(base.back()))) {
+            size_t i = base.size();
+            while (i > 0 && std::isdigit(static_cast<unsigned char>(base[i - 1]))) {
+                --i;
+            }
+            if (i > 0 && base[i - 1] == '_') {
+                std::string prefix = base.substr(0, i - 1);
+                if (endsWithCaseInsensitive(prefix, "_copy")) {
+                    base = prefix.substr(0, prefix.size() - 5);
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+    }
+
+    trimRight(base);
+    if (base.empty()) {
+        base = rawName;
+        trimRight(base);
+        if (base.empty()) base = "Object";
+    }
+    return base;
+}
+
+std::string EditorUI::MakeUniqueActorName(const std::string& rawName, const std::vector<GameObject>& objects) {
+    const std::string base = StripDuplicateNameSuffix(rawName);
+    std::unordered_set<std::string> usedNames;
+    usedNames.reserve(objects.size() + 1);
+    for (const auto& o : objects) {
+        usedNames.insert(o.name);
+    }
+    for (int n = 1; n < 100000; ++n) {
+        std::string candidate = base + " (" + std::to_string(n) + ")";
+        if (usedNames.find(candidate) == usedNames.end()) {
+            return candidate;
+        }
+    }
+    return base + " (1)";
+}
+
+// [FIX-19] Unity/Unreal Standard In-Place Duplicate: exact same position/transform (0 forced offset)
+// + recursive cloning of entire child hierarchy with remapped IDs/UUIDs/bone bindings!
+int EditorUI::DuplicateActorInPlace(std::vector<GameObject>& gameObjects, int sourceIdx, int& selectedIndex, ObjectPushConstant& selectedObject) {
+    if (sourceIdx < 0 || sourceIdx >= static_cast<int>(gameObjects.size())) return -1;
+    PushUndoState(gameObjects);
+
+    int nextId = 1;
+    for (const auto& o : gameObjects) nextId = std::max(nextId, o.id + 1);
+
+    // Collect source root + all descendants in breadth-first order before mutating gameObjects
+    std::vector<int> indicesToClone;
+    indicesToClone.push_back(sourceIdx);
+    for (size_t q = 0; q < indicesToClone.size(); ++q) {
+        int curId = gameObjects[indicesToClone[q]].id;
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (gameObjects[i].parentId == curId &&
+                std::find(indicesToClone.begin(), indicesToClone.end(), i) == indicesToClone.end()) {
+                indicesToClone.push_back(i);
+            }
+        }
+    }
+
+    std::unordered_map<int, int> oldToNewId;
+    std::vector<GameObject> clones;
+    clones.reserve(indicesToClone.size());
+
+    for (size_t k = 0; k < indicesToClone.size(); ++k) {
+        const GameObject& src = gameObjects[indicesToClone[k]];
+        GameObject copy = src;
+        copy.uuid = Cogent::Core::GenerateUUID();
+        copy.id   = nextId++;
+        oldToNewId[src.id] = copy.id;
+
+        if (k == 0) {
+            // [OLD CODE] copy.name += " (Copy)";
+            copy.name = MakeUniqueActorName(src.name, gameObjects);
+            // Exact in-place transform (0 offset — ready for user to drag with Gizmo!)
+        }
+        copy.prevModel = copy.model;
+        clones.push_back(std::move(copy));
+    }
+
+    // Remap child parentIds & skeleton boundActorIds to the new cloned IDs
+    for (size_t k = 0; k < clones.size(); ++k) {
+        if (k > 0) {
+            auto pit = oldToNewId.find(clones[k].parentId);
+            if (pit != oldToNewId.end()) clones[k].parentId = pit->second;
+        }
+        if (clones[k].skeleton.enabled) {
+            for (auto& bone : clones[k].skeleton.bones) {
+                auto bit = oldToNewId.find(bone.boundActorId);
+                if (bit != oldToNewId.end()) bone.boundActorId = bit->second;
+            }
+        }
+    }
+
+    int newRootIdx = static_cast<int>(gameObjects.size());
+    std::string dupName = clones[0].name;
+    for (auto& c : clones) {
+        gameObjects.push_back(std::move(c));
+    }
+
+    selectedIndex = newRootIdx;
+    selectedIndices.clear();
+    selectedIndices.push_back(newRootIdx);
+    selectedObject = gameObjects[newRootIdx].getPushConstant();
+    sceneDirty = true;
+    PushToast("Duplicated In-Place", dupName + (clones.size() > 1 ? (" (+" + std::to_string(clones.size() - 1) + " children)") : ""), 0);
+    return newRootIdx;
 }
