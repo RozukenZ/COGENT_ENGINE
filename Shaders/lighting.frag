@@ -12,11 +12,17 @@ layout(set = 1, binding = 4) uniform sampler2D samplerSSS;
 layout(set = 1, binding = 5) uniform sampler2D samplerSSAO;
 layout(set = 1, binding = 6) uniform sampler2DArrayShadow samplerShadowMap;
 layout(set = 1, binding = 7) uniform ShadowUBO {
-    mat4 cascadeViewProj[3];
-    vec4 cascadeSplits; // x,y,z = view-space split depths, w = normal/depth bias
+    mat4  cascadeViewProj[3];
+    vec4  cascadeSplits;      // x,y,z = view-space split depths, w = normal/depth bias
+    mat4  localLightVP[16];   // [FIX-09] Up to 16 local shadow layers (Point 6-face 360° + Spot/Area 1-face)
+    vec4  localLightMeta[8];  // [FIX-09] xyz = lightPos, w = range
+    ivec4 localLightInfo[8];  // [FIX-09] x = firstLayer, y = layerCount (1|6), z = activeLightIdx, w = lightType
+    ivec4 localCounts;        // [FIX-09] x = numLights (0..8), y = numLayers (0..16), z = shadowsEnabled (0|1), w = 0
 } shadowUbo;
 // [PHASE C - v0.5.0] Universal Low-Spec Ray-Traced Reflection Buffer (Half-Res Bilinear Upscaled)
 layout(set = 1, binding = 8) uniform sampler2D samplerReflection;
+// [FIX-09] 16-Layer 512x512 Local Light Depth Shadow Array (Hardware PCF!)
+layout(set = 1, binding = 9) uniform sampler2DArrayShadow samplerLocalShadowMap;
 
 // Clustered Lighting SSBOs (Set 2 from LightCulling)
 // [OLD CODE] 32-byte Point-only light struct:
@@ -153,6 +159,65 @@ float computeCSMShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
     return shadow / 9.0;
 }
 
+// [FIX-09] Dynamic 360° Point Light & Spot/Area Light Hardware 3x3 PCF Shadow Calculation
+float computeLocalShadow(uint lightIndex, vec3 worldPos, vec3 N, vec3 L) {
+    if (shadowUbo.localCounts.z == 0 || shadowUbo.localCounts.x <= 0) {
+        return 1.0;
+    }
+    int count = min(shadowUbo.localCounts.x, 8);
+    int matched = -1;
+    for (int k = 0; k < count; ++k) {
+        if (shadowUbo.localLightInfo[k].z == int(lightIndex)) {
+            matched = k;
+            break;
+        }
+    }
+    if (matched < 0) return 1.0;
+
+    int firstLayer = shadowUbo.localLightInfo[matched].x;
+    int layerCount = shadowUbo.localLightInfo[matched].y;
+    int layer = firstLayer;
+
+    if (layerCount == 6) {
+        // Pick dominant Z-up cubemap face matching ShadowPass::updateLocalLights()
+        vec3 d = worldPos - shadowUbo.localLightMeta[matched].xyz;
+        vec3 ad = abs(d);
+        int face = 0;
+        if (ad.x >= ad.y && ad.x >= ad.z) {
+            face = (d.x >= 0.0) ? 0 : 1;
+        } else if (ad.y >= ad.x && ad.y >= ad.z) {
+            face = (d.y >= 0.0) ? 2 : 3;
+        } else {
+            face = (d.z >= 0.0) ? 4 : 5;
+        }
+        layer = firstLayer + face;
+    }
+
+    float normalOffset = 0.025 * (1.0 - max(dot(N, L), 0.0)) + 0.008;
+    vec4 lightClip = shadowUbo.localLightVP[layer] * vec4(worldPos + N * normalOffset, 1.0);
+    if (lightClip.w <= 0.0001) return 1.0;
+
+    vec3 projCoords = lightClip.xyz / lightClip.w;
+    vec2 uv = projCoords.xy * 0.5 + 0.5;
+    float currentDepth = projCoords.z;
+
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || currentDepth <= 0.0 || currentDepth >= 1.0) {
+        return 1.0;
+    }
+
+    float bias = max(0.0022 * (1.0 - max(dot(N, L), 0.0)), 0.0006);
+    vec2 texelSize = 1.0 / vec2(textureSize(samplerLocalShadowMap, 0).xy);
+
+    float vis = 0.0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            vec2 suv = clamp(uv + vec2(float(x), float(y)) * texelSize, vec2(0.001), vec2(0.999));
+            vis += texture(samplerLocalShadowMap, vec4(suv, float(layer), currentDepth - bias));
+        }
+    }
+    return vis / 9.0;
+}
+
 void main() {
     vec3 WorldPos = texture(samplerPosition, inUV).rgb;
     vec3 Normal = texture(samplerNormal, inUV).rgb;
@@ -233,11 +298,12 @@ void main() {
     vec3 viewPos3 = viewPos.xyz / viewPos.w;
     float viewDepth = max(-viewPos3.z, ubo.zNear);
 
-    float csmVisibility = computeCSMShadow(WorldPos, N, L, viewDepth);
-    float sssVisibility = texture(samplerSSS, inUV).r;
-    float shadowFactor = min(csmVisibility, mix(1.0, sssVisibility, 0.35));
-
-    Lo += (kD * Albedo / PI + specular) * radiance * NdotL * shadowFactor;
+    if (ubo.lightIntensity > 0.0001) {
+        float csmVisibility = computeCSMShadow(WorldPos, N, L, viewDepth);
+        float sssVisibility = texture(samplerSSS, inUV).r;
+        float shadowFactor = min(csmVisibility, mix(1.0, sssVisibility, 0.35));
+        Lo += (kD * Albedo / PI + specular) * radiance * NdotL * shadowFactor;
+    }
     
     // 2. Clustered Point Lights (reuse viewPos3 computed above)
     
@@ -370,7 +436,10 @@ void main() {
                 vec3 plkS = plF;
                 vec3 plkD = (vec3(1.0) - plkS) * (1.0 - metallic);
                 float plNdotL = max(dot(N, plL), 0.0);
-                Lo += (plkD * Albedo / PI + plSpecular) * plRadiance * plNdotL;
+                // [OLD CODE] Local Point/Spot/Area lights had ZERO shadow occlusion:
+                // Lo += (plkD * Albedo / PI + plSpecular) * plRadiance * plNdotL;
+                float localVis = computeLocalShadow(lightIndex, WorldPos, N, plL);
+                Lo += (plkD * Albedo / PI + plSpecular) * plRadiance * plNdotL * localVis;
             }
         }
     }

@@ -5,6 +5,7 @@
 #include "../Core/VulkanUtils.hpp"
 #include "../Core/EmbeddedShaders.hpp"
 #include <stdexcept>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -35,6 +36,15 @@ ShadowPass::~ShadowPass() {
         if (cascade.framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(dev, cascade.framebuffer, nullptr);
         if (cascade.view != VK_NULL_HANDLE) vkDestroyImageView(dev, cascade.view, nullptr);
     }
+
+    // [FIX-09] Destroy Local Light Shadow Array resources cleanly before renderPass
+    for (int i = 0; i < MAX_LOCAL_SHADOW_LAYERS; ++i) {
+        if (localLayerFramebuffers[i] != VK_NULL_HANDLE) vkDestroyFramebuffer(dev, localLayerFramebuffers[i], nullptr);
+        if (localLayerViews[i] != VK_NULL_HANDLE) vkDestroyImageView(dev, localLayerViews[i], nullptr);
+    }
+    if (localShadowImageView != VK_NULL_HANDLE) vkDestroyImageView(dev, localShadowImageView, nullptr);
+    if (localShadowImage != VK_NULL_HANDLE) vkDestroyImage(dev, localShadowImage, nullptr);
+    if (localShadowMemory != VK_NULL_HANDLE) vkFreeMemory(dev, localShadowMemory, nullptr);
 
     if (descriptorSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, descriptorSetLayout, nullptr);
     if (sampler != VK_NULL_HANDLE) vkDestroySampler(dev, sampler, nullptr);
@@ -197,6 +207,95 @@ void ShadowPass::createResources() {
     samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL; // PCF
 
     vkCreateSampler(device.getDevice(), &samplerInfo, nullptr, &sampler);
+
+    // [FIX-09] Create 16-Layer 512x512 Local Light Depth Array (Point 360° + Spot + Area Shadows)
+    {
+        VkImageCreateInfo lImgInfo{};
+        lImgInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        lImgInfo.imageType = VK_IMAGE_TYPE_2D;
+        lImgInfo.extent.width = LOCAL_SHADOW_DIM;
+        lImgInfo.extent.height = LOCAL_SHADOW_DIM;
+        lImgInfo.extent.depth = 1;
+        lImgInfo.mipLevels = 1;
+        lImgInfo.arrayLayers = MAX_LOCAL_SHADOW_LAYERS;
+        lImgInfo.format = VK_FORMAT_D32_SFLOAT;
+        lImgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        lImgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        lImgInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        lImgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        lImgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        if (vkCreateImage(device.getDevice(), &lImgInfo, nullptr, &localShadowImage) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create Local Shadow Array Image!");
+        }
+
+        VkMemoryRequirements lMemReqs{};
+        vkGetImageMemoryRequirements(device.getDevice(), localShadowImage, &lMemReqs);
+
+        VkMemoryAllocateInfo lAllocInfo{};
+        lAllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        lAllocInfo.allocationSize = lMemReqs.size;
+        lAllocInfo.memoryTypeIndex = device.findMemoryType(lMemReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+        if (vkAllocateMemory(device.getDevice(), &lAllocInfo, nullptr, &localShadowMemory) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to allocate Local Shadow Array Memory!");
+        }
+        vkBindImageMemory(device.getDevice(), localShadowImage, localShadowMemory, 0);
+
+        VkImageViewCreateInfo lViewInfo{};
+        lViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        lViewInfo.image = localShadowImage;
+        lViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        lViewInfo.format = VK_FORMAT_D32_SFLOAT;
+        lViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        lViewInfo.subresourceRange.baseMipLevel = 0;
+        lViewInfo.subresourceRange.levelCount = 1;
+        lViewInfo.subresourceRange.baseArrayLayer = 0;
+        lViewInfo.subresourceRange.layerCount = MAX_LOCAL_SHADOW_LAYERS;
+
+        if (vkCreateImageView(device.getDevice(), &lViewInfo, nullptr, &localShadowImageView) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create Local Shadow Array View!");
+        }
+
+        for (int i = 0; i < MAX_LOCAL_SHADOW_LAYERS; ++i) {
+            VkImageViewCreateInfo lvInfo = lViewInfo;
+            lvInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            lvInfo.subresourceRange.baseArrayLayer = static_cast<uint32_t>(i);
+            lvInfo.subresourceRange.layerCount = 1;
+            if (vkCreateImageView(device.getDevice(), &lvInfo, nullptr, &localLayerViews[i]) != VK_SUCCESS) {
+                throw std::runtime_error("Failed to create Local Shadow Layer View!");
+            }
+
+            VkFramebufferCreateInfo lfbInfo{};
+            lfbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+            lfbInfo.renderPass = renderPass;
+            lfbInfo.attachmentCount = 1;
+            lfbInfo.pAttachments = &localLayerViews[i];
+            lfbInfo.width = LOCAL_SHADOW_DIM;
+            lfbInfo.height = LOCAL_SHADOW_DIM;
+            lfbInfo.layers = 1;
+            if (vkCreateFramebuffer(device.getDevice(), &lfbInfo, nullptr, &localLayerFramebuffers[i]) != VK_SUCCESS) {
+                throw std::runtime_error("Failed to create Local Shadow Layer Framebuffer!");
+            }
+        }
+
+        // One-time init clear/layout transition so ALL 16 local layers start in DEPTH_STENCIL_READ_ONLY_OPTIMAL (depth=1.0 -> 0 VUID!)
+        VkCommandBuffer initCmd = device.beginSingleTimeCommands();
+        VkClearValue clearOne{};
+        clearOne.depthStencil = { 1.0f, 0 };
+        for (int i = 0; i < MAX_LOCAL_SHADOW_LAYERS; ++i) {
+            VkRenderPassBeginInfo rpInit{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+            rpInit.renderPass = renderPass;
+            rpInit.framebuffer = localLayerFramebuffers[i];
+            rpInit.renderArea.offset = { 0, 0 };
+            rpInit.renderArea.extent = { static_cast<uint32_t>(LOCAL_SHADOW_DIM), static_cast<uint32_t>(LOCAL_SHADOW_DIM) };
+            rpInit.clearValueCount = 1;
+            rpInit.pClearValues = &clearOne;
+            vkCmdBeginRenderPass(initCmd, &rpInit, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdEndRenderPass(initCmd);
+        }
+        device.endSingleTimeCommands(initCmd);
+    }
 }
 
 void ShadowPass::createDescriptorSetLayout() {
@@ -433,6 +532,50 @@ void ShadowPass::executeInstanced(VkCommandBuffer cmd, VkDescriptorSet instanceD
 
         vkCmdEndRenderPass(cmd);
     }
+
+    // [FIX-09] Render Dynamic Local Light Shadow Layers (512x512, Point 6-face 360° + Spot + Area)
+    if (activeLocalLayerCount > 0 && !batches.empty()) {
+        VkViewport lvp{};
+        lvp.x = 0.0f;
+        lvp.y = 0.0f;
+        lvp.width  = static_cast<float>(LOCAL_SHADOW_DIM);
+        lvp.height = static_cast<float>(LOCAL_SHADOW_DIM);
+        lvp.minDepth = 0.0f;
+        lvp.maxDepth = 1.0f;
+
+        VkRect2D lsc{};
+        lsc.offset = { 0, 0 };
+        lsc.extent = { static_cast<uint32_t>(LOCAL_SHADOW_DIM), static_cast<uint32_t>(LOCAL_SHADOW_DIM) };
+
+        int layerCount = std::min(activeLocalLayerCount, MAX_LOCAL_SHADOW_LAYERS);
+        for (int layer = 0; layer < layerCount; ++layer) {
+            VkRenderPassBeginInfo rpInfo{};
+            rpInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            rpInfo.renderPass = renderPass;
+            rpInfo.framebuffer = localLayerFramebuffers[layer];
+            rpInfo.renderArea.offset = { 0, 0 };
+            rpInfo.renderArea.extent = lsc.extent;
+            rpInfo.clearValueCount = 1;
+            rpInfo.pClearValues = &clearDepth;
+
+            vkCmdBeginRenderPass(cmd, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(cmd, 0, 1, &lvp);
+            vkCmdSetScissor(cmd, 0, 1, &lsc);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            if (instanceDescSet != VK_NULL_HANDLE && instanceSetLayout != VK_NULL_HANDLE) {
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &instanceDescSet, 0, nullptr);
+            }
+            vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &localLightVPs[layer]);
+
+            for (const auto& batch : batches) {
+                if (batch.meshID >= 0 && batch.meshID < static_cast<int>(meshes.size()) && batch.instanceCount > 0) {
+                    meshes[batch.meshID].drawInstanced(cmd, batch.instanceCount, batch.firstInstance);
+                }
+            }
+
+            vkCmdEndRenderPass(cmd);
+        }
+    }
 }
 
 void ShadowPass::updateCascades(const glm::mat4& cameraView, const glm::mat4& cameraProj, const glm::vec3& lightDir, uint32_t frameIndex) {
@@ -508,13 +651,90 @@ void ShadowPass::updateCascades(const glm::mat4& cameraView, const glm::mat4& ca
         lastSplitNorm = splitNormalized[i];
     }
 
-    ShadowUBO ubo{};
     for (int i = 0; i < CASCADE_COUNT; ++i) {
-        ubo.cascadeViewProj[i] = cascades[i].viewProjMatrix;
+        cachedShadowUbo.cascadeViewProj[i] = cascades[i].viewProjMatrix;
     }
-    ubo.cascadeSplits = glm::vec4(cascades[0].splitDepth, cascades[1].splitDepth, cascades[2].splitDepth, 0.0015f);
+    cachedShadowUbo.cascadeSplits = glm::vec4(cascades[0].splitDepth, cascades[1].splitDepth, cascades[2].splitDepth, 0.0015f);
     uint32_t f = frameIndex % MAX_FRAMES;
     if (shadowUboMapped[f]) {
-        std::memcpy(shadowUboMapped[f], &ubo, sizeof(ShadowUBO));
+        std::memcpy(shadowUboMapped[f], &cachedShadowUbo, sizeof(ShadowUBO));
+    }
+}
+
+void ShadowPass::updateLocalLights(const std::vector<LocalShadowCasterInput>& casters, bool shadowsEnabled, uint32_t frameIndex) {
+    activeLocalLayerCount = 0;
+    cachedShadowUbo.localCounts = glm::ivec4(0, 0, shadowsEnabled ? 1 : 0, 0);
+
+    if (shadowsEnabled && !casters.empty()) {
+        // Sort by priority (highest priority = closest/brightest lights get guaranteed shadow slots!)
+        std::vector<LocalShadowCasterInput> sorted = casters;
+        std::sort(sorted.begin(), sorted.end(), [](const LocalShadowCasterInput& a, const LocalShadowCasterInput& b) {
+            return a.priorityScore > b.priorityScore;
+        });
+
+        // 6 Z-up cubemap face basis directions matching computeLocalShadow() in lighting.frag
+        static const glm::vec3 kFaceDirs[6] = {
+            {  1.0f,  0.0f,  0.0f }, // 0: +X
+            { -1.0f,  0.0f,  0.0f }, // 1: -X
+            {  0.0f,  1.0f,  0.0f }, // 2: +Y
+            {  0.0f, -1.0f,  0.0f }, // 3: -Y
+            {  0.0f,  0.0f,  1.0f }, // 4: +Z
+            {  0.0f,  0.0f, -1.0f }  // 5: -Z
+        };
+        static const glm::vec3 kFaceUps[6] = {
+            {  0.0f,  0.0f,  1.0f }, // +X -> Z up
+            {  0.0f,  0.0f,  1.0f }, // -X -> Z up
+            {  0.0f,  0.0f,  1.0f }, // +Y -> Z up
+            {  0.0f,  0.0f,  1.0f }, // -Y -> Z up
+            {  0.0f, -1.0f,  0.0f }, // +Z -> -Y up
+            {  0.0f,  1.0f,  0.0f }  // -Z -> +Y up
+        };
+
+        int numLocal = 0;
+        int usedLayers = 0;
+
+        for (const auto& c : sorted) {
+            if (numLocal >= MAX_LOCAL_SHADOW_LIGHTS) break;
+            const int needed = (c.lightType == 1) ? 6 : 1; // Point=6 faces (360°), Spot/Area=1 face
+            if (usedLayers + needed > MAX_LOCAL_SHADOW_LAYERS) continue;
+
+            const float farPlane = std::max(1.0f, c.range);
+            const float nearPlane = std::clamp(farPlane * 0.01f, 0.08f, 0.25f);
+
+            if (c.lightType == 1) {
+                glm::mat4 proj = glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
+                proj[1][1] *= -1.0f; // Vulkan Y-flip
+                for (int face = 0; face < 6; ++face) {
+                    glm::mat4 view = glm::lookAt(c.position, c.position + kFaceDirs[face], kFaceUps[face]);
+                    glm::mat4 vp = proj * view;
+                    localLightVPs[usedLayers + face] = vp;
+                    cachedShadowUbo.localLightVP[usedLayers + face] = vp;
+                }
+            } else {
+                glm::vec3 dir = (glm::length(c.direction) > 1e-4f) ? glm::normalize(c.direction) : glm::vec3(0.0f, 0.0f, -1.0f);
+                glm::vec3 upAxis = (std::abs(dir.z) > 0.96f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+                float fovDeg = (c.lightType == 2) ? std::clamp(c.outerAngleDeg * 2.05f, 16.0f, 155.0f) : 125.0f;
+                glm::vec3 eye = (c.lightType == 3) ? (c.position - dir * 0.25f) : c.position;
+                glm::mat4 proj = glm::perspective(glm::radians(fovDeg), 1.0f, nearPlane, farPlane + 0.5f);
+                proj[1][1] *= -1.0f; // Vulkan Y-flip
+                glm::mat4 view = glm::lookAt(eye, eye + dir, upAxis);
+                glm::mat4 vp = proj * view;
+                localLightVPs[usedLayers] = vp;
+                cachedShadowUbo.localLightVP[usedLayers] = vp;
+            }
+
+            cachedShadowUbo.localLightMeta[numLocal] = glm::vec4(c.position, farPlane);
+            cachedShadowUbo.localLightInfo[numLocal] = glm::ivec4(usedLayers, needed, static_cast<int>(c.activeLightIndex), c.lightType);
+            usedLayers += needed;
+            numLocal++;
+        }
+
+        activeLocalLayerCount = usedLayers;
+        cachedShadowUbo.localCounts = glm::ivec4(numLocal, usedLayers, 1, 0);
+    }
+
+    uint32_t f = frameIndex % MAX_FRAMES;
+    if (shadowUboMapped[f]) {
+        std::memcpy(shadowUboMapped[f], &cachedShadowUbo, sizeof(ShadowUBO));
     }
 }

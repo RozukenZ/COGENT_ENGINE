@@ -323,7 +323,8 @@ void CogentEngine::initResources() {
         shadowPass->getShadowUBO(0),
         shadowPass->getShadowUBO(1),
         reflectionPass->getOutputView(),
-        reflectionPass->getLinearSampler()
+        reflectionPass->getLinearSampler(),
+        shadowPass->getLocalShadowImageView()
     );
 
     // Initialize TAA (update descriptor sets once at init, NOT every frame during command recording!)
@@ -3107,8 +3108,9 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
     appendBuckets(shadBuckets, shadowBatches);
 
     lastGbufferDrawCalls = static_cast<uint32_t>(gbufferBatches.size());
+    const uint32_t localLayers = (shadowPass) ? static_cast<uint32_t>(shadowPass->getActiveLocalLayerCount()) : 0u;
     lastShadowDrawCalls  = editorUI.settings.enableShadows
-        ? static_cast<uint32_t>(shadowBatches.size() * ShadowPass::CASCADE_COUNT)
+        ? static_cast<uint32_t>(shadowBatches.size() * (ShadowPass::CASCADE_COUNT + localLayers))
         : 0u;
 
     if (instanceBuffers[f]->update(frameInstanceScratch)) {
@@ -4723,7 +4725,8 @@ void CogentEngine::recreateSwapchain() {
             shadowPass->getShadowUBO(0),
             shadowPass->getShadowUBO(1),
             reflectionPass ? reflectionPass->getOutputView() : VK_NULL_HANDLE,
-            reflectionPass ? reflectionPass->getLinearSampler() : VK_NULL_HANDLE
+            reflectionPass ? reflectionPass->getLinearSampler() : VK_NULL_HANDLE,
+            shadowPass->getLocalShadowImageView()
         );
     }
     if (taaPass && hdrPipeline) {
@@ -4998,6 +5001,8 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
 
     std::vector<SceneLight> activeLights;
     activeLights.reserve(gameObjects.size());
+    std::vector<LocalShadowCasterInput> localShadowCasters;
+    localShadowCasters.reserve(16);
     bool foundPrimaryDir = false;
     for (const auto& obj : gameObjects) {
         if (!obj.isLight || !obj.visible) continue;
@@ -5008,6 +5013,7 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
             ubo.lightIntensity = obj.lightIntensity;
             continue;
         }
+        uint32_t lightSlotIdx = static_cast<uint32_t>(activeLights.size());
         SceneLight sl{};
         sl.positionAndRadius = glm::vec4(obj.model[3].x, obj.model[3].y, obj.model[3].z, (std::max)(0.5f, obj.lightRange));
         sl.colorAndIntensity = glm::vec4(obj.lightColor, obj.lightIntensity);
@@ -5016,6 +5022,22 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         float cOut = std::cos(glm::radians(std::clamp((std::max)(obj.lightOuterAngle, obj.lightInnerAngle + 1.0f), 2.0f, 89.0f)));
         sl.spotAndAreaParams = glm::vec4(cIn, cOut, obj.lightAreaWidth, obj.lightAreaHeight);
         activeLights.push_back(sl);
+
+        // [FIX-09] Register user-spawned shadow-casting Point/Spot/Area lights for dynamic 360°/perspective shadows!
+        if (obj.castShadows && obj.lightIntensity > 0.01f && (obj.lightType == 1 || obj.lightType == 2 || obj.lightType == 3)) {
+            glm::vec3 lPos(obj.model[3]);
+            float camDist = glm::length(lPos - mainCamera.position);
+            LocalShadowCasterInput lsc{};
+            lsc.activeLightIndex = lightSlotIdx;
+            lsc.lightType        = obj.lightType;
+            lsc.position         = lPos;
+            lsc.direction        = obj.getLightDirection();
+            lsc.range            = (std::max)(1.0f, obj.lightRange);
+            lsc.outerAngleDeg    = obj.lightOuterAngle;
+            // Prioritize Spot/Area (1 layer) & closest bright Point lights so spawned user lights always cast shadows!
+            lsc.priorityScore    = (obj.lightIntensity / (1.0f + camDist * 0.25f)) * ((obj.lightType == 2) ? 1.25f : 1.0f);
+            localShadowCasters.push_back(lsc);
+        }
     }
     activeSunDirection = ubo.lightDirection;
 
@@ -5048,9 +5070,10 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         }
     }
 
-    // Update 3-Cascade Directional Shadow Maps for this frame-in-flight
+    // Update 3-Cascade Directional Shadow Maps + Dynamic Local Light Shadow Maps for this frame-in-flight
     if (shadowPass) {
         shadowPass->updateCascades(ubo.view, baseProj, ubo.lightDirection, frameIndex);
+        shadowPass->updateLocalLights(localShadowCasters, editorUI.settings.enableShadows, frameIndex);
     }
 
     // Update LightCulling UBO and active scene point lights for this frame-in-flight slot

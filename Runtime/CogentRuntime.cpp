@@ -562,7 +562,8 @@ void CogentRuntime::initResources() {
         m_shadowPass->getShadowUBO(0),
         m_shadowPass->getShadowUBO(1),
         m_reflectionPass->getOutputView(),
-        m_reflectionPass->getLinearSampler());
+        m_reflectionPass->getLinearSampler(),
+        m_shadowPass->getLocalShadowImageView());
 
     m_taaPass = std::make_unique<Cogent::Renderer::TAAPass>(m_graphicsDevice, *m_pipelineCache);
     m_taaPass->init(m_swapchainExtent);

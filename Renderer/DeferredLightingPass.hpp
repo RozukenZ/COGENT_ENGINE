@@ -37,7 +37,8 @@ public:
                               VkImageView shadowMapView, VkSampler shadowSampler,
                               VkBuffer shadowUbo0, VkBuffer shadowUbo1,
                               VkImageView rtReflectionView = VK_NULL_HANDLE,
-                              VkSampler rtReflectionSampler = VK_NULL_HANDLE);
+                              VkSampler rtReflectionSampler = VK_NULL_HANDLE,
+                              VkImageView localShadowMapView = VK_NULL_HANDLE);
 
     // [OLD CODE] void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0);
     void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0, const AtmospherePushConstant* atmosphere = nullptr);

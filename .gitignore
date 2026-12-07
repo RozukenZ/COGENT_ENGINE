@@ -1,0 +1,64 @@
+# ==============================================================================
+# COGENT Engine — .gitignore
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# [CUSTOM IGNORE] Isi path 1 file pribadimu yang ingin di-ignore di bawah ini:
+# Contoh:
+#   my_secret_notes.txt
+#   Config/local_keys.json
+# ------------------------------------------------------------------------------
+
+
+# ------------------------------------------------------------------------------
+# Build Artifacts & CMake Outputs
+# ------------------------------------------------------------------------------
+build/
+out/
+Export/
+*.exe
+*.dll
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.obj
+*.o
+*.a
+*.so
+*.idb
+*.tlog
+*.log
+*.dmp
+*.cmesh
+
+# ------------------------------------------------------------------------------
+# IDE / Visual Studio / VS Code / Editor Layout & Runtime State
+# ------------------------------------------------------------------------------
+.vs/
+.vscode/
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.suo
+*.user
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+imgui.ini
+cogent_layout.ini
+engine_settings.cfg
+engine.log
+start_crash.dmp
+
+# ------------------------------------------------------------------------------
+# OS / Temporary Files
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
+*.swp
