@@ -6,6 +6,7 @@
 #include <sstream>
 #include <thread>
 #include <algorithm>
+#include <cctype>
 
 namespace Cogent::Core {
 
@@ -166,7 +167,7 @@ struct EngineSettings {
     // 9. PLUGINS
     std::vector<PluginEntry> plugins;
 
-    // 10. ASSET PIPELINE
+    // 10. ASSET PIPELINE & PROJECT TAGS
     bool  autoReimport        = true;
     int   texCompression      = 0;     // 0=BC7, 1=ASTC, 2=Uncompressed
     int   maxTextureSize      = 2;     // 0=512, 1=1024, 2=2048, 3=4096
@@ -177,6 +178,63 @@ struct EngineSettings {
     bool  shaderHotReload     = true;
     int   lastScannedShaders  = 0;
     int   lastScannedTextures = 0;
+
+    // [FIX-22] Unity-Style Global Project Tag Registry (Built-in + User Custom Tags)
+    std::vector<std::string> customTags;
+
+    static const std::vector<std::string>& GetBuiltinTags() {
+        static const std::vector<std::string> kBuiltins = {
+            "Untagged", "Player", "Character", "Enemy", "NPC", "Environment", "MainCamera", "Respawn"
+        };
+        return kBuiltins;
+    }
+
+    static std::string TrimTag(const std::string& raw) {
+        size_t a = 0;
+        while (a < raw.size() && std::isspace(static_cast<unsigned char>(raw[a]))) ++a;
+        size_t b = raw.size();
+        while (b > a && std::isspace(static_cast<unsigned char>(raw[b - 1]))) --b;
+        std::string out = raw.substr(a, b - a);
+        out.erase(std::remove_if(out.begin(), out.end(), [](char c) {
+            return c == ',' || c == '|' || c == '\r' || c == '\n' || c == '=';
+        }), out.end());
+        return out;
+    }
+
+    static std::string LowerTag(std::string s) {
+        for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    }
+
+    bool HasTag(const std::string& rawTag) const {
+        const std::string low = LowerTag(TrimTag(rawTag));
+        if (low.empty()) return false;
+        for (const auto& b : GetBuiltinTags()) {
+            if (LowerTag(b) == low) return true;
+        }
+        for (const auto& c : customTags) {
+            if (LowerTag(c) == low) return true;
+        }
+        return false;
+    }
+
+    bool AddCustomTag(const std::string& rawTag, std::string* outCleanTag = nullptr) {
+        std::string clean = TrimTag(rawTag);
+        if (clean.empty() || HasTag(clean)) return false;
+        customTags.push_back(clean);
+        if (outCleanTag) *outCleanTag = clean;
+        return true;
+    }
+
+    bool RemoveCustomTag(const std::string& tag) {
+        const std::string low = LowerTag(TrimTag(tag));
+        auto it = std::remove_if(customTags.begin(), customTags.end(), [&](const std::string& t) {
+            return LowerTag(t) == low;
+        });
+        if (it == customTags.end()) return false;
+        customTags.erase(it, customTags.end());
+        return true;
+    }
 
     // Runtime Hardware Metadata & Live Synchronization Flags
     std::string detectedGpuName = "Vulkan GPU";
@@ -258,6 +316,12 @@ struct EngineSettings {
         out << "buildPlatform=" << buildPlatform << "\n";
         out << "buildOutDir=" << buildOutDir << "\n";
         out << "autoReimport=" << (autoReimport ? 1 : 0) << "\n";
+        out << "customTags=";
+        for (size_t i = 0; i < customTags.size(); ++i) {
+            if (i > 0) out << ",";
+            out << TrimTag(customTags[i]);
+        }
+        out << "\n";
         return true;
     }
 
@@ -312,6 +376,14 @@ struct EngineSettings {
                 else if (k == "buildPlatform") buildPlatform = std::stoi(v);
                 else if (k == "buildOutDir" && !v.empty()) buildOutDir = v;
                 else if (k == "autoReimport") autoReimport = (std::stoi(v) != 0);
+                else if (k == "customTags") {
+                    customTags.clear();
+                    std::stringstream ts(v);
+                    std::string item;
+                    while (std::getline(ts, item, ',')) {
+                        AddCustomTag(item);
+                    }
+                }
             } catch (...) {}
         }
         fullscreen = (displayMode != 0);

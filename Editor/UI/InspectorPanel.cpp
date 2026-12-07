@@ -84,7 +84,8 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 sceneDirty = true;
             }
 
-            // [FIX-18] Unity-Style Actor Tag Selector (Untagged / Player / Character / Enemy / NPC / Environment / Custom)
+            // [FIX-22] Unity-Style Tag Manager Dropdown (+ Add Tag... & Global Project Custom Tags)
+            /* [OLD CODE - Fix-18 rigid per-actor "Custom Tag..." text box not shared globally]
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(C::TextMuted, "Tag");
             ImGui::SameLine(0.0f, 8.0f);
@@ -121,6 +122,138 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     sceneDirty = true;
                 }
             }
+            */
+            if (curObj.tag.empty()) curObj.tag = "Untagged";
+            // Auto-register any scene-loaded custom tag into global project tag list
+            if (!settings.HasTag(curObj.tag)) {
+                settings.AddCustomTag(curObj.tag);
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(C::TextMuted, "Tag");
+            ImGui::SameLine(0.0f, 8.0f);
+            bool openTagManagerPopup = false;
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##ActorTagCombo", curObj.tag.c_str())) {
+                for (const auto& bt : Cogent::Core::EngineSettings::GetBuiltinTags()) {
+                    bool sel = (curObj.tag == bt);
+                    if (ImGui::Selectable(bt.c_str(), sel)) {
+                        curObj.tag = bt;
+                        sceneDirty = true;
+                    }
+                    if (sel) ImGui::SetItemDefaultFocus();
+                }
+                if (!settings.customTags.empty()) {
+                    ImGui::Separator();
+                    ImGui::TextDisabled("Custom Tags");
+                    for (const auto& ct : settings.customTags) {
+                        bool sel = (curObj.tag == ct);
+                        if (ImGui::Selectable(ct.c_str(), sel)) {
+                            curObj.tag = ct;
+                            sceneDirty = true;
+                        }
+                        if (sel) ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::Separator();
+                ImGui::PushStyleColor(ImGuiCol_Text, C::GoldPrimary);
+                if (ImGui::Selectable("+ Add Tag...")) {
+                    openTagManagerPopup = true;
+                }
+                ImGui::PopStyleColor();
+                ImGui::EndCombo();
+            }
+
+            static char newTagInputBuf[64] = "";
+            if (openTagManagerPopup) {
+                newTagInputBuf[0] = '\0';
+                ImGui::OpenPopup("##CogentTagManagerPopup");
+            }
+
+            ImGui::SetNextWindowSize(ImVec2(320.0f, 0.0f), ImGuiCond_Appearing);
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, C::SurfaceL2);
+            ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+            if (ImGui::BeginPopup("##CogentTagManagerPopup")) {
+                if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+                ImGui::TextColored(C::GoldPrimary, "Tag Manager");
+                if (Theme::GetFonts().semibold) ImGui::PopFont();
+                ImGui::TextColored(C::TextMuted, "Add reusable custom tags for all actors in this project.");
+                ImGui::Separator();
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+                std::string cleanCandidate = Cogent::Core::EngineSettings::TrimTag(newTagInputBuf);
+                const bool isEmptyCand = cleanCandidate.empty();
+                const bool isDupCand   = !isEmptyCand && settings.HasTag(cleanCandidate);
+
+                if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 106.0f);
+                bool enterPressed = ImGui::InputTextWithHint("##NewTagName", "e.g. Boss, Door, Loot...", newTagInputBuf, sizeof(newTagInputBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::BeginDisabled(isEmptyCand || isDupCand);
+                bool addClicked = Cogent::UI::PrimaryButton("Add & Assign", ImVec2(100.0f, 24.0f));
+                ImGui::EndDisabled();
+
+                if ((addClicked || (enterPressed && !isEmptyCand && !isDupCand)) && !isEmptyCand && !isDupCand) {
+                    std::string addedTag;
+                    if (settings.AddCustomTag(cleanCandidate, &addedTag)) {
+                        curObj.tag = addedTag;
+                        sceneDirty = true;
+                        settings.Save("engine_settings.cfg");
+                        newTagInputBuf[0] = '\0';
+                        PushToast("Tag Added & Assigned", addedTag + " -> " + curObj.name, 0);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                if (isDupCand) {
+                    ImGui::TextColored(C::Danger, "Tag \"%s\" already exists.", cleanCandidate.c_str());
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                ImGui::Separator();
+                ImGui::TextColored(C::TextSecondary, "Custom Tags (%d)", static_cast<int>(settings.customTags.size()));
+                if (settings.customTags.empty()) {
+                    ImGui::TextColored(C::TextMuted, "No custom tags yet. Type a name above and click Add.");
+                } else {
+                    std::string tagToDelete;
+                    ImGui::BeginChild("##CustomTagList", ImVec2(0.0f, std::min(150.0f, 26.0f * static_cast<float>(settings.customTags.size()) + 8.0f)), false);
+                    for (size_t ti = 0; ti < settings.customTags.size(); ++ti) {
+                        const std::string& ct = settings.customTags[ti];
+                        ImGui::PushID(static_cast<int>(ti));
+                        const bool isCur = (curObj.tag == ct);
+                        float rowW = ImGui::GetContentRegionAvail().x;
+                        if (ImGui::Selectable(ct.c_str(), isCur, 0, ImVec2(std::max(80.0f, rowW - 30.0f), 20.0f))) {
+                            curObj.tag = ct;
+                            sceneDirty = true;
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        ImGui::PushStyleColor(ImGuiCol_Text, C::Danger);
+                        if (ImGui::SmallButton("x")) {
+                            tagToDelete = ct;
+                        }
+                        ImGui::PopStyleColor();
+                        ImGui::PopID();
+                    }
+                    ImGui::EndChild();
+                    if (!tagToDelete.empty()) {
+                        settings.RemoveCustomTag(tagToDelete);
+                        for (auto& o : gameObjects) {
+                            if (o.tag == tagToDelete) o.tag = "Untagged";
+                        }
+                        settings.Save("engine_settings.cfg");
+                        sceneDirty = true;
+                        PushToast("Custom Tag Removed", tagToDelete, 2);
+                    }
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                ImGui::Separator();
+                if (Cogent::UI::SecondaryButton("Close", ImVec2(-FLT_MIN, 24.0f))) {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::PopStyleColor(2);
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 
