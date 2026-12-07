@@ -530,6 +530,17 @@ void CogentEngine::initResources() {
         }
         return luauRuntime.validateSource(src, "@" + path, outErr, &outMs);
     };
+    // [FIX-28] Pure read-only AST+Compiler Diagnostics hook (never hot-reloads or mutates Play Mode VM!)
+    editorUI.GetScriptEditor().onValidateOnly = [this](const std::string& path, const std::string& src, std::vector<Cogent::Editor::UI::ScriptDiagnostic>& outDiags, float& outMs) -> bool {
+        std::vector<Cogent::Scripting::LuauDiagnostic> raw;
+        bool ok = luauRuntime.diagnoseSource(src, "@" + path, raw, &outMs);
+        outDiags.clear();
+        outDiags.reserve(raw.size());
+        for (const auto& r : raw) {
+            outDiags.push_back({ r.line, r.colStart, r.colEnd, r.message, r.isWarning });
+        }
+        return ok;
+    };
 
     // [PHASE 7] Connect Animation Screen Controller
     editorUI.animationController = &animationController;

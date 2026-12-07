@@ -9,6 +9,7 @@
 #include "lua.h"
 #include "lualib.h"
 #include "Luau/Compiler.h"
+#include "Luau/Parser.h"
 
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -648,6 +649,69 @@ bool LuauRuntime::validateSource(const std::string& source, const std::string& c
     lua_pop(impl->L, 1); // Pop validated closure cleanly
     outError.clear();
     return true;
+}
+
+// [FIX-28] Read-only Luau AST Parser + Compiler Diagnostics (0 VM state mutation, exact line/column spans!)
+bool LuauRuntime::diagnoseSource(const std::string& source, const std::string& chunkName, std::vector<LuauDiagnostic>& outDiagnostics, float* outCompileMs) {
+    outDiagnostics.clear();
+    auto t0 = std::chrono::high_resolution_clock::now();
+
+    // 1. Run pure read-only Luau AST parser to collect ALL syntax errors with exact locations
+    Luau::Allocator allocator;
+    Luau::AstNameTable names(allocator);
+    Luau::ParseOptions parseOpts{};
+    Luau::ParseResult parseRes = Luau::Parser::parse(source.data(), source.size(), names, allocator, parseOpts);
+
+    for (const auto& e : parseRes.errors) {
+        LuauDiagnostic d{};
+        const auto& loc = e.getLocation();
+        d.line     = static_cast<int>(loc.begin.line) + 1;
+        d.colStart = static_cast<int>(loc.begin.column) + 1;
+        d.colEnd   = (loc.end.line == loc.begin.line && loc.end.column > loc.begin.column)
+            ? (static_cast<int>(loc.end.column) + 1)
+            : (d.colStart + 1);
+        d.message  = e.getMessage();
+        d.isWarning = false;
+        outDiagnostics.push_back(std::move(d));
+    }
+
+    if (!outDiagnostics.empty()) {
+        auto t1 = std::chrono::high_resolution_clock::now();
+        if (outCompileMs) *outCompileMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+        return false;
+    }
+
+    // 2. AST valid -> verify full bytecode compilation (catches semantic compile errors like break outside loop)
+    std::string compErr;
+    float compMs = 0.0f;
+    bool ok = validateSource(source, chunkName, compErr, &compMs);
+    auto t1 = std::chrono::high_resolution_clock::now();
+    if (outCompileMs) *outCompileMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+
+    if (!ok && !compErr.empty()) {
+        LuauDiagnostic d{};
+        d.line = 1;
+        d.colStart = 1;
+        d.colEnd = 2;
+        d.message = compErr;
+        // Parse ":<line>: <msg>" from Luau bytecode error format
+        size_t firstColon = compErr.find(':');
+        if (firstColon != std::string::npos) {
+            size_t secondColon = compErr.find(':', firstColon + 1);
+            if (secondColon != std::string::npos) {
+                try {
+                    int parsedLine = std::stoi(compErr.substr(firstColon + 1, secondColon - firstColon - 1));
+                    if (parsedLine >= 1) d.line = parsedLine;
+                    std::string tail = compErr.substr(secondColon + 1);
+                    while (!tail.empty() && tail.front() == ' ') tail.erase(tail.begin());
+                    if (!tail.empty()) d.message = tail;
+                } catch (...) {}
+            }
+        }
+        outDiagnostics.push_back(std::move(d));
+    }
+
+    return outDiagnostics.empty();
 }
 
 void LuauRuntime::beginPlay(

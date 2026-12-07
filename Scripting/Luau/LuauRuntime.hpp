@@ -14,6 +14,15 @@ struct GLFWwindow;
 
 namespace Cogent::Scripting {
 
+// [FIX-28] Structured syntax/compile diagnostic with exact 1-based line & column span
+struct LuauDiagnostic {
+    int         line      = 1;
+    int         colStart  = 1;
+    int         colEnd    = 1;
+    std::string message;
+    bool        isWarning = false;
+};
+
 struct LuauExecContext {
     GLFWwindow*                    window       = nullptr;
     std::vector<GameObject>*       gameObjects  = nullptr;
@@ -52,6 +61,9 @@ public:
 
     // Validates syntax & compiles Luau source to bytecode (used by Script Editor & Blueprint Studio Compile)
     bool validateSource(const std::string& source, const std::string& chunkName, std::string& outError, float* outCompileMs = nullptr);
+
+    // [FIX-28] Read-only AST + Bytecode Diagnostics returning ALL exact (line, colStart, colEnd, message) errors without mutating VM!
+    bool diagnoseSource(const std::string& source, const std::string& chunkName, std::vector<LuauDiagnostic>& outDiagnostics, float* outCompileMs = nullptr);
 
     // Compiles & binds all actors carrying scriptPath (.luau) or blueprintPath (transpiled to Luau!) on Play start
     void beginPlay(
