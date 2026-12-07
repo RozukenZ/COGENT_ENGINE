@@ -4,6 +4,7 @@
 #include <fstream>
 #include "../Resources/ResourceManager.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
+#include "../Animation/AnimatorController.hpp"
 #include <filesystem>
 
 #ifdef _WIN32
@@ -1302,7 +1303,18 @@ void CogentEngine::runAnimationPhase7SelfTest() {
                && (std::abs(evalFovStep - 45.0f) < 0.01f);
 
     if (savedOk && loadedOk && trackCountOk && mathOk) {
-        LOG_INFO("[TEST-ANIM] ROUNDTRIP & CURVE PASS: 4 Tracks (Step/Linear/EaseInOut/CubicBezier) saved & verified at " + path);
+        // [FIX-16] Verify Trim Range persistence & Sub-Clip extraction
+        reloaded.trimStart = 0.5f;
+        reloaded.trimEnd   = 1.5f;
+        AnimationClip sub = reloaded.extractSubClip("_test_sub", reloaded.getEffectiveStart(), reloaded.getEffectiveEnd());
+        bool trimOk = (std::abs(reloaded.getEffectiveDuration() - 1.0f) < 0.01f)
+                   && (std::abs(sub.duration - 1.0f) < 0.01f)
+                   && (sub.tracks.size() == 4)
+                   && (std::abs(sub.tracks[0].evaluate(0.5f).z - 2.5f) < 0.02f);
+        reloaded.trimStart = 0.0f;
+        reloaded.trimEnd   = -1.0f;
+        LOG_INFO("[TEST-ANIM] ROUNDTRIP & CURVE PASS: 4 Tracks (Step/Linear/EaseInOut/CubicBezier) | Trim+SubClip="
+                 + std::string(trimOk ? "PASS" : "FAIL") + " at " + path);
     } else {
         LOG_ERROR("[TEST-ANIM] ROUNDTRIP FAIL: saved=" + std::to_string(savedOk) + " loaded=" + std::to_string(loadedOk)
             + " tracks=" + std::to_string(reloaded.tracks.size())
@@ -4084,7 +4096,7 @@ void CogentEngine::mainLoop() {
             audioEngine.beginPlay(gameObjects, cfg);
             playAutoOptimizer.BeginPlaySession(editorUI.settings);
             if (animationController.getActiveClip().playOnStart && !animationController.getActiveClip().tracks.empty()) {
-                animationController.setTime(0.0f);
+                animationController.setTime(animationController.getActiveClip().getEffectiveStart());
                 animationController.isPlaying = true;
             }
             physicsSimActive = true;
@@ -4214,6 +4226,12 @@ void CogentEngine::mainLoop() {
             // [OLD CODE] blueprintRuntime.tick(bpCtx, frameCols);
             // [PHASE 6] Execute ALL .luau scripts & Blueprint-to-Luau transpiled graphs inside Sandboxed Luau VM!
             luauRuntime.tick(luauCtx, frameCols);
+            // [FIX-17] Evaluate custom per-actor Unity-style Animator Controllers during Play Mode
+            for (auto& obj : gameObjects) {
+                if (obj.visible && obj.animator.enabled && obj.animator.controller) {
+                    obj.animator.controller->evaluate(deltaTime, &animationController, &obj);
+                }
+            }
             // [PHASE 7] Advance keyframed Animation Clips / Cross-Fade State Machine during Play Mode
             if (animationController.isPlaying) {
                 animationController.update(deltaTime, gameObjects, mainCamera);

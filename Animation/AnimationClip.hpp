@@ -98,12 +98,22 @@ struct AnimationTrack {
 };
 
 struct AnimationClip {
-    std::string                 name        = "MainSequence";
-    float                       duration    = 5.0f;
-    float                       fps         = 30.0f;
-    bool                        loop        = true;
-    bool                        playOnStart = false;
+    std::string                 name          = "MainSequence";
+    float                       duration      = 5.0f;
+    float                       fps           = 30.0f;
+    bool                        loop          = true;
+    bool                        playOnStart   = false;
+    // [FIX-16] Unity-style Clip Crop / Trim Range & Per-Clip Playback Speed
+    float                       trimStart     = 0.0f;
+    float                       trimEnd       = -1.0f; // < 0 means full clip duration
+    float                       playbackSpeed = 1.0f;  // 0.1x .. 3.0x
     std::vector<AnimationTrack> tracks;
+
+    float getEffectiveStart() const;
+    float getEffectiveEnd() const;
+    float getEffectiveDuration() const;
+    bool  hasCustomTrim() const;
+    AnimationClip extractSubClip(const std::string& newName, float startSec, float endSec) const;
 
     AnimationTrack* findTrack(uint64_t uuid, const std::string& name, AnimPropertyType prop);
     AnimationTrack& getOrCreateTrack(uint64_t uuid, const std::string& name, AnimPropertyType prop);

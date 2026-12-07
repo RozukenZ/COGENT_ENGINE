@@ -120,38 +120,46 @@ void AnimationPanel::RenderImGui(
         const float btnH = 24.0f;
         const bool compactBar = (totalW < 880.0f);
 
-        // Transport Controls (Ref #6 Left)
+        // Transport Controls (Ref #6 Left + Fix-16 Trim-Aware Transport)
         if (controller.isPlaying) {
             if (UI::PrimaryButton(UI::Icons::Pause, ImVec2(32.0f, btnH))) controller.isPlaying = false;
         } else {
-            if (UI::PrimaryButton(UI::Icons::Play, ImVec2(32.0f, btnH))) controller.isPlaying = true;
+            if (UI::PrimaryButton(UI::Icons::Play, ImVec2(32.0f, btnH))) {
+                float tStart = clip.getEffectiveStart();
+                float tEnd   = clip.getEffectiveEnd();
+                if (controller.currentTime < tStart || controller.currentTime >= tEnd - 0.005f) {
+                    controller.setTime(tStart);
+                }
+                controller.isPlaying = true;
+            }
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play / Pause Animation");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play / Pause Animation (within Trim Range)");
 
         ImGui::SameLine();
         if (UI::OutlineButton(UI::Icons::Refresh, ImVec2(28.0f, btnH), clip.loop)) clip.loop = !clip.loop;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Loop");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(clip.loop ? "Loop Time: ON" : "Loop Time: OFF (Stop at Trim Out)");
 
         ImGui::SameLine();
         if (UI::SecondaryButton(UI::Icons::StepPrev, ImVec2(28.0f, btnH))) {
-            controller.setTime(0.0f);
-            controller.evaluateAtTime(0.0f, gameObjects, camera);
+            float tStart = clip.getEffectiveStart();
+            controller.setTime(tStart);
+            controller.evaluateAtTime(tStart, gameObjects, camera);
             syncSelectedObj();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Jump to Start");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Jump to Trim Start");
 
         ImGui::SameLine();
         if (UI::SecondaryButton(UI::Icons::Stop, ImVec2(28.0f, btnH))) {
             controller.stopPlayback();
-            controller.evaluateAtTime(0.0f, gameObjects, camera);
+            controller.evaluateAtTime(controller.currentTime, gameObjects, camera);
             syncSelectedObj();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop & Reset");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop & Reset to Trim Start");
 
         ImGui::SameLine();
         if (UI::SecondaryButton(UI::Icons::StepNext, ImVec2(28.0f, btnH))) {
             float step = 1.0f / std::max(1.0f, clip.fps);
-            controller.setTime(std::min(clip.duration, controller.currentTime + step));
+            controller.setTime(std::min(clip.getEffectiveEnd(), controller.currentTime + step));
             controller.evaluateAtTime(controller.currentTime, gameObjects, camera);
             syncSelectedObj();
         }
@@ -301,7 +309,91 @@ void AnimationPanel::RenderImGui(
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    const float bodyH  = std::max(60.0f, totalH - topBarH);
+    bool requestSaveSubClip = false;
+
+    // --- 1B. [FIX-16] UNITY-STYLE CLIP CROP / TRIM RANGE, SPEED & SUB-CLIP BAR ---
+    const float trimBarH = 28.0f;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+    ImGui::BeginChild("##AnimTrimBar", ImVec2(totalW, trimBarH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        ImDrawList* bdl = ImGui::GetWindowDrawList();
+        ImVec2 bMin = ImGui::GetWindowPos();
+        ImVec2 bMax(bMin.x + totalW, bMin.y + trimBarH);
+        bdl->AddLine(ImVec2(bMin.x, bMax.y - 1.0f), ImVec2(bMax.x, bMax.y - 1.0f), C::ToU32(C::BorderSubtle), 1.0f);
+
+        float durSafe = std::max(0.1f, clip.duration);
+        float tIn  = clip.getEffectiveStart();
+        float tOut = clip.getEffectiveEnd();
+
+        ImGui::SetCursorPos(ImVec2(10.0f, 4.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 0.0f));
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(C::GoldHover, "Trim In");
+        ImGui::SameLine();
+        ImGui::PushItemWidth(62.0f);
+        if (ImGui::DragFloat("##TrimIn", &tIn, 0.02f, 0.0f, std::max(0.0f, tOut - 0.05f), "%.2fs")) {
+            clip.trimStart = std::clamp(tIn, 0.0f, std::max(0.0f, tOut - 0.05f));
+            if (controller.currentTime < clip.trimStart) {
+                controller.setTime(clip.trimStart);
+                if (!isGamePlaying) { controller.evaluateAtTime(controller.currentTime, gameObjects, camera); syncSelectedObj(); }
+            }
+        }
+        ImGui::PopItemWidth();
+
+        ImGui::SameLine();
+        ImGui::TextColored(C::GoldHover, "Out");
+        ImGui::SameLine();
+        ImGui::PushItemWidth(62.0f);
+        if (ImGui::DragFloat("##TrimOut", &tOut, 0.02f, std::min(durSafe, clip.getEffectiveStart() + 0.05f), durSafe, "%.2fs")) {
+            clip.trimEnd = std::clamp(tOut, std::min(durSafe, clip.getEffectiveStart() + 0.05f), durSafe);
+            if (controller.currentTime > clip.trimEnd) {
+                controller.setTime(clip.trimEnd);
+                if (!isGamePlaying) { controller.evaluateAtTime(controller.currentTime, gameObjects, camera); syncSelectedObj(); }
+            }
+        }
+        ImGui::PopItemWidth();
+
+        ImGui::SameLine();
+        ImGui::TextColored(C::TextMuted, "(%.2fs)", clip.getEffectiveDuration());
+
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::TextColored(C::TextSecondary, "Speed");
+        ImGui::SameLine();
+        ImGui::PushItemWidth(54.0f);
+        ImGui::DragFloat("##AnimSpd", &clip.playbackSpeed, 0.02f, 0.1f, 3.0f, "%.2fx");
+        clip.playbackSpeed = std::clamp(clip.playbackSpeed, 0.1f, 3.0f);
+        ImGui::PopItemWidth();
+
+        ImGui::SameLine(0.0f, 8.0f);
+        if (UI::OutlineButton(clip.loop ? "Loop: ON" : "Loop: OFF", ImVec2(66.0f, 20.0f), clip.loop)) {
+            clip.loop = !clip.loop;
+        }
+
+        if (clip.hasCustomTrim()) {
+            ImGui::SameLine();
+            if (UI::SecondaryButton("Reset Trim", ImVec2(68.0f, 20.0f))) {
+                clip.trimStart = 0.0f;
+                clip.trimEnd   = -1.0f;
+            }
+        }
+
+        ImGui::SameLine(0.0f, 8.0f);
+        if (UI::OutlineButton("Save As Sub-Clip", ImVec2(114.0f, 20.0f), clip.hasCustomTrim())) {
+            requestSaveSubClip = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Extract [Trim In .. Trim Out] as a standalone clip in the shared Clip Library");
+        }
+
+        ImGui::PopStyleVar();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    AnimationClip& activeClip = controller.getActiveClip();
+
+    const float bodyH  = std::max(60.0f, totalH - topBarH - trimBarH);
     const float leftW  = std::clamp(totalW * 0.22f, 168.0f, 240.0f);
     const float rightW = std::max(100.0f, totalW - leftW);
     const float rulerH = 26.0f;
@@ -478,13 +570,62 @@ void AnimationPanel::RenderImGui(
             dl->AddText(ImVec2(x + 4.0f, tlMin.y + 3.0f), C::ToU32(C::TextSecondary), lbl);
         }
 
-        // Ruler Scrubbing
+        // [FIX-16] Unity-Style Active Trim Range Bar & Draggable Trim In/Out Handles on Ruler
+        const float effStart = activeClip.getEffectiveStart();
+        const float effEnd   = activeClip.getEffectiveEnd();
+        const float xTrimIn  = timeToX(effStart);
+        const float xTrimOut = timeToX(effEnd);
+
+        // Highlight active playable range along top of ruler
+        dl->AddRectFilled(ImVec2(xTrimIn, tlMin.y), ImVec2(xTrimOut, tlMin.y + 4.0f),
+                          C::ToU32(activeClip.hasCustomTrim() ? C::Success : C::GoldPrimary));
+
+        // Ruler Scrubbing + Trim Handle Dragging (Trim handles take priority over playhead scrub)
         ImVec2 mp = ImGui::GetMousePos();
         bool hoveredTimeline = ImGui::IsWindowHovered();
         bool overRuler = hoveredTimeline && (mp.y >= tlMin.y && mp.y <= rulerMax.y && mp.x >= tlMin.x && mp.x <= tlMax.x);
-        if (overRuler && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        bool overTrimIn  = overRuler && (std::abs(mp.x - xTrimIn) <= 7.0f);
+        bool overTrimOut = overRuler && !overTrimIn && (std::abs(mp.x - xTrimOut) <= 7.0f);
+
+        if (overTrimIn || overTrimOut || _draggingTrimIn || _draggingTrimOut) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        }
+        if (overTrimIn && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            _draggingTrimIn = true;
+            controller.isPlaying = false;
+        } else if (overTrimOut && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            _draggingTrimOut = true;
+            controller.isPlaying = false;
+        } else if (overRuler && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             _draggingPlayhead = true;
             controller.isPlaying = false;
+        }
+
+        if (_draggingTrimIn) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                float newIn = std::clamp(xToTime(mp.x), 0.0f, std::max(0.0f, effEnd - 0.05f));
+                activeClip.trimStart = newIn;
+                controller.setTime(newIn);
+                if (!isGamePlaying) {
+                    controller.evaluateAtTime(controller.currentTime, gameObjects, camera);
+                    syncSelectedObj();
+                }
+            } else {
+                _draggingTrimIn = false;
+            }
+        }
+        if (_draggingTrimOut) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                float newOut = std::clamp(xToTime(mp.x), std::min(dur, effStart + 0.05f), dur);
+                activeClip.trimEnd = (newOut >= dur - 0.005f) ? -1.0f : newOut;
+                controller.setTime(newOut);
+                if (!isGamePlaying) {
+                    controller.evaluateAtTime(controller.currentTime, gameObjects, camera);
+                    syncSelectedObj();
+                }
+            } else {
+                _draggingTrimOut = false;
+            }
         }
         if (_draggingPlayhead) {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
@@ -713,6 +854,25 @@ void AnimationPanel::RenderImGui(
         }
         ImGui::PopStyleColor(2);
 
+        // [FIX-16] Dimmed Overlay Outside [Trim In .. Trim Out] + Draggable Trim Brackets
+        const float dimInX  = timeToX(activeClip.getEffectiveStart());
+        const float dimOutX = timeToX(activeClip.getEffectiveEnd());
+        const ImU32 dimCol  = C::ToU32(C::Hex(0x07090D, 0.62f));
+        if (dimInX > tlMin.x + padL + 1.0f) {
+            dl->AddRectFilled(ImVec2(tlMin.x, tlMin.y), ImVec2(dimInX, tlMax.y), dimCol);
+        }
+        if (dimOutX < tlMax.x - padR - 1.0f) {
+            dl->AddRectFilled(ImVec2(dimOutX, tlMin.y), ImVec2(tlMax.x, tlMax.y), dimCol);
+        }
+        // Trim In '[' and Trim Out ']' Vertical Guides + Ruler Brackets
+        ImU32 trimColIn  = (_draggingTrimIn  || overTrimIn)  ? C::ToU32(C::GoldHover) : C::ToU32(C::Success);
+        ImU32 trimColOut = (_draggingTrimOut || overTrimOut) ? C::ToU32(C::GoldHover) : C::ToU32(C::Success);
+        dl->AddLine(ImVec2(dimInX,  tlMin.y), ImVec2(dimInX,  tlMax.y), trimColIn,  1.6f);
+        dl->AddLine(ImVec2(dimOutX, tlMin.y), ImVec2(dimOutX, tlMax.y), trimColOut, 1.6f);
+        // Ruler Bracket Caps
+        dl->AddRectFilled(ImVec2(dimInX - 2.0f,  tlMin.y + 1.0f), ImVec2(dimInX + 6.0f,  tlMin.y + 13.0f), trimColIn,  2.0f);
+        dl->AddRectFilled(ImVec2(dimOutX - 6.0f, tlMin.y + 1.0f), ImVec2(dimOutX + 2.0f, tlMin.y + 13.0f), trimColOut, 2.0f);
+
         // Vertical Metallic Gold Playhead Line + Glowing Cap (Ref #6)
         float phX = timeToX(controller.currentTime);
         dl->AddLine(ImVec2(phX, tlMin.y + 8.0f), ImVec2(phX, tlMax.y), C::ToU32(C::Hex(0xD4AF37, 0.25f)), 5.0f);
@@ -732,6 +892,20 @@ void AnimationPanel::RenderImGui(
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
+
+    // [FIX-16] Execute deferred Sub-Clip extraction safely after all clip refs finish this frame
+    if (requestSaveSubClip) {
+        auto& allClips = controller.getClips();
+        const AnimationClip& srcClip = controller.getActiveClip();
+        std::string subName = srcClip.name + "_Crop_" + std::to_string(allClips.size() + 1);
+        AnimationClip sub = srcClip.extractSubClip(subName, srcClip.getEffectiveStart(), srcClip.getEffectiveEnd());
+        allClips.push_back(std::move(sub));
+        controller.setActiveClipIndex(static_cast<int>(allClips.size()) - 1);
+        controller.setTime(0.0f);
+        if (onNotify) {
+            onNotify("Sub-Clip Created", subName + " added to shared Clip Library (Timeline + Animator)", 0);
+        }
+    }
 }
 
 // ============================================================================

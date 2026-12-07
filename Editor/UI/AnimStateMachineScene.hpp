@@ -8,17 +8,19 @@
 #include <vector>
 #include "imgui.h"
 #include "../../Animation/AnimationClip.hpp"
+#include "../../Animation/AnimatorController.hpp"
 #include "../../Core/Types.hpp"
 
 namespace Cogent::Editor::UI {
 
 // ============================================================================
-// Scene #12 — Animation Node Graph & State Machine (Mode: Rig & Anim — Ref #12)
-// 3-Column + Bottom Transport: Parameters/Clips | State Machine Canvas | 3D Preview & Blend Curves
+// Scene #12 — Unity-Style Fully Custom Animation Controller (Fix-17)
+// 100% Custom States, Custom Float/Int/Bool/Trigger Parameters, Transitions,
+// Conditions, Blend Curves, Shared Clip Library, Live 3D Sync & .canimctrl I/O
 // ============================================================================
 class AnimStateMachineScene {
 public:
-    AnimStateMachineScene();
+    AnimStateMachineScene() = default;
 
     void RenderImGui(
         bool* pOpen,
@@ -30,6 +32,7 @@ public:
     );
 
 private:
+#if 0 // [OLD CODE - Hardcoded 5 states & 3 fixed parameters]
     struct StateNode {
         int id = 0;
         std::string name;
@@ -38,36 +41,42 @@ private:
         bool isEntry = false;
         bool isBlendSpace = false;
     };
-
     struct TransitionEdge {
         int fromIdx = 0;
         int toIdx   = 1;
         std::string conditionLabel;
         float blendTime  = 0.25f;
-        int   curveType  = 1; // 0=EaseOut, 1=EaseInOut, 2=Linear
+        int   curveType  = 1;
     };
-
     std::vector<StateNode>      m_states;
     std::vector<TransitionEdge> m_transitions;
-
-    // Live State Machine Parameters (Ref #12!)
     float m_paramSpeed         = 3.4f;
     bool  m_paramIsGrounded    = true;
     float m_attackTimer        = 0.0f;
-    int   m_activeStateIdx     = 2; // Locomotion BlendSpace
+    int   m_activeStateIdx     = 2;
     int   m_selectedStateIdx   = 2;
     int   m_selectedTransIdx   = 1;
     int   m_selectedClipIdx    = 1;
+#endif
 
-    // Canvas Navigation & Playback
-    ImVec2 m_scroll{ 20.0f, 20.0f };
-    float  m_zoom              = 1.0f;
-    bool   m_showDotGrid       = true;
-    bool   m_isPlaying         = true;
-    bool   m_loopPlayback      = true;
-    float  m_playSpeed         = 1.0f;
-    float  m_animPhase         = 0.375f; // Frame 45 / 120
-    int    m_totalFrames       = 120;
+    // Selection & Interactive Transition Wiring State (ID-based — safe on delete!)
+    uint32_t m_selectedStateId     = 0;
+    uint32_t m_selectedTransId     = 0;
+    uint32_t m_makingTransFromId   = 0; // Non-zero while interactively connecting a new transition arrow
+    uint32_t m_ctxStateId          = 0;
+    ImVec2   m_ctxSpawnPos         = { 240.0f, 160.0f };
+    int      m_lastBoundActorId    = -1;
+
+    // New Parameter / New State UI buffers
+    char     m_newParamName[48]    = "MoveSpeed";
+    int      m_newParamTypeIdx     = 0; // 0=Float, 1=Int, 2=Bool, 3=Trigger
+
+    // Canvas Navigation & Live Preview Controls
+    ImVec2   m_scroll{ 24.0f, 24.0f };
+    float    m_zoom                = 1.0f;
+    bool     m_showDotGrid         = true;
+    bool     m_isPlaying           = true;
+    float    m_playSpeed           = 1.0f;
 };
 
 } // namespace Cogent::Editor::UI

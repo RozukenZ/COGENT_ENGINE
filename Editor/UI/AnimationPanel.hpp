@@ -29,6 +29,8 @@ private:
     int  _selectedKeyIdx    = -1;
     int  _selectedChannel   = 0;     // Used when dragging curve points (0=X, 1=Y, 2=Z)
     bool _draggingPlayhead  = false;
+    bool _draggingTrimIn    = false; // [FIX-16] Dragging Unity-style Trim In bracket on ruler
+    bool _draggingTrimOut   = false; // [FIX-16] Dragging Unity-style Trim Out bracket on ruler
     bool _draggingKey       = false;
     int  _dragTrackIdx      = -1;
     int  _dragKeyIdx        = -1;

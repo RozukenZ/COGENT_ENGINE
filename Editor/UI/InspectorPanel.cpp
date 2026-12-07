@@ -3,6 +3,7 @@
 #endif
 
 #include "../EditorUI.hpp"
+#include "../../Animation/AnimatorController.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -465,6 +466,35 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             Cogent::UI::ComponentCardEnd();
         }
 
+        // --- 12B. [FIX-17] UNITY-STYLE CUSTOM ANIMATOR CONTROLLER CARD ---
+        if (curObj.animator.enabled) {
+            if (!curObj.animator.controller) {
+                curObj.animator.controller = std::make_shared<Cogent::Animation::AnimatorControllerAsset>();
+                curObj.animator.controller->name = curObj.name + "_Animator";
+            }
+            auto& ac = *curObj.animator.controller;
+            if (Cogent::UI::ComponentCardBegin("AnimCtrlCard", Icons::Person, "Animator Controller", &curObj.animator.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##AnimCtrlTbl")) {
+                    Cogent::UI::PropertyRow("Controller");
+                    ImGui::TextColored(C::GoldHover, "%s", ac.name.c_str());
+
+                    Cogent::UI::PropertyRow("States / Params");
+                    ImGui::TextColored(C::TextSecondary, "%zu states | %zu params | %zu trans",
+                        ac.states.size(), ac.parameters.size(), ac.transitions.size());
+
+                    Cogent::UI::PropertyRow("Active State");
+                    const auto* activeSt = ac.findState(ac.activeStateId);
+                    ImGui::TextColored(activeSt ? C::Success : C::TextMuted, "%s", activeSt ? activeSt->name.c_str() : "(None)");
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (Cogent::UI::OutlineButton("Open Animator Window", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    settings.panelAnimStateMachine = true;
+                    ImGui::SetWindowFocus("Animation State Machine");
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
         // --- 13. BLUEPRINT / LUAU SCRIPT CARD (Only if assigned!) ---
         if (!curObj.blueprintPath.empty() || !curObj.scriptPath.empty()) {
             if (Cogent::UI::ComponentCardBegin("CompScript", Icons::Code, "Blueprint & Luau Script", nullptr, nullptr, true)) {
@@ -655,6 +685,14 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 }
 
                 drawCat(Icons::Person, "Rigging & VFX");
+                if (compItem("Animator Controller (State Machine)")) {
+                    curObj.animator.enabled = true;
+                    if (!curObj.animator.controller) {
+                        curObj.animator.controller = std::make_shared<Cogent::Animation::AnimatorControllerAsset>();
+                        curObj.animator.controller->name = curObj.name + "_Animator";
+                    }
+                    settings.panelAnimStateMachine = true;
+                }
                 if (compItem("VFX Particle Emitter (GPU Compute)")) {
                     curObj.vfx.enabled = true;
                     curObj.vfx.previewInEditor = true;

@@ -10,6 +10,11 @@
 #include <cstdint>
 #include <atomic>
 #include <chrono>
+#include <memory>
+
+namespace Cogent::Animation {
+    struct AnimatorControllerAsset;
+}
 
 namespace Cogent::Core {
     // Fast globally-unique 64-bit UUID generator (SplitMix64 + atomic counter)
@@ -620,6 +625,13 @@ struct GameObject {
 
     // [FIX-12] Per-Actor GPU Compute VFX Particle Emitter Component
     VFXEmitterComponent   vfx{};
+
+    // [FIX-17] Unity-Style Custom Animation Controller Component
+    struct AnimatorComponent {
+        bool enabled = false;
+        std::string controllerPath;
+        std::shared_ptr<Cogent::Animation::AnimatorControllerAsset> controller;
+    } animator{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

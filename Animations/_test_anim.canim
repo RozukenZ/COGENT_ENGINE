@@ -5,9 +5,12 @@
   "fps": 30,
   "loop": true,
   "playOnStart": true,
+  "trimStart": 0,
+  "trimEnd": -1,
+  "playbackSpeed": 1,
   "tracks": [
     {
-      "actorUuid": 8239928083982537827,
+      "actorUuid": 11686157931568023827,
       "actorName": "Center Cube",
       "property": 0,
       "muted": false,
@@ -18,7 +21,7 @@
       ]
     },
     {
-      "actorUuid": 8239928083982537827,
+      "actorUuid": 11686157931568023827,
       "actorName": "Center Cube",
       "property": 1,
       "muted": false,
@@ -29,7 +32,7 @@
       ]
     },
     {
-      "actorUuid": 8239928083982537827,
+      "actorUuid": 11686157931568023827,
       "actorName": "Center Cube",
       "property": 3,
       "muted": false,

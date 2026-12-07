@@ -198,6 +198,64 @@ glm::vec4 AnimationTrack::evaluate(float t) const {
     }
 }
 
+float AnimationClip::getEffectiveStart() const {
+    float dur = std::max(0.1f, duration);
+    return std::clamp(trimStart, 0.0f, std::max(0.0f, dur - 0.05f));
+}
+
+float AnimationClip::getEffectiveEnd() const {
+    float dur = std::max(0.1f, duration);
+    float s   = getEffectiveStart();
+    if (trimEnd < 0.0f) return dur;
+    return std::clamp(trimEnd, std::min(dur, s + 0.05f), dur);
+}
+
+float AnimationClip::getEffectiveDuration() const {
+    return std::max(0.05f, getEffectiveEnd() - getEffectiveStart());
+}
+
+bool AnimationClip::hasCustomTrim() const {
+    return (getEffectiveStart() > 0.001f) || (getEffectiveEnd() < std::max(0.1f, duration) - 0.001f);
+}
+
+AnimationClip AnimationClip::extractSubClip(const std::string& newName, float startSec, float endSec) const {
+    float dur = std::max(0.1f, duration);
+    float s = std::clamp(startSec, 0.0f, std::max(0.0f, dur - 0.05f));
+    float e = std::clamp(endSec, std::min(dur, s + 0.05f), dur);
+    float newDur = std::max(0.05f, e - s);
+
+    AnimationClip sub{};
+    sub.name          = newName.empty() ? (name + "_Sub") : newName;
+    sub.duration      = newDur;
+    sub.fps           = fps;
+    sub.loop          = loop;
+    sub.playOnStart   = false;
+    sub.trimStart     = 0.0f;
+    sub.trimEnd       = -1.0f;
+    sub.playbackSpeed = playbackSpeed;
+
+    for (const auto& tr : tracks) {
+        AnimationTrack ntr{};
+        ntr.actorUuid = tr.actorUuid;
+        ntr.actorName = tr.actorName;
+        ntr.property  = tr.property;
+        ntr.muted     = tr.muted;
+
+        if (!tr.keyframes.empty()) {
+            // Sample exact boundary poses so cropped loop/clip stays seamless
+            ntr.setOrInsertKeyframe(0.0f, tr.evaluate(s), KeyInterpMode::EaseInOut);
+            for (const auto& kf : tr.keyframes) {
+                if (kf.time > s + 0.01f && kf.time < e - 0.01f) {
+                    ntr.setOrInsertKeyframe(kf.time - s, kf.value, kf.interp, kf.inTangent, kf.outTangent);
+                }
+            }
+            ntr.setOrInsertKeyframe(newDur, tr.evaluate(e), KeyInterpMode::EaseInOut);
+        }
+        sub.tracks.push_back(std::move(ntr));
+    }
+    return sub;
+}
+
 AnimationTrack* AnimationClip::findTrack(uint64_t uuid, const std::string& name, AnimPropertyType prop) {
     for (auto& tr : tracks) {
         if (tr.property != prop) continue;
@@ -234,6 +292,9 @@ bool AnimationClip::saveToFile(const std::string& filepath) const {
     out << "  \"fps\": " << fps << ",\n";
     out << "  \"loop\": " << (loop ? "true" : "false") << ",\n";
     out << "  \"playOnStart\": " << (playOnStart ? "true" : "false") << ",\n";
+    out << "  \"trimStart\": " << trimStart << ",\n";
+    out << "  \"trimEnd\": " << trimEnd << ",\n";
+    out << "  \"playbackSpeed\": " << playbackSpeed << ",\n";
     out << "  \"tracks\": [\n";
     for (size_t i = 0; i < tracks.size(); ++i) {
         const auto& tr = tracks[i];
@@ -284,6 +345,9 @@ bool AnimationClip::loadFromFile(const std::string& filepath) {
         else if (key == "fps") { double d = 30.0; js.ParseNumber(d); loaded.fps = std::clamp(static_cast<float>(d), 12.0f, 120.0f); }
         else if (key == "loop") js.ParseBool(loaded.loop);
         else if (key == "playOnStart") js.ParseBool(loaded.playOnStart);
+        else if (key == "trimStart") { double d = 0.0; js.ParseNumber(d); loaded.trimStart = std::max(0.0f, static_cast<float>(d)); }
+        else if (key == "trimEnd") { double d = -1.0; js.ParseNumber(d); loaded.trimEnd = static_cast<float>(d); }
+        else if (key == "playbackSpeed") { double d = 1.0; js.ParseNumber(d); loaded.playbackSpeed = std::clamp(static_cast<float>(d), 0.1f, 3.0f); }
         else if (key == "tracks") {
             if (js.Consume('[')) {
                 while (js.Peek() != ']' && js.Peek() != '\0') {
@@ -374,7 +438,8 @@ const AnimationClip& AnimationController::getActiveClip() const {
 void AnimationController::setActiveClipIndex(int idx) {
     if (clips.empty()) return;
     activeClipIndex = std::clamp(idx, 0, static_cast<int>(clips.size()) - 1);
-    currentTime = std::clamp(currentTime, 0.0f, clips[activeClipIndex].duration);
+    const auto& c = clips[activeClipIndex];
+    currentTime = std::clamp(currentTime, c.getEffectiveStart(), c.getEffectiveEnd());
 }
 
 bool AnimationController::playClipByName(const std::string& clipName, float crossFadeSec) {
@@ -389,7 +454,7 @@ bool AnimationController::playClipByName(const std::string& clipName, float cros
                 prevClipIndex = -1;
             }
             activeClipIndex = i;
-            currentTime = 0.0f;
+            currentTime = clips[i].getEffectiveStart();
             isPlaying = true;
             return true;
         }
@@ -399,7 +464,7 @@ bool AnimationController::playClipByName(const std::string& clipName, float cros
 
 void AnimationController::stopPlayback() {
     isPlaying = false;
-    currentTime = 0.0f;
+    currentTime = clips.empty() ? 0.0f : getActiveClip().getEffectiveStart();
     prevClipIndex = -1;
 }
 
@@ -512,6 +577,13 @@ void AnimationController::update(float deltaTime, std::vector<GameObject>& objec
     if (!isPlaying || clips.empty()) return;
 
     auto& clip = getActiveClip();
+    const float tStart = clip.getEffectiveStart();
+    const float tEnd   = clip.getEffectiveEnd();
+    const float tSpan  = std::max(0.05f, tEnd - tStart);
+    const float speed  = std::clamp(clip.playbackSpeed, 0.1f, 3.0f);
+
+    if (currentTime < tStart) currentTime = tStart;
+    /* [OLD CODE]
     currentTime += std::max(0.0f, deltaTime);
     if (currentTime > clip.duration) {
         if (clip.loop) {
@@ -521,10 +593,21 @@ void AnimationController::update(float deltaTime, std::vector<GameObject>& objec
             isPlaying = false;
         }
     }
+    */
+    // [FIX-16] Respect Unity-style [trimStart .. trimEnd], playbackSpeed & per-clip loop toggle
+    currentTime += std::max(0.0f, deltaTime) * speed;
+    if (currentTime > tEnd) {
+        if (clip.loop) {
+            currentTime = tStart + std::fmod(currentTime - tStart, tSpan);
+        } else {
+            currentTime = tEnd;
+            isPlaying = false;
+        }
+    }
 
     if (prevClipIndex >= 0 && prevClipIndex < static_cast<int>(clips.size()) && blendDuration > 0.001f) {
         blendElapsed += deltaTime;
-        prevClipTime += deltaTime;
+        prevClipTime += deltaTime * std::clamp(clips[prevClipIndex].playbackSpeed, 0.1f, 3.0f);
         float alpha = std::clamp(blendElapsed / blendDuration, 0.0f, 1.0f);
         applyClipSample(clips[prevClipIndex], prevClipTime, objects, camera, 1.0f);
         applyClipSample(clip, currentTime, objects, camera, alpha);
