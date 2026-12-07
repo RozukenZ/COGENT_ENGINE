@@ -1,40 +1,41 @@
 #version 450
 
+// [FIX-24] True Infinite Analytical fwidth() Multi-LOD World Grid (Camera-Following Ray-Plane Quad)
 layout(set = 0, binding = 0) uniform CameraUBO {
     mat4 view;
     mat4 proj;
-    mat4 prevView; 
+    mat4 prevView;
     mat4 prevProj;
-    vec3 viewPos; 
+    vec3 viewPos;
     float time;
     float deltaTime;
 } ubo;
 
 layout(location = 0) out vec3 nearPoint;
 layout(location = 1) out vec3 farPoint;
-layout(location = 2) out mat4 fragView;
-layout(location = 6) out mat4 fragProj;
+layout(location = 2) out vec3 outViewPos;
+layout(location = 3) out mat4 outViewProj;
 
-// Quad covering the entire screen
-vec3 gridPlane[6] = vec3[](
-    vec3(1, 1, 0), vec3(-1, -1, 0), vec3(-1, 1, 0),
-    vec3(-1, -1, 0), vec3(1, 1, 0), vec3(1, -1, 0)
+// Fullscreen clip-space quad (6 vertices, zero vertex buffer)
+const vec2 kQuadPos[6] = vec2[](
+    vec2( 1.0,  1.0), vec2(-1.0, -1.0), vec2(-1.0,  1.0),
+    vec2(-1.0, -1.0), vec2( 1.0,  1.0), vec2( 1.0, -1.0)
 );
 
-vec3 unprojectPoint(float x, float y, float z, mat4 view, mat4 proj) {
-    mat4 viewInv = inverse(view);
-    mat4 projInv = inverse(proj);
-    vec4 unprojectedPoint =  viewInv * projInv * vec4(x, y, z, 1.0);
-    return unprojectedPoint.xyz / unprojectedPoint.w;
+vec3 unprojectPoint(vec2 ndc, float z, mat4 invVP) {
+    vec4 wp = invVP * vec4(ndc, z, 1.0);
+    return wp.xyz / wp.w;
 }
 
 void main() {
-    vec3 p = gridPlane[gl_VertexIndex];
-    nearPoint = unprojectPoint(p.x, p.y, 0.0, ubo.view, ubo.proj); // z=0 is near plane (Vulkan)
-    farPoint = unprojectPoint(p.x, p.y, 1.0, ubo.view, ubo.proj);  // z=1 is far plane (Vulkan)
-    
-    fragView = ubo.view;
-    fragProj = ubo.proj;
-    
-    gl_Position = vec4(p, 1.0); // Render quad directly to clip space
+    vec2 p = kQuadPos[gl_VertexIndex];
+    mat4 vp    = ubo.proj * ubo.view;
+    mat4 invVP = inverse(vp);
+
+    nearPoint  = unprojectPoint(p, 0.0, invVP); // Vulkan near plane z = 0.0
+    farPoint   = unprojectPoint(p, 1.0, invVP); // Vulkan far plane  z = 1.0
+    outViewPos = ubo.viewPos;
+    outViewProj = vp;
+
+    gl_Position = vec4(p, 0.0, 1.0);
 }

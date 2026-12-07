@@ -23,6 +23,9 @@ private:
 class GridPipeline {
 public:
     void init(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, const std::vector<VkDescriptorSetLayout>& descriptorSetLayouts);
+    void recreatePipeline(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, VkDescriptorSetLayout cameraSetLayout);
+    void updateDepthDescriptor(VkDevice device, VkImageView depthImageView, VkSampler sampler);
+    void bindAndDraw(VkCommandBuffer cmd, VkDescriptorSet cameraDescriptorSet) const;
     void cleanup(VkDevice device);
 
     VkPipeline getPipeline() { return pipeline; }
@@ -31,7 +34,11 @@ public:
 private:
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout depthSetLayout = VK_NULL_HANDLE;
+    VkDescriptorPool depthDescPool = VK_NULL_HANDLE;
+    VkDescriptorSet depthDescSet = VK_NULL_HANDLE;
 
+    void buildGraphicsPipeline(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, VkDescriptorSetLayout cameraSetLayout);
     VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code);
     static std::vector<char> readFile(const std::string& filename);
 };

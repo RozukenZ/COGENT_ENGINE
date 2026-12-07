@@ -217,7 +217,8 @@ void CogentEngine::initResources() {
     // gBufferPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), {WIDTH, HEIGHT}, layouts);
     // gridPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), {WIDTH, HEIGHT}, { descriptorSetLayout });
     gBufferPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, layouts);
-    gridPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, { descriptorSetLayout });
+    // [OLD CODE - Fix-24 moved gridPipeline to post-lighting HDR transparent overlay pass after hdrPipeline->init()]
+    // gridPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, { descriptorSetLayout });
     
     LOG_INFO("Generating Primitive Meshes...");
     // [OLD CODE] meshes.resize(4); // 0=Cube, 1=Sphere, 2=Capsule, 3=Plane
@@ -276,6 +277,10 @@ void CogentEngine::initResources() {
     // Initialize HDRPipeline
     hdrPipeline = std::make_unique<Cogent::Renderer::HDRPipeline>(graphicsDevice, *shaderSystem, *pipelineCache);
     hdrPipeline->init(swapchainExtent, lightingRenderPass);
+
+    // [FIX-24] Initialize Infinite Analytical Transparent Grid Pipeline on HDR Render Pass (Depth-Tested vs GBuffer_Depth)
+    gridPipeline.init(graphicsDevice.getDevice(), hdrPipeline->getHDRRenderPass(), swapchainExtent, { descriptorSetLayout });
+    gridPipeline.updateDepthDescriptor(graphicsDevice.getDevice(), gBuffer.getDepthImageView(), textureSampler);
     
     // Initialize LightCulling
     lightCulling = std::make_unique<LightCulling>(graphicsDevice, *pipelineCache);
@@ -4846,6 +4851,8 @@ void CogentEngine::recreateSwapchain() {
 
     if (hdrPipeline) {
         hdrPipeline->resize(swapchainExtent);
+        gridPipeline.recreatePipeline(graphicsDevice.getDevice(), hdrPipeline->getHDRRenderPass(), swapchainExtent, descriptorSetLayout);
+        gridPipeline.updateDepthDescriptor(graphicsDevice.getDevice(), gBuffer.getDepthImageView(), textureSampler);
         if (vfxSystem) {
             vfxSystem->recreateRenderPipeline(hdrPipeline->getHDRRenderPass());
         }
@@ -5545,11 +5552,12 @@ void CogentEngine::buildRenderGraph() {
         // vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipeline());
         // vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
         // vkCmdDraw(cmd, 6, 1, 0, 0);
-        if (editorUI.settings.showInfiniteGrid) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipeline());
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
-            vkCmdDraw(cmd, 6, 1, 0, 0);
-        }
+        // [OLD CODE - Fix-24 moved infinite grid out of opaque GBuffer into post-lighting HDR transparent pass]
+        // if (editorUI.settings.showInfiniteGrid) {
+        //     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipeline());
+        //     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline.getPipelineLayout(), 0, 1, &descriptorSets[currentFrame], 0, nullptr);
+        //     vkCmdDraw(cmd, 6, 1, 0, 0);
+        // }
 
         vkCmdEndRenderPass(cmd);
     };
@@ -5618,6 +5626,7 @@ void CogentEngine::buildRenderGraph() {
         {"GBuffer_Normal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
         {"GBuffer_Position", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
         {"GBuffer_Material", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
+        {"GBuffer_Depth", VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
         {"SSS_Mask", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
         {"SSAO_Mask", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT}
     };
@@ -5667,6 +5676,10 @@ void CogentEngine::buildRenderGraph() {
             atmo.fogColorAndEnabled     = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], editorUI.settings.enableFog ? 1.0f : 0.0f);
             // [OLD CODE] deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame);
             deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame, &atmo);
+        }
+        // [FIX-24] True Infinite Analytical Anti-Aliased World Grid (Transparent Alpha-Blended + GBuffer Depth-Tested)
+        if (editorUI.settings.showInfiniteGrid) {
+            gridPipeline.bindAndDraw(cmd, descriptorSets[currentFrame]);
         }
         // [PHASE 9] Draw GPU Compute Particles additively directly into HDR_Color BEFORE TAA/Bloom/Tonemap!
         if (vfxSystem && vfxSystem->getActiveParticleCount() > 0) {

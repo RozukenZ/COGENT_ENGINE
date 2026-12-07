@@ -26,7 +26,92 @@ std::vector<char> RenderPipeline::readFile(const std::string& filename) {
     return buffer;
 }
 
+// [FIX-24] Transparent HDR Post-Lighting Infinite Grid Pipeline (Alpha-Blended + GBuffer Depth-Tested in Shader)
 void GridPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, const std::vector<VkDescriptorSetLayout>& descriptorSetLayouts) {
+    if (depthSetLayout == VK_NULL_HANDLE) {
+        VkDescriptorSetLayoutBinding depthBinding{};
+        depthBinding.binding = 0;
+        depthBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        depthBinding.descriptorCount = 1;
+        depthBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+        VkDescriptorSetLayoutCreateInfo dslInfo{};
+        dslInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        dslInfo.bindingCount = 1;
+        dslInfo.pBindings = &depthBinding;
+        if (vkCreateDescriptorSetLayout(device, &dslInfo, nullptr, &depthSetLayout) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create grid depth descriptor set layout!");
+        }
+    }
+
+    if (depthDescPool == VK_NULL_HANDLE) {
+        VkDescriptorPoolSize poolSize{};
+        poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        poolSize.descriptorCount = 1;
+
+        VkDescriptorPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        poolInfo.poolSizeCount = 1;
+        poolInfo.pPoolSizes = &poolSize;
+        poolInfo.maxSets = 1;
+        if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &depthDescPool) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create grid depth descriptor pool!");
+        }
+
+        VkDescriptorSetAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocInfo.descriptorPool = depthDescPool;
+        allocInfo.descriptorSetCount = 1;
+        allocInfo.pSetLayouts = &depthSetLayout;
+        if (vkAllocateDescriptorSets(device, &allocInfo, &depthDescSet) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to allocate grid depth descriptor set!");
+        }
+    }
+
+    VkDescriptorSetLayout camLayout = descriptorSetLayouts.empty() ? VK_NULL_HANDLE : descriptorSetLayouts[0];
+    buildGraphicsPipeline(device, renderPass, extent, camLayout);
+}
+
+void GridPipeline::recreatePipeline(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, VkDescriptorSetLayout cameraSetLayout) {
+    if (pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, pipeline, nullptr);
+        pipeline = VK_NULL_HANDLE;
+    }
+    if (pipelineLayout != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+        pipelineLayout = VK_NULL_HANDLE;
+    }
+    buildGraphicsPipeline(device, renderPass, extent, cameraSetLayout);
+}
+
+void GridPipeline::updateDepthDescriptor(VkDevice device, VkImageView depthImageView, VkSampler sampler) {
+    if (depthDescSet == VK_NULL_HANDLE || depthImageView == VK_NULL_HANDLE) return;
+    VkDescriptorImageInfo imgInfo{};
+    imgInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    imgInfo.imageView   = depthImageView;
+    imgInfo.sampler     = sampler;
+
+    VkWriteDescriptorSet write{};
+    write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet          = depthDescSet;
+    write.dstBinding      = 0;
+    write.dstArrayElement = 0;
+    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.descriptorCount = 1;
+    write.pImageInfo      = &imgInfo;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+}
+
+void GridPipeline::bindAndDraw(VkCommandBuffer cmd, VkDescriptorSet cameraDescriptorSet) const {
+    if (pipeline == VK_NULL_HANDLE || depthDescSet == VK_NULL_HANDLE) return;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    VkDescriptorSet sets[2] = { cameraDescriptorSet, depthDescSet };
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 2, sets, 0, nullptr);
+    vkCmdDraw(cmd, 6, 1, 0, 0);
+}
+
+void GridPipeline::buildGraphicsPipeline(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, VkDescriptorSetLayout cameraSetLayout) {
+    (void)extent;
     auto vertShaderCode = EmbeddedShaders::GetShader("grid.vert.spv");
     auto fragShaderCode = EmbeddedShaders::GetShader("grid.frag.spv");
 
@@ -79,36 +164,40 @@ void GridPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D ext
     multisampling.sampleShadingEnable = VK_FALSE;
     multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+    // Depth test is performed analytically per-pixel against GBuffer_Depth in grid.frag (HDR pass has 0 depth attachment)
     VkPipelineDepthStencilStateCreateInfo depthStencil{};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = VK_TRUE;
-    depthStencil.depthWriteEnable = VK_TRUE;
-    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+    depthStencil.depthTestEnable = VK_FALSE;
+    depthStencil.depthWriteEnable = VK_FALSE;
+    depthStencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
     depthStencil.depthBoundsTestEnable = VK_FALSE;
     depthStencil.stencilTestEnable = VK_FALSE;
 
+    // [OLD CODE - Opaque 5-attachment GBuffer write caused aliasing, shadow darkening & TAA velocity smear]
+    // colorBlendAttachment.blendEnable = VK_FALSE;
+    // std::array<VkPipelineColorBlendAttachmentState, 5> blendAttachments;
+    // Standard premultiplied/alpha blend onto single HDR_Color attachment
     VkPipelineColorBlendAttachmentState colorBlendAttachment{};
     colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    colorBlendAttachment.blendEnable = VK_FALSE;
-
-    // [OLD BUG] GBuffer render pass has 5 color attachments (Pos, Norm, Albedo, Material, Velocity), not 3!
-    // std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments;
-    // blendAttachments[0] = colorBlendAttachment; 
-    // blendAttachments[1] = colorBlendAttachment; 
-    // blendAttachments[2] = colorBlendAttachment; 
-    std::array<VkPipelineColorBlendAttachmentState, 5> blendAttachments;
-    blendAttachments.fill(colorBlendAttachment);
+    colorBlendAttachment.blendEnable = VK_TRUE;
+    colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+    colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
 
     VkPipelineColorBlendStateCreateInfo colorBlending{};
     colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     colorBlending.logicOpEnable = VK_FALSE;
-    colorBlending.attachmentCount = static_cast<uint32_t>(blendAttachments.size());
-    colorBlending.pAttachments = blendAttachments.data();
+    colorBlending.attachmentCount = 1;
+    colorBlending.pAttachments = &colorBlendAttachment;
 
+    std::array<VkDescriptorSetLayout, 2> setLayouts = { cameraSetLayout, depthSetLayout };
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
     pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipelineLayoutInfo.setLayoutCount = static_cast<uint32_t>(descriptorSetLayouts.size());
-    pipelineLayoutInfo.pSetLayouts = descriptorSetLayouts.data();
+    pipelineLayoutInfo.setLayoutCount = static_cast<uint32_t>(setLayouts.size());
+    pipelineLayoutInfo.pSetLayouts = setLayouts.data();
     pipelineLayoutInfo.pushConstantRangeCount = 0;
     pipelineLayoutInfo.pPushConstantRanges = nullptr;
 
@@ -154,6 +243,15 @@ void GridPipeline::cleanup(VkDevice device) {
     if (pipelineLayout != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
         pipelineLayout = VK_NULL_HANDLE;
+    }
+    if (depthDescPool != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device, depthDescPool, nullptr);
+        depthDescPool = VK_NULL_HANDLE;
+        depthDescSet = VK_NULL_HANDLE;
+    }
+    if (depthSetLayout != VK_NULL_HANDLE) {
+        vkDestroyDescriptorSetLayout(device, depthSetLayout, nullptr);
+        depthSetLayout = VK_NULL_HANDLE;
     }
 }
 
