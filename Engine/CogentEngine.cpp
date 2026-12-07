@@ -3670,8 +3670,56 @@ void CogentEngine::mainLoop() {
             editorUI.settings.lastPingMs = collabSession.GetStats().rttMs;
         }
         if (vfxSystem) {
+            // [FIX-12] Drive GPU Compute VFXSystem from Per-Actor VFXEmitterComponents (prefers selected VFX actor!)
+            int activeVfxIdx = -1;
+            bool anyVfxActorExists = false;
+            if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) {
+                const auto& selV = gameObjects[selectedObjectIndex];
+                if (selV.vfx.enabled) {
+                    anyVfxActorExists = true;
+                    if (selV.visible && (editorUI.isPlaying || selV.vfx.previewInEditor)) {
+                        activeVfxIdx = selectedObjectIndex;
+                    }
+                }
+            }
+            if (activeVfxIdx < 0) {
+                for (int vi = 0; vi < static_cast<int>(gameObjects.size()); ++vi) {
+                    const auto& g = gameObjects[vi];
+                    if (!g.vfx.enabled) continue;
+                    anyVfxActorExists = true;
+                    if (g.visible && (editorUI.isPlaying || g.vfx.previewInEditor)) {
+                        activeVfxIdx = vi;
+                        break;
+                    }
+                }
+            }
+
             auto& vc = vfxSystem->getConfig();
-            if (vc.attachedActorIdx >= 0 && vc.attachedActorIdx < static_cast<int>(gameObjects.size())) {
+            if (activeVfxIdx >= 0) {
+                auto& emitterObj = gameObjects[activeVfxIdx];
+                vc.enabled          = true;
+                vc.attachedActorIdx = activeVfxIdx;
+                vc.presetId         = emitterObj.vfx.presetId;
+                vc.emitterPos       = glm::vec3(emitterObj.model[3]);
+                vc.particleCount    = static_cast<uint32_t>(std::clamp(emitterObj.vfx.particleCount, 256, 32768));
+                vc.emitRadius       = emitterObj.vfx.emitRadius;
+                vc.velocitySpread   = emitterObj.vfx.velocitySpread;
+                vc.gravityZ         = emitterObj.vfx.gravityZ;
+                vc.swirlStrength    = emitterObj.vfx.swirlStrength;
+                vc.startSize        = emitterObj.vfx.startSize;
+                vc.endSize          = emitterObj.vfx.endSize;
+                vc.colorStart       = emitterObj.vfx.startColor;
+                vc.colorEnd         = emitterObj.vfx.endColor;
+                vc.hdrBloomBoost    = emitterObj.vfx.hdrBloomBoost;
+                if (emitterObj.vfx.burstRequested) {
+                    vfxSystem->requestBurst();
+                    emitterObj.vfx.burstRequested = false;
+                }
+            } else if (anyVfxActorExists) {
+                // Actors exist with VFX disabled/preview-off -> keep GPU VFX idle in Edit Mode
+                vc.enabled = false;
+                vc.attachedActorIdx = -1;
+            } else if (vc.attachedActorIdx >= 0 && vc.attachedActorIdx < static_cast<int>(gameObjects.size())) {
                 vc.emitterPos = glm::vec3(gameObjects[vc.attachedActorIdx].model[3]);
             }
         }
@@ -4334,6 +4382,27 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject = wp.getPushConstant();
                 editorUI.NotifyToast("Water Volume Spawned", wp.name + " (Buoyancy + RT Reflect ON)", 0);
+            } else if (meshID == SPAWN_VFX_EMITTER) {
+                // [FIX-12] Spawn a selectable, movable VFX Particle Emitter actor in front of camera!
+                glm::vec3 vxPos(spPos.x, spPos.y, std::max(1.2f, spPos.z));
+                spawnObject(MESH_SPHERE, vxPos);
+                auto& vx = gameObjects.back();
+                vx.name = "VFX Emitter " + std::to_string(vx.id);
+                vx.color = glm::vec4(1.0f, 0.80f, 0.25f, 1.0f);
+                vx.emissive = 2.4f;
+                vx.castShadows = false;
+                vx.physics.enabled = false;
+                vx.vfx.enabled = true;
+                vx.vfx.presetId = 0; // Gold Sparks default
+                vx.vfx.particleCount = 6144;
+                vx.vfx.previewInEditor = true;
+                vx.vfx.burstRequested = true;
+                vx.model = glm::scale(vx.model, glm::vec3(0.16f));
+                vx.localModel = vx.model; vx.prevModel = vx.model;
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject = vx.getPushConstant();
+                editorUI.NotifyToast("VFX Emitter Spawned", vx.name + " (Drag Gizmo or customize in Inspector)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }

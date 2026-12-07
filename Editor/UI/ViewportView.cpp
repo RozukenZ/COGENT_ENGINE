@@ -450,6 +450,10 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Effects")) {
+                if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VFX_EMITTER); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .obj)...")) showAssetImporterModal = true;

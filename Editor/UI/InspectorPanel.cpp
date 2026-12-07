@@ -410,7 +410,62 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             Cogent::UI::ComponentCardEnd();
         }
 
-        // --- 12. BLUEPRINT / LUAU SCRIPT CARD (Only if assigned!) ---
+        // --- 12. VFX PARTICLE EMITTER CARD (Fix-12: Per-Actor GPU Compute VFX!) ---
+        if (curObj.vfx.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompVFX", Icons::Sparkle, "VFX Particle Emitter", &curObj.vfx.enabled, nullptr, true)) {
+                if (Cogent::UI::BeginPropertyTable("##VfxCompTbl")) {
+                    const char* presets[5] = { "Gold Sparks", "Ember Fire", "Arcane Portal", "Heavy Smoke", "Cyber Snow" };
+                    Cogent::UI::PropertyRow("Preset");
+                    if (ImGui::Combo("##VfxPre", &curObj.vfx.presetId, presets, 5)) {
+                        if (curObj.vfx.presetId == 0) {
+                            curObj.vfx.startColor = {1.00f, 0.84f, 0.32f}; curObj.vfx.endColor = {0.92f, 0.36f, 0.08f};
+                            curObj.vfx.gravityZ = -6.2f; curObj.vfx.swirlStrength = 2.6f; curObj.vfx.startSize = 0.065f;
+                        } else if (curObj.vfx.presetId == 1) {
+                            curObj.vfx.startColor = {1.00f, 0.45f, 0.08f}; curObj.vfx.endColor = {0.55f, 0.06f, 0.02f};
+                            curObj.vfx.gravityZ = 2.8f; curObj.vfx.swirlStrength = 1.4f; curObj.vfx.startSize = 0.095f;
+                        } else if (curObj.vfx.presetId == 2) {
+                            curObj.vfx.startColor = {0.35f, 0.82f, 1.00f}; curObj.vfx.endColor = {0.58f, 0.16f, 0.96f};
+                            curObj.vfx.gravityZ = 0.0f; curObj.vfx.swirlStrength = 5.5f; curObj.vfx.startSize = 0.075f;
+                        } else if (curObj.vfx.presetId == 3) {
+                            curObj.vfx.startColor = {0.42f, 0.44f, 0.48f}; curObj.vfx.endColor = {0.12f, 0.13f, 0.15f};
+                            curObj.vfx.gravityZ = 1.4f; curObj.vfx.swirlStrength = 0.9f; curObj.vfx.startSize = 0.16f;
+                        } else {
+                            curObj.vfx.startColor = {0.82f, 0.94f, 1.00f}; curObj.vfx.endColor = {0.45f, 0.72f, 0.98f};
+                            curObj.vfx.gravityZ = -1.6f; curObj.vfx.swirlStrength = 1.1f; curObj.vfx.startSize = 0.055f;
+                        }
+                        curObj.vfx.burstRequested = true;
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Preview Edit");
+                    if (Cogent::UI::ToggleSwitch("##VfxPrev", &curObj.vfx.previewInEditor)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Particles");
+                    if (Cogent::UI::GoldSliderInt("##VfxCnt", &curObj.vfx.particleCount, 256, 32768)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Emit Radius");
+                    if (Cogent::UI::GoldSliderFloat("##VfxRad", &curObj.vfx.emitRadius, 0.05f, 4.0f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Spread");
+                    if (Cogent::UI::GoldSliderFloat("##VfxSpr", &curObj.vfx.velocitySpread, 0.1f, 10.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Gravity Z");
+                    if (Cogent::UI::GoldSliderFloat("##VfxGrv", &curObj.vfx.gravityZ, -15.0f, 10.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Swirl");
+                    if (Cogent::UI::GoldSliderFloat("##VfxSwl", &curObj.vfx.swirlStrength, 0.0f, 8.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Start Size");
+                    if (Cogent::UI::GoldSliderFloat("##VfxSSz", &curObj.vfx.startSize, 0.01f, 0.35f, "%.3f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Start Color");
+                    if (ImGui::ColorEdit3("##VfxSC", glm::value_ptr(curObj.vfx.startColor), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("End Color");
+                    if (ImGui::ColorEdit3("##VfxEC", glm::value_ptr(curObj.vfx.endColor), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("HDR Bloom");
+                    if (Cogent::UI::GoldSliderFloat("##VfxBlm", &curObj.vfx.hdrBloomBoost, 0.5f, 6.0f, "%.1fx")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (Cogent::UI::OutlineButton("Trigger Particle Burst", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    curObj.vfx.burstRequested = true;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 13. BLUEPRINT / LUAU SCRIPT CARD (Only if assigned!) ---
         if (!curObj.blueprintPath.empty() || !curObj.scriptPath.empty()) {
             if (Cogent::UI::ComponentCardBegin("CompScript", Icons::Code, "Blueprint & Luau Script", nullptr, nullptr, true)) {
                 if (!curObj.blueprintPath.empty()) ImGui::TextColored(C::GoldHover, "BP: %s", curObj.blueprintPath.c_str());
@@ -600,6 +655,11 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 }
 
                 drawCat(Icons::Person, "Rigging & VFX");
+                if (compItem("VFX Particle Emitter (GPU Compute)")) {
+                    curObj.vfx.enabled = true;
+                    curObj.vfx.previewInEditor = true;
+                    curObj.vfx.burstRequested = true;
+                }
                 if (compItem("Humanoid / Lifeform Skeleton")) {
                     curObj.skeleton.enabled = true;
                     curObj.skeleton.archetype = RigArchetype::Humanoid;

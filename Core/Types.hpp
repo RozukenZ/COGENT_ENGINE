@@ -202,7 +202,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_LIGHT_POINT       = -101,
     SPAWN_LIGHT_SPOT        = -102,
     SPAWN_LIGHT_AREA        = -103,
-    SPAWN_WATER_VOLUME      = -104
+    SPAWN_WATER_VOLUME      = -104,
+    SPAWN_VFX_EMITTER       = -105
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -474,6 +475,24 @@ enum class AudioBusType : int {
     UI     = 3
 };
 
+// [FIX-12] Per-Actor GPU Compute VFX Particle Emitter Component
+struct VFXEmitterComponent {
+    bool      enabled         = false;
+    int       presetId        = 0;       // 0=Gold Sparks, 1=Ember Fire, 2=Arcane Portal, 3=Heavy Smoke, 4=Cyber Snow
+    int       particleCount   = 4096;    // 256..32768
+    float     emitRadius      = 0.30f;
+    float     velocitySpread  = 2.6f;
+    float     gravityZ        = -5.2f;
+    float     swirlStrength   = 2.2f;
+    float     startSize       = 0.065f;
+    float     endSize         = 0.014f;
+    glm::vec3 startColor      = glm::vec3(1.00f, 0.84f, 0.32f);
+    glm::vec3 endColor        = glm::vec3(0.92f, 0.36f, 0.08f);
+    float     hdrBloomBoost   = 3.0f;
+    bool      previewInEditor = true;
+    bool      burstRequested  = false;
+};
+
 struct AudioSourceComponent {
     bool         enabled     = false;
     std::string  clipPath;
@@ -598,6 +617,9 @@ struct GameObject {
 
     // [PHASE I - v0.9.0-alpha] Built-In Object AI (Async NavGrid A* Pathfinding, RVO Avoidance & Vision/Hearing Perception)
     AIAgentComponent      aiAgent{};
+
+    // [FIX-12] Per-Actor GPU Compute VFX Particle Emitter Component
+    VFXEmitterComponent   vfx{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

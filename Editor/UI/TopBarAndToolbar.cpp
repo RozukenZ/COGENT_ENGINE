@@ -246,6 +246,10 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
                 if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) onSpawn(SPAWN_WATER_VOLUME);
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Effects")) {
+                if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) onSpawn(SPAWN_VFX_EMITTER);
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndMenu();
     }

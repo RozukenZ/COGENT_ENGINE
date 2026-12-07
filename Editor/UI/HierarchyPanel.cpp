@@ -83,6 +83,10 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) { PushUndoState(objects); onSpawn(SPAWN_WATER_VOLUME); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Effects")) {
+                if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(objects); onSpawn(SPAWN_VFX_EMITTER); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndPopup();
     }
