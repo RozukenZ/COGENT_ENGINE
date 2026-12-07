@@ -4330,10 +4330,27 @@ void EditorUI::RenderFolderBrowserModal() {
     if (settings.panelAeroWater && windSystem && waterSystem) {
         auto awAct = aeroWaterDock.RenderImGui(
             &settings.panelAeroWater, deltaTime, *windSystem, *waterSystem, gameObjects,
+            selectedIndex, sceneMeshes, settings.showAeroPressureOverlay, settings.gravity[2],
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
         if (awAct.launchWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
         if (awAct.launchWaterLabScene)   pendingWaterActions.spawnWaterLabScene  = true;
         if (awAct.spawnWaterPool)        pendingWaterActions.spawnWaterPool      = true;
+        if (awAct.applyAndTestInScene && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            auto& obj = gameObjects[selectedIndex];
+            obj.physics.enabled    = true;
+            obj.physics.motionType = PhysicsMotionType::Dynamic;
+            obj.physics.isSensor   = false;
+            obj.wind.enabled       = true;
+            obj.buoyancy.enabled   = true;
+            windSystem->GetConfig().enabled         = true;
+            windSystem->GetConfig().showWindVisuals = true;
+            waterSystem->GetConfig().enabled        = true;
+            settings.enablePhysicsInPlay            = true;
+            settings.showAeroPressureOverlay        = true;
+            isPlaying = true;
+            isPaused  = false;
+            PushToast("Physics Test Started", obj.name + " live with Gravity, Wind & Water Buoyancy!", 0);
+        }
     }
     // [FASE UI-6] Dock #11 NavMesh Inspector & Scene #12 Animation State Machine (Ref #11 & #12)
     if (settings.panelNavMeshDock && aiNavSystem) {

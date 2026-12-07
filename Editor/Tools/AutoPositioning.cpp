@@ -955,6 +955,133 @@ void AutoPositioning::DrawWindVisuals(
     dl->PopClipRect();
 }
 
+// [FIX-15] Draws Green->Orange->Red Surface Pressure Faces + Gravity/Wind/Buoyancy 3D Force Vectors on Selected Actor!
+void AutoPositioning::DrawAeroPressureOverlay(
+    ImDrawList* dl,
+    const GameObject& obj,
+    const glm::vec3& windDir,
+    float windSpeed,
+    float airDensity,
+    float gravityZ,
+    float waterBuoyancyScale,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize
+) {
+    if (!dl || vpSize.x < 10.0f || vpSize.y < 10.0f) return;
+    const float aspect = vpSize.x / vpSize.y;
+    glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    glm::vec3 center = glm::vec3(obj.model[3]);
+    glm::vec3 axX(obj.model[0]);
+    glm::vec3 axY(obj.model[1]);
+    glm::vec3 axZ(obj.model[2]);
+    float sx = std::max(0.05f, glm::length(axX));
+    float sy = std::max(0.05f, glm::length(axY));
+    float sz = std::max(0.05f, glm::length(axZ));
+    glm::vec3 uX = axX / sx;
+    glm::vec3 uY = axY / sy;
+    glm::vec3 uZ = axZ / sz;
+    glm::vec3 hx = uX * (sx * 0.52f);
+    glm::vec3 hy = uY * (sy * 0.52f);
+    glm::vec3 hz = uZ * (sz * 0.52f);
+
+    glm::vec3 wDir = (glm::length(windDir) > 1e-4f) ? glm::normalize(windDir) : glm::vec3(1.0f, 0.0f, 0.0f);
+    float qPa = 0.5f * std::max(0.1f, airDensity) * windSpeed * windSpeed;
+    constexpr float kPeakRefPa = 850.0f;
+
+    auto pressureColor = [](float t, float alpha) -> ImU32 {
+        t = std::clamp(t, 0.0f, 1.0f);
+        float r, g, b;
+        if (t < 0.5f) {
+            float u = t * 2.0f; // Green (#2ECC71) -> Orange (#F39C12)
+            r = 0.180f + (0.953f - 0.180f) * u;
+            g = 0.800f + (0.612f - 0.800f) * u;
+            b = 0.443f + (0.071f - 0.443f) * u;
+        } else {
+            float u = (t - 0.5f) * 2.0f; // Orange (#F39C12) -> Red (#E74C3C)
+            r = 0.953f + (0.906f - 0.953f) * u;
+            g = 0.612f + (0.298f - 0.612f) * u;
+            b = 0.071f + (0.235f - 0.071f) * u;
+        }
+        return IM_COL32(static_cast<int>(r * 255.0f), static_cast<int>(g * 255.0f),
+                        static_cast<int>(b * 255.0f), static_cast<int>(alpha * 255.0f));
+    };
+
+    // 6 Oriented OBB Faces colored by real stagnation pressure P = q * max(0, dot(n, -wDir))
+    struct FaceDef { glm::vec3 n; glm::vec3 c0, c1, c2, c3; };
+    FaceDef faces[6] = {
+        {  uX, center + hx - hy - hz, center + hx + hy - hz, center + hx + hy + hz, center + hx - hy + hz },
+        { -uX, center - hx - hy - hz, center - hx - hy + hz, center - hx + hy + hz, center - hx + hy - hz },
+        {  uY, center - hx + hy - hz, center - hx + hy + hz, center + hx + hy + hz, center + hx + hy - hz },
+        { -uY, center - hx - hy - hz, center + hx - hy - hz, center + hx - hy + hz, center - hx - hy + hz },
+        {  uZ, center - hx - hy + hz, center + hx - hy + hz, center + hx + hy + hz, center - hx + hy + hz },
+        { -uZ, center - hx - hy - hz, center - hx + hy - hz, center + hx + hy - hz, center + hx - hy - hz }
+    };
+    for (const auto& f : faces) {
+        ImVec2 s0, s1, s2, s3;
+        if (!ProjectWorldToViewport(f.c0, viewProj, vpOrigin, vpSize, s0) ||
+            !ProjectWorldToViewport(f.c1, viewProj, vpOrigin, vpSize, s1) ||
+            !ProjectWorldToViewport(f.c2, viewProj, vpOrigin, vpSize, s2) ||
+            !ProjectWorldToViewport(f.c3, viewProj, vpOrigin, vpSize, s3)) continue;
+        float impact = std::max(0.0f, glm::dot(f.n, -wDir));
+        float shear  = 0.14f * (1.0f - std::abs(glm::dot(f.n, -wDir)));
+        float pRatio = std::clamp((qPa * (impact + shear)) / kPeakRefPa, 0.0f, 1.0f);
+        dl->AddQuadFilled(s0, s1, s2, s3, pressureColor(pRatio, 0.30f));
+        dl->AddQuad(s0, s1, s2, s3, pressureColor(pRatio, 0.88f), 1.6f);
+    }
+
+    // 3 Real 3D Force Vectors: Gravity (-Z), Wind Drag (+wDir), Buoyancy/Lift (+Z)
+    auto drawVpArrow = [&](const glm::vec3& a, const glm::vec3& b, ImU32 col, const char* label) {
+        ImVec2 sa, sb;
+        if (!ProjectWorldToViewport(a, viewProj, vpOrigin, vpSize, sa) ||
+            !ProjectWorldToViewport(b, viewProj, vpOrigin, vpSize, sb)) return;
+        dl->AddLine(sa, sb, col, 2.8f);
+        ImVec2 d(sb.x - sa.x, sb.y - sa.y);
+        float len = std::sqrt(d.x * d.x + d.y * d.y);
+        if (len > 6.0f) {
+            ImVec2 u(d.x / len, d.y / len);
+            ImVec2 n(-u.y, u.x);
+            dl->AddTriangleFilled(sb,
+                ImVec2(sb.x - u.x * 9.0f + n.x * 4.5f, sb.y - u.y * 9.0f + n.y * 4.5f),
+                ImVec2(sb.x - u.x * 9.0f - n.x * 4.5f, sb.y - u.y * 9.0f - n.y * 4.5f), col);
+        }
+        if (label && label[0]) {
+            dl->AddText(ImVec2(sb.x + 6.0f, sb.y - 7.0f), col, label);
+        }
+    };
+
+    float mass = std::max(0.05f, obj.physics.mass);
+    float fgN  = mass * std::abs(gravityZ) * std::max(0.0f, obj.physics.gravityFactor);
+    float area = std::max(0.05f, (obj.wind.surfaceArea > 0.01f && obj.wind.enabled) ? obj.wind.surfaceArea : (sx * sz));
+    float cd   = std::max(0.05f, obj.wind.dragCoeff);
+    float fdN  = qPa * cd * area;
+    float sub  = obj.buoyancy.inWater ? std::max(0.1f, obj.buoyancy.submergedRatio) : 0.0f;
+    float fbN  = sub * 1000.0f * std::abs(gravityZ) * (sx * sy * sz) * std::max(0.1f, obj.buoyancy.buoyancyFactor * waterBuoyancyScale)
+               + qPa * std::max(0.0f, obj.wind.liftCoeff) * area;
+
+    float baseRadius = std::max(0.6f, std::max(sx, std::max(sy, sz)) * 0.65f);
+    char lGrav[48], lDrag[48], lLift[48];
+    snprintf(lGrav, sizeof(lGrav), "Fg %.1f N", fgN);
+    snprintf(lDrag, sizeof(lDrag), "Fd %.1f N", fdN);
+    snprintf(lLift, sizeof(lLift), "Fb %.1f N", fbN);
+
+    drawVpArrow(center, center + glm::vec3(0.0f, 0.0f, -(baseRadius + std::clamp(fgN * 0.025f, 0.35f, 1.8f))),
+                IM_COL32(239, 68, 68, 240), lGrav);
+    if (fdN > 0.05f) {
+        drawVpArrow(center, center + wDir * (baseRadius + std::clamp(fdN * 0.008f, 0.35f, 2.2f)),
+                    IM_COL32(243, 156, 18, 245), lDrag);
+    }
+    if (fbN > 0.05f) {
+        drawVpArrow(center, center + glm::vec3(0.0f, 0.0f, baseRadius + std::clamp(fbN * 0.006f, 0.35f, 1.8f)),
+                    IM_COL32(56, 189, 248, 240), lLift);
+    }
+
+    dl->PopClipRect();
+}
+
 void AutoPositioning::DrawSkeletonVisuals(
     ImDrawList* dl,
     const std::vector<GameObject>& objects,

@@ -333,6 +333,18 @@ void EditorUI::RenderViewportPanel(
             Cogent::Editor::Tools::AutoPositioning::DrawWindVisuals(dl, gameObjects, windSystem->getBaseWindDirection(),
                 windSystem->GetStats().currentWindSpeed, static_cast<float>(glfwGetTime()), camera, viewportOrigin, imgSize);
         }
+        // [FIX-15] Real Selected Object Surface Pressure Heatmap (Green->Orange->Red) & Gravity/Wind/Buoyancy Vectors in 3D Viewport
+        if (settings.showAeroPressureOverlay && windSystem && waterSystem &&
+            selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+            const auto& selObj = gameObjects[selectedIndex];
+            if (selObj.visible && !selObj.isLight && selObj.meshID >= 0 && selObj.meshID != MESH_PLANE &&
+                selObj.surface.tag != SurfaceTagType::Ground && !selObj.waterVolume.enabled && !selObj.vfx.enabled) {
+                Cogent::Editor::Tools::AutoPositioning::DrawAeroPressureOverlay(
+                    dl, selObj, windSystem->getBaseWindDirection(), windSystem->GetConfig().baseSpeed,
+                    1.225f, settings.gravity[2], waterSystem->GetConfig().globalBuoyancyScale,
+                    camera, viewportOrigin, imgSize);
+            }
+        }
         if (settings.showSkeletonOverlay) {
             int clickedRoot = -1, clickedBone = -1;
             Cogent::Editor::Tools::AutoPositioning::DrawSkeletonVisuals(dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize, &clickedRoot, &clickedBone);

@@ -43,6 +43,8 @@
 #include "../Optimization/PlayAutoOptimizer.hpp"
 #include "../Tools/BuildCooker.hpp"
 
+class Model; // [FIX-15] Forward declaration for CPU mesh vertices in Aero & Water Physics Lab
+
 enum class AppState {
     LOADING,
     PROJECT_MENU,
@@ -142,6 +144,7 @@ public:
 
     // [PHASE F - v0.7.0] Camera-Ray Visibility Binary Wind & Aerodynamics Bridge
     Cogent::Physics::WindSystem* windSystem = nullptr;
+    const std::vector<Model>* sceneMeshes   = nullptr; // [FIX-15] Live CPU mesh access for Aero/Water pressure lab
     Cogent::Editor::UI::WindPanelActions pendingWindActions{};
     bool requestSpawnStressWind = false;
 

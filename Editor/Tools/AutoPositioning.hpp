@@ -126,6 +126,20 @@ public:
         const ImVec2& vpSize
     );
 
+    // [FIX-15] Draws Green->Orange->Red Surface Pressure Faces + Gravity/Wind/Buoyancy 3D Force Vectors on Selected Actor!
+    static void DrawAeroPressureOverlay(
+        ImDrawList* dl,
+        const GameObject& obj,
+        const glm::vec3& windDir,
+        float windSpeed,
+        float airDensity,
+        float gravityZ,
+        float waterBuoyancyScale,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize
+    );
+
     // [PHASE H - v0.8.0] Draws live 3D Unity/Unreal Skeleton bones & clickable joints (Gold=Core, Emerald=FootContact+Ripple, Cyan=SpringBone Wind)
     static void DrawSkeletonVisuals(
         ImDrawList* dl,

@@ -575,6 +575,7 @@ void CogentEngine::initResources() {
     editorUI.playAutoOptimizer = &playAutoOptimizer;
     editorUI.terrainGenerator  = &terrainGenerator;
     editorUI.windSystem        = &windSystem;
+    editorUI.sceneMeshes       = &meshes;
     editorUI.waterSystem       = &waterSystem;
     editorUI.skeletonSystem    = &skeletonSystem;
     editorUI.aiNavSystem       = &aiNavSystem;

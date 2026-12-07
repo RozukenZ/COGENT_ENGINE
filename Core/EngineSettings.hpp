@@ -110,6 +110,7 @@ struct EngineSettings {
     // [FASE UI-5, UI-6 & UI-7] Advanced Inspection Docks & Scenes
     bool  panelSkeletonImport     = false;
     bool  panelAeroWater          = false;
+    bool  showAeroPressureOverlay = false; // [FIX-15] Show 3D Pressure Heatmap & Gravity/Wind/Buoyancy vectors in Viewport
     bool  panelNavMeshDock        = false;
     bool  panelAnimStateMachine   = false;
     bool  panelAnimBehaviorSync   = false;
