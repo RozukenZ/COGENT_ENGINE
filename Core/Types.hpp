@@ -514,6 +514,7 @@ struct AudioSourceComponent {
 struct GameObject {
     uint64_t uuid = Cogent::Core::GenerateUUID(); // Globally unique persistent Actor ID (Save/Anim/Blueprint/Collab)
     std::string name;                         // Name of the object (for editor)
+    std::string tag = "Untagged";             // [FIX-18] Unity-style Actor Tag (Untagged, Player, Character, Enemy, NPC, Environment, Custom)
     glm::mat4 model = glm::mat4(1.0f);        // World-space transform model
     glm::mat4 localModel = glm::mat4(1.0f);   // Local-space transform (relative to parentId if >= 0)
     glm::mat4 prevModel = glm::mat4(1.0f);    // Previous world transform model for Motion Vectors

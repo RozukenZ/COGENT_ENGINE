@@ -83,6 +83,44 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 curObj.name = nameBuf;
                 sceneDirty = true;
             }
+
+            // [FIX-18] Unity-Style Actor Tag Selector (Untagged / Player / Character / Enemy / NPC / Environment / Custom)
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(C::TextMuted, "Tag");
+            ImGui::SameLine(0.0f, 8.0f);
+            static const char* kPresetTags[] = { "Untagged", "Player", "Character", "Enemy", "NPC", "Environment" };
+            bool isPreset = false;
+            for (const char* pt : kPresetTags) {
+                if (curObj.tag == pt) { isPreset = true; break; }
+            }
+            float tagComboW = isPreset ? -FLT_MIN : std::max(90.0f, ImGui::GetContentRegionAvail().x * 0.45f);
+            ImGui::SetNextItemWidth(tagComboW);
+            const char* tagPreview = curObj.tag.empty() ? "Untagged" : curObj.tag.c_str();
+            if (ImGui::BeginCombo("##ActorTagCombo", tagPreview)) {
+                for (const char* pt : kPresetTags) {
+                    bool sel = (curObj.tag == pt);
+                    if (ImGui::Selectable(pt, sel)) {
+                        curObj.tag = pt;
+                        sceneDirty = true;
+                    }
+                }
+                ImGui::Separator();
+                if (ImGui::Selectable("Custom Tag...", !isPreset)) {
+                    if (isPreset) curObj.tag = "CustomTag";
+                    sceneDirty = true;
+                }
+                ImGui::EndCombo();
+            }
+            if (!isPreset) {
+                ImGui::SameLine(0.0f, 4.0f);
+                char customTagBuf[64] = {};
+                snprintf(customTagBuf, sizeof(customTagBuf), "%s", curObj.tag.c_str());
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::InputText("##CustomTagInput", customTagBuf, sizeof(customTagBuf))) {
+                    curObj.tag = customTagBuf;
+                    sceneDirty = true;
+                }
+            }
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 

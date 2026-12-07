@@ -4366,10 +4366,12 @@ void EditorUI::RenderFolderBrowserModal() {
             &settings.panelAnimStateMachine, deltaTime, animationController, gameObjects, selectedIndex,
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
     }
-    // [FASE UI-7] Scene #13 Animation Preview + Event Keyframe Timeline + Behavior Tree Sync (Ref #13)
+    // [FASE UI-7 + FIX-18] Scene #13 Real Player/Character-Tagged Behavior Tree Sync & Animated Connections
     if (settings.panelAnimBehaviorSync) {
         animBehaviorSyncScene.RenderImGui(
-            &settings.panelAnimBehaviorSync, deltaTime, gameObjects, selectedIndex,
+            &settings.panelAnimBehaviorSync, deltaTime, animationController, sceneMeshes,
+            gameObjects, selectedIndex, isPlaying,
+            [this]() { showAssetImporterModal = true; },
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
     }
     if (uiStressActive) {

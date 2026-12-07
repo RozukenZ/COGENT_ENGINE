@@ -55,6 +55,9 @@ public:
                     << obj.lightTemperatureK << "\n";
             }
             out << "FLAGS " << ((obj.visible || obj.surface.hiddenByStitch) ? 1 : 0) << " " << (obj.castShadows ? 1 : 0) << "\n";
+            if (!obj.tag.empty() && obj.tag != "Untagged") {
+                out << "ACTOR_TAG " << obj.tag << "\n";
+            }
             out << "UUID " << obj.uuid << " " << obj.materialID << "\n";
             out << "PHYSICS "
                 << ((obj.physics.enabled || obj.surface.hiddenByStitch) ? 1 : 0) << " "
@@ -250,6 +253,10 @@ public:
                 ss >> vis >> shd;
                 current.visible = (vis != 0);
                 current.castShadows = (shd != 0);
+            } else if (tag == "ACTOR_TAG" && hasCurrent) {
+                std::string tVal;
+                std::getline(ss >> std::ws, tVal);
+                if (!tVal.empty()) current.tag = tVal;
             } else if (tag == "UUID" && hasCurrent) {
                 ss >> current.uuid >> current.materialID;
             } else if (tag == "PHYSICS" && hasCurrent) {
