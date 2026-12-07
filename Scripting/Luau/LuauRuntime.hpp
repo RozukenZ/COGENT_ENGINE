@@ -30,6 +30,11 @@ struct LuauExecContext {
     std::function<bool(const std::string&, float, bool, glm::vec3)> onPlayAudio;
     // [PHASE 9] GPU Compute VFX Bridge callable from Luau: VFX.spawn(preset, x, y, z, [count])
     std::function<void(const std::string&, glm::vec3, uint32_t)> onSpawnVFX;
+    // [FIX-13] Real Blueprint Execution Trace callbacks (only fired during Play Mode by transpiled Blueprint graphs)
+    std::function<void(uint32_t)>           onTraceNode;
+    std::function<void(uint32_t, uint32_t)> onTraceWire;
+    std::function<void(uint32_t)>           onTraceError;
+    uint32_t                                lastTracedNodeId = 0;
 };
 
 // pImpl-isolated Sandboxed Luau Bytecode VM Runtime (Phase 6)

@@ -1079,23 +1079,37 @@ void AutoPositioning::DrawAIVisuals(
     dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
 
     // 1. Optional Baked NavGrid Cell Overlay (Emerald = Walkable, Crimson = Blocked Wall, Cyan = Water Cost)
+    // [FIX-14] Draws REAL baked cell quads directly on the 3D Viewport floor; draws NOTHING when unbaked!
     if (showNavGrid && navGrid && navGrid->isValid()) {
         const int w = navGrid->getWidth();
         const int h = navGrid->getHeight();
+        const float cs = navGrid->getCellSize();
+        const glm::vec2 orig = navGrid->getOriginXY();
         const auto& cells = navGrid->getCells();
         // Stride by 2 if very dense so Viewport stays crisp & fast!
         const int step = (w * h > 2500) ? 2 : 1;
-        for (int y = 0; y < h; y += step) {
-            for (int x = 0; x < w; x += step) {
+        const float qSz = cs * static_cast<float>(step) * 0.92f;
+        for (int y = 1; y < h - 1; y += step) {
+            for (int x = 1; x < w - 1; x += step) {
                 const auto& c = cells[static_cast<size_t>(y) * w + x];
-                glm::vec3 wp = navGrid->cellToWorld(x, y);
-                wp.z += 0.06f;
-                ImVec2 sp;
-                if (!ProjectWorldToViewport(wp, viewProj, vpOrigin, vpSize, sp)) continue;
-                ImU32 col = c.walkable
-                    ? (c.isWater ? IM_COL32(56, 189, 248, 120) : IM_COL32(34, 197, 94, 75))
-                    : IM_COL32(239, 68, 68, 130);
-                dl->AddCircleFilled(sp, c.walkable ? 2.0f : 2.6f, col, 6);
+                float x0 = orig.x + static_cast<float>(x) * cs;
+                float y0 = orig.y + static_cast<float>(y) * cs;
+                float z0 = c.heightZ + (c.walkable ? 0.05f : 0.09f);
+                ImVec2 s0, s1, s2, s3;
+                if (!ProjectWorldToViewport({ x0, y0, z0 }, viewProj, vpOrigin, vpSize, s0) ||
+                    !ProjectWorldToViewport({ x0 + qSz, y0, z0 }, viewProj, vpOrigin, vpSize, s1) ||
+                    !ProjectWorldToViewport({ x0 + qSz, y0 + qSz, z0 }, viewProj, vpOrigin, vpSize, s2) ||
+                    !ProjectWorldToViewport({ x0, y0 + qSz, z0 }, viewProj, vpOrigin, vpSize, s3)) {
+                    continue;
+                }
+                ImU32 fillCol = c.walkable
+                    ? (c.isWater ? IM_COL32(56, 189, 248, 85) : IM_COL32(34, 197, 94, 52))
+                    : IM_COL32(239, 68, 68, 105);
+                ImU32 edgeCol = c.walkable
+                    ? (c.isWater ? IM_COL32(56, 189, 248, 130) : IM_COL32(34, 197, 94, 90))
+                    : IM_COL32(248, 113, 113, 175);
+                dl->AddQuadFilled(s0, s1, s2, s3, fillCol);
+                dl->AddQuad(s0, s1, s2, s3, edgeCol, 1.0f);
             }
         }
     }

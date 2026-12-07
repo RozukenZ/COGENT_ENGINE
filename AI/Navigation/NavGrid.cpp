@@ -45,7 +45,7 @@ void NavGrid::bakeFromScene(
     // 2. Rasterize Ground surfaces, Water costs, and Static Obstacles (Walls / Blocks / Pillars)
     const float inflate = std::clamp(agentRadius * 0.72f, 0.05f, 1.2f);
     for (const auto& obj : objects) {
-        if (!obj.visible || obj.isLight || obj.meshID == MESH_EMPTY) continue;
+        if (!obj.visible || obj.isLight || obj.meshID == MESH_EMPTY || obj.vfx.enabled) continue;
         if (obj.aiAgent.enabled || obj.aiAgent.isAITarget || obj.skeleton.enabled || obj.bodyPartRole != BodyPartRole::None) continue;
         if (obj.isTerrainMesh || obj.isTerrainNode) continue;
 
@@ -59,12 +59,20 @@ void NavGrid::bakeFromScene(
         float botZ = (obj.meshID == MESH_PLANE) ? (pos.z - 0.1f) : (pos.z - sz * 0.5f);
 
         bool isWater = obj.waterVolume.enabled || obj.surface.tag == SurfaceTagType::Water;
+        // [OLD CODE] Only counted objects with physics.enabled == true && Static, missing normal user-placed cubes/walls!
+        // bool isWallOrObstacle = (obj.surface.tag == SurfaceTagType::Wall) ||
+        //                         (!isWater && obj.surface.tag != SurfaceTagType::Ground &&
+        //                          obj.meshID != MESH_PLANE &&
+        //                          obj.physics.enabled && obj.physics.motionType == PhysicsMotionType::Static &&
+        //                          !obj.physics.isSensor &&
+        //                          topZ > 0.35f && botZ < 2.2f);
+        // [FIX-14] Treat explicit Walls and static/non-dynamic solid scene geometry resting near walkable elevation as obstacles
+        bool isStaticOrUnphysical = (!obj.physics.enabled || (obj.physics.motionType == PhysicsMotionType::Static && !obj.physics.isSensor));
         bool isWallOrObstacle = (obj.surface.tag == SurfaceTagType::Wall) ||
                                 (!isWater && obj.surface.tag != SurfaceTagType::Ground &&
                                  obj.meshID != MESH_PLANE &&
-                                 obj.physics.enabled && obj.physics.motionType == PhysicsMotionType::Static &&
-                                 !obj.physics.isSensor &&
-                                 topZ > 0.35f && botZ < 2.2f);
+                                 isStaticOrUnphysical &&
+                                 topZ > 0.30f && botZ < 2.4f);
         bool isGroundSurface = (obj.surface.tag == SurfaceTagType::Ground) ||
                                (!isWater && !isWallOrObstacle && obj.meshID == MESH_PLANE);
 

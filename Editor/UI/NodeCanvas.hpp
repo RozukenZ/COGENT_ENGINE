@@ -41,6 +41,8 @@ namespace Cogent::Editor::UI {
     struct NodeWire {
         uint32_t outputPinId = 0;
         uint32_t inputPinId = 0;
+        // [FIX-13] Real runtime execution trace timestamp (seconds); -10.0 = never executed in current Play session
+        double   lastExecTime = -10.0;
     };
 
     struct BlueprintVariable {
@@ -72,6 +74,9 @@ namespace Cogent::Editor::UI {
         // [FASE UI-4] Live Visual Debugger Metadata (Ref #5)
         bool           hasBreakpoint = false;
         NodeDebugState debugState    = NodeDebugState::None;
+        // [FIX-13] Real runtime execution trace (populated ONLY during Play Mode by LuauRuntime/BlueprintRuntime)
+        double         lastExecTime  = -10.0;
+        bool           runtimeError  = false;
     };
 
     class NodeCanvas {
@@ -117,9 +122,58 @@ namespace Cogent::Editor::UI {
         // Render actual ImGui 2D Interactive Node Graph & Live Visual Debugger (Fase UI-4, Ref #5)
         void RenderImGui();
 
-        // Live Visual Debugger Controls (Fase UI-4)
+        // Live Visual Debugger Controls (Fase UI-4 + Fix-13 Play-Mode-Only Execution Trace)
         void SetLiveDebugActive(bool active) { _liveDebugActive = active; }
         bool IsLiveDebugActive() const { return _liveDebugActive; }
+        void SetPlayModeState(bool isPlaying, bool isPaused, double nowSec) {
+            _traceNowSec = nowSec;
+            bool runningNow = isPlaying && !isPaused;
+            if (isPlaying && !_wasPlayMode) {
+                ClearExecTrace();
+                _liveDebugActive = true; // Auto-enable live trace when entering Play Mode
+            } else if (!isPlaying && _wasPlayMode) {
+                ClearExecTrace();
+                _liveDebugActive = false; // Immediately stop & calm all pulses when exiting Play Mode
+            }
+            _wasPlayMode = isPlaying;
+            _playModeRunning = runningNow;
+        }
+        bool IsPlayModeRunning() const { return _playModeRunning; }
+        double GetTraceClock() const { return _traceNowSec; }
+        void RecordNodeExecuted(uint32_t nodeId) {
+            if (auto* n = FindNode(nodeId)) {
+                n->lastExecTime = _traceNowSec;
+                n->runtimeError = false;
+                ++_traceNodeHits;
+            }
+        }
+        void RecordWireTraversed(uint32_t outPinId, uint32_t inPinId) {
+            for (auto& w : _wires) {
+                if (w.outputPinId == outPinId && w.inputPinId == inPinId) {
+                    w.lastExecTime = _traceNowSec;
+                    ++_traceWireHits;
+                    return;
+                }
+            }
+        }
+        void RecordNodeError(uint32_t nodeId) {
+            if (auto* n = FindNode(nodeId)) {
+                n->runtimeError = true;
+            }
+        }
+        void ClearExecTrace() {
+            for (auto& n : _nodes) {
+                n.lastExecTime = -10.0;
+                n.runtimeError = false;
+            }
+            for (auto& w : _wires) {
+                w.lastExecTime = -10.0;
+            }
+            _traceNodeHits = 0;
+            _traceWireHits = 0;
+        }
+        uint64_t GetTraceNodeHits() const { return _traceNodeHits; }
+        uint64_t GetTraceWireHits() const { return _traceWireHits; }
         void SetGraphViewMode(int mode) { _graphViewMode = mode; } // 0=Blueprint, 1=Behavior Tree
         int  GetGraphViewMode() const { return _graphViewMode; }
         void SetNodeDebugState(uint32_t nodeId, NodeDebugState st) {
@@ -127,6 +181,7 @@ namespace Cogent::Editor::UI {
         }
         void ClearAllDebugStates() {
             for (auto& n : _nodes) n.debugState = NodeDebugState::None;
+            ClearExecTrace();
         }
 
         EditorNode* FindNode(uint32_t id);
@@ -189,7 +244,14 @@ namespace Cogent::Editor::UI {
         std::string _graphName = "PlayerController.bp";
 
         // [FASE UI-4] Live Visual Debugger, Behavior Tree View & Minimap State
-        bool _liveDebugActive   = true;
+        // [OLD CODE] bool _liveDebugActive   = true;
+        // [FIX-13] Default OFF in Edit Mode; activates automatically ONLY during Play Mode execution!
+        bool _liveDebugActive   = false;
+        bool _playModeRunning   = false;
+        bool _wasPlayMode       = false;
+        double _traceNowSec     = 0.0;
+        uint64_t _traceNodeHits = 0;
+        uint64_t _traceWireHits = 0;
         int  _graphViewMode     = 0;   // 0 = Blueprint Graph, 1 = Behavior Tree Live Debugger
         bool _showMinimap       = true;
         int  _btInspectedActor  = -1;

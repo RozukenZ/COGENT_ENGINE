@@ -12,6 +12,7 @@ namespace Cogent::Editor::UI {
 struct AIPanelActions {
     bool spawnAIStressMaze  = false;
     bool bakeNavGridNow     = false;
+    bool clearNavGridNow    = false; // [FIX-14]
     bool spawnPatrolAgent   = false;
     bool spawnChaserHumanoid = false;
 };

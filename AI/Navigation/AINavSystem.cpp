@@ -56,7 +56,8 @@ void AINavSystem::bakeNavGrid(
 ) {
     // Create a brand new immutable NavGrid snapshot so any in-flight worker jobs reading the old snapshot stay 100% safe!
     auto freshGrid = std::make_shared<NavGrid>();
-    freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, 0.42f, -24.0f, 24.0f);
+    // [OLD CODE] freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, 0.42f, -24.0f, 24.0f);
+    freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, m_config.agentRadius, -24.0f, 24.0f);
     m_navGrid = freshGrid;
 
     const auto& ns = m_navGrid->getStats();
@@ -64,6 +65,14 @@ void AINavSystem::bakeNavGrid(
     m_telemetry.navWalkableCells = ns.walkableCells;
     m_telemetry.navBlockedCells  = ns.blockedCells;
     m_telemetry.navBakeMs        = ns.lastBakeMs;
+}
+
+void AINavSystem::clearNavGrid() {
+    m_navGrid = std::make_shared<NavGrid>();
+    m_telemetry.navTotalCells    = 0;
+    m_telemetry.navWalkableCells = 0;
+    m_telemetry.navBlockedCells  = 0;
+    m_telemetry.navBakeMs        = 0.0f;
 }
 
 void AINavSystem::resetTelemetry() {
@@ -111,8 +120,14 @@ void AINavSystem::update(
         return;
     }
 
-    if (!m_navGrid || !m_navGrid->isValid()) {
+    // [OLD CODE] if (!m_navGrid || !m_navGrid->isValid()) { bakeNavGrid(objects, terrain); }
+    // [FIX-14] Only auto-bake when entering Play Mode with active AI agents; in Edit Mode respect Clear NavMesh!
+    if (isPlaying && (!m_navGrid || !m_navGrid->isValid())) {
         bakeNavGrid(objects, terrain);
+    }
+    if (!m_navGrid || !m_navGrid->isValid()) {
+        m_telemetry.lastTickMs = 0.0f;
+        return;
     }
 
     std::vector<int> idToIndex(static_cast<size_t>(maxId + 1), -1);

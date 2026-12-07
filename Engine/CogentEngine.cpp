@@ -3421,6 +3421,11 @@ void CogentEngine::mainLoop() {
                 const auto& nt = aiNavSystem.GetTelemetry();
                 editorUI.NotifyToast("NavGrid Baked", std::to_string(nt.navWalkableCells) + " walkable / " + std::to_string(nt.navBlockedCells) + " wall cells", 0);
             }
+            if (aiAct.clearNavGridNow) {
+                aiNavSystem.clearNavGrid();
+                editorUI.settings.showNavGridOverlay = false;
+                editorUI.NotifyToast("NavMesh Cleared", "Baked NavMesh data removed from current scene", 0);
+            }
             if (aiAct.spawnPatrolAgent || aiAct.spawnChaserHumanoid) {
                 glm::vec3 spPos = mainCamera.position + mainCamera.front * 6.0f;
                 spPos.z = 0.0f;
@@ -4049,6 +4054,15 @@ void CogentEngine::mainLoop() {
         luauCtx.onSpawnVFX   = [this](const std::string& fx, glm::vec3 pos, uint32_t count) {
             if (vfxSystem) vfxSystem->triggerBurst(fx, pos, count);
         };
+        // [FIX-13] Sync Play Mode state & wire real Blueprint execution trace into NodeCanvas
+        editorUI.GetNodeCanvas().SetPlayModeState(
+            currentState == AppState::EDITOR && editorUI.isPlaying,
+            editorUI.isPlayPaused(),
+            static_cast<double>(currentFrame)
+        );
+        luauCtx.onTraceNode  = [this](uint32_t nodeId) { editorUI.GetNodeCanvas().RecordNodeExecuted(nodeId); };
+        luauCtx.onTraceWire  = [this](uint32_t outPin, uint32_t inPin) { editorUI.GetNodeCanvas().RecordWireTraversed(outPin, inPin); };
+        luauCtx.onTraceError = [this](uint32_t nodeId) { editorUI.GetNodeCanvas().RecordNodeError(nodeId); };
 
         const bool playOrPaused = (currentState == AppState::EDITOR) && (editorUI.isPlaying || editorUI.isPlayPaused());
         if (playOrPaused && !physicsSimActive && !gameObjects.empty()) {
@@ -4210,12 +4224,14 @@ void CogentEngine::mainLoop() {
             if (startWithTestBP && !bpSelfTestLogged && luauRuntime.getTotalTicksExecuted() >= 25) {
                 bpSelfTestLogged = true;
                 float cubeZ = (gameObjects.size() > 1) ? gameObjects[1].model[3].z : 0.0f;
-                char bpLog[200];
-                snprintf(bpLog, sizeof(bpLog), "[TEST-BP] LIVE LUAU-VM EXEC PASS: Instances=%zu | ExecutedTicks=%llu | CubeZ=%.3f | Errors=%llu",
+                char bpLog[256];
+                snprintf(bpLog, sizeof(bpLog), "[TEST-BP] LIVE LUAU-VM EXEC PASS: Instances=%zu | ExecutedTicks=%llu | CubeZ=%.3f | Errors=%llu | TraceNodes=%llu | TraceWires=%llu",
                     luauRuntime.getActiveActorCount(),
                     static_cast<unsigned long long>(luauRuntime.getTotalTicksExecuted()),
                     cubeZ,
-                    static_cast<unsigned long long>(luauRuntime.getTotalErrors()));
+                    static_cast<unsigned long long>(luauRuntime.getTotalErrors()),
+                    static_cast<unsigned long long>(editorUI.GetNodeCanvas().GetTraceNodeHits()),
+                    static_cast<unsigned long long>(editorUI.GetNodeCanvas().GetTraceWireHits()));
                 LOG_INFO(std::string(bpLog));
             }
             /* [OLD CODE] Legacy 1D vertical gravity + floor bounce loop (replaced by real 3D Jolt Physics v5.2.0):

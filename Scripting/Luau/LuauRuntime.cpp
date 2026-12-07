@@ -321,6 +321,27 @@ int l_debug_toast(lua_State* L) {
     return 0;
 }
 
+// [FIX-13] Lightweight Play-Mode Blueprint execution trace hooks (zero heap allocations)
+int l_debug_traceNode(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    uint32_t nodeId = static_cast<uint32_t>(luaL_optinteger(L, 1, 0));
+    if (ctx && nodeId != 0) {
+        ctx->lastTracedNodeId = nodeId;
+        if (ctx->onTraceNode) ctx->onTraceNode(nodeId);
+    }
+    return 0;
+}
+
+int l_debug_traceWire(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    uint32_t outPin = static_cast<uint32_t>(luaL_optinteger(L, 1, 0));
+    uint32_t inPin  = static_cast<uint32_t>(luaL_optinteger(L, 2, 0));
+    if (ctx && outPin != 0 && inPin != 0 && ctx->onTraceWire) {
+        ctx->onTraceWire(outPin, inPin);
+    }
+    return 0;
+}
+
 int l_audio_play(lua_State* L) {
     LuauExecContext* ctx = GetActiveCtx(L);
     const char* clip = luaL_optstring(L, 1, "AudioAssets/GoldChime_SFX.wav");
@@ -537,9 +558,11 @@ void LuauRuntime::init() {
     lua_pop(L, 1);
 
     static const luaL_Reg debugLib[] = {
-        { "log",   l_debug_log },
-        { "toast", l_debug_toast },
-        { nullptr, nullptr }
+        { "log",       l_debug_log },
+        { "toast",     l_debug_toast },
+        { "traceNode", l_debug_traceNode },
+        { "traceWire", l_debug_traceWire },
+        { nullptr,     nullptr }
     };
     luaL_register(L, "Debug", debugLib);
     lua_pop(L, 1);
@@ -679,13 +702,20 @@ void LuauRuntime::beginPlay(
                 bc = cit->second;
             } else {
                 std::string luauSrc;
-                if (obj.blueprintPath == "<ACTIVE>" || obj.blueprintPath == activeBpName || obj.blueprintPath == activeBpPath) {
-                    luauSrc = BlueprintToLuau::Transpile(activeEditorCanvas);
+                std::string bpFileName = fs::path(obj.blueprintPath).filename().string();
+                bool matchesActive = (obj.blueprintPath == "<ACTIVE>"
+                    || obj.blueprintPath == activeBpName
+                    || obj.blueprintPath == activeBpPath
+                    || (!activeBpName.empty() && bpFileName == activeBpName));
+                if (matchesActive) {
+                    // [OLD CODE] luauSrc = BlueprintToLuau::Transpile(activeEditorCanvas);
+                    // [FIX-13] Emit live execution trace hooks for the active Blueprint canvas during Play Mode
+                    luauSrc = BlueprintToLuau::Transpile(activeEditorCanvas, true);
                 } else {
                     Cogent::Editor::UI::NodeCanvas tmp;
                     std::string bpFile = fs::exists(obj.blueprintPath) ? obj.blueprintPath : ("Blueprints/" + obj.blueprintPath);
                     if (tmp.LoadFromFile(bpFile)) {
-                        luauSrc = BlueprintToLuau::Transpile(tmp);
+                        luauSrc = BlueprintToLuau::Transpile(tmp, false);
                     }
                 }
                 if (luauSrc.empty()) continue;
@@ -705,6 +735,7 @@ void LuauRuntime::beginPlay(
     // Fire onBeginPlay(self) on all bound actors
     for (auto& inst : impl->instances) {
         if (inst.onBeginRef > 0) {
+            ctx.lastTracedNodeId = 0;
             lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onBeginRef);
             lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
             if (lua_pcall(impl->L, 1, 0, 0) != 0) {
@@ -712,6 +743,9 @@ void LuauRuntime::beginPlay(
                 lua_pop(impl->L, 1);
                 impl->lastError = err;
                 ++impl->totalErrors;
+                if (inst.fromBlueprint && ctx.lastTracedNodeId != 0 && ctx.onTraceError) {
+                    ctx.onTraceError(ctx.lastTracedNodeId);
+                }
                 LOG_ERROR("[Luau onBeginPlay Error] " + inst.sourceKey + ": " + err);
             }
         }
@@ -782,6 +816,7 @@ void LuauRuntime::tick(
     // 1. Hot loop: execute onTick(self, dt, elapsedTime) across all active scripts
     for (auto& inst : impl->instances) {
         if (inst.onTickRef <= 0) continue;
+        ctx.lastTracedNodeId = 0;
         lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onTickRef);
         lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
         lua_pushnumber(impl->L, ctx.deltaTime);
@@ -791,6 +826,9 @@ void LuauRuntime::tick(
             lua_pop(impl->L, 1);
             impl->lastError = err;
             ++impl->totalErrors;
+            if (inst.fromBlueprint && ctx.lastTracedNodeId != 0 && ctx.onTraceError) {
+                ctx.onTraceError(ctx.lastTracedNodeId);
+            }
             LOG_ERROR("[Luau onTick Error] " + inst.sourceKey + ": " + err);
             // Prevent log spam on broken script by disabling its tick ref until hot-reload
             lua_unref(impl->L, inst.onTickRef);
@@ -813,6 +851,7 @@ void LuauRuntime::tick(
                 const char* otherName = (static_cast<size_t>(otherIdx) < ctx.gameObjects->size())
                     ? (*ctx.gameObjects)[otherIdx].name.c_str() : "";
 
+                ctx.lastTracedNodeId = 0;
                 lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.onCollisionRef);
                 lua_rawgeti(impl->L, LUA_REGISTRYINDEX, inst.selfRef);
                 lua_pushstring(impl->L, otherName);
@@ -825,6 +864,9 @@ void LuauRuntime::tick(
                     lua_pop(impl->L, 1);
                     impl->lastError = err;
                     ++impl->totalErrors;
+                    if (inst.fromBlueprint && ctx.lastTracedNodeId != 0 && ctx.onTraceError) {
+                        ctx.onTraceError(ctx.lastTracedNodeId);
+                    }
                     LOG_ERROR("[Luau onCollision Error] " + inst.sourceKey + ": " + err);
                 }
             }

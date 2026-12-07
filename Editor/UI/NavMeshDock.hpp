@@ -53,6 +53,12 @@ private:
     float m_animTime         = 0.0f;
     float m_sparkHist[28]    = {};
     float m_lastSparkSample  = -1.0f;
+
+    // [FIX-14] Reusable zero-allocation A* preview cache synced to real baked NavGrid version
+    Cogent::AI::AStarScratch m_previewScratch;
+    std::vector<glm::vec3>   m_cachedPreviewPath;
+    uint32_t                 m_cachedBakeVersion = 0;
+    int                      m_cachedTargetIdx   = -1;
 };
 
 } // namespace Cogent::Editor::UI

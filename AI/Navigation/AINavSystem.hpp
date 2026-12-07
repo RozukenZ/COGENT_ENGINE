@@ -18,6 +18,7 @@ struct AINavConfig {
     bool  enabled               = true;
     bool  asyncJobPathfinding   = true;  // Offload A* path batches onto Cogent::Threading::JobSystem workers!
     float cellSize              = 0.75f; // Auto-baked NavGrid resolution (m)
+    float agentRadius           = 0.45f; // [FIX-14] Obstacle inflation radius used by bakeNavGrid()
     float repathIntervalSec     = 0.75f; // Re-evaluate moving target paths smoothly
     float rvoSeparationWeight   = 2.6f;  // Reciprocal Velocity Obstacle crowd avoidance strength
     int   maxRepathsPerFrame    = 24;    // Smooth amortized cap per frame
@@ -54,6 +55,9 @@ public:
         const std::vector<GameObject>& objects,
         const Cogent::Geometry::TerrainGenerator* terrain = nullptr
     );
+
+    // [FIX-14] Clears baked NavGrid back to empty/unbaked state (thread-safe shared_ptr swap!)
+    void clearNavGrid();
 
     void resetTelemetry();
 

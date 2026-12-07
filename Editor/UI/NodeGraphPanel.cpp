@@ -395,16 +395,32 @@ void NodeCanvas::RenderImGui() {
             if (UI::OutlineButton("Map", ImVec2(38.0f, btnH), _showMinimap)) _showMinimap = !_showMinimap;
             ImGui::SameLine(0.0f, 6.0f);
 
-            // Signature LIVE DEBUG Pill (Ref #5!)
-            ImVec4 dbgCol = _liveDebugActive ? C::GoldPrimary : C::TextMuted;
-            ImGui::PushStyleColor(ImGuiCol_Button, _liveDebugActive ? C::GoldSubtle : C::SurfaceL2);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, C::GoldTintStrong);
+            // [FIX-13] Signature LIVE TRACE Pill — strictly gated to Play Mode (calm in Edit Mode)
+            bool traceLiveNow = _playModeRunning && _liveDebugActive;
+            ImVec4 dbgCol = traceLiveNow ? C::GoldPrimary : C::TextMuted;
+            ImGui::PushStyleColor(ImGuiCol_Button, traceLiveNow ? C::GoldSubtle : C::SurfaceL2);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, _playModeRunning ? C::GoldTintStrong : C::SurfaceL2);
             ImGui::PushStyleColor(ImGuiCol_Border, dbgCol);
-            ImGui::PushStyleColor(ImGuiCol_Text, _liveDebugActive ? C::GoldHover : C::TextSecondary);
+            ImGui::PushStyleColor(ImGuiCol_Text, traceLiveNow ? C::GoldHover : C::TextSecondary);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            const char* dbgLabel = !_playModeRunning
+                ? "o EDIT MODE"
+                : (_liveDebugActive ? "* LIVE TRACE" : "o TRACE OFF");
+            /* [OLD CODE]
             if (ImGui::Button(_liveDebugActive ? "* LIVE DEBUG" : "o DEBUG OFF", ImVec2(98.0f, btnH))) {
                 _liveDebugActive = !_liveDebugActive;
+            }
+            */
+            if (ImGui::Button(dbgLabel, ImVec2(98.0f, btnH))) {
+                if (_playModeRunning) {
+                    _liveDebugActive = !_liveDebugActive;
+                }
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", _playModeRunning
+                    ? "Toggle live execution trace highlight during Play Mode"
+                    : "Edit Mode: wire pulses & node glow activate automatically when Play Mode runs");
             }
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(4);
@@ -663,7 +679,11 @@ void NodeCanvas::RenderImGui() {
                 return { baseNodeW, baseHdrH + 14.0f + static_cast<float>(rows) * basePinStp };
             };
 
-            // Determine live effective debug status per node (automatic flow highlight + explicit breakpoints/errors!)
+            // [FIX-13] Real Play-Mode-Only Execution Trace (0 fake ACTIVE badges or pulses in Edit Mode!)
+            constexpr double kExecDecaySec = 0.35;
+            const bool showLiveTrace = _playModeRunning && _liveDebugActive;
+
+            /* [OLD CODE - Fake static autoActiveNodes flood-fill even in Edit Mode]
             std::unordered_set<uint32_t> autoActiveNodes;
             if (_liveDebugActive && _lastCompiledOk) {
                 for (const auto& n : _nodes) {
@@ -685,12 +705,19 @@ void NodeCanvas::RenderImGui() {
                     }
                 }
             }
+            */
 
             auto effectiveDebugState = [&](const EditorNode& node) -> NodeDebugState {
-                if (node.debugState != NodeDebugState::None) return node.debugState;
+                // Static user breakpoints and explicit compile/runtime errors are always informative
                 if (node.hasBreakpoint) return NodeDebugState::Paused;
                 if (!_lastCompiledOk && node.outputs.empty() && node.inputs.empty()) return NodeDebugState::Error;
-                if (_liveDebugActive && autoActiveNodes.count(node.id) > 0) return NodeDebugState::Active;
+                if (showLiveTrace) {
+                    if (node.runtimeError) return NodeDebugState::Error;
+                    if (node.debugState != NodeDebugState::None) return node.debugState;
+                    if (node.lastExecTime >= 0.0 && (_traceNowSec - node.lastExecTime) <= kExecDecaySec) {
+                        return NodeDebugState::Active;
+                    }
+                }
                 return NodeDebugState::None;
             };
 
@@ -725,17 +752,26 @@ void NodeCanvas::RenderImGui() {
                 bool isSelWire = (_selectedWireIndex == static_cast<int>(wi));
                 bool isExec    = (outPin->dataType == DataType::EXEC);
                 ImVec4 wCol    = PinColorLinear(outPin->dataType);
-                bool flowHot   = _liveDebugActive && isExec && (autoActiveNodes.count(oNodeId) > 0);
+                // [OLD CODE] bool flowHot = _liveDebugActive && isExec && (autoActiveNodes.count(oNodeId) > 0);
+                // [FIX-13] Wire pulses ONLY when Play Mode is running AND this exact wire was actually traversed!
+                double wireAge = _traceNowSec - wire.lastExecTime;
+                bool flowHot   = showLiveTrace && isExec && (wire.lastExecTime >= 0.0) && (wireAge >= 0.0) && (wireAge <= kExecDecaySec);
 
                 if (isSelWire) {
                     draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(C::GoldHover), 4.6f * _zoom);
                 } else if (isExec) {
-                    draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(C::GoldGlow), 5.2f * _zoom);
-                    draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(C::WireExec), 2.2f * _zoom);
                     if (flowHot) {
-                        float pulseT = fmodf(animTime * 0.65f + static_cast<float>(wi) * 0.19f, 1.0f);
+                        float fade = std::clamp(1.0f - static_cast<float>(wireAge / kExecDecaySec), 0.15f, 1.0f);
+                        ImVec4 glowCol = C::GoldGlow;
+                        glowCol.w *= (0.45f + 0.55f * fade);
+                        draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(glowCol), 5.2f * _zoom);
+                        draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(C::WireExec), 2.4f * _zoom);
+                        float pulseT = fmodf(animTime * 1.15f + static_cast<float>(wi) * 0.19f, 1.0f);
                         ImVec2 dotPt = EvalCubicBezier(p1, cp1, cp2, p2, pulseT);
-                        draw_list->AddCircleFilled(dotPt, 3.6f * _zoom, C::ToU32(C::GoldHover), 12);
+                        draw_list->AddCircleFilled(dotPt, (2.6f + 1.4f * fade) * _zoom, C::ToU32(C::GoldHover), 12);
+                    } else {
+                        // Calm, crisp static EXEC Bézier wire in Edit Mode or unexecuted branches
+                        draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(C::WireExec), 2.0f * _zoom);
                     }
                 } else {
                     draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(wCol), 1.9f * _zoom);
@@ -1095,7 +1131,9 @@ void NodeCanvas::RenderImGui() {
                 }
                 draw_list->AddBezierCubic(p1, cp1, cp2, p2, C::ToU32(wCol), 2.2f * activeZoom);
 
-                if (_liveDebugActive && n.status == NodeDebugState::Active) {
+                // [OLD CODE] if (_liveDebugActive && n.status == NodeDebugState::Active) {
+                // [FIX-13] Animate BT wire pulse ONLY when Play Mode is running on a real live BT agent!
+                if (_playModeRunning && _liveDebugActive && btInst != nullptr && n.status == NodeDebugState::Active) {
                     float pt = fmodf(animTime * 0.7f + static_cast<float>(i) * 0.23f, 1.0f);
                     draw_list->AddCircleFilled(EvalCubicBezier(p1, cp1, cp2, p2, pt), 3.4f * activeZoom, C::ToU32(C::GoldHover), 12);
                 }

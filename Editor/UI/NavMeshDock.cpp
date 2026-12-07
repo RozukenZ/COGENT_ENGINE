@@ -66,6 +66,7 @@ void DrawObstacleBox3D(ImDrawList* dl, const glm::vec3& center, const glm::vec3&
     DrawNavQuad3D(dl, t0, t1, t2, t3, vp, rMin, rSz, C::Hex(0x181B20, 0.96f), cutRed, false);
 }
 
+#if 0 // [OLD CODE - Legacy hardcoded jump-arc helper]
 void DrawJumpArc3D(ImDrawList* dl, const glm::vec3& a, const glm::vec3& b, float arcH,
                    const glm::mat4& vp, const ImVec2& rMin, const ImVec2& rSz, float animTime) {
     constexpr int SEGS = 22;
@@ -94,6 +95,7 @@ void DrawJumpArc3D(ImDrawList* dl, const glm::vec3& a, const glm::vec3& b, float
         dl->AddCircleFilled(sb, 4.0f, C::ToU32(C::GoldHover), 12);
     }
 }
+#endif
 
 } // anonymous namespace
 
@@ -107,17 +109,18 @@ AIPanelActions NavMeshDock::RenderImGui(
 {
     AIPanelActions act{};
     if (!pOpen || !*pOpen) return act;
-    (void)gameObjects;
 
     auto& cfg = aiSystem.GetConfig();
     const auto& tel = aiSystem.GetTelemetry();
     auto navGrid = aiSystem.getNavGrid();
+    const bool hasBakedNav = (navGrid && navGrid->isValid() && navGrid->getStats().totalCells > 0);
+    m_agentRadius = cfg.agentRadius;
 
     m_animTime += std::clamp(deltaTime, 0.001f, 0.05f);
     float now = static_cast<float>(ImGui::GetTime());
     if (now - m_lastSparkSample > 0.16f) {
         m_lastSparkSample = now;
-        UI::PushSparklineSample(m_sparkHist, 28, std::max(0.02f, tel.navBakeMs > 0.0f ? tel.navBakeMs : 0.14f));
+        UI::PushSparklineSample(m_sparkHist, 28, hasBakedNav ? std::max(0.01f, tel.navBakeMs) : 0.0f);
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -188,6 +191,155 @@ AIPanelActions NavMeshDock::RenderImGui(
             }
         }
 
+        // [FIX-14] Real Scene-Baked NavMesh Inspector (ZERO hardcoded 5x5 fake arena!)
+        if (!hasBakedNav) {
+            m_cachedPreviewPath.clear();
+            m_cachedBakeVersion = 0;
+
+            // Honest Empty State Card centered in Viewport
+            float cardW = std::min(420.0f, vSz.x - 40.0f);
+            float cardH = 148.0f;
+            ImVec2 cMin(vMin.x + (vSz.x - cardW) * 0.5f, vMin.y + (vSz.y - cardH) * 0.5f);
+            ImVec2 cMax(cMin.x + cardW, cMin.y + cardH);
+            dl->AddRectFilled(cMin, cMax, C::ToU32(C::Hex(0x14171D, 0.94f)), 8.0f);
+            dl->AddRect(cMin, cMax, C::ToU32(C::GoldBorderSoft), 8.0f, 0, 1.2f);
+
+            ImGui::SetCursorScreenPos(ImVec2(cMin.x + 18.0f, cMin.y + 18.0f));
+            ImGui::BeginGroup();
+            ImGui::PushTextWrapPos(cMax.x - 18.0f);
+            ImGui::TextColored(C::GoldPrimary, "No NavMesh Baked for Current Scene");
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::TextColored(C::TextSecondary,
+                "Place your ground & obstacle objects in the 3D Viewport, then click 'Bake NavMesh' to generate real walkable/blocked navigation cells.");
+            ImGui::PopTextWrapPos();
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            if (UI::PrimaryButton("Bake NavMesh Now", ImVec2(cardW - 36.0f, 28.0f))) {
+                act.bakeNavGridNow = true;
+                showNavGridOverlay = true;
+            }
+            ImGui::EndGroup();
+        } else {
+            // Render REAL baked NavGrid cells from aiSystem.getNavGrid()!
+            const int gw = navGrid->getWidth();
+            const int gh = navGrid->getHeight();
+            const float cs = navGrid->getCellSize();
+            const glm::vec2 orig = navGrid->getOriginXY();
+            const auto& cells = navGrid->getCells();
+            const int stride = (gw * gh > 2200) ? 2 : 1;
+            const float drawCs = cs * static_cast<float>(stride);
+
+            ImVec4 walkFill  = C::Hex(0x147A63, 0.54f);
+            ImVec4 walkEdge  = C::Hex(0xD4AF37, m_showWireframe ? 0.42f : 0.14f);
+            ImVec4 waterFill = C::Hex(0x1C6EA4, 0.58f);
+            ImVec4 waterEdge = C::Hex(0x38BDF8, 0.55f);
+            ImVec4 blockFill = C::Hex(0xA62626, 0.55f);
+            ImVec4 blockEdge = C::Hex(0xE74C3C, 0.80f);
+
+            // Fit camera gracefully to real baked grid span
+            for (int cy = 1; cy < gh - 1; cy += stride) {
+                for (int cx = 1; cx < gw - 1; cx += stride) {
+                    const auto& cell = cells[static_cast<size_t>(cy) * gw + cx];
+                    float x0 = orig.x + static_cast<float>(cx) * cs;
+                    float y0 = orig.y + static_cast<float>(cy) * cs;
+                    float z0 = cell.heightZ;
+                    if (!cell.walkable) {
+                        DrawNavQuad3D(dl,
+                            { x0, y0, z0 + 0.04f }, { x0 + drawCs, y0, z0 + 0.04f },
+                            { x0 + drawCs, y0 + drawCs, z0 + 0.04f }, { x0, y0 + drawCs, z0 + 0.04f },
+                            vp, vMin, vSz, blockFill, blockEdge, false);
+                    } else if (cell.isWater) {
+                        DrawNavQuad3D(dl,
+                            { x0, y0, z0 + 0.02f }, { x0 + drawCs, y0, z0 + 0.02f },
+                            { x0 + drawCs, y0 + drawCs, z0 + 0.02f }, { x0, y0 + drawCs, z0 + 0.02f },
+                            vp, vMin, vSz, waterFill, waterEdge, m_showWireframe);
+                    } else {
+                        DrawNavQuad3D(dl,
+                            { x0, y0, z0 }, { x0 + drawCs, y0, z0 },
+                            { x0 + drawCs, y0 + drawCs, z0 }, { x0, y0 + drawCs, z0 },
+                            vp, vMin, vSz, walkFill, walkEdge, false);
+                    }
+                }
+            }
+
+            // Render REAL static obstacle boxes from the user's current scene!
+            for (const auto& obj : gameObjects) {
+                if (!obj.visible || obj.isLight || obj.meshID == MESH_EMPTY || obj.meshID == MESH_PLANE || obj.vfx.enabled) continue;
+                if (obj.aiAgent.enabled || obj.aiAgent.isAITarget || obj.skeleton.enabled || obj.bodyPartRole != BodyPartRole::None) continue;
+                if (obj.isTerrainMesh || obj.isTerrainNode || obj.waterVolume.enabled || obj.surface.tag == SurfaceTagType::Water) continue;
+                if (obj.surface.tag == SurfaceTagType::Ground) continue;
+                bool isStaticOrUnphys = (!obj.physics.enabled || (obj.physics.motionType == PhysicsMotionType::Static && !obj.physics.isSensor));
+                if (!isStaticOrUnphys && obj.surface.tag != SurfaceTagType::Wall) continue;
+
+                glm::vec3 pos = glm::vec3(obj.model[3]);
+                float sx = glm::length(glm::vec3(obj.model[0])) * 0.5f;
+                float sy = glm::length(glm::vec3(obj.model[1])) * 0.5f;
+                float sz = glm::length(glm::vec3(obj.model[2])) * 0.5f;
+                float botZ = pos.z - sz;
+                if (pos.z + sz <= 0.30f || botZ >= 2.4f) continue;
+                DrawObstacleBox3D(dl, { pos.x, pos.y, std::max(0.0f, botZ) }, { sx, sy, sz }, vp, vMin, vSz);
+            }
+
+            // Render REAL active AI agents & their real A* paths if present
+            int drawnRealAgentPaths = 0;
+            for (const auto& obj : gameObjects) {
+                if (!obj.visible || !obj.aiAgent.enabled) continue;
+                glm::vec3 ap = glm::vec3(obj.model[3]);
+                ImVec2 sAg;
+                if (ProjectNav3D({ ap.x, ap.y, ap.z + 0.25f }, vp, vMin, vSz, sAg)) {
+                    dl->AddCircleFilled(sAg, 4.2f, C::ToU32(C::GoldHover), 10);
+                }
+                if (m_showPathPreview && obj.aiAgent.currentPath.size() >= 2 && drawnRealAgentPaths < 24) {
+                    drawnRealAgentPaths++;
+                    const auto& path = obj.aiAgent.currentPath;
+                    for (size_t i = 0; i + 1 < path.size(); ++i) {
+                        ImVec2 pa, pb;
+                        if (ProjectNav3D(path[i] + glm::vec3(0, 0, 0.12f), vp, vMin, vSz, pa) &&
+                            ProjectNav3D(path[i + 1] + glm::vec3(0, 0, 0.12f), vp, vMin, vSz, pb)) {
+                            dl->AddLine(pa, pb, C::ToU32(C::Hex(0xD4AF37, 0.30f)), 5.0f);
+                            dl->AddLine(pa, pb, C::ToU32(C::GoldHover), 2.0f);
+                        }
+                    }
+                }
+            }
+
+            // If no AI agents have active paths yet, compute a REAL A* test path on the user's baked NavGrid!
+            if (m_showPathPreview && drawnRealAgentPaths == 0 && navGrid->getStats().walkableCells > 4) {
+                uint32_t bakeVer = navGrid->getStats().bakeVersion;
+                if (m_cachedBakeVersion != bakeVer || m_cachedTargetIdx != m_targetIdx) {
+                    m_cachedBakeVersion = bakeVer;
+                    m_cachedTargetIdx   = m_targetIdx;
+                    m_cachedPreviewPath.clear();
+                    glm::vec3 sPt = navGrid->sampleWalkablePoint(17u + static_cast<uint32_t>(m_targetIdx * 31));
+                    glm::vec3 ePt = navGrid->sampleWalkablePoint(73u + static_cast<uint32_t>(m_targetIdx * 53));
+                    if (navGrid->findPath(sPt, ePt, m_cachedPreviewPath, m_previewScratch)) {
+                        for (auto& p : m_cachedPreviewPath) p.z += 0.12f;
+                    }
+                }
+                if (m_cachedPreviewPath.size() >= 2) {
+                    for (size_t i = 0; i + 1 < m_cachedPreviewPath.size(); ++i) {
+                        ImVec2 pa, pb;
+                        if (ProjectNav3D(m_cachedPreviewPath[i], vp, vMin, vSz, pa) &&
+                            ProjectNav3D(m_cachedPreviewPath[i + 1], vp, vMin, vSz, pb)) {
+                            dl->AddLine(pa, pb, C::ToU32(C::Hex(0xD4AF37, 0.32f)), 6.0f);
+                            dl->AddLine(pa, pb, C::ToU32(C::GoldHover), 2.2f);
+                        }
+                    }
+                    ImVec2 sStart, sTarget;
+                    if (ProjectNav3D(m_cachedPreviewPath.front(), vp, vMin, vSz, sStart)) {
+                        dl->AddCircleFilled(sStart, 8.0f, C::ToU32(C::Hex(0xD4AF37, 0.25f)), 16);
+                        dl->AddCircleFilled(sStart, 4.5f, C::ToU32(C::GoldHover), 16);
+                        dl->AddText(ImVec2(sStart.x - 14.0f, sStart.y + 8.0f), C::ToU32(C::TextPrimary), "A* Start");
+                    }
+                    if (ProjectNav3D(m_cachedPreviewPath.back(), vp, vMin, vSz, sTarget)) {
+                        dl->AddCircleFilled(sTarget, 9.0f, C::ToU32(C::Hex(0x2ECC71, 0.28f)), 16);
+                        dl->AddCircleFilled(sTarget, 5.0f, C::ToU32(C::Success), 16);
+                        dl->AddText(ImVec2(sTarget.x + 8.0f, sTarget.y - 8.0f), C::ToU32(C::GoldHover), "A* Goal");
+                    }
+                }
+            }
+        }
+
+#if 0 // [OLD CODE - Fake hardcoded 5x5 arena, 2 stair ramps, 3 pillars & synthetic A* path]
         // Emerald Walkable NavMesh Polygons with Hairline Gold Borders (Ref #11!)
         ImVec4 navFill  = C::Hex(0x147A63, 0.56f);
         ImVec4 navEdge  = C::Hex(0xD4AF37, 0.72f);
@@ -279,10 +431,19 @@ AIPanelActions NavMeshDock::RenderImGui(
                 dl->AddText(ImVec2(sTarget.x + 10.0f, sTarget.y - 8.0f), C::ToU32(C::GoldHover), "Target");
             }
         }
+#endif
 
-        // Top-Left HUD (Ref #11!)
-        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 10.0f), C::ToU32(C::TextSecondary), "[3D Viewport]");
-        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 26.0f), C::ToU32(C::TextMuted), "[Perspective]");
+        // Top-Left HUD (Real Status — Fix-14)
+        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 10.0f), C::ToU32(C::TextSecondary), "[Scene NavMesh Inspector]");
+        if (hasBakedNav) {
+            char gridHud[96];
+            snprintf(gridHud, sizeof(gridHud), "[Baked: %dx%d | Walk: %u | Blocked: %u]",
+                     navGrid->getWidth(), navGrid->getHeight(),
+                     navGrid->getStats().walkableCells, navGrid->getStats().blockedCells);
+            dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 26.0f), C::ToU32(C::Success), gridHud);
+        } else {
+            dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 26.0f), C::ToU32(C::Warning), "[Status: Not Baked]");
+        }
         dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 42.0f), C::ToU32(m_showWireframe ? C::Success : C::TextMuted),
                     m_showWireframe ? "[Wireframe Overlay]" : "[Solid Overlay]");
         dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 58.0f), C::ToU32(m_showGrid ? C::GoldHover : C::TextMuted),
@@ -339,31 +500,37 @@ AIPanelActions NavMeshDock::RenderImGui(
         if (pClick >= 0) {
             m_presetIdx = pClick;
             if (pClick == 0) {
-                m_agentRadius = 0.60f; m_agentHeight = 2.00f; m_maxSlopeDeg = 45.0f; m_stepHeight = 0.40f; cfg.cellSize = 0.75f;
+                m_agentRadius = 0.45f; m_agentHeight = 2.00f; m_maxSlopeDeg = 45.0f; m_stepHeight = 0.40f; cfg.cellSize = 0.75f; cfg.agentRadius = m_agentRadius;
             } else if (pClick == 1) {
-                m_agentRadius = 1.35f; m_agentHeight = 3.40f; m_maxSlopeDeg = 32.0f; m_stepHeight = 0.65f; cfg.cellSize = 1.10f;
+                m_agentRadius = 1.15f; m_agentHeight = 3.40f; m_maxSlopeDeg = 32.0f; m_stepHeight = 0.65f; cfg.cellSize = 1.10f; cfg.agentRadius = m_agentRadius;
             } else {
-                m_agentRadius = 0.35f; m_agentHeight = 0.85f; m_maxSlopeDeg = 68.0f; m_stepHeight = 0.90f; cfg.cellSize = 0.50f;
+                m_agentRadius = 0.30f; m_agentHeight = 0.85f; m_maxSlopeDeg = 68.0f; m_stepHeight = 0.90f; cfg.cellSize = 0.50f; cfg.agentRadius = m_agentRadius;
             }
         }
 
-        // Layer 3: Live Telemetry Card (Polygons / Tiles / Bake Time + Gold Sparkline!)
-        uint32_t polys = (tel.navWalkableCells > 0) ? (tel.navWalkableCells * 2u) : 12480u;
-        uint32_t tiles = (tel.navTotalCells > 0) ? std::max(1u, tel.navTotalCells / 64u) : 64u;
-        float bakeMs   = (tel.navBakeMs > 0.0f) ? tel.navBakeMs : 0.14f;
+        // Layer 3: Live Telemetry Card (Real Scene-Baked Stats Only — Fix-14!)
+        // [OLD CODE] uint32_t polys = (tel.navWalkableCells > 0) ? (tel.navWalkableCells * 2u) : 12480u;
+        // [OLD CODE] uint32_t tiles = (tel.navTotalCells > 0) ? std::max(1u, tel.navTotalCells / 64u) : 64u;
+        // [OLD CODE] float bakeMs   = (tel.navBakeMs > 0.0f) ? tel.navBakeMs : 0.14f;
+        uint32_t walkable = hasBakedNav ? tel.navWalkableCells : 0u;
+        uint32_t blocked  = hasBakedNav ? tel.navBlockedCells  : 0u;
+        float bakeMs      = hasBakedNav ? tel.navBakeMs        : 0.0f;
         char m1[32], m2[32], m3[32];
-        snprintf(m1, sizeof(m1), "%u", polys);
-        snprintf(m2, sizeof(m2), "%u tiles", tiles);
+        snprintf(m1, sizeof(m1), "%u", walkable);
+        snprintf(m2, sizeof(m2), "%u blk", blocked);
         snprintf(m3, sizeof(m3), "%.2fms", bakeMs);
-        UI::StudioTelemetryCard("NavTelCard", "POLYS:", m1, "TILES:", m2, "BAKE:", m3, m_sparkHist, 28, 0.0f, 2.0f, C::Success);
+        UI::StudioTelemetryCard("NavTelCard", "WALK:", m1, "OBS:", m2, "BAKE:", m3, m_sparkHist, 28, 0.0f, 2.0f,
+                                hasBakedNav ? C::Success : C::TextMuted);
 
         // Layer 4: Scrollable Collapsible Parameter Groups
-        UI::BeginStickyScrollBody("##NavMeshScroll", 46.0f);
+        UI::BeginStickyScrollBody("##NavMeshScroll", 78.0f);
         {
             if (UI::StudioGroupBegin("NavAgentProps", "Agent Properties", true)) {
                 if (UI::BeginPropertyTable("##NavAgtTbl")) {
                     UI::PropertyRow("Agent Radius");
-                    UI::GoldSliderFloat("NavRad", &m_agentRadius, 0.2f, 2.5f, "%.2f m");
+                    if (UI::GoldSliderFloat("NavRad", &m_agentRadius, 0.2f, 2.5f, "%.2f m")) {
+                        cfg.agentRadius = m_agentRadius;
+                    }
 
                     UI::PropertyRow("Agent Height");
                     UI::GoldSliderFloat("NavHgt", &m_agentHeight, 0.5f, 4.5f, "%.2f m");
@@ -411,14 +578,22 @@ AIPanelActions NavMeshDock::RenderImGui(
         }
         UI::EndStickyScrollBodyAndBeginFooter();
 
-        // Layer 5: Sticky Metallic Gold Primary CTA (Ref #11!)
+        // Layer 5: Sticky Metallic Gold Primary CTA + Clear NavMesh (Fix-14!)
         if (UI::StudioStickyFooterCTA("Bake NavMesh")) {
             act.bakeNavGridNow = true;
             showNavGridOverlay = true;
             if (onToast) {
-                onToast("NavMesh Baked", "Walkable polygons & A* grid rebuilt (" + std::to_string(polys) + " polys)", 0);
+                onToast("Baking NavMesh...", "Rasterizing current scene ground, water & obstacle geometry", 0);
             }
         }
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::BeginDisabled(!hasBakedNav);
+        if (UI::DangerButton("Clear NavMesh", ImVec2(-FLT_MIN, 24.0f))) {
+            act.clearNavGridNow = true;
+            showNavGridOverlay = false;
+            m_cachedPreviewPath.clear();
+        }
+        ImGui::EndDisabled();
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();

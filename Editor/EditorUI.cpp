@@ -4303,6 +4303,7 @@ void EditorUI::RenderFolderBrowserModal() {
         auto aiAct = aiPanel.RenderImGui(&settings.panelAI, *aiNavSystem, gameObjects, settings.showAIDebugOverlay, settings.showNavGridOverlay);
         if (aiAct.spawnAIStressMaze)   pendingAIActions.spawnAIStressMaze   = true;
         if (aiAct.bakeNavGridNow)      pendingAIActions.bakeNavGridNow      = true;
+        if (aiAct.clearNavGridNow)     pendingAIActions.clearNavGridNow     = true;
         if (aiAct.spawnPatrolAgent)    pendingAIActions.spawnPatrolAgent    = true;
         if (aiAct.spawnChaserHumanoid) pendingAIActions.spawnChaserHumanoid = true;
     }
@@ -4340,6 +4341,7 @@ void EditorUI::RenderFolderBrowserModal() {
             &settings.panelNavMeshDock, deltaTime, *aiNavSystem, gameObjects, settings.showNavGridOverlay,
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
         if (nmAct.bakeNavGridNow)    pendingAIActions.bakeNavGridNow    = true;
+        if (nmAct.clearNavGridNow)   pendingAIActions.clearNavGridNow   = true;
         if (nmAct.spawnAIStressMaze) pendingAIActions.spawnAIStressMaze = true;
     }
     if (settings.panelAnimStateMachine) {
