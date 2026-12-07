@@ -170,9 +170,18 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         if (Cogent::UI::GoldSliderFloat("##LgtRng", &curObj.lightRange, 0.5f, 80.0f, "%.1f")) sceneDirty = true;
                     }
                     if (curObj.lightType == 2) {
+                        Cogent::UI::PropertyRow("Inner Cone");
+                        if (Cogent::UI::GoldSliderFloat("##LgtIn", &curObj.lightInnerAngle, 2.0f, 80.0f, "%.0f deg")) sceneDirty = true;
                         Cogent::UI::PropertyRow("Outer Cone");
                         if (Cogent::UI::GoldSliderFloat("##LgtOut", &curObj.lightOuterAngle, 5.0f, 85.0f, "%.0f deg")) sceneDirty = true;
+                    } else if (curObj.lightType == 3) {
+                        Cogent::UI::PropertyRow("Area Width");
+                        if (Cogent::UI::GoldSliderFloat("##LgtAW", &curObj.lightAreaWidth, 0.2f, 12.0f, "%.1f m")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Area Height");
+                        if (Cogent::UI::GoldSliderFloat("##LgtAH", &curObj.lightAreaHeight, 0.2f, 12.0f, "%.1f m")) sceneDirty = true;
                     }
+                    Cogent::UI::PropertyRow("Cast Shadows");
+                    if (Cogent::UI::ToggleSwitch("##LgtShd", &curObj.castShadows)) sceneDirty = true;
                     Cogent::UI::EndPropertyTable();
                 }
             }
@@ -210,6 +219,24 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
         // --- 5. RAY-TRACED REFLECTION CARD (Only if enabled!) ---
         if (curObj.reflection.enabled) {
             if (Cogent::UI::ComponentCardBegin("CompRT", Icons::Sparkle, "RT Reflection", &curObj.reflection.enabled, nullptr, true)) {
+                if (!settings.rayTracing) {
+                    ImGui::TextColored(C::Warning, "Global Ray Tracing is currently OFF.");
+                    if (Cogent::UI::OutlineButton("Enable Global RT Now", ImVec2(-FLT_MIN, 24.0f), true)) {
+                        settings.rayTracing = true;
+                        PushToast("Ray Tracing Enabled", "Universal Hybrid SSR + LBVH active", 0);
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                }
+                if (curObj.roughness > curObj.reflection.roughnessCutoff) {
+                    ImGui::TextColored(C::Warning, "Surface too matte (Rough %.2f > Cutoff %.2f)", curObj.roughness, curObj.reflection.roughnessCutoff);
+                    if (Cogent::UI::OutlineButton("Make Mirror Gloss (Rough=0.06)", ImVec2(-FLT_MIN, 24.0f), true)) {
+                        curObj.roughness = 0.06f;
+                        curObj.metallic  = std::max(curObj.metallic, 0.75f);
+                        selectedObject   = curObj.getPushConstant();
+                        sceneDirty       = true;
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                }
                 if (Cogent::UI::BeginPropertyTable("##RTTbl")) {
                     const char* rModes[3] = { "Auto Universal", "Software LBVH", "SSR Only" };
                     int rm = static_cast<int>(curObj.reflection.mode);
@@ -219,6 +246,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     if (Cogent::UI::GoldSliderFloat("##RTInt", &curObj.reflection.intensity, 0.0f, 2.5f, "%.2f")) sceneDirty = true;
                     Cogent::UI::PropertyRow("Rough Cutoff");
                     if (Cogent::UI::GoldSliderFloat("##RTRgh", &curObj.reflection.roughnessCutoff, 0.05f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Receive RT");
+                    if (Cogent::UI::ToggleSwitch("##RTRecv", &curObj.reflection.receiveRT)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Visible in RT");
+                    if (Cogent::UI::ToggleSwitch("##RTVis", &curObj.reflection.visibleInRT)) sceneDirty = true;
                     Cogent::UI::EndPropertyTable();
                 }
             }
@@ -483,36 +514,98 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             ImGui::BeginChild("##AddCompList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
             {
                 drawCat(Icons::Layers, "Physics");
-                if (compItem("RigidBody & Collider (Jolt)")) { curObj.physics.enabled = true; }
-                if (compItem("Water Volume (Gerstner Waves)")) {
-                    curObj.waterVolume.enabled = true; curObj.surface.tag = SurfaceTagType::Water;
-                    curObj.reflection.enabled = true; curObj.physics.motionType = PhysicsMotionType::Static;
-                    curObj.physics.isSensor = true;
+                if (compItem("RigidBody & Collider (Jolt)")) {
+                    curObj.physics.enabled = true;
+                    curObj.physics.motionType = (curObj.meshID == MESH_PLANE) ? PhysicsMotionType::Static : PhysicsMotionType::Dynamic;
+                    settings.showPhysicsBounds = true; // Immediately visualize collider wireframe!
                 }
-                if (compItem("Wind Affected (Binary Sleep)")) { curObj.wind.enabled = true; curObj.wind.materialType = WindMaterialType::Grass; }
+                if (compItem("Water Volume (Gerstner Waves)")) {
+                    curObj.waterVolume.enabled = true;
+                    curObj.surface.tag = SurfaceTagType::Water;
+                    curObj.color = glm::vec4(0.08f, 0.36f, 0.48f, 1.0f);
+                    curObj.metallic = 0.15f;
+                    curObj.roughness = 0.05f;
+                    curObj.reflection.enabled = true;
+                    curObj.reflection.receiveRT = true;
+                    curObj.reflection.intensity = 1.6f;
+                    curObj.reflection.roughnessCutoff = 0.65f;
+                    curObj.physics.enabled = true;
+                    curObj.physics.motionType = PhysicsMotionType::Static;
+                    curObj.physics.isSensor = true;
+                    settings.rayTracing = true;
+                    selectedObject = curObj.getPushConstant();
+                }
+                if (compItem("Wind Affected (Aero / Foliage)")) {
+                    curObj.wind.enabled = true;
+                    curObj.wind.materialType = (curObj.meshID == MESH_CUBE || curObj.meshID == MESH_SPHERE)
+                        ? WindMaterialType::Rigid : WindMaterialType::Grass;
+                }
 
                 drawCat(Icons::Light, "Rendering");
-                if (compItem("Light Source (Dir/Point/Spot/Area)")) { curObj.isLight = true; }
-                if (compItem("Ray-Traced Reflection (Universal)"))  { curObj.reflection.enabled = true; curObj.metallic = 0.9f; curObj.roughness = 0.08f; }
-                if (compItem("Smart Surface Tag (Ground/Wall)"))    { curObj.surface.tag = SurfaceTagType::Ground; }
+                if (compItem("Light Source (Dir/Point/Spot/Area)")) {
+                    curObj.isLight = true;
+                    if (curObj.lightIntensity < 1.0f) curObj.lightIntensity = 16.0f;
+                    if (curObj.lightRange < 2.0f)     curObj.lightRange = 14.0f;
+                    curObj.castShadows = true;
+                    curObj.emissive = std::max(curObj.emissive, 2.5f);
+                    curObj.physics.enabled = false;
+                    selectedObject = curObj.getPushConstant();
+                }
+                if (compItem("Ray-Traced Reflection (Universal)")) {
+                    curObj.reflection.enabled = true;
+                    curObj.reflection.receiveRT = true;
+                    curObj.reflection.intensity = 1.6f;
+                    curObj.reflection.roughnessCutoff = 0.65f;
+                    curObj.metallic = 0.85f;
+                    curObj.roughness = 0.06f;
+                    settings.rayTracing = true;
+                    selectedObject = curObj.getPushConstant();
+                }
+                if (compItem("Smart Surface Tag (Ground/Wall)")) {
+                    curObj.surface.tag = SurfaceTagType::Ground;
+                    curObj.surface.autoStitch = true;
+                }
 
                 drawCat(Icons::Audio, "Audio");
-                if (compItem("3D Audio Source (miniaudio)"))        { curObj.audio.enabled = true; }
-                if (compItem("FootContact Sound Detector"))         { curObj.footContact.enabled = true; }
+                if (compItem("3D Audio Source (miniaudio)")) {
+                    curObj.audio.enabled = true;
+                    curObj.audio.spatial3D = true;
+                }
+                if (compItem("FootContact Sound Detector")) {
+                    curObj.footContact.enabled = true;
+                }
 
                 drawCat(Icons::Code, "Blueprint & Scripting");
-                if (compItem("Blueprint Script (<ACTIVE>)"))        { curObj.blueprintPath = "<ACTIVE>"; }
-                if (compItem("Luau Script (.luau)"))                { curObj.scriptPath = "Scripts/PatrolDemo.luau"; }
+                if (compItem("Blueprint Script (<ACTIVE>)")) {
+                    curObj.blueprintPath = "<ACTIVE>";
+                }
+                if (compItem("Luau Script (.luau)")) {
+                    curObj.scriptPath = "Scripts/PatrolDemo.luau";
+                }
 
                 drawCat(Icons::Graph, "AI & Pure ML");
-                if (compItem("NavGrid AI Agent (Async A*)"))        { curObj.aiAgent.enabled = true; }
-                if (compItem("Behavior Tree + CogentML (.cml)"))    { curObj.aiAgent.enabled = true; curObj.aiAgent.useBehaviorTreeML = true; }
-                if (compItem("AI Target Beacon"))                   { curObj.aiAgent.isAITarget = true; }
+                if (compItem("NavGrid AI Agent (Async A*)")) {
+                    curObj.aiAgent.enabled = true;
+                    curObj.aiAgent.showDebugPath = true;
+                    settings.showAIDebugOverlay = true;
+                }
+                if (compItem("Behavior Tree + CogentML (.cml)")) {
+                    curObj.aiAgent.enabled = true;
+                    curObj.aiAgent.useBehaviorTreeML = true;
+                    curObj.aiAgent.showDebugPath = true;
+                    settings.showAIDebugOverlay = true;
+                }
+                if (compItem("AI Target Beacon")) {
+                    curObj.aiAgent.isAITarget = true;
+                }
 
                 drawCat(Icons::Person, "Rigging & VFX");
                 if (compItem("Humanoid / Lifeform Skeleton")) {
                     curObj.skeleton.enabled = true;
                     curObj.skeleton.archetype = RigArchetype::Humanoid;
+                    curObj.skeleton.heightMeters = std::clamp(curObj.aabbMax.z - curObj.aabbMin.z, 0.8f, 3.5f);
+                    curObj.skeleton.showSkeletonInVP = true;
+                    settings.showSkeletonOverlay = true;
                     Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
                     pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
                 }

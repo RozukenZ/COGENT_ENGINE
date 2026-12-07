@@ -446,6 +446,10 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("Area Light"))              { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_AREA); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Environment")) {
+                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .obj)...")) showAssetImporterModal = true;

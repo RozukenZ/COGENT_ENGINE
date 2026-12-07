@@ -196,12 +196,13 @@ enum PrimitiveMeshID : int {
     MESH_COUNT    = 7
 };
 
-// [FIX-08] Special Editor Spawn Command IDs (negative, never collide with meshID >= 0 or MESH_EMPTY = -1)
+// [FIX-08 / FIX-11] Special Editor Spawn Command IDs (negative, never collide with meshID >= 0 or MESH_EMPTY = -1)
 enum EditorSpawnPresetID : int {
     SPAWN_LIGHT_DIRECTIONAL = -100,
     SPAWN_LIGHT_POINT       = -101,
     SPAWN_LIGHT_SPOT        = -102,
-    SPAWN_LIGHT_AREA        = -103
+    SPAWN_LIGHT_AREA        = -103,
+    SPAWN_WATER_VOLUME      = -104
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)

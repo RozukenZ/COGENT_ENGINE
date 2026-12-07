@@ -79,6 +79,10 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("Area Light"))              { PushUndoState(objects); onSpawn(SPAWN_LIGHT_AREA); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Environment")) {
+                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) { PushUndoState(objects); onSpawn(SPAWN_WATER_VOLUME); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndPopup();
     }

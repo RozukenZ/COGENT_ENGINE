@@ -242,6 +242,10 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
                 if (ImGui::MenuItem("Area Light"))              onSpawn(SPAWN_LIGHT_AREA);
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Environment")) {
+                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) onSpawn(SPAWN_WATER_VOLUME);
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndMenu();
     }

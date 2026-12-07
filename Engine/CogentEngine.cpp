@@ -3512,17 +3512,31 @@ void CogentEngine::mainLoop() {
                 editorUI.NotifyToast("Water Buoyancy Lab", "Gerstner Waves + 24 Floating/Sinking Bodies", 0);
             }
             if (wtAct.spawnWaterPool) {
-                spawnObject(MESH_PLANE, mainCamera.position + mainCamera.front * 6.0f);
+                glm::vec3 wpPos = mainCamera.position + mainCamera.front * 6.0f;
+                wpPos.z = 0.70f; // Real 1.4m deep pool resting cleanly on Z=0 (zero Z-fighting!)
+                spawnObject(MESH_CUBE, wpPos);
                 auto& wp = gameObjects.back();
                 wp.name = "Water Volume " + std::to_string(wp.id);
-                wp.color = glm::vec4(0.06f, 0.42f, 0.68f, 1.0f);
-                wp.metallic = 0.90f; wp.roughness = 0.05f;
-                wp.reflection.enabled = true; wp.reflection.intensity = 1.25f;
+                wp.color = glm::vec4(0.06f, 0.38f, 0.54f, 1.0f);
+                wp.metallic = 0.20f; wp.roughness = 0.05f;
+                wp.castShadows = false;
+                wp.reflection.enabled = true; wp.reflection.receiveRT = true; wp.reflection.intensity = 1.65f;
                 wp.surface.tag = SurfaceTagType::Water;
                 wp.waterVolume.enabled = true;
+                wp.waterVolume.density = 1025.0f;
+                wp.waterVolume.waveAmplitude = 0.28f;
+                wp.waterVolume.autoSplashVFX = true;
+                wp.waterVolume.autoSplashAudio = true;
+                wp.physics.enabled = true;
                 wp.physics.motionType = PhysicsMotionType::Static;
                 wp.physics.isSensor = true;
-                editorUI.NotifyToast("Water Volume Added", wp.name + " (Buoyancy + RT Reflect ON)", 0);
+                wp.model = glm::scale(wp.model, glm::vec3(10.0f, 10.0f, 1.4f));
+                wp.localModel = wp.model; wp.prevModel = wp.model;
+                updateSceneHierarchyAndAABBs();
+                editorUI.settings.rayTracing = true;
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject = wp.getPushConstant();
+                editorUI.NotifyToast("Water Volume Added", wp.name + " (10x10x1.4m Buoyancy + RT Reflect ON)", 0);
             }
         }
         {
@@ -4294,6 +4308,32 @@ void CogentEngine::mainLoop() {
                 l.localModel = l.model; l.prevModel = l.model;
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject = l.getPushConstant();
+            } else if (meshID == SPAWN_WATER_VOLUME) {
+                // [FIX-11] Spawn a real 10x10x1.4m reflective Gerstner Water Volume with Archimedes buoyancy!
+                glm::vec3 wpPos(spPos.x, spPos.y, 0.70f);
+                spawnObject(MESH_CUBE, wpPos);
+                auto& wp = gameObjects.back();
+                wp.name = "Water Volume " + std::to_string(wp.id);
+                wp.color = glm::vec4(0.06f, 0.38f, 0.54f, 1.0f);
+                wp.metallic = 0.20f; wp.roughness = 0.05f;
+                wp.castShadows = false;
+                wp.reflection.enabled = true; wp.reflection.receiveRT = true; wp.reflection.intensity = 1.65f;
+                wp.surface.tag = SurfaceTagType::Water;
+                wp.waterVolume.enabled = true;
+                wp.waterVolume.density = 1025.0f;
+                wp.waterVolume.waveAmplitude = 0.28f;
+                wp.waterVolume.autoSplashVFX = true;
+                wp.waterVolume.autoSplashAudio = true;
+                wp.physics.enabled = true;
+                wp.physics.motionType = PhysicsMotionType::Static;
+                wp.physics.isSensor = true;
+                wp.model = glm::scale(wp.model, glm::vec3(10.0f, 10.0f, 1.4f));
+                wp.localModel = wp.model; wp.prevModel = wp.model;
+                updateSceneHierarchyAndAABBs();
+                editorUI.settings.rayTracing = true;
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject = wp.getPushConstant();
+                editorUI.NotifyToast("Water Volume Spawned", wp.name + " (Buoyancy + RT Reflect ON)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }
@@ -4325,11 +4365,19 @@ void CogentEngine::mainLoop() {
                  } else {
                      sel.localModel = selectedObject.model;
                  }
+                 // [OLD BUG - FIX-10] Overwriting sel.color/metallic/roughness/emissive from stale selectedObject
+                 // immediately erased any material changes made by Inspector "+ Add Component" (like RT Reflection on Ground)
+                 // or Content Browser material presets on the exact same frame!
+                 // sel.model = selectedObject.model;
+                 // sel.color = selectedObject.color;
+                 // sel.metallic = selectedObject.metallic;
+                 // sel.roughness = selectedObject.roughness;
+                 // sel.emissive = selectedObject.emissive;
                  sel.model = selectedObject.model;
-                 sel.color = selectedObject.color;
-                 sel.metallic = selectedObject.metallic;
-                 sel.roughness = selectedObject.roughness;
-                 sel.emissive = selectedObject.emissive;
+                 selectedObject.color     = sel.color;
+                 selectedObject.metallic  = sel.metallic;
+                 selectedObject.roughness = sel.roughness;
+                 selectedObject.emissive  = sel.emissive;
 
                  // [PHASE E - v0.6.0] Live 3D Mountain Control Node Sculpting when dragging with ImGuizmo!
                  if (sel.isTerrainNode && !editorUI.isPlaying && terrainGenerator.GetStats().hasActiveTerrain) {
