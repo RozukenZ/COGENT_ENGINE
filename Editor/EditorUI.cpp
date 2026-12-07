@@ -1884,7 +1884,8 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
         ImGui::DockBuilderDockWindow("Content Browser", dock_down);
         ImGui::DockBuilderDockWindow("Animation Timeline", dock_down);
-        ImGui::DockBuilderDockWindow("Audio Mixer", dock_down);
+        // [OLD CODE] ImGui::DockBuilderDockWindow("Audio Mixer", dock_down);
+        ImGui::DockBuilderDockWindow("Audio Asset & Event Bank", dock_right);
         ImGui::DockBuilderDockWindow("VFX Studio", dock_down);
         ImGui::DockBuilderDockWindow("Collab Studio", dock_down);
         ImGui::DockBuilderDockWindow("Console", dock_down);
@@ -2130,9 +2131,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 settings.panelAnimation = true;
                 ImGui::SetWindowFocus("Animation Timeline");
             }
-            if (ImGui::MenuItem("Spatial Audio Mixer (miniaudio 3D)")) {
+            // [OLD CODE] if (ImGui::MenuItem("Spatial Audio Mixer (miniaudio 3D)")) {
+            if (ImGui::MenuItem("Audio Asset & Event Bank (miniaudio 3D)")) {
                 settings.panelAudio = true;
-                ImGui::SetWindowFocus("Audio Mixer");
+                ImGui::SetWindowFocus("Audio Asset & Event Bank");
             }
             if (ImGui::MenuItem("GPU VFX Studio (Vulkan Compute)")) {
                 settings.panelVFX = true;
@@ -2305,8 +2307,11 @@ void EditorUI::RenderFolderBrowserModal() {
             if (ImGui::MenuItem("Animation Timeline", nullptr, &settings.panelAnimation)) {
                 if (settings.panelAnimation) ImGui::SetWindowFocus("Animation Timeline");
             }
-            if (ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio)) {
-                if (settings.panelAudio) ImGui::SetWindowFocus("Audio Mixer");
+            // [OLD CODE] if (ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio)) {
+            // [OLD CODE]     if (settings.panelAudio) ImGui::SetWindowFocus("Audio Mixer");
+            // [OLD CODE] }
+            if (ImGui::MenuItem("Audio Asset & Event Bank", nullptr, &settings.panelAudio)) {
+                if (settings.panelAudio) ImGui::SetWindowFocus("Audio Asset & Event Bank");
             }
             if (ImGui::MenuItem("VFX Studio", nullptr, &settings.panelVFX)) {
                 if (settings.panelVFX) ImGui::SetWindowFocus("VFX Studio");
@@ -5395,9 +5400,13 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
             ImGui::SameLine(lblCol);
             Theme::GoldSliderFloat("SetVolSFX", &settings.sfxVolume, 0.0f, 1.0f, "%.2f");
 
-            ImGui::TextColored(C::TextSecondary, "Music / Ambience");
+            ImGui::TextColored(C::TextSecondary, "Music");
             ImGui::SameLine(lblCol);
             Theme::GoldSliderFloat("SetVolMusic", &settings.musicVolume, 0.0f, 1.0f, "%.2f");
+
+            ImGui::TextColored(C::TextSecondary, "Ambient");
+            ImGui::SameLine(lblCol);
+            Theme::GoldSliderFloat("SetVolAmbient", &settings.ambientVolume, 0.0f, 1.0f, "%.2f");
 
             ImGui::TextColored(C::TextSecondary, "Editor UI Feedback");
             ImGui::SameLine(lblCol);

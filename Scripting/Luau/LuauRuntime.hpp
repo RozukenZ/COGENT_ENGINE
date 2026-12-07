@@ -37,6 +37,8 @@ struct LuauExecContext {
     std::function<void(float)>                     onSetAnimTime;
     // [PHASE 8] Spatial Audio Bridge callable from Luau: Audio.play(clip, vol, [x, y, z])
     std::function<bool(const std::string&, float, bool, glm::vec3)> onPlayAudio;
+    // [FIX-29] Event-Driven Audio Bank Bridge callable from Luau: Audio.playEvent(eventName, [x, y, z], [volScale])
+    std::function<bool(const std::string&, float, bool, glm::vec3)> onPlayAudioEvent;
     // [PHASE 9] GPU Compute VFX Bridge callable from Luau: VFX.spawn(preset, x, y, z, [count])
     std::function<void(const std::string&, glm::vec3, uint32_t)> onSpawnVFX;
     // [FIX-13] Real Blueprint Execution Trace callbacks (only fired during Play Mode by transpiled Blueprint graphs)

@@ -73,7 +73,9 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     ImGui::DockBuilderDockWindow("VFX Studio",                           dockRight);
     ImGui::DockBuilderDockWindow("Collab Studio",                        dockRight);
     ImGui::DockBuilderDockWindow("Animation Timeline",                   dockDown);
-    ImGui::DockBuilderDockWindow("Audio Mixer",                          dockDown);
+    // [OLD CODE] ImGui::DockBuilderDockWindow("Audio Mixer",                          dockDown);
+    // [FIX-29] Dock Audio Asset & Event Bank into right panel (freely dockable/detachable, never cramped in 25% bottom bar!)
+    ImGui::DockBuilderDockWindow("Audio Asset & Event Bank",             dockRight);
 
     ImGui::DockBuilderFinish(dockspaceId);
 
@@ -156,7 +158,11 @@ void EditorUI::ApplyWorkspaceFocus(WorkspaceMode mode) {
             settings.panelAudio     = true;
             settings.panelVFX       = true;
             settings.panelAnimation = true;
-            ImGui::SetWindowFocus("Audio Mixer");
+            activeCenterTab = 0;
+            // [OLD CODE] ImGui::SetWindowFocus("Audio Mixer");
+            // [FIX-29] Keep 3D Viewport always visible & focus Audio Asset & Event Bank in side dock!
+            ImGui::SetWindowFocus("Audio Asset & Event Bank");
+            ImGui::SetWindowFocus("3D Viewport");
             break;
         default:
             break;
@@ -307,7 +313,8 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("AI Navigation & Perception Studio", nullptr, &settings.panelAI);
         ImGui::MenuItem("NAI Pure ML & Behavior Tree Studio", nullptr, &settings.panelNAI);
         ImGui::MenuItem("Animation Timeline", nullptr, &settings.panelAnimation);
-        ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio);
+        // [OLD CODE] ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio);
+        ImGui::MenuItem("Audio Asset & Event Bank", nullptr, &settings.panelAudio);
         ImGui::MenuItem("VFX Studio", nullptr, &settings.panelVFX);
         ImGui::MenuItem("Collab Studio", nullptr, &settings.panelCollab);
         ImGui::Separator();

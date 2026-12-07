@@ -5,9 +5,12 @@
 #include "AnimationPanel.hpp"
 #include "AudioPanel.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -909,6 +912,702 @@ void AnimationPanel::RenderImGui(
 }
 
 // ============================================================================
+// [FIX-29] GAME ENGINE AUDIO ASSET & EVENT BANK STUDIO (FMOD / Wwise Style)
+// Replaces the cramped 4-bus DJ Mixer with an Event-Driven Game Audio Studio!
+// ============================================================================
+void AudioPanel::RefreshAudioFiles() {
+    _audioFiles.clear();
+    auto scan = [&](const std::string& dir) {
+        try {
+            if (fs::exists(dir) && fs::is_directory(dir)) {
+                for (const auto& e : fs::recursive_directory_iterator(dir)) {
+                    if (!e.is_regular_file()) continue;
+                    std::string ext = e.path().extension().string();
+                    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg") {
+                        _audioFiles.push_back(e.path().generic_string());
+                    }
+                }
+            }
+        } catch (...) {}
+    };
+    scan("AudioAssets");
+    std::sort(_audioFiles.begin(), _audioFiles.end());
+    _scannedOnce = true;
+}
+
+void AudioPanel::SelectClip(const std::string& path, Cogent::Audio::AudioEngine& engine) {
+    _selectedClip = path;
+    _cachedWave = engine.extractWaveformPeaks(path, 112);
+    if (path.find("Music") != std::string::npos || path.find("BGM") != std::string::npos) _previewBusIdx = 2;
+    else if (path.find("UI") != std::string::npos) _previewBusIdx = 3;
+    else if (path.find("Ambient") != std::string::npos || path.find("Beacon") != std::string::npos) _previewBusIdx = 4;
+    else _previewBusIdx = 1;
+}
+
+static bool CaseInsensitiveContains(const std::string& haystack, const char* needle) {
+    if (!needle || needle[0] == '\0') return true;
+    std::string h = haystack;
+    std::string n = needle;
+    for (char& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return h.find(n) != std::string::npos;
+}
+
+static const char* BusShortTag(AudioBusType b) {
+    switch (b) {
+        case AudioBusType::Master:  return "MST";
+        case AudioBusType::SFX:     return "SFX";
+        case AudioBusType::Music:   return "MUS";
+        case AudioBusType::UI:      return "UI";
+        case AudioBusType::Ambient: return "AMB";
+        default:                    return "SFX";
+    }
+}
+
+static ImVec4 BusBadgeColor(AudioBusType b) {
+    namespace C = Cogent::UI::Colors;
+    switch (b) {
+        case AudioBusType::Master:  return C::GoldPrimary;
+        case AudioBusType::SFX:     return C::Hex(0xF59E0B);
+        case AudioBusType::Music:   return C::Hex(0xA78BFA);
+        case AudioBusType::UI:      return C::Hex(0x38BDF8);
+        case AudioBusType::Ambient: return C::Hex(0x34D399);
+        default:                    return C::GoldPrimary;
+    }
+}
+
+void AudioPanel::RenderImGui(
+    Cogent::Audio::AudioEngine& audioEngine,
+    Cogent::Core::EngineSettings& settings,
+    std::vector<GameObject>& gameObjects,
+    int selectedIndex
+) {
+    namespace UI    = Cogent::UI;
+    namespace C     = Cogent::UI::Colors;
+    namespace Theme = Cogent::Editor::Theme;
+
+    if (!_scannedOnce) {
+        RefreshAudioFiles();
+        if (!_audioFiles.empty()) SelectClip(_audioFiles[0], audioEngine);
+    }
+
+    auto& events = audioEngine.getEventBank();
+    if (events.empty()) {
+        _selectedEventIdx = -1;
+    } else if (_selectedEventIdx < 0 || _selectedEventIdx >= static_cast<int>(events.size())) {
+        _selectedEventIdx = 0;
+        _renameSyncedIdx  = -1;
+    }
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
+    // [OLD CODE] if (!ImGui::Begin("Audio Mixer", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+    if (!ImGui::Begin("Audio Asset & Event Bank", &settings.panelAudio, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        return;
+    }
+
+    const float totalW  = ImGui::GetContentRegionAvail().x;
+    const float totalH  = ImGui::GetContentRegionAvail().y;
+    const float topBarH = 36.0f;
+    const float busBarH = _showBusStrip ? 34.0f : 0.0f;
+
+    // --- 1. TOP STUDIO HEADER BAR ---
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::HeaderBg);
+    ImGui::BeginChild("##AudioStudioTopBar", ImVec2(totalW, topBarH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        ImDrawList* tdl = ImGui::GetWindowDrawList();
+        ImVec2 tMin = ImGui::GetWindowPos();
+        ImVec2 tMax(tMin.x + totalW, tMin.y + topBarH);
+        tdl->AddLine(ImVec2(tMin.x, tMax.y - 1.0f), ImVec2(tMax.x, tMax.y - 1.0f), C::ToU32(C::BorderDefault), 1.0f);
+
+        ImGui::SetCursorPos(ImVec2(10.0f, 8.0f));
+        ImGui::TextColored(C::GoldPrimary, "%s", UI::Icons::Audio);
+        ImGui::SameLine(0.0f, 6.0f);
+        if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+        ImGui::TextColored(C::TextPrimary, totalW > 460.0f ? "Audio Asset & Event Bank" : "Audio Bank");
+        if (Theme::GetFonts().semibold) ImGui::PopFont();
+
+        if (totalW > 640.0f) {
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::TextColored(C::TextMuted, "%s | Voices: %zu | Events: %zu | Clips: %zu",
+                audioEngine.getBackendName().c_str(),
+                audioEngine.getActiveVoiceCount(),
+                events.size(),
+                _audioFiles.size());
+        }
+
+        const bool compactBtns = (totalW < 520.0f);
+        const float importW  = compactBtns ? 66.0f : 112.0f;
+        const float saveW    = compactBtns ? 48.0f : 74.0f;
+        const float busesW   = 56.0f;
+        const float refreshW = compactBtns ? 30.0f : 62.0f;
+        const float groupW   = importW + saveW + busesW + refreshW + 24.0f;
+        float rX = std::max(ImGui::GetCursorPosX() + 8.0f, totalW - groupW);
+        if (rX + 60.0f <= totalW) {
+            ImGui::SetCursorPos(ImVec2(rX, 6.0f));
+            if (UI::PrimaryButton(compactBtns ? "+ Import" : "+ Import Audio...", ImVec2(importW, 24.0f))) {
+                auto picked = Cogent::Platform::PickAudioFilesNative(L"Import Audio Clip(s) into AudioAssets", true);
+                int imported = 0;
+                std::string lastImported;
+                for (const auto& src : picked) {
+                    std::string dst = audioEngine.importAudioFile(src, "AudioAssets");
+                    if (!dst.empty()) {
+                        ++imported;
+                        lastImported = dst;
+                    }
+                }
+                if (imported > 0) {
+                    RefreshAudioFiles();
+                    SelectClip(lastImported, audioEngine);
+                    if (onNotify) onNotify("Audio Imported", std::to_string(imported) + " clip(s) added to AudioAssets/", 0);
+                }
+            }
+            ImGui::SameLine(0.0f, 5.0f);
+            if (UI::OutlineButton(compactBtns ? "Save" : "Save Bank", ImVec2(saveW, 24.0f), false)) {
+                if (audioEngine.saveEventBank("AudioAssets/audio_bank.json")) {
+                    if (onNotify) onNotify("Audio Bank Saved", "AudioAssets/audio_bank.json (" + std::to_string(events.size()) + " events)", 0);
+                } else if (onNotify) {
+                    onNotify("Save Failed", "Could not write AudioAssets/audio_bank.json", 2);
+                }
+            }
+            ImGui::SameLine(0.0f, 5.0f);
+            if (UI::OutlineButton("Buses", ImVec2(busesW, 24.0f), _showBusStrip)) {
+                _showBusStrip = !_showBusStrip;
+            }
+            ImGui::SameLine(0.0f, 5.0f);
+            if (UI::SecondaryButton(compactBtns ? "R" : "Refresh", ImVec2(refreshW, 24.0f))) {
+                audioEngine.ensureStarterAudioAssets();
+                RefreshAudioFiles();
+                if (_selectedClip.empty() && !_audioFiles.empty()) SelectClip(_audioFiles[0], audioEngine);
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    // --- 2. COMPACT 5-BUS MASTER GAIN STRIP (Master / SFX / Music / Ambient / UI) ---
+    if (_showBusStrip) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+        ImGui::BeginChild("##AudioBusStrip", ImVec2(totalW, busBarH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        {
+            ImDrawList* bdl = ImGui::GetWindowDrawList();
+            ImVec2 bMin = ImGui::GetWindowPos();
+            ImVec2 bMax(bMin.x + totalW, bMin.y + busBarH);
+            bdl->AddLine(ImVec2(bMin.x, bMax.y - 1.0f), ImVec2(bMax.x, bMax.y - 1.0f), C::ToU32(C::BorderSubtle), 1.0f);
+
+            ImGui::SetCursorPos(ImVec2(8.0f, 5.0f));
+            if (settings.audioMute) {
+                if (UI::DangerButton("Muted", ImVec2(54.0f, 22.0f))) settings.audioMute = false;
+            } else {
+                if (UI::SecondaryButton("Mute", ImVec2(54.0f, 22.0f))) settings.audioMute = true;
+            }
+
+            const char* labels[5] = { "Master", "SFX", "Music", "Amb", "UI" };
+            float* vols[5] = {
+                &settings.masterVolume,
+                &settings.sfxVolume,
+                &settings.musicVolume,
+                &settings.ambientVolume,
+                &settings.uiVolume
+            };
+            const int busIds[5] = { 0, 1, 2, 4, 3 };
+
+            float availBusW = std::max(120.0f, totalW - 74.0f);
+            int shownBuses = (availBusW >= 420.0f) ? 5 : ((availBusW >= 250.0f) ? 3 : 1);
+            float perW = (availBusW - static_cast<float>(shownBuses - 1) * 8.0f) / static_cast<float>(shownBuses);
+
+            for (int i = 0; i < shownBuses; ++i) {
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::PushID(100 + i);
+                float lblW = 38.0f;
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(i == 0 ? C::GoldHover : C::TextSecondary, "%s", labels[i]);
+                ImGui::SameLine(0.0f, 3.0f);
+                float slW = std::max(36.0f, perW - lblW - 8.0f);
+                ImGui::SetNextItemWidth(slW);
+                char fmt[16];
+                snprintf(fmt, sizeof(fmt), "%.0f%%", (*vols[i]) * 100.0f);
+                UI::GoldSliderFloat("##BusVol", vols[i], 0.0f, 1.0f, fmt);
+                // Live micro activity dot on right of slider
+                float pk = audioEngine.getBusState(busIds[i]).peakLevel;
+                if (pk > 0.02f) {
+                    ImVec2 rMax = ImGui::GetItemRectMax();
+                    ImVec2 rMin = ImGui::GetItemRectMin();
+                    ImU32 dotCol = (pk > 0.85f) ? C::ToU32(C::Danger) : C::ToU32(C::Success);
+                    bdl->AddCircleFilled(ImVec2(rMax.x - 5.0f, (rMin.y + rMax.y) * 0.5f), 2.5f, dotCol);
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+
+    const float bodyH = std::max(120.0f, totalH - topBarH - busBarH);
+
+    // Helper: Draw True Waveform Monitor (L/R stereo if stereo, Mono if mono — ZERO fake sin/cos!)
+    auto drawWaveformMonitor = [&](float width, float height, AudioBusType previewBus, float previewPitch) {
+        ImDrawList* wdl = ImGui::GetWindowDrawList();
+        ImVec2 wMin = ImGui::GetCursorScreenPos();
+        ImVec2 wMax(wMin.x + width, wMin.y + height);
+        wdl->AddRectFilled(wMin, wMax, C::ToU32(C::SurfaceL1), 4.0f);
+        wdl->AddRect(wMin, wMax, C::ToU32(C::BorderDefault), 4.0f);
+
+        std::string resolvedSel = _selectedClip;
+        float prog = (audioEngine.isPreviewPlaying() &&
+                      (audioEngine.getPreviewClipPath() == resolvedSel ||
+                       fs::path(audioEngine.getPreviewClipPath()).filename() == fs::path(resolvedSel).filename()))
+            ? audioEngine.getPreviewProgress() : -1.0f;
+
+        if (_cachedWave.valid && !_cachedWave.peaks.empty()) {
+            const bool hasStereo = (_cachedWave.channels >= 2 && _cachedWave.peaksR.size() == _cachedWave.peaks.size());
+            auto drawLane = [&](const std::vector<float>& peaks, float y0, float y1, const char* chTag) {
+                float midY = (y0 + y1) * 0.5f;
+                wdl->AddLine(ImVec2(wMin.x + 4.0f, midY), ImVec2(wMax.x - 4.0f, midY), C::ToU32(C::BorderSubtle), 1.0f);
+                wdl->AddText(ImVec2(wMin.x + 6.0f, y0 + 2.0f), C::ToU32(C::TextMuted), chTag);
+                int nBars = static_cast<int>(peaks.size());
+                float barAreaW = std::max(10.0f, (wMax.x - wMin.x) - 18.0f);
+                float barStep  = barAreaW / static_cast<float>(nBars);
+                float barW     = std::max(1.2f, barStep * 0.72f);
+                float maxHalfH = std::max(3.0f, (y1 - y0) * 0.44f);
+                for (int b = 0; b < nBars; ++b) {
+                    float frac = static_cast<float>(b) / static_cast<float>(nBars);
+                    float x0   = wMin.x + 10.0f + static_cast<float>(b) * barStep;
+                    float h    = std::max(1.2f, peaks[static_cast<size_t>(b)] * maxHalfH);
+                    ImU32 col  = (prog >= 0.0f && frac <= prog) ? C::ToU32(C::GoldHover) : C::ToU32(C::GoldPrimary);
+                    wdl->AddRectFilled(ImVec2(x0, midY - h), ImVec2(x0 + barW, midY + h), col, 0.5f);
+                }
+            };
+
+            if (hasStereo) {
+                float mid = (wMin.y + wMax.y) * 0.5f;
+                drawLane(_cachedWave.peaks,  wMin.y + 2.0f, mid - 1.0f, "L");
+                drawLane(_cachedWave.peaksR, mid + 1.0f,    wMax.y - 2.0f, "R");
+            } else {
+                drawLane(_cachedWave.peaks, wMin.y + 2.0f, wMax.y - 2.0f, "M");
+            }
+
+            if (prog >= 0.0f) {
+                float barAreaW = std::max(10.0f, (wMax.x - wMin.x) - 18.0f);
+                float px = wMin.x + 10.0f + prog * barAreaW;
+                wdl->AddLine(ImVec2(px, wMin.y + 2.0f), ImVec2(px, wMax.y - 2.0f), C::ToU32(C::GoldHover), 1.5f);
+            }
+        } else {
+            const char* hint = _selectedClip.empty() ? "Select an audio clip to inspect waveform" : "Unable to decode waveform";
+            ImVec2 hSz = ImGui::CalcTextSize(hint);
+            wdl->AddText(ImVec2(wMin.x + (width - hSz.x) * 0.5f, wMin.y + (height - hSz.y) * 0.5f), C::ToU32(C::TextMuted), hint);
+        }
+
+        ImGui::Dummy(ImVec2(width, height));
+
+        // Compact Waveform Transport Strip
+        bool playing = audioEngine.isPreviewPlaying();
+        if (playing) {
+            if (UI::PrimaryButton("Stop##WfStop", ImVec2(54.0f, 22.0f))) audioEngine.previewStop();
+        } else {
+            if (UI::OutlineButton("Play##WfPlay", ImVec2(54.0f, 22.0f), false)) {
+                if (!_selectedClip.empty()) {
+                    audioEngine.previewPlay(_selectedClip, previewBus, 0.9f, _previewLoop, previewPitch);
+                }
+            }
+        }
+        ImGui::SameLine(0.0f, 5.0f);
+        if (UI::OutlineButton("Loop##WfLoop", ImVec2(46.0f, 22.0f), _previewLoop)) _previewLoop = !_previewLoop;
+        if (_cachedWave.valid) {
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(C::TextMuted, "%s  (%.2fs | %uHz | %uch)",
+                fs::path(_selectedClip).filename().string().c_str(),
+                _cachedWave.durationSec, _cachedWave.sampleRate, _cachedWave.channels);
+        }
+    };
+
+    // Helper: Render Audio Asset Library Pane
+    auto renderAssetLibrary = [&](float paneW, float paneH) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+        ImGui::BeginChild("##AudioAssetLib", ImVec2(paneW, paneH), true);
+        {
+            if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+            ImGui::TextColored(C::GoldHover, "AUDIO ASSET LIBRARY (%zu)", _audioFiles.size());
+            if (Theme::GetFonts().semibold) ImGui::PopFont();
+
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##AssetSearch", "Search .wav/.mp3/.ogg/.flac...", _assetSearch, sizeof(_assetSearch));
+            ImGui::Spacing();
+
+            for (size_t i = 0; i < _audioFiles.size(); ++i) {
+                const std::string& path = _audioFiles[i];
+                std::string fname = fs::path(path).filename().string();
+                if (!CaseInsensitiveContains(fname, _assetSearch)) continue;
+
+                ImGui::PushID(static_cast<int>(i));
+                bool isSel = (_selectedClip == path);
+                float rowAvailW = ImGui::GetContentRegionAvail().x;
+                float btnW = 24.0f;
+                float nameW = std::max(60.0f, rowAvailW - btnW * 2.0f - 10.0f);
+
+                if (ImGui::Selectable(fname.c_str(), isSel, 0, ImVec2(nameW, 22.0f))) {
+                    SelectClip(path, audioEngine);
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s\nClick to inspect waveform", path.c_str());
+                }
+
+                // Quick Play/Audition button
+                ImGui::SameLine(0.0f, 4.0f);
+                if (UI::SecondaryButton(">##AudClip", ImVec2(btnW, 22.0f))) {
+                    SelectClip(path, audioEngine);
+                    audioEngine.previewPlay(path, static_cast<AudioBusType>(_previewBusIdx), 0.9f, false, 1.0f);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Audition Clip");
+
+                // Quick Create Event from Clip button
+                ImGui::SameLine(0.0f, 3.0f);
+                if (UI::OutlineButton("+##CueFromClip", ImVec2(btnW, 22.0f), false)) {
+                    std::string stem = fs::path(path).stem().string();
+                    auto& newEv = audioEngine.createEvent("SFX_" + stem);
+                    newEv.clips.push_back(path);
+                    newEv.bus = static_cast<AudioBusType>(_previewBusIdx);
+                    newEv.spatial3D = (newEv.bus == AudioBusType::SFX || newEv.bus == AudioBusType::Ambient);
+                    newEv.loop      = (newEv.bus == AudioBusType::Music || newEv.bus == AudioBusType::Ambient);
+                    _selectedEventIdx = static_cast<int>(audioEngine.getEventBank().size()) - 1;
+                    _renameSyncedIdx  = -1;
+                    SelectClip(path, audioEngine);
+                    audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                    if (onNotify) onNotify("Audio Event Created", newEv.name + " <- " + fname, 0);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Create new Audio Event Cue from this clip");
+
+                ImGui::PopID();
+            }
+
+            if (_audioFiles.empty()) {
+                ImGui::TextColored(C::TextMuted, "No clips found in AudioAssets/.\nClick '+ Import Audio...' above.");
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    };
+
+    // Helper: Render Event Bank List Pane
+    auto renderEventList = [&](float paneW, float paneH) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+        ImGui::BeginChild("##AudioEventBankList", ImVec2(paneW, paneH), true);
+        {
+            if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+            ImGui::TextColored(C::GoldHover, "AUDIO EVENTS (%zu)", events.size());
+            if (Theme::GetFonts().semibold) ImGui::PopFont();
+            ImGui::SameLine();
+            float addW = 78.0f;
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - addW - 10.0f));
+            if (UI::PrimaryButton("+ New Cue", ImVec2(addW, 21.0f))) {
+                auto& ev = audioEngine.createEvent("SFX_NewCue");
+                if (!_selectedClip.empty()) ev.clips.push_back(_selectedClip);
+                else if (!_audioFiles.empty()) ev.clips.push_back(_audioFiles[0]);
+                _selectedEventIdx = static_cast<int>(events.size()) - 1;
+                _renameSyncedIdx  = -1;
+                audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+            }
+
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##EvSearch", "Filter events...", _eventSearch, sizeof(_eventSearch));
+            ImGui::Spacing();
+
+            int deleteIdx = -1;
+            for (int i = 0; i < static_cast<int>(events.size()); ++i) {
+                auto& ev = events[static_cast<size_t>(i)];
+                if (!CaseInsensitiveContains(ev.name, _eventSearch)) continue;
+
+                ImGui::PushID(1000 + i);
+                bool sel = (_selectedEventIdx == i);
+                float availW = ImGui::GetContentRegionAvail().x;
+                float trigW  = 24.0f;
+                float delW   = 22.0f;
+                float rowW   = std::max(60.0f, availW - trigW - delW - 10.0f);
+
+                // Colored Bus Badge + Event Name + clip variation count
+                char rowLbl[128];
+                snprintf(rowLbl, sizeof(rowLbl), "[%s] %s (%zu)##EvRow", BusShortTag(ev.bus), ev.name.c_str(), ev.clips.size());
+                ImGui::PushStyleColor(ImGuiCol_Text, sel ? C::GoldHover : C::TextPrimary);
+                if (ImGui::Selectable(rowLbl, sel, 0, ImVec2(rowW, 22.0f))) {
+                    _selectedEventIdx = i;
+                    _renameSyncedIdx  = -1;
+                    if (!ev.clips.empty()) SelectClip(ev.clips[0], audioEngine);
+                }
+                ImGui::PopStyleColor();
+
+                ImGui::SameLine(0.0f, 4.0f);
+                if (UI::OutlineButton(">##TrigEv", ImVec2(trigW, 22.0f), false)) {
+                    audioEngine.playEvent(ev.name, 1.0f, false);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trigger Event '%s' (with pitch variance)", ev.name.c_str());
+
+                ImGui::SameLine(0.0f, 3.0f);
+                if (UI::SecondaryButton("x##DelEv", ImVec2(delW, 22.0f))) {
+                    deleteIdx = i;
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete Event Cue");
+
+                ImGui::PopID();
+            }
+
+            if (deleteIdx >= 0 && deleteIdx < static_cast<int>(events.size())) {
+                std::string removedName = events[static_cast<size_t>(deleteIdx)].name;
+                audioEngine.removeEvent(removedName);
+                audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                if (_selectedEventIdx >= static_cast<int>(events.size())) {
+                    _selectedEventIdx = static_cast<int>(events.size()) - 1;
+                }
+                _renameSyncedIdx = -1;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    };
+
+    // Helper: Render Event Cue Designer & Integration Pane
+    auto renderEventDesigner = [&](float paneW, float paneH) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+        ImGui::BeginChild("##AudioEventDesigner", ImVec2(paneW, paneH), false);
+        {
+            float innerW = ImGui::GetContentRegionAvail().x;
+            if (_selectedEventIdx < 0 || _selectedEventIdx >= static_cast<int>(events.size())) {
+                ImGui::TextColored(C::TextMuted, "Select or create an Audio Event Cue to design playback, spatialization & code triggers.");
+                ImGui::Spacing();
+                drawWaveformMonitor(innerW, 88.0f, static_cast<AudioBusType>(_previewBusIdx), 1.0f);
+            } else {
+                auto& cue = events[static_cast<size_t>(_selectedEventIdx)];
+                if (_renameSyncedIdx != _selectedEventIdx) {
+                    snprintf(_renameBuf, sizeof(_renameBuf), "%s", cue.name.c_str());
+                    _renameSyncedIdx = _selectedEventIdx;
+                }
+
+                // Header Badge + Event Name Input
+                ImGui::TextColored(BusBadgeColor(cue.bus), "[%s]", BusShortTag(cue.bus));
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::SetNextItemWidth(std::max(120.0f, innerW - 140.0f));
+                if (ImGui::InputText("##CueName", _renameBuf, sizeof(_renameBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    std::string newName(_renameBuf);
+                    if (!newName.empty() && newName != cue.name && audioEngine.findEvent(newName) == nullptr) {
+                        cue.name = newName;
+                        audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                    } else {
+                        snprintf(_renameBuf, sizeof(_renameBuf), "%s", cue.name.c_str());
+                    }
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    std::string newName(_renameBuf);
+                    if (!newName.empty() && newName != cue.name && audioEngine.findEvent(newName) == nullptr) {
+                        cue.name = newName;
+                        audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                    } else {
+                        snprintf(_renameBuf, sizeof(_renameBuf), "%s", cue.name.c_str());
+                    }
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (UI::PrimaryButton("Trigger##CueTest", ImVec2(82.0f, 24.0f))) {
+                    audioEngine.playEvent(cue.name, 1.0f, false);
+                }
+
+                ImGui::Separator();
+
+                // Clips Variation List
+                ImGui::TextColored(C::TextSecondary, "Clip Variations (%zu) — randomized per trigger:", cue.clips.size());
+                int removeClipIdx = -1;
+                for (int c = 0; c < static_cast<int>(cue.clips.size()); ++c) {
+                    ImGui::PushID(2000 + c);
+                    const std::string& cp = cue.clips[static_cast<size_t>(c)];
+                    std::string fn = fs::path(cp).filename().string();
+                    bool isWaveClip = (_selectedClip == cp);
+                    if (ImGui::Selectable(fn.c_str(), isWaveClip, 0, ImVec2(std::max(80.0f, innerW - 34.0f), 20.0f))) {
+                        SelectClip(cp, audioEngine);
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::SecondaryButton("x##RmClip", ImVec2(22.0f, 20.0f))) removeClipIdx = c;
+                    ImGui::PopID();
+                }
+                if (removeClipIdx >= 0) {
+                    cue.clips.erase(cue.clips.begin() + removeClipIdx);
+                    audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                }
+
+                // Add clip variation dropdown
+                ImGui::SetNextItemWidth(std::max(140.0f, innerW - 118.0f));
+                if (ImGui::BeginCombo("##AddClipVar", "+ Add Clip Variation...")) {
+                    for (const auto& f : _audioFiles) {
+                        std::string fn = fs::path(f).filename().string();
+                        if (ImGui::Selectable(fn.c_str())) {
+                            cue.clips.push_back(f);
+                            SelectClip(f, audioEngine);
+                            audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (!_selectedClip.empty()) {
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (UI::OutlineButton("+ Selected", ImVec2(104.0f, 22.0f), false)) {
+                        if (std::find(cue.clips.begin(), cue.clips.end(), _selectedClip) == cue.clips.end()) {
+                            cue.clips.push_back(_selectedClip);
+                            audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+                        }
+                    }
+                }
+
+                ImGui::Spacing();
+                drawWaveformMonitor(innerW, 74.0f, cue.bus, cue.pitch);
+                ImGui::Spacing();
+
+                // Playback & Spatialization Property Grid
+                bool dirty = false;
+                if (UI::BeginPropertyTable("##CuePropsTbl")) {
+                    UI::PropertyRow("Bus");
+                    const char* busOpts[5] = { "Master", "SFX", "Music", "UI", "Ambient" };
+                    int bIdx = static_cast<int>(cue.bus);
+                    if (ImGui::Combo("##CueBus", &bIdx, busOpts, 5)) {
+                        cue.bus = static_cast<AudioBusType>(bIdx);
+                        dirty = true;
+                    }
+
+                    UI::PropertyRow("Trigger Mode");
+                    const char* trigOpts[5] = { "Manual / Luau", "OnAwake", "OnCollision", "AnimNotify", "Looping Ambient" };
+                    int trigIdx = 0;
+                    for (int t = 0; t < 5; ++t) if (cue.triggerTag == trigOpts[t]) trigIdx = t;
+                    if (ImGui::Combo("##CueTrig", &trigIdx, trigOpts, 5)) {
+                        cue.triggerTag = trigOpts[trigIdx];
+                        dirty = true;
+                    }
+
+                    UI::PropertyRow("Volume");
+                    dirty |= UI::GoldSliderFloat("##CueVol", &cue.volume, 0.0f, 1.5f, "%.2f");
+
+                    UI::PropertyRow("Pitch");
+                    dirty |= UI::GoldSliderFloat("##CuePitch", &cue.pitch, 0.25f, 2.5f, "%.2fx");
+
+                    UI::PropertyRow("Random Pitch +/-");
+                    dirty |= UI::GoldSliderFloat("##CuePVar", &cue.pitchVariance, 0.0f, 0.5f, "+/- %.2f");
+
+                    UI::PropertyRow("Cooldown (s)");
+                    dirty |= UI::GoldSliderFloat("##CueCool", &cue.cooldownSec, 0.0f, 2.0f, "%.2f s");
+
+                    UI::PropertyRow("Loop");
+                    dirty |= UI::ToggleSwitch("##CueLoop", &cue.loop);
+
+                    UI::PropertyRow("Spatial 3D");
+                    dirty |= UI::ToggleSwitch("##Cue3D", &cue.spatial3D);
+
+                    if (cue.spatial3D) {
+                        UI::PropertyRow("Min Distance");
+                        dirty |= UI::GoldSliderFloat("##CueMinD", &cue.minDistance, 0.2f, 20.0f, "%.1f m");
+                        UI::PropertyRow("Max Distance");
+                        dirty |= UI::GoldSliderFloat("##CueMaxD", &cue.maxDistance, 1.0f, 120.0f, "%.1f m");
+                        if (cue.maxDistance < cue.minDistance + 0.5f) cue.maxDistance = cue.minDistance + 0.5f;
+                    }
+                    UI::EndPropertyTable();
+                }
+                if (dirty) audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                // Luau Code Snippet Box + Engine Integration Buttons
+                std::string luauCall = cue.spatial3D
+                    ? ("Audio.playEvent(\"" + cue.name + "\", x, y, z)")
+                    : ("Audio.playEvent(\"" + cue.name + "\")");
+
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+                ImGui::BeginChild("##LuauSnippetBox", ImVec2(innerW, 26.0f), true, ImGuiWindowFlags_NoScrollbar);
+                ImGui::SetCursorPos(ImVec2(8.0f, 4.0f));
+                if (Theme::GetFonts().mono) ImGui::PushFont(Theme::GetFonts().mono);
+                ImGui::TextColored(C::GoldHover, "%s", luauCall.c_str());
+                if (Theme::GetFonts().mono) ImGui::PopFont();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+
+                ImGui::Spacing();
+                float halfBtnW = std::max(90.0f, (innerW - 8.0f) * 0.5f);
+                if (UI::OutlineButton("Copy Luau Snippet", ImVec2(halfBtnW, 26.0f), false)) {
+                    ImGui::SetClipboardText(luauCall.c_str());
+                    if (onNotify) onNotify("Copied Luau Snippet", luauCall, 0);
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                if (UI::PrimaryButton("Assign to Selected Actor", ImVec2(halfBtnW, 26.0f))) {
+                    if (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+                        auto& o = gameObjects[static_cast<size_t>(selectedIndex)];
+                        o.audio.enabled     = true;
+                        o.audio.eventName   = cue.name;
+                        o.audio.clipPath    = cue.clips.empty() ? _selectedClip : cue.clips[0];
+                        o.audio.bus         = cue.bus;
+                        o.audio.volume      = cue.volume;
+                        o.audio.pitch       = cue.pitch;
+                        o.audio.loop        = cue.loop;
+                        o.audio.spatial3D   = cue.spatial3D;
+                        o.audio.minDistance = cue.minDistance;
+                        o.audio.maxDistance = cue.maxDistance;
+                        o.audio.playOnAwake = (cue.triggerTag == "OnAwake" || cue.triggerTag == "Looping Ambient" || cue.loop);
+                        if (onNotify) onNotify("Audio Event Assigned", o.name + " <- " + cue.name, 0);
+                    } else if (onNotify) {
+                        onNotify("Select an Actor", "Click an actor in Scene Hierarchy or 3D Viewport first", 2);
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    };
+
+    // --- 3. RESPONSIVE LAYOUT (3-Column when wide/detached, Clean Tabs when docked narrow!) ---
+    if (totalW >= 700.0f) {
+        const float col1W = std::clamp(totalW * 0.26f, 185.0f, 280.0f);
+        const float col2W = std::clamp(totalW * 0.26f, 195.0f, 290.0f);
+        const float col3W = std::max(220.0f, totalW - col1W - col2W);
+
+        renderAssetLibrary(col1W, bodyH);
+        ImGui::SameLine(0.0f, 0.0f);
+        renderEventList(col2W, bodyH);
+        ImGui::SameLine(0.0f, 0.0f);
+        renderEventDesigner(col3W, bodyH);
+    } else {
+        // Docked in side panel (e.g. Right Dock next to 3D Viewport): Clean Tabbed Split
+        const float tabBarH = 28.0f;
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+        ImGui::BeginChild("##AudNarrowTabs", ImVec2(totalW, tabBarH), false, ImGuiWindowFlags_NoScrollbar);
+        ImGui::SetCursorPos(ImVec2(8.0f, 3.0f));
+        float tw = std::max(80.0f, (totalW - 22.0f) * 0.5f);
+        if (UI::OutlineButton("Event Bank & Cue", ImVec2(tw, 22.0f), _narrowTab == 0)) _narrowTab = 0;
+        ImGui::SameLine(0.0f, 6.0f);
+        if (UI::OutlineButton("Audio Assets", ImVec2(tw, 22.0f), _narrowTab == 1)) _narrowTab = 1;
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+
+        const float innerBodyH = std::max(100.0f, bodyH - tabBarH);
+        if (_narrowTab == 0) {
+            const float listH = std::clamp(innerBodyH * 0.34f, 110.0f, 210.0f);
+            renderEventList(totalW, listH);
+            renderEventDesigner(totalW, std::max(120.0f, innerBodyH - listH));
+        } else {
+            renderAssetLibrary(totalW, innerBodyH);
+        }
+    }
+
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
+/* [OLD CODE - Replaced by Fix-29 Game Engine Audio Asset & Event Bank Studio]
+// ============================================================================
 // AUDIO 4-BUS MIXER & STEREO GOLD WAVEFORM MONITOR (Ref #6)
 // ============================================================================
 void AudioPanel::RefreshAudioFiles() {
@@ -1282,5 +1981,6 @@ void AudioPanel::RenderImGui(
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
 }
+*/
 
 } // namespace Cogent::Editor::UI

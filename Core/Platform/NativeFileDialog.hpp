@@ -125,12 +125,66 @@ inline std::vector<std::string> PickFilesNative(const wchar_t* title = L"Select 
                 { L"All Supported Assets (*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.tga;*.wav;*.mp3;*.ogg)", L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg" },
                 { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj)", L"*.fbx;*.gltf;*.glb;*.obj" },
                 { L"Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp" },
-                { L"Audio Clips (*.wav;*.mp3;*.ogg)", L"*.wav;*.mp3;*.ogg" },
+                { L"Audio Clips (*.wav;*.mp3;*.ogg;*.flac)", L"*.wav;*.mp3;*.ogg;*.flac" },
                 { L"All Files (*.*)", L"*.*" }
             };
             pDialog->SetFileTypes(5, filters);
             pDialog->SetFileTypeIndex(1);
         }
+
+        if (SUCCEEDED(pDialog->Show(nullptr))) {
+            IShellItemArray* pItems = nullptr;
+            if (SUCCEEDED(pDialog->GetResults(&pItems)) && pItems) {
+                DWORD count = 0;
+                pItems->GetCount(&count);
+                for (DWORD i = 0; i < count; ++i) {
+                    IShellItem* pItem = nullptr;
+                    if (SUCCEEDED(pItems->GetItemAt(i, &pItem)) && pItem) {
+                        PWSTR pszPath = nullptr;
+                        if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                            std::string utf8 = WideToUtf8(pszPath);
+                            if (!utf8.empty()) results.push_back(std::move(utf8));
+                            CoTaskMemFree(pszPath);
+                        }
+                        pItem->Release();
+                    }
+                }
+                pItems->Release();
+            }
+        }
+        pDialog->Release();
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return results;
+}
+
+// [FIX-29] Native Windows Explorer Multi-File Audio Picker (*.wav;*.mp3;*.ogg;*.flac)
+inline std::vector<std::string> PickAudioFilesNative(const wchar_t* title = L"Import Audio Clip(s)", bool allowMultiSelect = true) {
+    std::vector<std::string> results;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    IFileOpenDialog* pDialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog));
+    if (SUCCEEDED(hr) && pDialog) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+            opts |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+            if (allowMultiSelect) opts |= FOS_ALLOWMULTISELECT;
+            pDialog->SetOptions(opts);
+        }
+        if (title) pDialog->SetTitle(title);
+
+        const COMDLG_FILTERSPEC filters[] = {
+            { L"Audio Clips (*.wav;*.mp3;*.ogg;*.flac)", L"*.wav;*.mp3;*.ogg;*.flac" },
+            { L"WAV Audio (*.wav)", L"*.wav" },
+            { L"MP3 Audio (*.mp3)", L"*.mp3" },
+            { L"OGG / FLAC (*.ogg;*.flac)", L"*.ogg;*.flac" },
+            { L"All Files (*.*)", L"*.*" }
+        };
+        pDialog->SetFileTypes(5, filters);
+        pDialog->SetFileTypeIndex(1);
 
         if (SUCCEEDED(pDialog->Show(nullptr))) {
             IShellItemArray* pItems = nullptr;
@@ -194,6 +248,7 @@ inline std::string PickFolderNative(const wchar_t* title = L"Select Asset Folder
 }
 #else
 inline std::vector<std::string> PickFilesNative(const wchar_t* = nullptr, bool = true, bool = false) { return {}; }
+inline std::vector<std::string> PickAudioFilesNative(const wchar_t* = nullptr, bool = true) { return {}; }
 inline std::string PickFolderNative(const wchar_t* = nullptr) { return {}; }
 #endif
 

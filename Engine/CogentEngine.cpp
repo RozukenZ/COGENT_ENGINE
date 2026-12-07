@@ -1386,6 +1386,17 @@ void CogentEngine::runAudioPhase8SelfTest() {
         b.audio.maxDistance = 16.0f;
     }
 
+    // [FIX-29] Verify Event-Driven Audio Bank (playEvent + true stereo peaks + JSON bank persistence)
+    bool evPlayed = audioEngine.playEvent("SFX_GoldChime", 0.35f, true, glm::vec3(1.0f, 0.0f, 1.0f));
+    bool bankSaved = audioEngine.saveEventBank("AudioAssets/audio_bank.json");
+    if (evPlayed && bankSaved && !audioEngine.getEventBank().empty()) {
+        LOG_INFO("[TEST-AUDIO] EVENT BANK PASS: Events=" + std::to_string(audioEngine.getEventBank().size())
+            + " | playEvent('SFX_GoldChime')=OK | StereoPeaksR=" + std::to_string(wf.peaksR.size()));
+    } else {
+        LOG_ERROR("[TEST-AUDIO] EVENT BANK FAIL: evPlayed=" + std::to_string(evPlayed)
+            + " bankSaved=" + std::to_string(bankSaved));
+    }
+
     // Also keep audio volume gentle during automated test
     editorUI.settings.masterVolume = 0.25f;
     editorUI.isPlaying = true;
@@ -4116,6 +4127,9 @@ void CogentEngine::mainLoop() {
         luauCtx.onSetAnimTime = [this](float t) { animationController.setTime(t); };
         luauCtx.onPlayAudio  = [this](const std::string& clip, float vol, bool sp, glm::vec3 pos) {
             return audioEngine.playOneShot(clip, AudioBusType::SFX, vol, sp, pos);
+        };
+        luauCtx.onPlayAudioEvent = [this](const std::string& evName, float volScale, bool hasPos, glm::vec3 pos) {
+            return audioEngine.playEvent(evName, volScale, hasPos, pos);
         };
         luauCtx.onSpawnVFX   = [this](const std::string& fx, glm::vec3 pos, uint32_t count) {
             if (vfxSystem) vfxSystem->triggerBurst(fx, pos, count);

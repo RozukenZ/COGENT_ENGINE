@@ -415,6 +415,8 @@ void BlueprintRuntime::executeNode(Instance& inst, const EditorNode& node, Bluep
         ctx.onToast(inVal(1).s, inVal(2).s, 0);
     } else if (t == "audio.play") {
         LOG_INFO("[BP Audio] PlaySound('" + inVal(1).s + "', vol=" + std::to_string(inVal(2).f) + ")");
+    } else if (t == "audio.play_event") {
+        LOG_INFO("[BP Audio] PlayEvent('" + inVal(1).s + "', volScale=" + std::to_string(inVal(3).f) + ")");
     } else if (t == "vfx.spawn") {
         LOG_INFO("[BP VFX] SpawnVFX('" + inVal(1).s + "')");
     }

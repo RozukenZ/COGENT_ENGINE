@@ -28,6 +28,15 @@ private:
     bool                        _previewLoop = false;
     int                         _previewBusIdx = 1; // 1=SFX
 
+    // [FIX-29] Event-Driven Audio Asset & Event Bank Studio State
+    int                         _selectedEventIdx = 0;
+    bool                        _showBusStrip     = true;
+    int                         _narrowTab        = 0; // 0=Events & Designer, 1=Asset Library (when docked narrow)
+    char                        _assetSearch[64]  = {};
+    char                        _eventSearch[64]  = {};
+    char                        _renameBuf[64]    = {};
+    int                         _renameSyncedIdx  = -1;
+
     void RefreshAudioFiles();
     void SelectClip(const std::string& path, Cogent::Audio::AudioEngine& engine);
 };

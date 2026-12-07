@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "name": "SFX_GoldChime",
+      "bus": "SFX",
+      "volume": 0.900,
+      "pitch": 1.000,
+      "pitchVariance": 0.060,
+      "loop": false,
+      "spatial3D": true,
+      "minDistance": 1.500,
+      "maxDistance": 18.000,
+      "cooldownSec": 0.000,
+      "triggerTag": "Manual / Luau",
+      "clips": ["AudioAssets/GoldChime_SFX.wav"]
+    },
+    {
+      "name": "BGM_AmbientPad",
+      "bus": "Music",
+      "volume": 0.700,
+      "pitch": 1.000,
+      "pitchVariance": 0.000,
+      "loop": true,
+      "spatial3D": false,
+      "minDistance": 1.500,
+      "maxDistance": 18.000,
+      "cooldownSec": 0.000,
+      "triggerTag": "OnAwake",
+      "clips": ["AudioAssets/AmbientPad_Music.wav"]
+    },
+    {
+      "name": "AMB_PulseBeacon",
+      "bus": "Ambient",
+      "volume": 0.800,
+      "pitch": 1.000,
+      "pitchVariance": 0.020,
+      "loop": true,
+      "spatial3D": true,
+      "minDistance": 1.500,
+      "maxDistance": 16.000,
+      "cooldownSec": 0.000,
+      "triggerTag": "Looping Ambient",
+      "clips": ["AudioAssets/PulseBeacon_3D.wav"]
+    },
+    {
+      "name": "UI_Click",
+      "bus": "UI",
+      "volume": 0.750,
+      "pitch": 1.000,
+      "pitchVariance": 0.030,
+      "loop": false,
+      "spatial3D": false,
+      "minDistance": 1.500,
+      "maxDistance": 18.000,
+      "cooldownSec": 0.000,
+      "triggerTag": "Manual / Luau",
+      "clips": ["AudioAssets/UI_Click.wav"]
+    }
+  ]
+}

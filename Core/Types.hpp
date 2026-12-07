@@ -475,11 +475,13 @@ struct PhysicsComponent {
 };
 
 // [PHASE 8] 3D Spatial Audio Source Component (miniaudio)
+// [OLD CODE] enum class AudioBusType : int { Master = 0, SFX = 1, Music = 2, UI = 3 };
 enum class AudioBusType : int {
-    Master = 0,
-    SFX    = 1,
-    Music  = 2,
-    UI     = 3
+    Master  = 0,
+    SFX     = 1,
+    Music   = 2,
+    UI      = 3,
+    Ambient = 4
 };
 
 // [FIX-12] Per-Actor GPU Compute VFX Particle Emitter Component
@@ -503,6 +505,7 @@ struct VFXEmitterComponent {
 struct AudioSourceComponent {
     bool         enabled     = false;
     std::string  clipPath;
+    std::string  eventName;   // [FIX-29] Optional linked AudioEventCue name from Audio Bank
     AudioBusType bus         = AudioBusType::SFX;
     float        volume      = 0.85f;
     float        pitch       = 1.0f;

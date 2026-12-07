@@ -227,6 +227,8 @@ void TranspileCtx::emitNodeStmt(const EditorNode& node, std::ostringstream& out,
         out << ind << "Debug.toast(tostring(" << inE(1) << "), tostring(" << inE(2) << "))\n";
     } else if (t == "audio.play") {
         out << ind << "Audio.play(tostring(" << inE(1) << "), " << inE(2) << ")\n";
+    } else if (t == "audio.play_event") {
+        out << ind << "do local _p = " << inE(2) << "; Audio.playEvent(tostring(" << inE(1) << "), _p[1], _p[2], _p[3], " << inE(3) << ") end\n";
     } else if (t == "vfx.spawn") {
         out << ind << "do local _v = " << inE(2) << "; VFX.spawn(tostring(" << inE(1) << "), _v[1], _v[2], _v[3]) end\n";
     }

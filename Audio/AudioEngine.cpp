@@ -10,10 +10,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <random>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
@@ -66,6 +70,135 @@ std::string ResolveAudioPath(const std::string& input) {
     return input;
 }
 
+// [FIX-29] Minimal self-contained JSON helpers for AudioAssets/audio_bank.json
+std::string JsonEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        switch (c) {
+            case '\"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n";  break;
+            case '\r': out += "\\r";  break;
+            case '\t': out += "\\t";  break;
+            default:   out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+const char* AudioBusToString(AudioBusType b) {
+    switch (b) {
+        case AudioBusType::Master:  return "Master";
+        case AudioBusType::SFX:     return "SFX";
+        case AudioBusType::Music:   return "Music";
+        case AudioBusType::UI:      return "UI";
+        case AudioBusType::Ambient: return "Ambient";
+        default:                    return "SFX";
+    }
+}
+
+AudioBusType StringToAudioBus(const std::string& s) {
+    if (s == "Master")  return AudioBusType::Master;
+    if (s == "Music")   return AudioBusType::Music;
+    if (s == "UI")      return AudioBusType::UI;
+    if (s == "Ambient") return AudioBusType::Ambient;
+    return AudioBusType::SFX;
+}
+
+// Lightweight parser for our known audio_bank.json schema
+struct MiniJsonCursor {
+    const std::string& src;
+    size_t pos = 0;
+
+    void skipWs() {
+        while (pos < src.size() && (src[pos] == ' ' || src[pos] == '\t' || src[pos] == '\n' || src[pos] == '\r')) ++pos;
+    }
+    bool consume(char c) {
+        skipWs();
+        if (pos < src.size() && src[pos] == c) { ++pos; return true; }
+        return false;
+    }
+    bool peek(char c) {
+        skipWs();
+        return pos < src.size() && src[pos] == c;
+    }
+    bool parseString(std::string& out) {
+        skipWs();
+        if (pos >= src.size() || src[pos] != '\"') return false;
+        ++pos;
+        out.clear();
+        while (pos < src.size()) {
+            char c = src[pos++];
+            if (c == '\\' && pos < src.size()) {
+                char e = src[pos++];
+                if (e == 'n') out.push_back('\n');
+                else if (e == 'r') out.push_back('\r');
+                else if (e == 't') out.push_back('\t');
+                else out.push_back(e);
+            } else if (c == '\"') {
+                return true;
+            } else {
+                out.push_back(c);
+            }
+        }
+        return false;
+    }
+    bool parseNumber(float& out) {
+        skipWs();
+        size_t start = pos;
+        if (pos < src.size() && (src[pos] == '-' || src[pos] == '+')) ++pos;
+        while (pos < src.size() && ((src[pos] >= '0' && src[pos] <= '9') || src[pos] == '.' || src[pos] == 'e' || src[pos] == 'E' || src[pos] == '-' || src[pos] == '+')) {
+            if ((src[pos] == '-' || src[pos] == '+') && pos > start && src[pos - 1] != 'e' && src[pos - 1] != 'E') break;
+            ++pos;
+        }
+        if (pos == start) return false;
+        try { out = std::stof(src.substr(start, pos - start)); return true; } catch (...) { return false; }
+    }
+    bool parseBool(bool& out) {
+        skipWs();
+        if (src.compare(pos, 4, "true") == 0)  { pos += 4; out = true;  return true; }
+        if (src.compare(pos, 5, "false") == 0) { pos += 5; out = false; return true; }
+        return false;
+    }
+    void skipValue() {
+        skipWs();
+        if (pos >= src.size()) return;
+        if (src[pos] == '\"') { std::string tmp; parseString(tmp); return; }
+        if (src[pos] == '{') {
+            int depth = 0;
+            bool inStr = false;
+            while (pos < src.size()) {
+                char c = src[pos++];
+                if (c == '\\' && inStr && pos < src.size()) { ++pos; continue; }
+                if (c == '\"') inStr = !inStr;
+                else if (!inStr && c == '{') ++depth;
+                else if (!inStr && c == '}' && --depth == 0) break;
+            }
+            return;
+        }
+        if (src[pos] == '[') {
+            int depth = 0;
+            bool inStr = false;
+            while (pos < src.size()) {
+                char c = src[pos++];
+                if (c == '\\' && inStr && pos < src.size()) { ++pos; continue; }
+                if (c == '\"') inStr = !inStr;
+                else if (!inStr && c == '[') ++depth;
+                else if (!inStr && c == ']' && --depth == 0) break;
+            }
+            return;
+        }
+        while (pos < src.size() && src[pos] != ',' && src[pos] != '}' && src[pos] != ']') ++pos;
+    }
+};
+
+double NowSeconds() {
+    using clock = std::chrono::steady_clock;
+    static const auto t0 = clock::now();
+    return std::chrono::duration<double>(clock::now() - t0).count();
+}
+
 } // anonymous namespace
 
 struct AudioEngine::Impl {
@@ -80,9 +213,15 @@ struct AudioEngine::Impl {
 
     ma_engine        engine{};
     bool             initialized = false;
-    std::array<ma_sound_group, 4> busGroups{};
-    std::array<bool, 4>           busReady{ false, false, false, false };
-    std::array<BusChannelState, 4> busStates{};
+    // [OLD CODE] std::array<ma_sound_group, 4> busGroups{};
+    // [OLD CODE] std::array<bool, 4>           busReady{ false, false, false, false };
+    // [OLD CODE] std::array<BusChannelState, 4> busStates{};
+    std::array<ma_sound_group, AudioEngine::kNumBuses> busGroups{};
+    std::array<bool, AudioEngine::kNumBuses>           busReady{ false, false, false, false, false };
+    std::array<BusChannelState, AudioEngine::kNumBuses> busStates{};
+
+    std::vector<AudioEventCue> eventBank;
+    std::mt19937               rng{ 0xC06E47u };
 
     std::vector<ActiveVoice> playVoices;
     std::vector<ActiveVoice> oneShotVoices;
@@ -95,7 +234,7 @@ struct AudioEngine::Impl {
     float                     meterPhase = 0.0f;
 
     ma_sound_group* getGroupPtr(AudioBusType bus) {
-        int idx = std::clamp(static_cast<int>(bus), 0, 3);
+        int idx = std::clamp(static_cast<int>(bus), 0, AudioEngine::kNumBuses - 1);
         return busReady[idx] ? &busGroups[idx] : nullptr;
     }
 
@@ -103,7 +242,7 @@ struct AudioEngine::Impl {
         if (!initialized) return;
 
         bool anySolo = false;
-        for (int i = 1; i < 4; ++i) {
+        for (int i = 1; i < AudioEngine::kNumBuses; ++i) {
             if (busStates[i].solo) { anySolo = true; break; }
         }
 
@@ -111,14 +250,15 @@ struct AudioEngine::Impl {
         ma_engine_set_volume(&engine, masterGain);
         if (busReady[0]) ma_sound_group_set_volume(&busGroups[0], 1.0f);
 
-        const float cfgVols[4] = {
+        const float cfgVols[AudioEngine::kNumBuses] = {
             masterGain,
             std::clamp(settings.sfxVolume, 0.0f, 1.5f),
             std::clamp(settings.musicVolume, 0.0f, 1.5f),
-            std::clamp(settings.uiVolume, 0.0f, 1.5f)
+            std::clamp(settings.uiVolume, 0.0f, 1.5f),
+            std::clamp(settings.ambientVolume, 0.0f, 1.5f)
         };
 
-        for (int i = 1; i < 4; ++i) {
+        for (int i = 1; i < AudioEngine::kNumBuses; ++i) {
             if (!busReady[i]) continue;
             bool muted = busStates[i].muted || (anySolo && !busStates[i].solo);
             float g = muted ? 0.0f : cfgVols[i];
@@ -160,11 +300,11 @@ bool AudioEngine::init(uint32_t sampleRate) {
         }
     }
 
-    // Create 4 hierarchical mixing buses: Master (0), SFX (1), Music (2), UI (3)
+    // Create 5 hierarchical mixing buses: Master (0), SFX (1), Music (2), UI (3), Ambient (4)
     if (ma_sound_group_init(&impl->engine, 0, nullptr, &impl->busGroups[0]) == MA_SUCCESS) {
         impl->busReady[0] = true;
     }
-    for (int i = 1; i < 4; ++i) {
+    for (int i = 1; i < AudioEngine::kNumBuses; ++i) {
         ma_sound_group* parent = impl->busReady[0] ? &impl->busGroups[0] : nullptr;
         if (ma_sound_group_init(&impl->engine, 0, parent, &impl->busGroups[i]) == MA_SUCCESS) {
             impl->busReady[i] = true;
@@ -178,9 +318,11 @@ bool AudioEngine::init(uint32_t sampleRate) {
 
     impl->initialized = true;
     ensureStarterAudioAssets();
+    loadEventBank("AudioAssets/audio_bank.json");
 
     LOG_INFO("miniaudio 3D Spatial Audio Engine initialized (" + getBackendName() + ", "
-        + std::to_string(ma_engine_get_sample_rate(&impl->engine)) + " Hz, 4 Mixing Buses).");
+        + std::to_string(ma_engine_get_sample_rate(&impl->engine)) + " Hz, 5 Mixing Buses, "
+        + std::to_string(impl->eventBank.size()) + " Event Cues).");
     return true;
 }
 
@@ -195,7 +337,7 @@ void AudioEngine::shutdown() {
     }
     impl->oneShotVoices.clear();
 
-    for (int i = 3; i >= 0; --i) {
+    for (int i = AudioEngine::kNumBuses - 1; i >= 0; --i) {
         if (impl->busReady[i]) {
             ma_sound_group_uninit(&impl->busGroups[i]);
             impl->busReady[i] = false;
@@ -291,9 +433,27 @@ void AudioEngine::beginPlay(const std::vector<GameObject>& objects, const Cogent
 
     for (size_t i = 0; i < objects.size(); ++i) {
         const auto& obj = objects[i];
-        if (!obj.audio.enabled || !obj.audio.playOnAwake || obj.audio.clipPath.empty()) continue;
+        if (!obj.audio.enabled || !obj.audio.playOnAwake) continue;
 
-        std::string resolved = ResolveAudioPath(obj.audio.clipPath);
+        std::string chosenClip = obj.audio.clipPath;
+        float pitchVal = obj.audio.pitch;
+        if (!obj.audio.eventName.empty()) {
+            if (const auto* ev = findEvent(obj.audio.eventName)) {
+                if (!ev->clips.empty()) {
+                    size_t idx = (ev->clips.size() > 1)
+                        ? (impl->rng() % ev->clips.size())
+                        : 0;
+                    chosenClip = ev->clips[idx];
+                }
+                if (ev->pitchVariance > 1e-4f) {
+                    std::uniform_real_distribution<float> dist(-ev->pitchVariance, ev->pitchVariance);
+                    pitchVal = std::clamp(pitchVal + dist(impl->rng), 0.25f, 4.0f);
+                }
+            }
+        }
+        if (chosenClip.empty()) continue;
+
+        std::string resolved = ResolveAudioPath(chosenClip);
         if (!fs::exists(resolved)) continue;
 
         auto snd = std::make_unique<ma_sound>();
@@ -315,7 +475,8 @@ void AudioEngine::beginPlay(const std::vector<GameObject>& objects, const Cogent
 
         glm::vec3 pos(obj.model[3]);
         ma_sound_set_volume(snd.get(), std::clamp(obj.audio.volume, 0.0f, 2.0f));
-        ma_sound_set_pitch(snd.get(), std::clamp(obj.audio.pitch, 0.25f, 4.0f));
+        // [OLD CODE] ma_sound_set_pitch(snd.get(), std::clamp(obj.audio.pitch, 0.25f, 4.0f));
+        ma_sound_set_pitch(snd.get(), std::clamp(pitchVal, 0.25f, 4.0f));
         ma_sound_set_looping(snd.get(), obj.audio.loop ? MA_TRUE : MA_FALSE);
         ma_sound_set_spatialization_enabled(snd.get(), (obj.audio.spatial3D && settings.spatialAudio3D) ? MA_TRUE : MA_FALSE);
         ma_sound_set_position(snd.get(), pos.x, pos.y, pos.z);
@@ -365,7 +526,7 @@ void AudioEngine::update(
     ma_engine_listener_set_velocity(&impl->engine, 0, camVel.x, camVel.y, camVel.z);
 
     // 3. Update active Play-Mode 3D actor voices
-    float busActivity[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float busActivity[AudioEngine::kNumBuses] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 
     for (auto& v : impl->playVoices) {
         if (!v.sound) continue;
@@ -389,7 +550,7 @@ void AudioEngine::update(
                 float atten = (obj.audio.spatial3D && settings.spatialAudio3D)
                     ? std::clamp(1.0f - (dist - obj.audio.minDistance) / std::max(0.5f, obj.audio.maxDistance - obj.audio.minDistance), 0.12f, 1.0f)
                     : 1.0f;
-                int bIdx = std::clamp(static_cast<int>(obj.audio.bus), 0, 3);
+                int bIdx = std::clamp(static_cast<int>(obj.audio.bus), 0, AudioEngine::kNumBuses - 1);
                 busActivity[bIdx] = std::max(busActivity[bIdx], obj.audio.volume * atten);
             }
         }
@@ -399,23 +560,28 @@ void AudioEngine::update(
     impl->cleanupFinishedOneShots();
     for (const auto& v : impl->oneShotVoices) {
         if (v.sound && ma_sound_is_playing(v.sound.get())) {
-            int bIdx = std::clamp(static_cast<int>(v.bus), 0, 3);
+            int bIdx = std::clamp(static_cast<int>(v.bus), 0, AudioEngine::kNumBuses - 1);
             busActivity[bIdx] = std::max(busActivity[bIdx], v.baseVol);
         }
     }
     if (impl->previewSound && ma_sound_is_playing(impl->previewSound.get())) {
-        int bIdx = std::clamp(static_cast<int>(impl->previewBus), 0, 3);
+        int bIdx = std::clamp(static_cast<int>(impl->previewBus), 0, AudioEngine::kNumBuses - 1);
         busActivity[bIdx] = std::max(busActivity[bIdx], 0.85f);
     }
 
     // 5. Smooth VU Peak Meters per bus (respecting Mute/Solo & Master Volume)
     impl->meterPhase += deltaTime * 11.0f;
     float pulse = 0.82f + 0.18f * std::sin(impl->meterPhase);
-    const float cfgVols[4] = { settings.masterVolume, settings.sfxVolume, settings.musicVolume, settings.uiVolume };
-    bool anySolo = impl->busStates[1].solo || impl->busStates[2].solo || impl->busStates[3].solo;
+    const float cfgVols[AudioEngine::kNumBuses] = {
+        settings.masterVolume, settings.sfxVolume, settings.musicVolume, settings.uiVolume, settings.ambientVolume
+    };
+    bool anySolo = false;
+    for (int i = 1; i < AudioEngine::kNumBuses; ++i) {
+        if (impl->busStates[i].solo) { anySolo = true; break; }
+    }
 
     float masterTarget = 0.0f;
-    for (int i = 1; i < 4; ++i) {
+    for (int i = 1; i < AudioEngine::kNumBuses; ++i) {
         bool muted = settings.audioMute || impl->busStates[0].muted || impl->busStates[i].muted || (anySolo && !impl->busStates[i].solo);
         float target = muted ? 0.0f : std::clamp(busActivity[i] * cfgVols[i] * pulse, 0.0f, 1.0f);
         float rate = (target > impl->busStates[i].peakLevel) ? 18.0f : 6.0f;
@@ -443,9 +609,18 @@ bool AudioEngine::playOneShot(
     AudioBusType bus,
     float volume,
     bool spatial3D,
-    const glm::vec3& worldPos
+    const glm::vec3& worldPos,
+    float pitch,
+    float minDistance,
+    float maxDistance
 ) {
     if (!impl->initialized) return false;
+
+    // [FIX-29] If caller passed an Event Cue name from the bank, route through playEvent!
+    if (findEvent(filepath) != nullptr) {
+        return playEvent(filepath, volume, spatial3D, worldPos);
+    }
+
     std::string resolved = ResolveAudioPath(filepath);
     if (!fs::exists(resolved)) {
         // Fallback to starter chime if clip name is symbolic (e.g. "SFX_Click")
@@ -462,9 +637,12 @@ bool AudioEngine::playOneShot(
     }
 
     ma_sound_set_volume(snd.get(), std::clamp(volume, 0.0f, 2.0f));
+    ma_sound_set_pitch(snd.get(), std::clamp(pitch, 0.25f, 4.0f));
     ma_sound_set_spatialization_enabled(snd.get(), spatial3D ? MA_TRUE : MA_FALSE);
     if (spatial3D) {
         ma_sound_set_position(snd.get(), worldPos.x, worldPos.y, worldPos.z);
+        ma_sound_set_min_distance(snd.get(), std::max(0.1f, minDistance));
+        ma_sound_set_max_distance(snd.get(), std::max(minDistance + 0.5f, maxDistance));
     }
     ma_sound_start(snd.get());
 
@@ -478,7 +656,317 @@ bool AudioEngine::playOneShot(
     return true;
 }
 
-bool AudioEngine::previewPlay(const std::string& filepath, AudioBusType bus, float volume, bool loop) {
+// ============================================================================
+// [FIX-29] EVENT-DRIVEN AUDIO BANK API (FMOD / Wwise / Unity Cue Architecture)
+// ============================================================================
+bool AudioEngine::playEvent(
+    const std::string& eventName,
+    float volumeScale,
+    bool hasWorldPos,
+    const glm::vec3& worldPos
+) {
+    if (!impl->initialized) return false;
+    AudioEventCue* cue = findEvent(eventName);
+    if (!cue || cue->clips.empty()) {
+        // Fallback: if eventName is actually a direct file path, still play it cleanly
+        std::string resolved = ResolveAudioPath(eventName);
+        if (fs::exists(resolved)) {
+            return playOneShot(resolved, AudioBusType::SFX, volumeScale, hasWorldPos, worldPos);
+        }
+        return false;
+    }
+
+    const double now = NowSeconds();
+    if (cue->cooldownSec > 0.0f && (now - cue->lastPlayedSec) < static_cast<double>(cue->cooldownSec)) {
+        return false; // Cooldown active
+    }
+
+    // Pick random variation clip (avoid immediate repeat when > 1 clip)
+    int clipIdx = 0;
+    if (cue->clips.size() > 1) {
+        std::uniform_int_distribution<int> d(0, static_cast<int>(cue->clips.size()) - 1);
+        clipIdx = d(impl->rng);
+        if (clipIdx == cue->lastClipIndex) {
+            clipIdx = (clipIdx + 1) % static_cast<int>(cue->clips.size());
+        }
+    }
+    cue->lastClipIndex = clipIdx;
+    cue->lastPlayedSec = now;
+
+    std::string resolved = ResolveAudioPath(cue->clips[static_cast<size_t>(clipIdx)]);
+    if (!fs::exists(resolved)) return false;
+
+    float finalPitch = cue->pitch;
+    if (cue->pitchVariance > 1e-4f) {
+        std::uniform_real_distribution<float> pd(-cue->pitchVariance, cue->pitchVariance);
+        finalPitch += pd(impl->rng);
+    }
+    finalPitch = std::clamp(finalPitch, 0.25f, 4.0f);
+    float finalVol = std::clamp(cue->volume * std::max(0.0f, volumeScale), 0.0f, 2.0f);
+    bool useSpatial = cue->spatial3D && hasWorldPos;
+
+    auto snd = std::make_unique<ma_sound>();
+    ma_uint32 flags = MA_SOUND_FLAG_DECODE;
+    if (!useSpatial) flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
+
+    if (ma_sound_init_from_file(&impl->engine, resolved.c_str(), flags, impl->getGroupPtr(cue->bus), nullptr, snd.get()) != MA_SUCCESS) {
+        return false;
+    }
+
+    ma_sound_set_volume(snd.get(), finalVol);
+    ma_sound_set_pitch(snd.get(), finalPitch);
+    ma_sound_set_looping(snd.get(), MA_FALSE); // One-shot event trigger (looping actors use AudioSourceComponent)
+    ma_sound_set_spatialization_enabled(snd.get(), useSpatial ? MA_TRUE : MA_FALSE);
+    if (useSpatial) {
+        ma_sound_set_position(snd.get(), worldPos.x, worldPos.y, worldPos.z);
+        ma_sound_set_min_distance(snd.get(), std::max(0.1f, cue->minDistance));
+        ma_sound_set_max_distance(snd.get(), std::max(cue->minDistance + 0.5f, cue->maxDistance));
+    }
+    ma_sound_start(snd.get());
+
+    Impl::ActiveVoice v{};
+    v.actorIndex = -1;
+    v.bus        = cue->bus;
+    v.baseVol    = finalVol;
+    v.spatial3D  = useSpatial;
+    v.sound      = std::move(snd);
+    impl->oneShotVoices.push_back(std::move(v));
+    return true;
+}
+
+std::vector<AudioEventCue>& AudioEngine::getEventBank() {
+    return impl->eventBank;
+}
+
+const std::vector<AudioEventCue>& AudioEngine::getEventBank() const {
+    return impl->eventBank;
+}
+
+AudioEventCue* AudioEngine::findEvent(const std::string& eventName) {
+    for (auto& e : impl->eventBank) {
+        if (e.name == eventName) return &e;
+    }
+    return nullptr;
+}
+
+const AudioEventCue* AudioEngine::findEvent(const std::string& eventName) const {
+    for (const auto& e : impl->eventBank) {
+        if (e.name == eventName) return &e;
+    }
+    return nullptr;
+}
+
+AudioEventCue& AudioEngine::createEvent(const std::string& baseName) {
+    std::string candidate = baseName.empty() ? "SFX_Event" : baseName;
+    if (findEvent(candidate) != nullptr) {
+        int n = 1;
+        while (findEvent(candidate + "_" + std::to_string(n)) != nullptr) ++n;
+        candidate += "_" + std::to_string(n);
+    }
+    AudioEventCue cue{};
+    cue.name = candidate;
+    impl->eventBank.push_back(std::move(cue));
+    return impl->eventBank.back();
+}
+
+bool AudioEngine::removeEvent(const std::string& eventName) {
+    auto it = std::remove_if(impl->eventBank.begin(), impl->eventBank.end(),
+        [&](const AudioEventCue& c) { return c.name == eventName; });
+    if (it == impl->eventBank.end()) return false;
+    impl->eventBank.erase(it, impl->eventBank.end());
+    return true;
+}
+
+bool AudioEngine::saveEventBank(const std::string& filepath) const {
+    try {
+        fs::path p(filepath);
+        if (p.has_parent_path()) fs::create_directories(p.parent_path());
+    } catch (...) {}
+
+    std::ofstream out(filepath, std::ios::trunc);
+    if (!out.is_open()) return false;
+
+    out << std::fixed << std::setprecision(3);
+    out << "{\n  \"version\": 1,\n  \"events\": [\n";
+    for (size_t i = 0; i < impl->eventBank.size(); ++i) {
+        const auto& e = impl->eventBank[i];
+        out << "    {\n";
+        out << "      \"name\": \"" << JsonEscape(e.name) << "\",\n";
+        out << "      \"bus\": \"" << AudioBusToString(e.bus) << "\",\n";
+        out << "      \"volume\": " << e.volume << ",\n";
+        out << "      \"pitch\": " << e.pitch << ",\n";
+        out << "      \"pitchVariance\": " << e.pitchVariance << ",\n";
+        out << "      \"loop\": " << (e.loop ? "true" : "false") << ",\n";
+        out << "      \"spatial3D\": " << (e.spatial3D ? "true" : "false") << ",\n";
+        out << "      \"minDistance\": " << e.minDistance << ",\n";
+        out << "      \"maxDistance\": " << e.maxDistance << ",\n";
+        out << "      \"cooldownSec\": " << e.cooldownSec << ",\n";
+        out << "      \"triggerTag\": \"" << JsonEscape(e.triggerTag) << "\",\n";
+        out << "      \"clips\": [";
+        for (size_t c = 0; c < e.clips.size(); ++c) {
+            if (c > 0) out << ", ";
+            out << "\"" << JsonEscape(e.clips[c]) << "\"";
+        }
+        out << "]\n";
+        out << "    }" << (i + 1 < impl->eventBank.size() ? "," : "") << "\n";
+    }
+    out << "  ]\n}\n";
+    return out.good();
+}
+
+bool AudioEngine::loadEventBank(const std::string& filepath) {
+    impl->eventBank.clear();
+
+    auto seedDefaults = [&]() {
+        AudioEventCue e1{};
+        e1.name = "SFX_GoldChime";
+        e1.clips = { "AudioAssets/GoldChime_SFX.wav" };
+        e1.bus = AudioBusType::SFX;
+        e1.volume = 0.90f;
+        e1.pitch = 1.0f;
+        e1.pitchVariance = 0.06f;
+        e1.spatial3D = true;
+        e1.triggerTag = "Manual / Luau";
+        impl->eventBank.push_back(std::move(e1));
+
+        AudioEventCue e2{};
+        e2.name = "BGM_AmbientPad";
+        e2.clips = { "AudioAssets/AmbientPad_Music.wav" };
+        e2.bus = AudioBusType::Music;
+        e2.volume = 0.70f;
+        e2.pitch = 1.0f;
+        e2.pitchVariance = 0.0f;
+        e2.loop = true;
+        e2.spatial3D = false;
+        e2.triggerTag = "OnAwake";
+        impl->eventBank.push_back(std::move(e2));
+
+        AudioEventCue e3{};
+        e3.name = "AMB_PulseBeacon";
+        e3.clips = { "AudioAssets/PulseBeacon_3D.wav" };
+        e3.bus = AudioBusType::Ambient;
+        e3.volume = 0.80f;
+        e3.pitch = 1.0f;
+        e3.pitchVariance = 0.02f;
+        e3.loop = true;
+        e3.spatial3D = true;
+        e3.minDistance = 1.5f;
+        e3.maxDistance = 16.0f;
+        e3.triggerTag = "Looping Ambient";
+        impl->eventBank.push_back(std::move(e3));
+
+        AudioEventCue e4{};
+        e4.name = "UI_Click";
+        e4.clips = { "AudioAssets/UI_Click.wav" };
+        e4.bus = AudioBusType::UI;
+        e4.volume = 0.75f;
+        e4.pitch = 1.0f;
+        e4.pitchVariance = 0.03f;
+        e4.spatial3D = false;
+        e4.triggerTag = "Manual / Luau";
+        impl->eventBank.push_back(std::move(e4));
+    };
+
+    if (!fs::exists(filepath)) {
+        seedDefaults();
+        saveEventBank(filepath);
+        return true;
+    }
+
+    std::ifstream in(filepath);
+    if (!in.is_open()) {
+        seedDefaults();
+        return false;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+
+    MiniJsonCursor cur{ content, 0 };
+    if (!cur.consume('{')) { seedDefaults(); return false; }
+
+    while (cur.pos < content.size()) {
+        if (cur.consume('}')) break;
+        std::string key;
+        if (!cur.parseString(key)) break;
+        if (!cur.consume(':')) break;
+
+        if (key == "events" && cur.consume('[')) {
+            while (cur.pos < content.size()) {
+                if (cur.consume(']')) break;
+                if (cur.consume('{')) {
+                    AudioEventCue ev{};
+                    while (cur.pos < content.size()) {
+                        if (cur.consume('}')) break;
+                        std::string ek;
+                        if (!cur.parseString(ek)) break;
+                        if (!cur.consume(':')) break;
+                        if (ek == "name") cur.parseString(ev.name);
+                        else if (ek == "bus") { std::string b; cur.parseString(b); ev.bus = StringToAudioBus(b); }
+                        else if (ek == "volume") cur.parseNumber(ev.volume);
+                        else if (ek == "pitch") cur.parseNumber(ev.pitch);
+                        else if (ek == "pitchVariance") cur.parseNumber(ev.pitchVariance);
+                        else if (ek == "loop") cur.parseBool(ev.loop);
+                        else if (ek == "spatial3D") cur.parseBool(ev.spatial3D);
+                        else if (ek == "minDistance") cur.parseNumber(ev.minDistance);
+                        else if (ek == "maxDistance") cur.parseNumber(ev.maxDistance);
+                        else if (ek == "cooldownSec") cur.parseNumber(ev.cooldownSec);
+                        else if (ek == "triggerTag") cur.parseString(ev.triggerTag);
+                        else if (ek == "clips" && cur.consume('[')) {
+                            while (cur.pos < content.size()) {
+                                if (cur.consume(']')) break;
+                                std::string cp;
+                                if (cur.parseString(cp)) ev.clips.push_back(cp);
+                                cur.consume(',');
+                            }
+                        } else {
+                            cur.skipValue();
+                        }
+                        cur.consume(',');
+                    }
+                    if (!ev.name.empty()) impl->eventBank.push_back(std::move(ev));
+                } else {
+                    cur.skipValue();
+                }
+                cur.consume(',');
+            }
+        } else {
+            cur.skipValue();
+        }
+        cur.consume(',');
+    }
+
+    if (impl->eventBank.empty()) {
+        seedDefaults();
+        saveEventBank(filepath);
+    }
+    return true;
+}
+
+std::string AudioEngine::importAudioFile(const std::string& srcFilePath, const std::string& destDir) {
+    try {
+        fs::path src(srcFilePath);
+        if (!fs::exists(src) || !fs::is_regular_file(src)) return {};
+        fs::create_directories(destDir);
+        std::string stem = src.stem().string();
+        std::string ext  = src.extension().string();
+        fs::path dst = fs::path(destDir) / (stem + ext);
+        if (fs::exists(dst)) {
+            if (fs::equivalent(src, dst)) return dst.generic_string();
+            int n = 1;
+            while (fs::exists(fs::path(destDir) / (stem + "_" + std::to_string(n) + ext))) ++n;
+            dst = fs::path(destDir) / (stem + "_" + std::to_string(n) + ext);
+        }
+        fs::copy_file(src, dst, fs::copy_options::overwrite_existing);
+        LOG_INFO("AudioEngine: Imported audio clip -> " + dst.generic_string());
+        return dst.generic_string();
+    } catch (const std::exception& e) {
+        LOG_ERROR(std::string("AudioEngine: Failed to import audio clip: ") + e.what());
+        return {};
+    }
+}
+
+bool AudioEngine::previewPlay(const std::string& filepath, AudioBusType bus, float volume, bool loop, float pitch) {
     if (!impl->initialized) return false;
     previewStop();
 
@@ -490,6 +978,7 @@ bool AudioEngine::previewPlay(const std::string& filepath, AudioBusType bus, flo
         return false;
     }
     ma_sound_set_volume(snd.get(), std::clamp(volume, 0.0f, 2.0f));
+    ma_sound_set_pitch(snd.get(), std::clamp(pitch, 0.25f, 4.0f));
     ma_sound_set_looping(snd.get(), loop ? MA_TRUE : MA_FALSE);
     ma_sound_start(snd.get());
 
@@ -531,7 +1020,9 @@ WaveformData AudioEngine::extractWaveformPeaks(const std::string& filepath, int 
     std::string resolved = ResolveAudioPath(filepath);
     if (!fs::exists(resolved)) return out;
 
-    ma_decoder_config decCfg = ma_decoder_config_init(ma_format_f32, 1, 0);
+    // [FIX-29] Decode native channel count so stereo files produce true L & R peak arrays (zero fake sin/cos!)
+    // [OLD CODE] ma_decoder_config decCfg = ma_decoder_config_init(ma_format_f32, 1, 0);
+    ma_decoder_config decCfg = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder decoder{};
     if (ma_decoder_init_file(resolved.c_str(), &decCfg, &decoder) != MA_SUCCESS) {
         return out;
@@ -540,44 +1031,56 @@ WaveformData AudioEngine::extractWaveformPeaks(const std::string& filepath, int 
     ma_uint64 totalFrames = 0;
     ma_decoder_get_length_in_pcm_frames(&decoder, &totalFrames);
     out.sampleRate = decoder.outputSampleRate;
-    out.channels   = decoder.outputChannels;
+    out.channels   = std::max<uint32_t>(1, decoder.outputChannels);
     out.durationSec = (out.sampleRate > 0) ? (static_cast<float>(totalFrames) / static_cast<float>(out.sampleRate)) : 0.0f;
 
-    std::vector<float> allSamples;
-    allSamples.reserve(static_cast<size_t>(std::min<ma_uint64>(totalFrames, 48000ULL * 30ULL)));
-    float chunk[2048];
+    const uint32_t ch = out.channels;
+    const size_t maxFrames = 48000ULL * 30ULL;
+    std::vector<float> samplesL;
+    std::vector<float> samplesR;
+    samplesL.reserve(static_cast<size_t>(std::min<ma_uint64>(totalFrames, maxFrames)));
+    if (ch >= 2) samplesR.reserve(samplesL.capacity());
+
+    std::vector<float> chunk(2048 * ch);
     ma_uint64 framesRead = 0;
-    while (ma_decoder_read_pcm_frames(&decoder, chunk, 2048, &framesRead) == MA_SUCCESS && framesRead > 0) {
-        allSamples.insert(allSamples.end(), chunk, chunk + framesRead);
-        if (allSamples.size() >= 48000ULL * 30ULL) break; // Cap preview decode at 30s for instant UI
+    while (ma_decoder_read_pcm_frames(&decoder, chunk.data(), 2048, &framesRead) == MA_SUCCESS && framesRead > 0) {
+        for (ma_uint64 f = 0; f < framesRead; ++f) {
+            samplesL.push_back(chunk[static_cast<size_t>(f * ch)]);
+            if (ch >= 2) samplesR.push_back(chunk[static_cast<size_t>(f * ch + 1)]);
+        }
+        if (samplesL.size() >= maxFrames) break;
     }
     ma_decoder_uninit(&decoder);
 
     out.peaks.assign(static_cast<size_t>(numBars), 0.0f);
-    if (!allSamples.empty()) {
+    if (ch >= 2) out.peaksR.assign(static_cast<size_t>(numBars), 0.0f);
+    if (!samplesL.empty()) {
         float maxPeak = 0.001f;
         for (int b = 0; b < numBars; ++b) {
-            size_t i0 = (static_cast<size_t>(b) * allSamples.size()) / static_cast<size_t>(numBars);
-            size_t i1 = (static_cast<size_t>(b + 1) * allSamples.size()) / static_cast<size_t>(numBars);
-            float p = 0.0f;
+            size_t i0 = (static_cast<size_t>(b) * samplesL.size()) / static_cast<size_t>(numBars);
+            size_t i1 = (static_cast<size_t>(b + 1) * samplesL.size()) / static_cast<size_t>(numBars);
+            float pL = 0.0f, pR = 0.0f;
             for (size_t i = i0; i < i1; ++i) {
-                p = std::max(p, std::abs(allSamples[i]));
+                pL = std::max(pL, std::abs(samplesL[i]));
+                if (ch >= 2) pR = std::max(pR, std::abs(samplesR[i]));
             }
-            out.peaks[b] = p;
-            maxPeak = std::max(maxPeak, p);
+            out.peaks[b] = pL;
+            if (ch >= 2) out.peaksR[b] = pR;
+            maxPeak = std::max(maxPeak, std::max(pL, pR));
         }
-        for (float& p : out.peaks) p = std::clamp(p / maxPeak, 0.0f, 1.0f);
+        for (float& p : out.peaks)  p = std::clamp(p / maxPeak, 0.0f, 1.0f);
+        for (float& p : out.peaksR) p = std::clamp(p / maxPeak, 0.0f, 1.0f);
         out.valid = true;
     }
     return out;
 }
 
 BusChannelState& AudioEngine::getBusState(int busIdx) {
-    return impl->busStates[std::clamp(busIdx, 0, 3)];
+    return impl->busStates[std::clamp(busIdx, 0, AudioEngine::kNumBuses - 1)];
 }
 
 const BusChannelState& AudioEngine::getBusState(int busIdx) const {
-    return impl->busStates[std::clamp(busIdx, 0, 3)];
+    return impl->busStates[std::clamp(busIdx, 0, AudioEngine::kNumBuses - 1)];
 }
 
 size_t AudioEngine::getActiveVoiceCount() const {

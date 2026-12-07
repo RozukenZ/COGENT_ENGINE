@@ -200,6 +200,8 @@ private:
               { InExec("Exec"), InStr("Title", "Blueprint Event"), InStr("Detail", "Triggered"), OutExec("Exec") } },
             { "audio.play", "Play Sound", "Audio / VFX / Debug", "Plays an audio clip (Spatial 3D ready in Fase 8).", NodeHeaderKind::ACTION,
               { InExec("Exec"), InStr("Clip", "SFX_Click"), InFloat("Volume", 1.0f), OutExec("Exec") } },
+            { "audio.play_event", "Play Audio Event", "Audio / VFX / Debug", "Triggers a named AudioEventCue from Audio Asset & Event Bank.", NodeHeaderKind::ACTION,
+              { InExec("Exec"), InStr("Event", "SFX_GoldChime"), InVec3("Position", 0.0f, 0.0f, 0.0f), InFloat("VolumeScale", 1.0f), OutExec("Exec") } },
             { "vfx.spawn", "Spawn VFX", "Audio / VFX / Debug", "Spawns a particle burst (GPU VFX ready in Fase 9).", NodeHeaderKind::ACTION,
               { InExec("Exec"), InStr("Effect", "GoldSparks"), InVec3("Position", 0.0f, 0.0f, 1.0f), OutExec("Exec") } },
 

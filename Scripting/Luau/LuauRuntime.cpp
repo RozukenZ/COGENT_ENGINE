@@ -362,6 +362,37 @@ int l_audio_play(lua_State* L) {
     return 0;
 }
 
+// [FIX-29] Audio.playEvent(eventName) | Audio.playEvent(eventName, volScale) | Audio.playEvent(eventName, x, y, z [, volScale])
+int l_audio_playEvent(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* evName = luaL_optstring(L, 1, "SFX_GoldChime");
+    int top = lua_gettop(L);
+    bool hasPos = false;
+    glm::vec3 pos(0.0f);
+    float volScale = 1.0f;
+
+    if (top >= 4) {
+        hasPos = true;
+        pos.x = static_cast<float>(luaL_checknumber(L, 2));
+        pos.y = static_cast<float>(luaL_checknumber(L, 3));
+        pos.z = static_cast<float>(luaL_checknumber(L, 4));
+        if (top >= 5) volScale = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+    } else if (top == 2) {
+        volScale = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    }
+
+    bool ok = false;
+    if (ctx && ctx->onPlayAudioEvent) {
+        ok = ctx->onPlayAudioEvent(evName, volScale, hasPos, pos);
+    } else if (ctx && ctx->onPlayAudio) {
+        ok = ctx->onPlayAudio(evName, volScale, hasPos, pos);
+    } else {
+        LOG_INFO("[Luau Audio] PlayEvent('" + std::string(evName) + "', volScale=" + std::to_string(volScale) + ")");
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
 int l_vfx_spawn(lua_State* L) {
     LuauExecContext* ctx = GetActiveCtx(L);
     const char* fx = luaL_optstring(L, 1, "GoldSparks");
@@ -569,8 +600,9 @@ void LuauRuntime::init() {
     lua_pop(L, 1);
 
     static const luaL_Reg audioLib[] = {
-        { "play",  l_audio_play },
-        { nullptr, nullptr }
+        { "play",      l_audio_play },
+        { "playEvent", l_audio_playEvent },
+        { nullptr,     nullptr }
     };
     luaL_register(L, "Audio", audioLib);
     lua_pop(L, 1);

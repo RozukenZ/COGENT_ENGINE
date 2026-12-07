@@ -651,15 +651,79 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
         if (curObj.audio.enabled) {
             if (Cogent::UI::ComponentCardBegin("CompAudio", Icons::Audio, "Audio Source 3D", &curObj.audio.enabled, nullptr, true)) {
                 if (Cogent::UI::BeginPropertyTable("##AudTbl")) {
+                    // [FIX-29] Event Cue Picker directly from Audio Asset & Event Bank
+                    if (audioEngine) {
+                        Cogent::UI::PropertyRow("Event Cue");
+                        const char* curEvLbl = curObj.audio.eventName.empty() ? "(Custom Clip)" : curObj.audio.eventName.c_str();
+                        if (ImGui::BeginCombo("##AudEvCue", curEvLbl)) {
+                            if (ImGui::Selectable("(None / Custom Clip)", curObj.audio.eventName.empty())) {
+                                curObj.audio.eventName.clear();
+                                sceneDirty = true;
+                            }
+                            for (const auto& ev : audioEngine->getEventBank()) {
+                                bool sel = (curObj.audio.eventName == ev.name);
+                                if (ImGui::Selectable(ev.name.c_str(), sel)) {
+                                    curObj.audio.eventName   = ev.name;
+                                    if (!ev.clips.empty()) curObj.audio.clipPath = ev.clips[0];
+                                    curObj.audio.bus         = ev.bus;
+                                    curObj.audio.volume      = ev.volume;
+                                    curObj.audio.pitch       = ev.pitch;
+                                    curObj.audio.loop        = ev.loop;
+                                    curObj.audio.spatial3D   = ev.spatial3D;
+                                    curObj.audio.minDistance = ev.minDistance;
+                                    curObj.audio.maxDistance = ev.maxDistance;
+                                    sceneDirty = true;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                    }
+
+                    Cogent::UI::PropertyRow("Clip");
+                    std::string clipDisp = curObj.audio.clipPath.empty()
+                        ? "(None)"
+                        : std::filesystem::path(curObj.audio.clipPath).filename().string();
+                    ImGui::TextColored(C::TextSecondary, "%s", clipDisp.c_str());
+
+                    Cogent::UI::PropertyRow("Bus");
+                    const char* busOpts[5] = { "Master", "SFX", "Music", "UI", "Ambient" };
+                    int bIdx = std::clamp(static_cast<int>(curObj.audio.bus), 0, 4);
+                    if (ImGui::Combo("##AudBus", &bIdx, busOpts, 5)) {
+                        curObj.audio.bus = static_cast<AudioBusType>(bIdx);
+                        sceneDirty = true;
+                    }
+
                     Cogent::UI::PropertyRow("Volume");
-                    Cogent::UI::GoldSliderFloat("##AudVol", &curObj.audio.volume, 0.0f, 1.0f, "%.2f");
+                    if (Cogent::UI::GoldSliderFloat("##AudVol", &curObj.audio.volume, 0.0f, 1.5f, "%.2f")) sceneDirty = true;
                     Cogent::UI::PropertyRow("Pitch");
-                    Cogent::UI::GoldSliderFloat("##AudPit", &curObj.audio.pitch, 0.25f, 2.5f, "%.2f");
+                    if (Cogent::UI::GoldSliderFloat("##AudPit", &curObj.audio.pitch, 0.25f, 2.5f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Play On Awake");
+                    if (Cogent::UI::ToggleSwitch("##AudAwk", &curObj.audio.playOnAwake)) sceneDirty = true;
                     Cogent::UI::PropertyRow("Loop");
-                    Cogent::UI::ToggleSwitch("##AudLp", &curObj.audio.loop);
+                    if (Cogent::UI::ToggleSwitch("##AudLp", &curObj.audio.loop)) sceneDirty = true;
                     Cogent::UI::PropertyRow("Spatial 3D");
-                    Cogent::UI::ToggleSwitch("##Aud3D", &curObj.audio.spatial3D);
+                    if (Cogent::UI::ToggleSwitch("##Aud3D", &curObj.audio.spatial3D)) sceneDirty = true;
+                    if (curObj.audio.spatial3D) {
+                        Cogent::UI::PropertyRow("Min / Max Dist");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        float d[2] = { curObj.audio.minDistance, curObj.audio.maxDistance };
+                        if (ImGui::DragFloat2("##AudDist", d, 0.25f, 0.1f, 150.0f, "%.1f m")) {
+                            curObj.audio.minDistance = std::max(0.1f, d[0]);
+                            curObj.audio.maxDistance = std::max(curObj.audio.minDistance + 0.5f, d[1]);
+                            sceneDirty = true;
+                        }
+                    }
                     Cogent::UI::EndPropertyTable();
+                }
+                if (audioEngine && (!curObj.audio.eventName.empty() || !curObj.audio.clipPath.empty())) {
+                    if (Cogent::UI::OutlineButton("Test Audio", ImVec2(-FLT_MIN, 24.0f), true)) {
+                        glm::vec3 pos(curObj.model[3]);
+                        if (!curObj.audio.eventName.empty()) {
+                            audioEngine->playEvent(curObj.audio.eventName, 1.0f, curObj.audio.spatial3D, pos);
+                        } else {
+                            audioEngine->playOneShot(curObj.audio.clipPath, curObj.audio.bus, curObj.audio.volume, curObj.audio.spatial3D, pos, curObj.audio.pitch);
+                        }
+                    }
                 }
             }
             Cogent::UI::ComponentCardEnd();

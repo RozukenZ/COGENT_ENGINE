@@ -125,6 +125,7 @@ struct EngineSettings {
     float sfxVolume        = 0.90f;
     float musicVolume      = 0.70f;
     float uiVolume         = 0.65f;
+    float ambientVolume    = 0.75f; // [FIX-29] Dedicated Ambient Bus volume (no longer misbound to uiVolume)
     int   audioSampleRate  = 1;     // 0=44100, 1=48000, 2=96000
     bool  spatialAudio3D   = true;
     float dopplerFactor    = 1.0f;
@@ -372,6 +373,8 @@ struct EngineSettings {
         out << "masterVolume=" << masterVolume << "\n";
         out << "sfxVolume=" << sfxVolume << "\n";
         out << "musicVolume=" << musicVolume << "\n";
+        out << "uiVolume=" << uiVolume << "\n";
+        out << "ambientVolume=" << ambientVolume << "\n";
         out << "enablePhysicsInPlay=" << (enablePhysicsInPlay ? 1 : 0) << "\n";
         out << "gravityZ=" << gravity[2] << "\n";
         out << "defaultRestitution=" << defaultRestitution << "\n";
@@ -443,6 +446,8 @@ struct EngineSettings {
                 else if (k == "masterVolume") masterVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
                 else if (k == "sfxVolume") sfxVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
                 else if (k == "musicVolume") musicVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
+                else if (k == "uiVolume") uiVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
+                else if (k == "ambientVolume") ambientVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
                 else if (k == "enablePhysicsInPlay") enablePhysicsInPlay = (std::stoi(v) != 0);
                 else if (k == "gravityZ") gravity[2] = std::stof(v);
                 else if (k == "defaultRestitution") defaultRestitution = std::clamp(std::stof(v), 0.0f, 0.98f);

@@ -86,7 +86,7 @@ public:
             if (!obj.scriptPath.empty()) {
                 out << "SCRIPT " << obj.scriptPath << "\n";
             }
-            if (obj.audio.enabled || !obj.audio.clipPath.empty()) {
+            if (obj.audio.enabled || !obj.audio.clipPath.empty() || !obj.audio.eventName.empty()) {
                 out << "AUDIO "
                     << (obj.audio.enabled ? 1 : 0) << " "
                     << static_cast<int>(obj.audio.bus) << " "
@@ -98,6 +98,9 @@ public:
                     << obj.audio.minDistance << " "
                     << obj.audio.maxDistance << " "
                     << (obj.audio.clipPath.empty() ? "-" : obj.audio.clipPath) << "\n";
+                if (!obj.audio.eventName.empty()) {
+                    out << "AUDIO_EVENT " << obj.audio.eventName << "\n";
+                }
             }
             if (obj.reflection.enabled || !obj.reflection.visibleInRT) {
                 out << "REFLECTION "
@@ -305,6 +308,10 @@ public:
                 current.audio.playOnAwake = (aw != 0);
                 current.audio.spatial3D   = (sp != 0);
                 if (cp != "-") current.audio.clipPath = cp;
+            } else if (tag == "AUDIO_EVENT" && hasCurrent) {
+                std::string ev;
+                std::getline(ss >> std::ws, ev);
+                current.audio.eventName = ev;
             } else if (tag == "REFLECTION" && hasCurrent) {
                 int en = 0, md = 0, rcv = 1, vis = 1;
                 ss >> en >> md >> current.reflection.intensity >> current.reflection.roughnessCutoff
