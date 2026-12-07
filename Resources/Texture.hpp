@@ -8,8 +8,8 @@
 // Inherit from StreamableResource to support streaming
 class Texture : public Cogent::Resources::StreamableResource {
 public:
-    void load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const std::string& filepath);
-    bool loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const unsigned char* encodedData, size_t byteSize, const std::string& debugName);
+    void load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const std::string& filepath, bool isSRGB = true);
+    bool loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const unsigned char* encodedData, size_t byteSize, const std::string& debugName, bool isSRGB = true);
     void createSolidColor(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255);
     void cleanup(VkDevice device);
     bool isLoadedFromFallback() const { return isFallback; }

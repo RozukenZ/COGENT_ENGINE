@@ -3097,9 +3097,42 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
 
     frameInstanceScratch.reserve(visibleObjects.size() + gameObjects.size());
 
-    auto appendBuckets = [&](const std::vector<std::vector<const GameObject*>>& buckets, std::vector<DrawBatch>& outBatches) {
+    auto appendBuckets = [&](const std::vector<std::vector<const GameObject*>>& buckets, std::vector<DrawBatch>& outBatches, bool splitSubMeshes) {
         for (size_t m = 0; m < meshCount; ++m) {
             if (buckets[m].empty()) continue;
+
+            // [FIX-25] Multi-Material SubMesh Batching (Face / Hair / Body / Cloth each draw with their own MaterialID & Texture!)
+            if (splitSubMeshes && meshes[m].hasMultiSubMeshes()) {
+                const auto& subs = meshes[m].getSubMeshes();
+                const uint32_t defaultFirstMat = subs[0].materialID;
+                for (const auto& sub : subs) {
+                    if (sub.indexCount == 0) continue;
+                    uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
+                    if (firstIdx >= MAX_GPU_INSTANCES) break;
+
+                    uint32_t added = 0;
+                    for (const GameObject* o : buckets[m]) {
+                        if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
+                        // Respect explicit single-texture override if user dragged a custom texture onto the actor
+                        const bool userOverrodeMat = (o->materialID != 0 && o->materialID != defaultFirstMat && !o->albedoTexPath.empty() && o->albedoTexPath != subs[0].albedoTexPath);
+                        const uint32_t useMatId = userOverrodeMat ? o->materialID : sub.materialID;
+                        const auto& mat = assetRegistry.getMaterial(useMatId);
+                        GPUInstanceData inst{};
+                        inst.model        = o->model;
+                        inst.prevModel    = o->prevModel;
+                        inst.color        = o->color * mat.baseColorTint;
+                        inst.pbrParams    = glm::vec4(sub.metallic, sub.roughness, o->emissive, static_cast<float>(o->id));
+                        inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
+                        frameInstanceScratch.push_back(inst);
+                        ++added;
+                    }
+                    if (added > 0) {
+                        outBatches.push_back({ static_cast<int>(m), firstIdx, added, sub.firstIndex, sub.indexCount });
+                    }
+                }
+                continue;
+            }
+
             uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
             if (firstIdx >= MAX_GPU_INSTANCES) break;
 
@@ -3118,13 +3151,13 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                 ++added;
             }
             if (added > 0) {
-                outBatches.push_back({ static_cast<int>(m), firstIdx, added });
+                outBatches.push_back({ static_cast<int>(m), firstIdx, added, 0u, 0u });
             }
         }
     };
 
-    appendBuckets(gbufBuckets, gbufferBatches);
-    appendBuckets(shadBuckets, shadowBatches);
+    appendBuckets(gbufBuckets, gbufferBatches, true);
+    appendBuckets(shadBuckets, shadowBatches, false);
 
     lastGbufferDrawCalls = static_cast<uint32_t>(gbufferBatches.size());
     const uint32_t localLayers = (shadowPass) ? static_cast<uint32_t>(shadowPass->getActiveLocalLayerCount()) : 0u;
@@ -3195,7 +3228,7 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
     }
 
     // Refresh Bindless Texture Array descriptors across all frames-in-flight
-    if (res.texSlot > 0) {
+    if (res.texSlot > 0 || res.loadedTextureCount > 0) {
         for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
             assetRegistry.writeTextureArrayDescriptor(graphicsDevice.getDevice(), textureDescriptorSets[f], 0);
         }
@@ -3246,7 +3279,10 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
         selectedObjectIndex = newIdx;
         selectedObject = obj.getPushConstant();
 
-        std::string det = std::to_string(res.vertexCount) + " verts" + (res.loadedFromCache ? " (.cmesh cache)" : "");
+        std::string det = std::to_string(res.vertexCount) + " verts";
+        if (res.subMeshCount > 1) det += ", " + std::to_string(res.subMeshCount) + " materials";
+        if (res.loadedTextureCount > 0) det += ", " + std::to_string(res.loadedTextureCount) + " tex";
+        if (res.loadedFromCache) det += " (.cmesh)";
         if (autoRigged) det += " + Auto-Bone (" + std::to_string(obj.skeleton.bones.size()) + " bones)";
         editorUI.NotifyToast(autoRigged ? "Imported + Auto-Rigged" : "Imported 3D Asset", res.assetName + " (" + det + ")", 0);
     }
@@ -3263,7 +3299,7 @@ void CogentEngine::resolveLoadedSceneAssets() {
             );
             if (res.success) {
                 obj.meshID = res.meshID;
-                if (res.texSlot > 0) {
+                if (res.texSlot > 0 || res.loadedTextureCount > 0) {
                     if (obj.materialID == 0) obj.materialID = res.materialID;
                     anyTextureUpdated = true;
                 }
@@ -5541,10 +5577,10 @@ void CogentEngine::buildRenderGraph() {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
             gBufferPipeline.getPipelineLayout(), 1, 1, &textureDescriptorSets[currentFrame], 0, nullptr);
 
-        // [PHASE 1] GPU Instanced Batched Draw Calls (1 draw call per unique mesh!)
+        // [PHASE 1 + FIX-25] GPU Instanced Batched Draw Calls (supports Multi-Material SubMeshes!)
         for (const auto& batch : gbufferBatches) {
             if (batch.meshID >= 0 && batch.meshID < static_cast<int>(meshes.size()) && batch.instanceCount > 0) {
-                meshes[batch.meshID].drawInstanced(cmd, batch.instanceCount, batch.firstInstance);
+                meshes[batch.meshID].drawSubMeshInstanced(cmd, batch.firstIndex, batch.indexCount, batch.instanceCount, batch.firstInstance);
             }
         }
 

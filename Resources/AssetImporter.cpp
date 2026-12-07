@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
@@ -23,22 +24,196 @@ namespace fs = std::filesystem;
 namespace Cogent::Resources {
 
 namespace {
+    // [FIX-25] CMesh Cache Version 2: invalidates legacy single-material / anime vertex-color caches
+    // and stores full multi-material SubMesh ranges + per-SubMesh texture paths!
     struct CMeshCacheHeader {
-        char     magic[4]    = { 'C', 'M', 'S', 'H' };
-        uint32_t version     = 1;
-        uint64_t sourceSize  = 0;
-        int64_t  sourceMtime = 0;
-        uint32_t vertexCount = 0;
-        uint32_t indexCount  = 0;
+        char     magic[4]     = { 'C', 'M', 'S', 'H' };
+        uint32_t version      = 2;
+        uint64_t sourceSize   = 0;
+        int64_t  sourceMtime  = 0;
+        uint32_t vertexCount  = 0;
+        uint32_t indexCount   = 0;
+        uint32_t subMeshCount = 0;
         float    baseColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-        float    metallic    = 0.1f;
-        float    roughness   = 0.5f;
-        uint32_t texPathLen  = 0;
+        float    metallic     = 0.08f;
+        float    roughness    = 0.50f;
+        uint32_t texPathLen   = 0;
+    };
+
+    struct CMeshSubMeshDisk {
+        uint32_t firstIndex   = 0;
+        uint32_t indexCount   = 0;
+        float    baseColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        float    metallic     = 0.08f;
+        float    roughness    = 0.50f;
+        uint32_t nameLen      = 0;
+        uint32_t texPathLen   = 0;
+    };
+
+    std::string ToLowerStr(std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+
+    bool IsImageFileExt(const fs::path& p) {
+        std::string ext = ToLowerStr(p.extension().string());
+        return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp";
+    }
+
+    // [FIX-25] Reject non-albedo utility maps (LightMap, Normal, Ramp, Shadow, Mask, Metal, Rough, SDF)
+    bool IsUtilityNonAlbedoName(const std::string& rawName) {
+        std::string s = ToLowerStr(rawName);
+        static const char* kBadTokens[] = {
+            "lightmap", "_lm.", "_lm_", "normal", "_nrm", "_nor.", "_nor_", "bump",
+            "_ramp", "ramp_", "shadow", "_mask", "mask_", "_metal", "metalmap",
+            "_rough", "roughness", "_spec", "_ao.", "_ao_", "occlusion",
+            "emissive", "emission", "_ilm", "_sdf", "facemap", "face_map",
+            "_warm", "_cool", "_stocking", "detail_n", "_mra", "_orm", "_arm"
+        };
+        for (const char* tok : kBadTokens) {
+            if (s.find(tok) != std::string::npos) return true;
+        }
+        return false;
+    }
+
+    bool IsPreferredAlbedoName(const std::string& rawName) {
+        std::string s = ToLowerStr(rawName);
+        static const char* kGoodTokens[] = {
+            "_color", "color_", "_diffuse", "diffuse", "_diff", "_basecolor", "base_color",
+            "basecolor", "_albedo", "albedo", "_alb", "_col.", "_col_", "_d.", "_bc.", "_maintex"
+        };
+        for (const char* tok : kGoodTokens) {
+            if (s.find(tok) != std::string::npos) return true;
+        }
+        return false;
+    }
+
+    struct FolderTextureIndex {
+        std::vector<fs::path> allImages;
+        std::unordered_map<std::string, std::string> byFilenameLower; // "body_color.png" -> full path
+        std::unordered_map<std::string, std::string> byStemLower;     // "body_color" -> full path
+
+        void scan(const fs::path& modelDir) {
+            allImages.clear();
+            byFilenameLower.clear();
+            byStemLower.clear();
+
+            std::vector<fs::path> roots;
+            if (!modelDir.empty()) {
+                roots.push_back(modelDir);
+                // Also inspect common sibling texture directories (e.g. ../Textures, ../tex, ../Materials)
+                fs::path parent = modelDir.parent_path();
+                if (!parent.empty() && parent != modelDir) {
+                    const char* siblings[] = { "Textures", "textures", "Texture", "texture", "tex", "Tex", "Materials" };
+                    for (const char* sb : siblings) {
+                        std::error_code ec;
+                        if (fs::exists(parent / sb, ec) && fs::is_directory(parent / sb, ec)) {
+                            roots.push_back(parent / sb);
+                        }
+                    }
+                }
+            }
+
+            for (const auto& root : roots) {
+                std::error_code ec;
+                if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
+                auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+                auto end = fs::recursive_directory_iterator();
+                for (; !ec && it != end; it.increment(ec)) {
+                    if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
+                    std::error_code fEc;
+                    if (!it->is_regular_file(fEc)) continue;
+                    fs::path p = it->path();
+                    if (!IsImageFileExt(p)) continue;
+                    allImages.push_back(p);
+                    std::string fn = ToLowerStr(p.filename().string());
+                    std::string st = ToLowerStr(p.stem().string());
+                    if (byFilenameLower.find(fn) == byFilenameLower.end()) byFilenameLower[fn] = p.string();
+                    if (byStemLower.find(st) == byStemLower.end()) byStemLower[st] = p.string();
+                }
+            }
+        }
+
+        // Resolve an explicit texture path/URI from FBX/glTF/OBJ (handles Windows/Unix slashes & .tga -> .png swaps!)
+        std::string resolveHint(const fs::path& modelDir, const std::string& rawHint) const {
+            if (rawHint.empty()) return "";
+            std::string normalized = rawHint;
+            std::replace(normalized.begin(), normalized.end(), '\\', '/');
+            std::error_code ec;
+            fs::path p(normalized);
+            if (fs::exists(p, ec) && fs::is_regular_file(p, ec)) return p.string();
+            if (!modelDir.empty() && fs::exists(modelDir / p, ec) && fs::is_regular_file(modelDir / p, ec)) {
+                return (modelDir / p).string();
+            }
+            std::string fnLower = ToLowerStr(p.filename().string());
+            auto fit = byFilenameLower.find(fnLower);
+            if (fit != byFilenameLower.end()) return fit->second;
+
+            // Stem match handles e.g. FBX referencing "Hair_Color.tga" when disk has "Hair_Color.png"!
+            std::string stLower = ToLowerStr(p.stem().string());
+            auto sit = byStemLower.find(stLower);
+            if (sit != byStemLower.end()) return sit->second;
+
+            return "";
+        }
+
+        // Smart fuzzy match by material name (e.g. "Avatar_Hair_Mat" -> "Avatar_Hair_Color.png"), strictly rejecting LightMaps!
+        std::string resolveByMaterialName(const std::string& matName) const {
+            if (matName.empty() || allImages.empty()) return "";
+
+            // Tokenize material name into meaningful lowercase words (>= 3 chars, excluding generic words)
+            std::vector<std::string> tokens;
+            std::string cur;
+            for (char ch : matName) {
+                if (std::isalnum(static_cast<unsigned char>(ch))) {
+                    cur.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                } else {
+                    if (cur.size() >= 3) tokens.push_back(cur);
+                    cur.clear();
+                }
+            }
+            if (cur.size() >= 3) tokens.push_back(cur);
+
+            auto isGeneric = [](const std::string& w) {
+                return w == "mat" || w == "material" || w == "tex" || w == "texture" ||
+                       w == "avatar" || w == "char" || w == "character" || w == "model" ||
+                       w == "mesh" || w == "mi" || w == "inst" || w == "shader" || w == "default";
+            };
+
+            std::vector<std::string> keyTokens;
+            for (const auto& t : tokens) {
+                if (!isGeneric(t)) keyTokens.push_back(t);
+            }
+            if (keyTokens.empty()) keyTokens = tokens;
+            if (keyTokens.empty()) return "";
+
+            int bestScore = 0;
+            std::string bestPath;
+            for (const auto& img : allImages) {
+                std::string fn = ToLowerStr(img.filename().string());
+                if (IsUtilityNonAlbedoName(fn)) continue;
+                int score = 0;
+                int matchedKeyTokens = 0;
+                for (const auto& kt : keyTokens) {
+                    if (fn.find(kt) != std::string::npos) {
+                        score += 12 + static_cast<int>(kt.size());
+                        matchedKeyTokens++;
+                    }
+                }
+                if (matchedKeyTokens == 0) continue;
+                if (IsPreferredAlbedoName(fn)) score += 15;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestPath = img.string();
+                }
+            }
+            return bestPath;
+        }
     };
 
     std::string GetCacheFilePath(const std::string& sourcePath, float importScale) {
         std::hash<std::string> hasher;
-        size_t h = hasher(sourcePath + "@" + std::to_string(static_cast<int>(importScale * 100.0f)));
+        size_t h = hasher(sourcePath + "@v2@" + std::to_string(static_cast<int>(importScale * 100.0f)));
         char buf[64];
         snprintf(buf, sizeof(buf), ".cogent_cache/%016llx.cmesh", static_cast<unsigned long long>(h));
         return buf;
@@ -46,6 +221,7 @@ namespace {
 
     bool TryLoadCMeshCache(const std::string& sourcePath, float importScale,
                            std::vector<Vertex>& outVerts, std::vector<uint32_t>& outIndices,
+                           std::vector<Model::SubMesh>& outSubMeshes,
                            glm::vec4& outColor, float& outMetal, float& outRough, std::string& outTexPath) {
         try {
             if (!fs::exists(sourcePath)) return false;
@@ -57,12 +233,12 @@ namespace {
 
             CMeshCacheHeader hdr{};
             in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
-            if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 1) return false;
+            if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 2) return false;
 
             uint64_t curSize = static_cast<uint64_t>(fs::file_size(sourcePath));
             int64_t  curMtime = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
             if (hdr.sourceSize != curSize || hdr.sourceMtime != curMtime) return false;
-            if (hdr.vertexCount == 0 || hdr.indexCount == 0) return false;
+            if (hdr.vertexCount == 0 || hdr.indexCount == 0 || hdr.subMeshCount > 256) return false;
 
             outVerts.resize(hdr.vertexCount);
             outIndices.resize(hdr.indexCount);
@@ -71,6 +247,28 @@ namespace {
             if (hdr.texPathLen > 0 && hdr.texPathLen < 1024) {
                 outTexPath.resize(hdr.texPathLen);
                 in.read(outTexPath.data(), hdr.texPathLen);
+            }
+            outSubMeshes.clear();
+            outSubMeshes.reserve(hdr.subMeshCount);
+            for (uint32_t s = 0; s < hdr.subMeshCount; ++s) {
+                CMeshSubMeshDisk sd{};
+                in.read(reinterpret_cast<char*>(&sd), sizeof(sd));
+                if (!in || sd.nameLen > 512 || sd.texPathLen > 1024) return false;
+                Model::SubMesh sm{};
+                sm.firstIndex = sd.firstIndex;
+                sm.indexCount = sd.indexCount;
+                sm.baseColor  = glm::vec4(sd.baseColor[0], sd.baseColor[1], sd.baseColor[2], sd.baseColor[3]);
+                sm.metallic   = sd.metallic;
+                sm.roughness  = sd.roughness;
+                if (sd.nameLen > 0) {
+                    sm.name.resize(sd.nameLen);
+                    in.read(sm.name.data(), sd.nameLen);
+                }
+                if (sd.texPathLen > 0) {
+                    sm.albedoTexPath.resize(sd.texPathLen);
+                    in.read(sm.albedoTexPath.data(), sd.texPathLen);
+                }
+                outSubMeshes.push_back(std::move(sm));
             }
             if (!in) return false;
 
@@ -85,6 +283,7 @@ namespace {
 
     void SaveCMeshCache(const std::string& sourcePath, float importScale,
                         const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices,
+                        const std::vector<Model::SubMesh>& subMeshes,
                         const glm::vec4& color, float metal, float rough, const std::string& texPath) {
         try {
             if (verts.empty() || indices.empty() || !fs::exists(sourcePath)) return;
@@ -94,20 +293,36 @@ namespace {
             if (!out.is_open()) return;
 
             CMeshCacheHeader hdr{};
-            hdr.sourceSize  = static_cast<uint64_t>(fs::file_size(sourcePath));
-            hdr.sourceMtime = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
-            hdr.vertexCount = static_cast<uint32_t>(verts.size());
-            hdr.indexCount  = static_cast<uint32_t>(indices.size());
+            hdr.version      = 2;
+            hdr.sourceSize   = static_cast<uint64_t>(fs::file_size(sourcePath));
+            hdr.sourceMtime  = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
+            hdr.vertexCount  = static_cast<uint32_t>(verts.size());
+            hdr.indexCount   = static_cast<uint32_t>(indices.size());
+            hdr.subMeshCount = static_cast<uint32_t>(subMeshes.size());
             hdr.baseColor[0] = color.r; hdr.baseColor[1] = color.g; hdr.baseColor[2] = color.b; hdr.baseColor[3] = color.a;
-            hdr.metallic    = metal;
-            hdr.roughness   = rough;
-            hdr.texPathLen  = static_cast<uint32_t>(texPath.size());
+            hdr.metallic     = metal;
+            hdr.roughness    = rough;
+            hdr.texPathLen   = static_cast<uint32_t>(texPath.size());
 
             out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
             out.write(reinterpret_cast<const char*>(verts.data()), sizeof(Vertex) * verts.size());
             out.write(reinterpret_cast<const char*>(indices.data()), sizeof(uint32_t) * indices.size());
             if (!texPath.empty()) {
                 out.write(texPath.data(), texPath.size());
+            }
+            for (const auto& sm : subMeshes) {
+                CMeshSubMeshDisk sd{};
+                sd.firstIndex   = sm.firstIndex;
+                sd.indexCount   = sm.indexCount;
+                sd.baseColor[0] = sm.baseColor.r; sd.baseColor[1] = sm.baseColor.g;
+                sd.baseColor[2] = sm.baseColor.b; sd.baseColor[3] = sm.baseColor.a;
+                sd.metallic     = sm.metallic;
+                sd.roughness    = sm.roughness;
+                sd.nameLen      = static_cast<uint32_t>(sm.name.size());
+                sd.texPathLen   = static_cast<uint32_t>(sm.albedoTexPath.size());
+                out.write(reinterpret_cast<const char*>(&sd), sizeof(sd));
+                if (!sm.name.empty()) out.write(sm.name.data(), sm.name.size());
+                if (!sm.albedoTexPath.empty()) out.write(sm.albedoTexPath.data(), sm.albedoTexPath.size());
             }
         } catch (...) {}
     }
@@ -119,12 +334,15 @@ namespace {
         const unsigned char* embeddedData,
         size_t embeddedSize,
         const std::string& diskPath,
-        const std::string& label)
+        const std::string& label,
+        bool isSRGB = true)
     {
         if (embeddedData && embeddedSize > 0) {
+            uint32_t existing = registry.findTextureByPath(label);
+            if (existing != 0) return existing;
             auto tex = std::make_unique<Texture>();
             if (tex->loadFromMemory(device.getDevice(), device.getPhysicalDevice(), device.getCommandPool(), device.getGraphicsQueue(),
-                                    embeddedData, embeddedSize, label)) {
+                                    embeddedData, embeddedSize, label, isSRGB)) {
                 uint32_t slot = registry.registerTexture(label, label, tex->getImageView(), tex->getSampler());
                 loadedTextures.push_back(std::move(tex));
                 return slot;
@@ -134,7 +352,7 @@ namespace {
             uint32_t existing = registry.findTextureByPath(diskPath);
             if (existing != 0) return existing;
             auto tex = std::make_unique<Texture>();
-            tex->load(device.getDevice(), device.getPhysicalDevice(), device.getCommandPool(), device.getGraphicsQueue(), diskPath);
+            tex->load(device.getDevice(), device.getPhysicalDevice(), device.getCommandPool(), device.getGraphicsQueue(), diskPath, isSRGB);
             if (!tex->isLoadedFromFallback() && tex->getImageView() != VK_NULL_HANDLE) {
                 uint32_t slot = registry.registerTexture(fs::path(diskPath).filename().string(), diskPath, tex->getImageView(), tex->getSampler());
                 loadedTextures.push_back(std::move(tex));
@@ -142,6 +360,66 @@ namespace {
             }
         }
         return 0;
+    }
+
+    struct ImportedMaterialSlot {
+        std::string name;
+        glm::vec4   baseColor = glm::vec4(1.0f);
+        float       metallic  = 0.08f;
+        float       roughness = 0.50f;
+        uint32_t    texSlot   = 0;
+        uint32_t    materialID = 0;
+        std::string diskTexPath;
+        bool        usedEmbeddedTexture = false;
+    };
+
+    struct GeometryBucket {
+        std::vector<Vertex>   verts;
+        std::vector<uint32_t> indices;
+    };
+
+    // Flatten per-material geometry buckets into a single GPU vertex/index buffer with exact SubMesh ranges
+    void FlattenBucketsToModel(
+        const std::vector<ImportedMaterialSlot>& matSlots,
+        const std::vector<GeometryBucket>& buckets,
+        std::vector<Vertex>& outVerts,
+        std::vector<uint32_t>& outIndices,
+        std::vector<Model::SubMesh>& outSubMeshes)
+    {
+        outVerts.clear();
+        outIndices.clear();
+        outSubMeshes.clear();
+
+        size_t totalV = 0, totalI = 0;
+        for (const auto& b : buckets) { totalV += b.verts.size(); totalI += b.indices.size(); }
+        outVerts.reserve(totalV);
+        outIndices.reserve(totalI);
+
+        for (size_t bi = 0; bi < buckets.size(); ++bi) {
+            const auto& b = buckets[bi];
+            if (b.indices.empty()) continue;
+
+            uint32_t baseV = static_cast<uint32_t>(outVerts.size());
+            uint32_t firstI = static_cast<uint32_t>(outIndices.size());
+
+            outVerts.insert(outVerts.end(), b.verts.begin(), b.verts.end());
+            for (uint32_t idx : b.indices) {
+                outIndices.push_back(baseV + idx);
+            }
+
+            Model::SubMesh sm{};
+            sm.firstIndex = firstI;
+            sm.indexCount = static_cast<uint32_t>(b.indices.size());
+            if (bi < matSlots.size()) {
+                sm.materialID    = matSlots[bi].materialID;
+                sm.baseColor     = matSlots[bi].baseColor;
+                sm.metallic      = matSlots[bi].metallic;
+                sm.roughness     = matSlots[bi].roughness;
+                sm.name          = matSlots[bi].name;
+                sm.albedoTexPath = matSlots[bi].diskTexPath;
+            }
+            outSubMeshes.push_back(std::move(sm));
+        }
     }
 } // anonymous namespace
 
@@ -268,39 +546,62 @@ ImportResult AssetImporter::ImportMesh(
     if (existingId >= 0 && existingId < static_cast<int>(meshes.size())) {
         res.success = true;
         res.meshID = existingId;
-        res.materialID = 0;
+        const auto& subs = meshes[existingId].getSubMeshes();
+        res.subMeshCount = std::max<uint32_t>(1u, static_cast<uint32_t>(subs.size()));
+        res.materialID = subs.empty() ? 0u : subs[0].materialID;
+        res.vertexCount = static_cast<uint32_t>(meshes[existingId].getVertices().size());
+        res.indexCount  = static_cast<uint32_t>(meshes[existingId].getIndices().size());
         res.loadedFromCache = true;
         return res;
     }
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
+    std::vector<Model::SubMesh> subMeshes;
     glm::vec4 baseColor(1.0f);
-    float metallic = 0.12f;
-    float roughness = 0.45f;
+    float metallic = 0.08f;
+    float roughness = 0.50f;
     std::string albedoTexDiskPath;
     uint32_t albedoTexSlot = 0;
+    uint32_t loadedTexCount = 0;
     bool hasAnyNormal = false;
+    bool usedEmbeddedTextures = false;
 
     std::string ext = ToLowerExt(filepath);
     fs::path baseDir = fs::path(filepath).parent_path();
 
-    // 0. Try Fast Binary Cache (.cmesh) first!
-    if (TryLoadCMeshCache(filepath, importScale, vertices, indices, baseColor, metallic, roughness, albedoTexDiskPath)) {
+    // 0. Try Fast Binary Cache (.cmesh v2) first!
+    if (TryLoadCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath)) {
         res.loadedFromCache = true;
-        if (!albedoTexDiskPath.empty()) {
-            albedoTexSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, albedoTexDiskPath, albedoTexDiskPath);
+        for (auto& sm : subMeshes) {
+            if (!sm.albedoTexPath.empty()) {
+                uint32_t slot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, sm.albedoTexPath, sm.albedoTexPath, true);
+                if (slot != 0) {
+                    MaterialAsset ma{};
+                    ma.name = "M_" + (sm.name.empty() ? res.assetName : sm.name);
+                    ma.albedoTexIndex = slot;
+                    ma.baseColorTint = sm.baseColor;
+                    sm.materialID = registry.registerMaterial(ma);
+                    if (albedoTexSlot == 0) albedoTexSlot = slot;
+                    loadedTexCount++;
+                }
+            }
+        }
+        if (albedoTexSlot == 0 && !albedoTexDiskPath.empty()) {
+            albedoTexSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, albedoTexDiskPath, albedoTexDiskPath, true);
+            if (albedoTexSlot != 0) loadedTexCount++;
         }
         hasAnyNormal = true;
     }
     // ========================================================================
-    // 1. FBX LOADER (ufbx — Binary & ASCII, auto-converted to Z-up meters!)
+    // 1. FBX LOADER (ufbx — Multi-Material SubMeshes, PBR + Anime HSR Protection!)
     // ========================================================================
     else if (ext == ".fbx") {
         ufbx_load_opts opts{};
         opts.target_axes = ufbx_axes_right_handed_z_up;
         opts.target_unit_meters = 1.0f;
         opts.generate_missing_normals = true;
+        opts.use_blender_pbr_material = true; // [FIX-25] Unpack Blender/Unity/HSR PBR materials cleanly
 
         ufbx_error err{};
         ufbx_scene* scene = ufbx_load_file(filepath.c_str(), &opts, &err);
@@ -310,43 +611,194 @@ ImportResult AssetImporter::ImportMesh(
             return res;
         }
 
-        // Extract first PBR material + embedded/external diffuse texture if available
-        if (scene->materials.count > 0 && scene->materials.data[0]) {
-            const ufbx_material* m = scene->materials.data[0];
+        FolderTextureIndex texIndex;
+        texIndex.scan(baseDir);
+
+        // Extract ALL materials in scene with smart Albedo resolution + anti-LightMap protection
+        std::unordered_map<const ufbx_material*, size_t> matPtrToSlot;
+        std::vector<ImportedMaterialSlot> matSlots;
+        std::vector<GeometryBucket> buckets;
+
+        auto ensureDefaultSlot = [&]() -> size_t {
+            if (!matSlots.empty()) return 0;
+            ImportedMaterialSlot def{};
+            def.name = res.assetName + "_Default";
+            matSlots.push_back(def);
+            buckets.emplace_back();
+            return 0;
+        };
+
+        auto findBestUfbxAlbedoTexture = [](const ufbx_material* m) -> const ufbx_texture* {
+            if (!m) return nullptr;
+            auto isAcceptable = [](const ufbx_texture* t) -> bool {
+                if (!t) return false;
+                if (t->filename.length > 0 && IsUtilityNonAlbedoName(t->filename.data)) return false;
+                return true;
+            };
+            if (isAcceptable(m->pbr.base_color.texture)) return m->pbr.base_color.texture;
+            if (isAcceptable(m->fbx.diffuse_color.texture)) return m->fbx.diffuse_color.texture;
+            // Fallback: scan custom material texture properties (Unity _MainTex, _BaseMap, etc.)
+            for (size_t ti = 0; ti < m->textures.count; ++ti) {
+                const auto& mt = m->textures.data[ti];
+                if (!mt.texture) continue;
+                std::string prop = ToLowerStr(mt.material_prop.length > 0 ? mt.material_prop.data : "");
+                if (prop.find("maintex") != std::string::npos || prop.find("basemap") != std::string::npos ||
+                    prop.find("basecolor") != std::string::npos || prop.find("diffuse") != std::string::npos ||
+                    prop.find("albedo") != std::string::npos || prop.find("color") != std::string::npos) {
+                    if (isAcceptable(mt.texture)) return mt.texture;
+                }
+            }
+            if (m->pbr.base_color.texture) return m->pbr.base_color.texture;
+            if (m->fbx.diffuse_color.texture) return m->fbx.diffuse_color.texture;
+            return nullptr;
+        };
+
+        for (size_t mi = 0; mi < scene->materials.count; ++mi) {
+            const ufbx_material* m = scene->materials.data[mi];
+            if (!m) continue;
+            ImportedMaterialSlot slot{};
+            slot.name = (m->name.length > 0) ? std::string(m->name.data, m->name.length) : (res.assetName + "_Mat" + std::to_string(mi));
+
             if (m->pbr.base_color.has_value) {
-                baseColor = glm::vec4(
+                slot.baseColor = glm::vec4(
                     static_cast<float>(m->pbr.base_color.value_vec4.x),
                     static_cast<float>(m->pbr.base_color.value_vec4.y),
                     static_cast<float>(m->pbr.base_color.value_vec4.z),
                     1.0f
                 );
             } else if (m->fbx.diffuse_color.has_value) {
-                baseColor = glm::vec4(
+                slot.baseColor = glm::vec4(
                     static_cast<float>(m->fbx.diffuse_color.value_vec4.x),
                     static_cast<float>(m->fbx.diffuse_color.value_vec4.y),
                     static_cast<float>(m->fbx.diffuse_color.value_vec4.z),
                     1.0f
                 );
             }
-            if (m->pbr.metalness.has_value) metallic = std::clamp(static_cast<float>(m->pbr.metalness.value_real), 0.0f, 1.0f);
-            if (m->pbr.roughness.has_value) roughness = std::clamp(static_cast<float>(m->pbr.roughness.value_real), 0.05f, 1.0f);
+            if (m->pbr.metalness.has_value) slot.metallic = std::clamp(static_cast<float>(m->pbr.metalness.value_real), 0.0f, 1.0f);
+            if (m->pbr.roughness.has_value) slot.roughness = std::clamp(static_cast<float>(m->pbr.roughness.value_real), 0.08f, 1.0f);
 
-            const ufbx_texture* tex = m->pbr.base_color.texture ? m->pbr.base_color.texture : m->fbx.diffuse_color.texture;
+            const ufbx_texture* tex = findBestUfbxAlbedoTexture(m);
+            const unsigned char* embData = nullptr;
+            size_t embSize = 0;
+            std::string diskPath;
+            std::string label = res.assetName + "_" + slot.name;
+
             if (tex) {
-                const unsigned char* embData = reinterpret_cast<const unsigned char*>(tex->content.data);
-                size_t embSize = tex->content.size;
-                std::string candidatePath;
-                if (tex->filename.length > 0) {
-                    fs::path p(tex->filename.data);
-                    if (fs::exists(p)) candidatePath = p.string();
-                    else if (fs::exists(baseDir / p.filename())) candidatePath = (baseDir / p.filename()).string();
+                if (tex->content.data && tex->content.size > 0) {
+                    bool skipEmb = (tex->filename.length > 0 && IsUtilityNonAlbedoName(tex->filename.data));
+                    if (!skipEmb) {
+                        embData = reinterpret_cast<const unsigned char*>(tex->content.data);
+                        embSize = tex->content.size;
+                    }
                 }
-                albedoTexDiskPath = candidatePath;
-                albedoTexSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embData, embSize, candidatePath, res.assetName + "_albedo");
+                if (tex->filename.length > 0) {
+                    diskPath = texIndex.resolveHint(baseDir, std::string(tex->filename.data, tex->filename.length));
+                }
+                if (diskPath.empty() && tex->relative_filename.length > 0) {
+                    diskPath = texIndex.resolveHint(baseDir, std::string(tex->relative_filename.data, tex->relative_filename.length));
+                }
             }
+            // If FBX had no valid texture link or pointed at a LightMap, search folder recursively by material name!
+            if (embData == nullptr && (diskPath.empty() || IsUtilityNonAlbedoName(diskPath))) {
+                std::string fuzzy = texIndex.resolveByMaterialName(slot.name);
+                if (!fuzzy.empty()) diskPath = fuzzy;
+            }
+
+            slot.diskTexPath = diskPath;
+            slot.texSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embData, embSize, diskPath, label, true);
+            if (slot.texSlot != 0) {
+                slot.usedEmbeddedTexture = (embData != nullptr && embSize > 0);
+                if (slot.usedEmbeddedTexture) usedEmbeddedTextures = true;
+                // Avoid dark Maya/FBX scalar diffuse color crushing a real Albedo texture!
+                float maxCh = std::max({ slot.baseColor.r, slot.baseColor.g, slot.baseColor.b });
+                if (maxCh < 0.15f || !m->pbr.base_color.has_value) {
+                    slot.baseColor = glm::vec4(1.0f);
+                }
+                MaterialAsset ma{};
+                ma.name = "M_" + slot.name;
+                ma.albedoTexIndex = slot.texSlot;
+                ma.baseColorTint = slot.baseColor;
+                slot.materialID = registry.registerMaterial(ma);
+                loadedTexCount++;
+                if (albedoTexSlot == 0) {
+                    albedoTexSlot = slot.texSlot;
+                    albedoTexDiskPath = diskPath;
+                }
+            } else {
+                MaterialAsset ma{};
+                ma.name = "M_" + slot.name;
+                ma.albedoTexIndex = 0;
+                ma.baseColorTint = slot.baseColor;
+                slot.materialID = registry.registerMaterial(ma);
+            }
+
+            size_t slotIdx = matSlots.size();
+            matPtrToSlot[m] = slotIdx;
+            matSlots.push_back(std::move(slot));
+            buckets.emplace_back();
+        }
+        if (!matSlots.empty()) {
+            baseColor = matSlots[0].baseColor;
+            metallic  = matSlots[0].metallic;
+            roughness = matSlots[0].roughness;
         }
 
         std::vector<uint32_t> triIndices(64);
+        auto appendFbxFace = [&](const ufbx_mesh* mesh, const ufbx_matrix& geoToWorld, const ufbx_matrix& normalMat,
+                                 ufbx_face face, size_t bucketIdx) {
+            if (face.num_indices < 3) return;
+            size_t maxTris = face.num_indices - 2;
+            if (triIndices.size() < maxTris * 3) triIndices.resize(maxTris * 3);
+
+            uint32_t numTris = ufbx_triangulate_face(triIndices.data(), triIndices.size(), mesh, face);
+            auto& b = buckets[bucketIdx];
+            for (uint32_t ti = 0; ti < numTris * 3; ++ti) {
+                uint32_t idx = triIndices[ti];
+                Vertex v{};
+                ufbx_vec3 wp = ufbx_transform_position(&geoToWorld, ufbx_get_vertex_vec3(&mesh->vertex_position, idx));
+                v.pos = glm::vec3(static_cast<float>(wp.x), static_cast<float>(wp.y), static_cast<float>(wp.z)) * importScale;
+
+                if (mesh->vertex_normal.exists) {
+                    ufbx_vec3 wn = ufbx_transform_direction(&normalMat, ufbx_get_vertex_vec3(&mesh->vertex_normal, idx));
+                    glm::vec3 n(static_cast<float>(wn.x), static_cast<float>(wn.y), static_cast<float>(wn.z));
+                    float nl = glm::length(n);
+                    v.normal = (nl > 1e-6f) ? (n / nl) : glm::vec3(0.0f, 0.0f, 1.0f);
+                    hasAnyNormal = true;
+                } else {
+                    v.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                }
+
+                if (mesh->vertex_uv.exists) {
+                    ufbx_vec2 uv = ufbx_get_vertex_vec2(&mesh->vertex_uv, idx);
+                    v.texCoord = glm::vec2(static_cast<float>(uv.x), 1.0f - static_cast<float>(uv.y));
+                }
+                // [OLD CODE - Fix-25: Anime/HSR/Unity Toon meshes store red/green outline & ramp masks in vertex_color!]
+                // if (mesh->vertex_color.exists) {
+                //     ufbx_vec4 vc = ufbx_get_vertex_vec4(&mesh->vertex_color, idx);
+                //     v.color = glm::vec3(static_cast<float>(vc.x), static_cast<float>(vc.y), static_cast<float>(vc.z));
+                // } else {
+                //     v.color = glm::vec3(1.0f);
+                // }
+                v.color = glm::vec3(1.0f);
+
+                b.indices.push_back(static_cast<uint32_t>(b.verts.size()));
+                b.verts.push_back(v);
+            }
+        };
+
+        auto resolveNodeMatBucket = [&](const ufbx_node* node, const ufbx_mesh* mesh, uint32_t localMatIdx) -> size_t {
+            const ufbx_material* m = nullptr;
+            if (localMatIdx < node->materials.count) m = node->materials.data[localMatIdx];
+            else if (localMatIdx < mesh->materials.count) m = mesh->materials.data[localMatIdx];
+            else if (node->materials.count > 0) m = node->materials.data[0];
+            else if (mesh->materials.count > 0) m = mesh->materials.data[0];
+            if (m) {
+                auto it = matPtrToSlot.find(m);
+                if (it != matPtrToSlot.end()) return it->second;
+            }
+            return ensureDefaultSlot();
+        };
+
         for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
             const ufbx_node* node = scene->nodes.data[ni];
             if (!node || !node->mesh) continue;
@@ -355,49 +807,31 @@ ImportResult AssetImporter::ImportMesh(
             ufbx_matrix geoToWorld = node->geometry_to_world;
             ufbx_matrix normalMat = ufbx_matrix_for_normals(&geoToWorld);
 
-            for (size_t fi = 0; fi < mesh->faces.count; ++fi) {
-                ufbx_face face = mesh->faces.data[fi];
-                if (face.num_indices < 3) continue;
-                size_t maxTris = face.num_indices - 2;
-                if (triIndices.size() < maxTris * 3) triIndices.resize(maxTris * 3);
-
-                uint32_t numTris = ufbx_triangulate_face(triIndices.data(), triIndices.size(), mesh, face);
-                for (uint32_t ti = 0; ti < numTris * 3; ++ti) {
-                    uint32_t idx = triIndices[ti];
-                    Vertex v{};
-                    ufbx_vec3 wp = ufbx_transform_position(&geoToWorld, ufbx_get_vertex_vec3(&mesh->vertex_position, idx));
-                    v.pos = glm::vec3(static_cast<float>(wp.x), static_cast<float>(wp.y), static_cast<float>(wp.z)) * importScale;
-
-                    if (mesh->vertex_normal.exists) {
-                        ufbx_vec3 wn = ufbx_transform_direction(&normalMat, ufbx_get_vertex_vec3(&mesh->vertex_normal, idx));
-                        glm::vec3 n(static_cast<float>(wn.x), static_cast<float>(wn.y), static_cast<float>(wn.z));
-                        float nl = glm::length(n);
-                        v.normal = (nl > 1e-6f) ? (n / nl) : glm::vec3(0.0f, 0.0f, 1.0f);
-                        hasAnyNormal = true;
-                    } else {
-                        v.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            if (mesh->material_parts.count > 0) {
+                for (size_t pi = 0; pi < mesh->material_parts.count; ++pi) {
+                    const ufbx_mesh_part& part = mesh->material_parts.data[pi];
+                    size_t bucketIdx = resolveNodeMatBucket(node, mesh, part.index);
+                    for (size_t k = 0; k < part.face_indices.count; ++k) {
+                        uint32_t fi = part.face_indices.data[k];
+                        if (fi < mesh->faces.count) {
+                            appendFbxFace(mesh, geoToWorld, normalMat, mesh->faces.data[fi], bucketIdx);
+                        }
                     }
-
-                    if (mesh->vertex_uv.exists) {
-                        ufbx_vec2 uv = ufbx_get_vertex_vec2(&mesh->vertex_uv, idx);
-                        v.texCoord = glm::vec2(static_cast<float>(uv.x), 1.0f - static_cast<float>(uv.y));
-                    }
-                    if (mesh->vertex_color.exists) {
-                        ufbx_vec4 vc = ufbx_get_vertex_vec4(&mesh->vertex_color, idx);
-                        v.color = glm::vec3(static_cast<float>(vc.x), static_cast<float>(vc.y), static_cast<float>(vc.z));
-                    } else {
-                        v.color = glm::vec3(1.0f);
-                    }
-
-                    indices.push_back(static_cast<uint32_t>(vertices.size()));
-                    vertices.push_back(v);
+                }
+            } else {
+                for (size_t fi = 0; fi < mesh->faces.count; ++fi) {
+                    uint32_t localMatIdx = (fi < mesh->face_material.count) ? mesh->face_material.data[fi] : 0u;
+                    size_t bucketIdx = resolveNodeMatBucket(node, mesh, localMatIdx);
+                    appendFbxFace(mesh, geoToWorld, normalMat, mesh->faces.data[fi], bucketIdx);
                 }
             }
         }
+
+        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
         ufbx_free_scene(scene);
     }
     // ========================================================================
-    // 2. glTF 2.0 / GLB LOADER (cgltf — Embedded Textures + Y-up -> Z-up!)
+    // 2. glTF 2.0 / GLB LOADER (cgltf — Multi-Material SubMeshes + Embedded Textures!)
     // ========================================================================
     else if (ext == ".gltf" || ext == ".glb") {
         cgltf_options options{};
@@ -414,35 +848,87 @@ ImportResult AssetImporter::ImportMesh(
             return res;
         }
 
-        // Convert glTF right-handed Y-up -> COGENT right-handed Z-up: (x, y, z) -> (x, -z, y)
+        FolderTextureIndex texIndex;
+        texIndex.scan(baseDir);
+
         auto toZUp = [](const glm::vec3& p) { return glm::vec3(p.x, -p.z, p.y); };
 
-        // Extract first PBR material & texture (embedded .glb buffer_view OR external uri)
-        if (data->materials_count > 0) {
-            const cgltf_material& mat = data->materials[0];
+        std::unordered_map<const cgltf_material*, size_t> matPtrToSlot;
+        std::vector<ImportedMaterialSlot> matSlots;
+        std::vector<GeometryBucket> buckets;
+
+        auto ensureDefaultSlot = [&]() -> size_t {
+            if (!matSlots.empty()) return 0;
+            ImportedMaterialSlot def{};
+            def.name = res.assetName + "_Default";
+            matSlots.push_back(def);
+            buckets.emplace_back();
+            return 0;
+        };
+
+        for (cgltf_size mi = 0; mi < data->materials_count; ++mi) {
+            const cgltf_material& mat = data->materials[mi];
+            ImportedMaterialSlot slot{};
+            slot.name = (mat.name && mat.name[0]) ? std::string(mat.name) : (res.assetName + "_Mat" + std::to_string(mi));
+
+            const unsigned char* embPtr = nullptr;
+            size_t embSize = 0;
+            std::string diskTex;
+
             if (mat.has_pbr_metallic_roughness) {
                 const auto& pbr = mat.pbr_metallic_roughness;
-                baseColor = glm::vec4(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2], pbr.base_color_factor[3]);
-                metallic  = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
-                roughness = std::clamp(pbr.roughness_factor, 0.05f, 1.0f);
+                slot.baseColor = glm::vec4(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2], pbr.base_color_factor[3]);
+                slot.metallic  = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
+                slot.roughness = std::clamp(pbr.roughness_factor, 0.08f, 1.0f);
 
                 if (pbr.base_color_texture.texture && pbr.base_color_texture.texture->image) {
                     const cgltf_image* img = pbr.base_color_texture.texture->image;
-                    const unsigned char* embPtr = nullptr;
-                    size_t embSize = 0;
                     if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
                         embPtr = reinterpret_cast<const unsigned char*>(img->buffer_view->buffer->data) + img->buffer_view->offset;
                         embSize = img->buffer_view->size;
                     }
-                    std::string diskTex;
                     if (img->uri && std::strncmp(img->uri, "data:", 5) != 0) {
-                        fs::path p = baseDir / img->uri;
-                        if (fs::exists(p)) diskTex = p.string();
+                        diskTex = texIndex.resolveHint(baseDir, img->uri);
                     }
-                    albedoTexDiskPath = diskTex;
-                    albedoTexSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embPtr, embSize, diskTex, res.assetName + "_albedo");
                 }
             }
+            if (embPtr == nullptr && diskTex.empty()) {
+                diskTex = texIndex.resolveByMaterialName(slot.name);
+            }
+
+            std::string label = res.assetName + "_" + slot.name;
+            slot.diskTexPath = diskTex;
+            slot.texSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embPtr, embSize, diskTex, label, true);
+            if (slot.texSlot != 0) {
+                slot.usedEmbeddedTexture = (embPtr != nullptr && embSize > 0);
+                if (slot.usedEmbeddedTexture) usedEmbeddedTextures = true;
+                MaterialAsset ma{};
+                ma.name = "M_" + slot.name;
+                ma.albedoTexIndex = slot.texSlot;
+                ma.baseColorTint = slot.baseColor;
+                slot.materialID = registry.registerMaterial(ma);
+                loadedTexCount++;
+                if (albedoTexSlot == 0) {
+                    albedoTexSlot = slot.texSlot;
+                    albedoTexDiskPath = diskTex;
+                }
+            } else {
+                MaterialAsset ma{};
+                ma.name = "M_" + slot.name;
+                ma.albedoTexIndex = 0;
+                ma.baseColorTint = slot.baseColor;
+                slot.materialID = registry.registerMaterial(ma);
+            }
+
+            size_t slotIdx = matSlots.size();
+            matPtrToSlot[&mat] = slotIdx;
+            matSlots.push_back(std::move(slot));
+            buckets.emplace_back();
+        }
+        if (!matSlots.empty()) {
+            baseColor = matSlots[0].baseColor;
+            metallic  = matSlots[0].metallic;
+            roughness = matSlots[0].roughness;
         }
 
         auto appendPrimitive = [&](const cgltf_primitive& prim, const glm::mat4& worldMat) {
@@ -450,17 +936,22 @@ ImportResult AssetImporter::ImportMesh(
             const cgltf_accessor* posAcc = nullptr;
             const cgltf_accessor* nrmAcc = nullptr;
             const cgltf_accessor* uvAcc  = nullptr;
-            const cgltf_accessor* colAcc = nullptr;
             for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
                 const auto& attr = prim.attributes[a];
                 if (attr.type == cgltf_attribute_type_position) posAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_normal) nrmAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_texcoord && attr.index == 0) uvAcc = attr.data;
-                else if (attr.type == cgltf_attribute_type_color && attr.index == 0) colAcc = attr.data;
             }
             if (!posAcc || posAcc->count == 0) return;
 
-            uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
+            size_t bucketIdx = ensureDefaultSlot();
+            if (prim.material) {
+                auto it = matPtrToSlot.find(prim.material);
+                if (it != matPtrToSlot.end()) bucketIdx = it->second;
+            }
+            auto& b = buckets[bucketIdx];
+
+            uint32_t baseVertex = static_cast<uint32_t>(b.verts.size());
             glm::mat3 nrmMat = glm::transpose(glm::inverse(glm::mat3(worldMat)));
 
             for (cgltf_size vi = 0; vi < posAcc->count; ++vi) {
@@ -486,23 +977,18 @@ ImportResult AssetImporter::ImportMesh(
                     cgltf_accessor_read_float(uvAcc, vi, uvf, 2);
                     v.texCoord = glm::vec2(uvf[0], uvf[1]);
                 }
-                if (colAcc) {
-                    float cf[4] = {1, 1, 1, 1};
-                    cgltf_accessor_read_float(colAcc, vi, cf, 4);
-                    v.color = glm::vec3(cf[0], cf[1], cf[2]);
-                } else {
-                    v.color = glm::vec3(1.0f);
-                }
-                vertices.push_back(v);
+                // [OLD CODE - Fix-25: Anime/HSR glTF/GLB meshes pack outline/ramp masks in COLOR_0]
+                v.color = glm::vec3(1.0f);
+                b.verts.push_back(v);
             }
 
             if (prim.indices) {
                 for (cgltf_size ii = 0; ii < prim.indices->count; ++ii) {
-                    indices.push_back(baseVertex + static_cast<uint32_t>(cgltf_accessor_read_index(prim.indices, ii)));
+                    b.indices.push_back(baseVertex + static_cast<uint32_t>(cgltf_accessor_read_index(prim.indices, ii)));
                 }
             } else {
                 for (cgltf_size ii = 0; ii < posAcc->count; ++ii) {
-                    indices.push_back(baseVertex + static_cast<uint32_t>(ii));
+                    b.indices.push_back(baseVertex + static_cast<uint32_t>(ii));
                 }
             }
         };
@@ -526,10 +1012,11 @@ ImportResult AssetImporter::ImportMesh(
                 }
             }
         }
+        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
         cgltf_free(data);
     }
     // ========================================================================
-    // 3. WAVEFRONT OBJ LOADER (tinyobjloader + .mtl diffuse texture!)
+    // 3. WAVEFRONT OBJ LOADER (tinyobjloader — Multi-Material SubMeshes + Recursive Textures!)
     // ========================================================================
     else if (ext == ".obj") {
         tinyobj::attrib_t attrib;
@@ -544,57 +1031,103 @@ ImportResult AssetImporter::ImportMesh(
             return res;
         }
 
-        if (!objMats.empty()) {
-            const auto& m = objMats[0];
-            baseColor = glm::vec4(m.diffuse[0], m.diffuse[1], m.diffuse[2], 1.0f);
+        FolderTextureIndex texIndex;
+        texIndex.scan(baseDir);
+
+        std::vector<ImportedMaterialSlot> matSlots;
+        std::vector<GeometryBucket> buckets;
+
+        for (size_t mi = 0; mi < objMats.size(); ++mi) {
+            const auto& m = objMats[mi];
+            ImportedMaterialSlot slot{};
+            slot.name = !m.name.empty() ? m.name : (res.assetName + "_Mat" + std::to_string(mi));
+            slot.baseColor = glm::vec4(m.diffuse[0], m.diffuse[1], m.diffuse[2], 1.0f);
+            std::string diskTex;
             if (!m.diffuse_texname.empty()) {
-                fs::path tp = baseDir / m.diffuse_texname;
-                if (fs::exists(tp)) {
-                    albedoTexDiskPath = tp.string();
-                    albedoTexSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, albedoTexDiskPath, m.diffuse_texname);
-                }
+                diskTex = texIndex.resolveHint(baseDir, m.diffuse_texname);
             }
+            if (diskTex.empty()) {
+                diskTex = texIndex.resolveByMaterialName(slot.name);
+            }
+            slot.diskTexPath = diskTex;
+            slot.texSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, diskTex, slot.name, true);
+            if (slot.texSlot != 0) {
+                float maxCh = std::max({ slot.baseColor.r, slot.baseColor.g, slot.baseColor.b });
+                if (maxCh < 0.15f) slot.baseColor = glm::vec4(1.0f);
+                MaterialAsset ma{};
+                ma.name = "M_" + slot.name;
+                ma.albedoTexIndex = slot.texSlot;
+                ma.baseColorTint = slot.baseColor;
+                slot.materialID = registry.registerMaterial(ma);
+                loadedTexCount++;
+                if (albedoTexSlot == 0) {
+                    albedoTexSlot = slot.texSlot;
+                    albedoTexDiskPath = diskTex;
+                }
+            } else {
+                MaterialAsset ma{};
+                ma.name = "M_" + slot.name;
+                ma.albedoTexIndex = 0;
+                ma.baseColorTint = slot.baseColor;
+                slot.materialID = registry.registerMaterial(ma);
+            }
+            matSlots.push_back(std::move(slot));
+            buckets.emplace_back();
+        }
+        if (matSlots.empty()) {
+            ImportedMaterialSlot def{};
+            def.name = res.assetName + "_Default";
+            matSlots.push_back(def);
+            buckets.emplace_back();
+        } else {
+            baseColor = matSlots[0].baseColor;
         }
 
-        std::unordered_map<Vertex, uint32_t> uniqueVerts;
         for (const auto& shape : shapes) {
-            for (const auto& index : shape.mesh.indices) {
-                Vertex v{};
-                // Convert common OBJ Y-up to Z-up if standard, or keep clean scale
-                float x = attrib.vertices[3 * index.vertex_index + 0];
-                float y = attrib.vertices[3 * index.vertex_index + 1];
-                float z = attrib.vertices[3 * index.vertex_index + 2];
-                v.pos = glm::vec3(x, -z, y) * importScale;
+            size_t indexOffset = 0;
+            for (size_t f = 0; f < shape.mesh.num_face_vertices.size(); ++f) {
+                size_t fv = shape.mesh.num_face_vertices[f];
+                int matIdRaw = (f < shape.mesh.material_ids.size()) ? shape.mesh.material_ids[f] : 0;
+                size_t bucketIdx = (matIdRaw >= 0 && static_cast<size_t>(matIdRaw) < buckets.size()) ? static_cast<size_t>(matIdRaw) : 0;
+                auto& b = buckets[bucketIdx];
 
-                if (index.normal_index >= 0) {
-                    float nx = attrib.normals[3 * index.normal_index + 0];
-                    float ny = attrib.normals[3 * index.normal_index + 1];
-                    float nz = attrib.normals[3 * index.normal_index + 2];
-                    v.normal = glm::normalize(glm::vec3(nx, -nz, ny));
-                    hasAnyNormal = true;
-                } else {
-                    v.normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                }
+                if (fv >= 3) {
+                    for (size_t t = 1; t + 1 < fv; ++t) {
+                        const size_t triCorner[3] = { 0, t, t + 1 };
+                        for (int c = 0; c < 3; ++c) {
+                            const auto& index = shape.mesh.indices[indexOffset + triCorner[c]];
+                            Vertex v{};
+                            float x = attrib.vertices[3 * index.vertex_index + 0];
+                            float y = attrib.vertices[3 * index.vertex_index + 1];
+                            float z = attrib.vertices[3 * index.vertex_index + 2];
+                            v.pos = glm::vec3(x, -z, y) * importScale;
 
-                if (index.texcoord_index >= 0) {
-                    v.texCoord = {
-                        attrib.texcoords[2 * index.texcoord_index + 0],
-                        1.0f - attrib.texcoords[2 * index.texcoord_index + 1]
-                    };
-                }
-                v.color = glm::vec3(1.0f);
+                            if (index.normal_index >= 0) {
+                                float nx = attrib.normals[3 * index.normal_index + 0];
+                                float ny = attrib.normals[3 * index.normal_index + 1];
+                                float nz = attrib.normals[3 * index.normal_index + 2];
+                                v.normal = glm::normalize(glm::vec3(nx, -nz, ny));
+                                hasAnyNormal = true;
+                            } else {
+                                v.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                            }
 
-                auto it = uniqueVerts.find(v);
-                if (it == uniqueVerts.end()) {
-                    uint32_t newIdx = static_cast<uint32_t>(vertices.size());
-                    uniqueVerts[v] = newIdx;
-                    vertices.push_back(v);
-                    indices.push_back(newIdx);
-                } else {
-                    indices.push_back(it->second);
+                            if (index.texcoord_index >= 0) {
+                                v.texCoord = {
+                                    attrib.texcoords[2 * index.texcoord_index + 0],
+                                    1.0f - attrib.texcoords[2 * index.texcoord_index + 1]
+                                };
+                            }
+                            v.color = glm::vec3(1.0f);
+                            b.indices.push_back(static_cast<uint32_t>(b.verts.size()));
+                            b.verts.push_back(v);
+                        }
+                    }
                 }
+                indexOffset += fv;
             }
         }
+        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
     }
 
     if (vertices.empty() || indices.empty()) {
@@ -607,21 +1140,24 @@ ImportResult AssetImporter::ImportMesh(
         GenerateMissingNormals(vertices, indices);
     }
 
-    // Write fast .cmesh binary cache if parsed fresh from source
-    if (!res.loadedFromCache) {
-        SaveCMeshCache(filepath, importScale, vertices, indices, baseColor, metallic, roughness, albedoTexDiskPath);
+    // Write fast .cmesh v2 binary cache only when no embedded binary textures are required on reload
+    if (!res.loadedFromCache && !usedEmbeddedTextures) {
+        SaveCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath);
     }
 
-    // Upload mesh into DEVICE_LOCAL Vulkan VRAM
+    // Upload mesh into DEVICE_LOCAL Vulkan VRAM + attach Multi-Material SubMeshes
     Model gpuModel;
     gpuModel.loadFromMesh(device, vertices, indices);
+    gpuModel.setSubMeshes(subMeshes);
     int newMeshID = static_cast<int>(meshes.size());
     meshes.push_back(std::move(gpuModel));
     registry.registerMeshMeta(newMeshID, res.assetName, filepath, false);
 
-    // Create MaterialAsset if imported mesh carries a custom texture or PBR tint
+    // Primary material ID (first SubMesh's material or newly created single material)
     uint32_t matId = 0;
-    if (albedoTexSlot != 0) {
+    if (!subMeshes.empty() && subMeshes[0].materialID != 0) {
+        matId = subMeshes[0].materialID;
+    } else if (albedoTexSlot != 0) {
         MaterialAsset mat{};
         mat.name = "M_" + res.assetName;
         mat.albedoTexIndex = albedoTexSlot;
@@ -629,22 +1165,25 @@ ImportResult AssetImporter::ImportMesh(
         matId = registry.registerMaterial(mat);
     }
 
-    res.success      = true;
-    res.meshID       = newMeshID;
-    res.materialID   = matId;
-    res.texSlot      = albedoTexSlot;
-    res.baseColor    = baseColor;
-    res.metallic     = metallic;
-    res.roughness    = roughness;
-    res.vertexCount  = static_cast<uint32_t>(vertices.size());
-    res.indexCount   = static_cast<uint32_t>(indices.size());
-    res.albedoTexPath = albedoTexDiskPath;
+    res.success            = true;
+    res.meshID             = newMeshID;
+    res.materialID         = matId;
+    res.texSlot            = albedoTexSlot;
+    res.baseColor          = (loadedTexCount > 0) ? glm::vec4(1.0f) : baseColor;
+    res.metallic           = metallic;
+    res.roughness          = roughness;
+    res.vertexCount        = static_cast<uint32_t>(vertices.size());
+    res.indexCount         = static_cast<uint32_t>(indices.size());
+    res.subMeshCount       = std::max<uint32_t>(1u, static_cast<uint32_t>(subMeshes.size()));
+    res.loadedTextureCount = loadedTexCount;
+    res.albedoTexPath      = albedoTexDiskPath;
 
     LOG_INFO("AssetImporter: Loaded '" + res.assetName + "' (MeshID=" + std::to_string(newMeshID)
         + ", Verts=" + std::to_string(res.vertexCount)
         + ", Tris=" + std::to_string(res.indexCount / 3)
-        + ", TexSlot=" + std::to_string(albedoTexSlot)
-        + (res.loadedFromCache ? ", CACHED .cmesh" : ", FRESH") + ")");
+        + ", SubMeshes=" + std::to_string(res.subMeshCount)
+        + ", Textures=" + std::to_string(res.loadedTextureCount)
+        + (res.loadedFromCache ? ", CACHED .cmesh v2" : ", FRESH") + ")");
     return res;
 }
 

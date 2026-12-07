@@ -11,10 +11,23 @@ struct PrimitiveMesh;
 
 class Model {
 public:
+    // [FIX-25] Multi-Material SubMesh Range (Face / Hair / Body / Cloth / Weapon each bind their own MaterialID & Texture!)
+    struct SubMesh {
+        uint32_t    firstIndex    = 0;
+        uint32_t    indexCount    = 0;
+        uint32_t    materialID    = 0;
+        glm::vec4   baseColor     = glm::vec4(1.0f);
+        float       metallic      = 0.05f;
+        float       roughness     = 0.55f;
+        std::string name;
+        std::string albedoTexPath;
+    };
+
     void loadModel(VkDevice device, VkPhysicalDevice physDevice, const std::string& filepath);
     void loadModel(GraphicsDevice& graphicsDevice, const std::string& filepath);
     void draw(VkCommandBuffer cmd) const; 
     void drawInstanced(VkCommandBuffer cmd, uint32_t instanceCount, uint32_t firstInstance) const;
+    void drawSubMeshInstanced(VkCommandBuffer cmd, uint32_t firstIndex, uint32_t subIndexCount, uint32_t instanceCount, uint32_t firstInstance) const;
     void cleanup(VkDevice device);
 
     // Fungsi load data manual (untuk Primitive Mesh)
@@ -40,6 +53,9 @@ public:
     glm::vec3 getLocalAabbMax() const { return localAabbMax; }
     const std::vector<Vertex>& getVertices() const { return vertices; }
     const std::vector<uint32_t>& getIndices() const { return indices; }
+    void setSubMeshes(std::vector<SubMesh> subs) { subMeshes = std::move(subs); }
+    const std::vector<SubMesh>& getSubMeshes() const { return subMeshes; }
+    bool hasMultiSubMeshes() const { return subMeshes.size() > 1; }
 
 private:
     void computeLocalAABB();
@@ -48,6 +64,7 @@ private:
     // Data CPU
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
+    std::vector<SubMesh> subMeshes;
     
     // Data GPU (Buffer)
     // [FIX] Hanya deklarasikan SEKALI dengan inisialisasi

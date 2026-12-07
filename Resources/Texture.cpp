@@ -11,7 +11,7 @@
 // Note: We need to include GraphicsDevice for the override
 #include "../Core/Graphics/GraphicsDevice.hpp"
 
-void Texture::load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const std::string& filepath) {
+void Texture::load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const std::string& filepath, bool isSRGB) {
     this->path = filepath;
     loadCPU();
     
@@ -62,16 +62,17 @@ void Texture::load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool c
     // pixelData.clear(); 
     // pixelData.shrink_to_fit();
 
-    // [OLD BUG] Hardcoded mipLevels = 1 and never generated mipmaps or stored ownerDevice!
+    // [FIX-25] Separate sRGB (Albedo/Emissive) vs Linear UNORM (Normal/Roughness/Metallic/Mask)
+    const VkFormat texFormat = isSRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     ownerDevice = device;
     VkFormatProperties formatProps{};
-    vkGetPhysicalDeviceFormatProperties(physDevice, VK_FORMAT_R8G8B8A8_SRGB, &formatProps);
+    vkGetPhysicalDeviceFormatProperties(physDevice, texFormat, &formatProps);
     bool supportsLinearBlit = (formatProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
     mipLevels = (supportsLinearBlit && (width > 1 || height > 1))
         ? static_cast<uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1
         : 1;
 
-    createImage(device, physDevice, width, height, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+    createImage(device, physDevice, width, height, texFormat, VK_IMAGE_TILING_OPTIMAL,
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, textureImage, textureImageMemory, mipLevels);
 
@@ -164,7 +165,7 @@ void Texture::load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool c
     VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     viewInfo.image = textureImage;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = VK_FORMAT_R8G8B8A8_SRGB;
+    viewInfo.format = texFormat;
     viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     viewInfo.subresourceRange.baseMipLevel = 0;
     viewInfo.subresourceRange.levelCount = mipLevels;
@@ -197,7 +198,7 @@ void Texture::load(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool c
     state = Cogent::Resources::StreamingState::RESIDENT;
 }
 
-bool Texture::loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const unsigned char* encodedData, size_t byteSize, const std::string& debugName) {
+bool Texture::loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCommandPool commandPool, VkQueue graphicsQueue, const unsigned char* encodedData, size_t byteSize, const std::string& debugName, bool isSRGB) {
     if (!encodedData || byteSize == 0) return false;
     if (device == VK_NULL_HANDLE || physDevice == VK_NULL_HANDLE || commandPool == VK_NULL_HANDLE || graphicsQueue == VK_NULL_HANDLE) return false;
 
@@ -238,15 +239,16 @@ bool Texture::loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCom
     memcpy(data, pixelData.data(), imageSize);
     vkUnmapMemory(device, stagingBufferMemory);
 
+    const VkFormat texFormat = isSRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     ownerDevice = device;
     VkFormatProperties formatProps{};
-    vkGetPhysicalDeviceFormatProperties(physDevice, VK_FORMAT_R8G8B8A8_SRGB, &formatProps);
+    vkGetPhysicalDeviceFormatProperties(physDevice, texFormat, &formatProps);
     bool supportsLinearBlit = (formatProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
     mipLevels = (supportsLinearBlit && (width > 1 || height > 1))
         ? static_cast<uint32_t>(std::floor(std::log2((std::max)(width, height)))) + 1
         : 1;
 
-    createImage(device, physDevice, width, height, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+    createImage(device, physDevice, width, height, texFormat, VK_IMAGE_TILING_OPTIMAL,
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, textureImage, textureImageMemory, mipLevels);
 
@@ -317,7 +319,7 @@ bool Texture::loadFromMemory(VkDevice device, VkPhysicalDevice physDevice, VkCom
     VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     viewInfo.image = textureImage;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = VK_FORMAT_R8G8B8A8_SRGB;
+    viewInfo.format = texFormat;
     viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
     vkCreateImageView(device, &viewInfo, nullptr, &textureImageView);
 

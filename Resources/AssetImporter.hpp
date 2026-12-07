@@ -23,6 +23,8 @@ struct ImportResult {
     float       roughness  = 0.5f;
     uint32_t    vertexCount = 0;
     uint32_t    indexCount  = 0;
+    uint32_t    subMeshCount = 1;       // [FIX-25] Multi-material SubMesh count
+    uint32_t    loadedTextureCount = 0; // [FIX-25] Total bound textures across all SubMeshes
     bool        loadedFromCache = false;
     std::string assetName;
     std::string sourcePath;

@@ -61,6 +61,8 @@ struct DrawBatch {
     int      meshID        = 0;
     uint32_t firstInstance = 0;
     uint32_t instanceCount = 0;
+    uint32_t firstIndex    = 0; // [FIX-25] SubMesh index offset (0 = full mesh)
+    uint32_t indexCount    = 0; // [FIX-25] SubMesh index count  (0 = full mesh)
 };
 
 // ==========================================

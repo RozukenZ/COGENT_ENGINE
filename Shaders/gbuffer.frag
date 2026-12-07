@@ -50,6 +50,10 @@ void main() {
     // 3. ALBEDO: editor colors are authored in sRGB -> convert to linear & multiply by per-material texture
     uint texIdx = min(fragAlbedoTexIdx, 63u);
     vec4 texColor = texture(texSamplers[nonuniformEXT(texIdx)], fragTexCoord);
+    // [FIX-25] Alpha-cutout for anime hair tips, eyelashes, lace, and foliage cards
+    if (texIdx > 0u && texColor.a < 0.5) {
+        discard;
+    }
     vec3 albedo = pow(max(fragColor, vec3(0.0)), vec3(2.2)) * texColor.rgb;
     outAlbedo = vec4(clamp(albedo, 0.0, 1.0), 1.0);
     
