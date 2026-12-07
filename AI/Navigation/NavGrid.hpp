@@ -12,10 +12,24 @@
 namespace Cogent::AI {
 
 struct NavCell {
-    uint8_t walkable = 1;    // 1 = passable, 0 = solid obstacle
-    uint8_t isWater  = 0;    // 1 = shallow water (higher path cost)
-    float   cost     = 1.0f; // Traversal multiplier (1.0 ground, 3.5 water)
-    float   heightZ  = 0.0f; // Sampled ground elevation Z (Z-up)
+    uint8_t walkable   = 0;    // 1 = passable, 0 = blocked/void
+    uint8_t isWater    = 0;    // 1 = shallow water (higher path cost)
+    uint8_t areaId     = 0;    // [FIX-30] Baked NavAreaType (1=Walkable, 2=NotWalkable, 3=Road, 4=Water, 5=Jump, 6=Hazard, 7=CustomA, 8=CustomB)
+    uint8_t hasSupport = 0;    // [FIX-30] 1 = backed by solid floor/terrain surface (0 = empty void, never walkable!)
+    float   cost       = 1.0f; // Traversal multiplier (0.6 Road, 1.0 Walkable, 3.5 Water, 8.0 Hazard)
+    float   heightZ    = 0.0f; // Sampled walkable top elevation Z (Z-up)
+};
+
+// [FIX-30] Recast-Style NavMesh Baking Configuration
+struct NavBakeConfig {
+    float cellSize      = 0.75f;
+    float agentRadius   = 0.45f;
+    float agentHeight   = 2.00f; // Overhead clearance required for agents to walk under ceilings/bridges
+    float stepHeight    = 0.40f; // Recast walkableClimb: max vertical step an agent can climb (<= stepHeight stays walkable, > stepHeight cut as wall!)
+    float maxSlopeDeg   = 45.0f; // Recast walkableSlopeAngle: surfaces steeper than this become unwalkable
+    float minExtent     = -24.0f;
+    float maxExtent     =  24.0f;
+    bool  autoFitBounds = true;  // Expand grid bounds to encompass larger scenes cleanly
 };
 
 // Reusable zero-allocation scratch buffer per worker thread for blazing-fast A* queries!
@@ -68,7 +82,14 @@ class NavGrid {
 public:
     NavGrid() = default;
 
-    // Auto-bakes walkable ground, Terrain heightfield, water cost & Jolt/Wall obstacle inflation from the scene
+    // [FIX-30] Recast-Style 2-Pass Heightfield Bake (Support Surfaces + Step/Height/Slope Wall Cutting + NavAreaType Tags)
+    void bakeFromScene(
+        const std::vector<GameObject>& objects,
+        const Cogent::Geometry::TerrainGenerator* terrain,
+        const NavBakeConfig& cfg
+    );
+
+    // Backwards-compatible overload forwarding to NavBakeConfig
     void bakeFromScene(
         const std::vector<GameObject>& objects,
         const Cogent::Geometry::TerrainGenerator* terrain = nullptr,
@@ -108,15 +129,20 @@ public:
     int getWidth() const { return m_width; }
     int getHeight() const { return m_height; }
     float getCellSize() const { return m_cellSize; }
+    float getStepHeight() const { return m_stepHeight; }
+    float getMaxSlopeDeg() const { return m_maxSlopeDeg; }
     glm::vec2 getOriginXY() const { return m_originXY; }
 
 private:
+    bool canStepBetween(int cx, int cy, int nx, int ny) const;
     bool hasGridLineOfSight(int x0, int y0, int x1, int y1) const;
 
-    int                  m_width    = 0;
-    int                  m_height   = 0;
-    float                m_cellSize = 0.75f;
-    glm::vec2            m_originXY = glm::vec2(-24.0f, -24.0f);
+    int                  m_width       = 0;
+    int                  m_height      = 0;
+    float                m_cellSize    = 0.75f;
+    float                m_stepHeight  = 0.40f;
+    float                m_maxSlopeDeg = 45.0f;
+    glm::vec2            m_originXY    = glm::vec2(-24.0f, -24.0f);
     std::vector<NavCell> m_cells;
     NavGridStats         m_stats{};
 };

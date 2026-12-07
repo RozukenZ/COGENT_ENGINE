@@ -746,7 +746,19 @@ AIPanelActions AIPanel::RenderImGui(
                 UI::ToggleSwitch("##AINav", &showNavGridOverlay);
 
                 UI::PropertyRow("Cell Size");
-                UI::GoldSliderFloat("AICell", &cfg.cellSize, 0.45f, 2.0f, "%.2f m");
+                UI::GoldSliderFloat("AICell", &cfg.cellSize, 0.35f, 2.0f, "%.2f m");
+
+                UI::PropertyRow("Agent Radius");
+                UI::GoldSliderFloat("AIRad", &cfg.agentRadius, 0.2f, 2.5f, "%.2f m");
+
+                UI::PropertyRow("Agent Height");
+                UI::GoldSliderFloat("AIHgt", &cfg.agentHeight, 0.5f, 4.5f, "%.2f m");
+
+                UI::PropertyRow("Step Height");
+                UI::GoldSliderFloat("AIStep", &cfg.stepHeight, 0.05f, 1.5f, "%.2f m");
+
+                UI::PropertyRow("Max Slope");
+                UI::GoldSliderFloat("AISlope", &cfg.maxSlopeDeg, 15.0f, 75.0f, "%.0f deg");
 
                 UI::PropertyRow("RVO Weight");
                 UI::GoldSliderFloat("AIRVO", &cfg.rvoSeparationWeight, 0.0f, 6.0f, "%.2f");

@@ -228,17 +228,28 @@ AIPanelActions NavMeshDock::RenderImGui(
             const int stride = (gw * gh > 2200) ? 2 : 1;
             const float drawCs = cs * static_cast<float>(stride);
 
-            ImVec4 walkFill  = C::Hex(0x147A63, 0.54f);
-            ImVec4 walkEdge  = C::Hex(0xD4AF37, m_showWireframe ? 0.42f : 0.14f);
-            ImVec4 waterFill = C::Hex(0x1C6EA4, 0.58f);
-            ImVec4 waterEdge = C::Hex(0x38BDF8, 0.55f);
-            ImVec4 blockFill = C::Hex(0xA62626, 0.55f);
-            ImVec4 blockEdge = C::Hex(0xE74C3C, 0.80f);
+            ImVec4 walkFill    = C::Hex(0x147A63, 0.54f);
+            ImVec4 walkEdge    = C::Hex(0xD4AF37, m_showWireframe ? 0.42f : 0.14f);
+            ImVec4 waterFill   = C::Hex(0x1C6EA4, 0.60f);
+            ImVec4 waterEdge   = C::Hex(0x38BDF8, 0.65f);
+            ImVec4 roadFill    = C::Hex(0xB48A18, 0.56f);
+            ImVec4 roadEdge    = C::Hex(0xFACC15, 0.72f);
+            ImVec4 jumpFill    = C::Hex(0xC25E12, 0.58f);
+            ImVec4 jumpEdge    = C::Hex(0xFB923C, 0.78f);
+            ImVec4 hazardFill  = C::Hex(0x7E22CE, 0.64f);
+            ImVec4 hazardEdge  = C::Hex(0xFACC15, 0.85f);
+            ImVec4 customAFill = C::Hex(0x0D9488, 0.58f);
+            ImVec4 customAEdge = C::Hex(0x2DD4BF, 0.75f);
+            ImVec4 customBFill = C::Hex(0xBE185D, 0.58f);
+            ImVec4 customBEdge = C::Hex(0xF472B6, 0.75f);
+            ImVec4 blockFill   = C::Hex(0xA62626, 0.58f);
+            ImVec4 blockEdge   = C::Hex(0xE74C3C, 0.85f);
 
-            // Fit camera gracefully to real baked grid span
+            // Fit camera gracefully to real baked grid span (skip outer empty void cells!)
             for (int cy = 1; cy < gh - 1; cy += stride) {
                 for (int cx = 1; cx < gw - 1; cx += stride) {
                     const auto& cell = cells[static_cast<size_t>(cy) * gw + cx];
+                    if (!cell.hasSupport) continue; // Void outside solid floors is never rendered as walkable or wall
                     float x0 = orig.x + static_cast<float>(cx) * cs;
                     float y0 = orig.y + static_cast<float>(cy) * cs;
                     float z0 = cell.heightZ;
@@ -247,16 +258,21 @@ AIPanelActions NavMeshDock::RenderImGui(
                             { x0, y0, z0 + 0.04f }, { x0 + drawCs, y0, z0 + 0.04f },
                             { x0 + drawCs, y0 + drawCs, z0 + 0.04f }, { x0, y0 + drawCs, z0 + 0.04f },
                             vp, vMin, vSz, blockFill, blockEdge, false);
-                    } else if (cell.isWater) {
+                    } else {
+                        ImVec4 fCol = walkFill;
+                        ImVec4 eCol = walkEdge;
+                        bool wire   = false;
+                        auto area   = static_cast<NavAreaType>(cell.areaId);
+                        if (cell.isWater || area == NavAreaType::Water)      { fCol = waterFill;   eCol = waterEdge;   wire = m_showWireframe; }
+                        else if (area == NavAreaType::Road)                  { fCol = roadFill;    eCol = roadEdge;    }
+                        else if (area == NavAreaType::Jump)                  { fCol = jumpFill;    eCol = jumpEdge;    }
+                        else if (area == NavAreaType::Hazard)                { fCol = hazardFill;  eCol = hazardEdge;  }
+                        else if (area == NavAreaType::CustomA)               { fCol = customAFill; eCol = customAEdge; }
+                        else if (area == NavAreaType::CustomB)               { fCol = customBFill; eCol = customBEdge; }
                         DrawNavQuad3D(dl,
                             { x0, y0, z0 + 0.02f }, { x0 + drawCs, y0, z0 + 0.02f },
                             { x0 + drawCs, y0 + drawCs, z0 + 0.02f }, { x0, y0 + drawCs, z0 + 0.02f },
-                            vp, vMin, vSz, waterFill, waterEdge, m_showWireframe);
-                    } else {
-                        DrawNavQuad3D(dl,
-                            { x0, y0, z0 }, { x0 + drawCs, y0, z0 },
-                            { x0 + drawCs, y0 + drawCs, z0 }, { x0, y0 + drawCs, z0 },
-                            vp, vMin, vSz, walkFill, walkEdge, false);
+                            vp, vMin, vSz, fCol, eCol, wire);
                     }
                 }
             }
@@ -275,7 +291,12 @@ AIPanelActions NavMeshDock::RenderImGui(
                 float sy = glm::length(glm::vec3(obj.model[1])) * 0.5f;
                 float sz = glm::length(glm::vec3(obj.model[2])) * 0.5f;
                 float botZ = pos.z - sz;
-                if (pos.z + sz <= 0.30f || botZ >= 2.4f) continue;
+                float topZ = pos.z + sz;
+                // [FIX-30] Match Recast stepHeight / agentHeight / NavAreaType wall cutoff!
+                bool explicitNonWall = (obj.navArea != NavAreaType::Auto && obj.navArea != NavAreaType::NotWalkable);
+                if (explicitNonWall) continue;
+                bool explicitWall = (obj.navArea == NavAreaType::NotWalkable || obj.surface.tag == SurfaceTagType::Wall);
+                if (!explicitWall && (topZ <= cfg.stepHeight || botZ >= cfg.agentHeight)) continue;
                 DrawObstacleBox3D(dl, { pos.x, pos.y, std::max(0.0f, botZ) }, { sx, sy, sz }, vp, vMin, vSz);
             }
 
@@ -500,12 +521,14 @@ AIPanelActions NavMeshDock::RenderImGui(
         if (pClick >= 0) {
             m_presetIdx = pClick;
             if (pClick == 0) {
-                m_agentRadius = 0.45f; m_agentHeight = 2.00f; m_maxSlopeDeg = 45.0f; m_stepHeight = 0.40f; cfg.cellSize = 0.75f; cfg.agentRadius = m_agentRadius;
+                cfg.agentRadius = 0.45f; cfg.agentHeight = 2.00f; cfg.maxSlopeDeg = 45.0f; cfg.stepHeight = 0.40f; cfg.cellSize = 0.75f;
             } else if (pClick == 1) {
-                m_agentRadius = 1.15f; m_agentHeight = 3.40f; m_maxSlopeDeg = 32.0f; m_stepHeight = 0.65f; cfg.cellSize = 1.10f; cfg.agentRadius = m_agentRadius;
+                cfg.agentRadius = 1.15f; cfg.agentHeight = 3.40f; cfg.maxSlopeDeg = 32.0f; cfg.stepHeight = 0.65f; cfg.cellSize = 1.10f;
             } else {
-                m_agentRadius = 0.30f; m_agentHeight = 0.85f; m_maxSlopeDeg = 68.0f; m_stepHeight = 0.90f; cfg.cellSize = 0.50f; cfg.agentRadius = m_agentRadius;
+                cfg.agentRadius = 0.30f; cfg.agentHeight = 0.85f; cfg.maxSlopeDeg = 68.0f; cfg.stepHeight = 0.90f; cfg.cellSize = 0.50f;
             }
+            m_agentRadius = cfg.agentRadius; m_agentHeight = cfg.agentHeight;
+            m_maxSlopeDeg = cfg.maxSlopeDeg; m_stepHeight  = cfg.stepHeight;
         }
 
         // Layer 3: Live Telemetry Card (Real Scene-Baked Stats Only — Fix-14!)
@@ -525,24 +548,31 @@ AIPanelActions NavMeshDock::RenderImGui(
         // Layer 4: Scrollable Collapsible Parameter Groups
         UI::BeginStickyScrollBody("##NavMeshScroll", 78.0f);
         {
-            if (UI::StudioGroupBegin("NavAgentProps", "Agent Properties", true)) {
+            if (UI::StudioGroupBegin("NavAgentProps", "Agent Properties (Recast)", true)) {
                 if (UI::BeginPropertyTable("##NavAgtTbl")) {
+                    // [FIX-30] Sliders bound directly to live AINavConfig (no dead local-only UI vars!)
                     UI::PropertyRow("Agent Radius");
-                    if (UI::GoldSliderFloat("NavRad", &m_agentRadius, 0.2f, 2.5f, "%.2f m")) {
-                        cfg.agentRadius = m_agentRadius;
+                    if (UI::GoldSliderFloat("NavRad", &cfg.agentRadius, 0.2f, 2.5f, "%.2f m")) {
+                        m_agentRadius = cfg.agentRadius;
                     }
 
                     UI::PropertyRow("Agent Height");
-                    UI::GoldSliderFloat("NavHgt", &m_agentHeight, 0.5f, 4.5f, "%.2f m");
+                    if (UI::GoldSliderFloat("NavHgt", &cfg.agentHeight, 0.5f, 4.5f, "%.2f m")) {
+                        m_agentHeight = cfg.agentHeight;
+                    }
 
                     UI::PropertyRow("Max Slope");
-                    UI::GoldSliderFloat("NavSlp", &m_maxSlopeDeg, 15.0f, 75.0f, "%.0f deg");
+                    if (UI::GoldSliderFloat("NavSlp", &cfg.maxSlopeDeg, 15.0f, 75.0f, "%.0f deg")) {
+                        m_maxSlopeDeg = cfg.maxSlopeDeg;
+                    }
 
                     UI::PropertyRow("Step Height");
-                    UI::GoldSliderFloat("NavStp", &m_stepHeight, 0.1f, 1.2f, "%.2f m");
+                    if (UI::GoldSliderFloat("NavStp", &cfg.stepHeight, 0.05f, 1.5f, "%.2f m")) {
+                        m_stepHeight = cfg.stepHeight;
+                    }
 
                     UI::PropertyRow("Cell Size");
-                    UI::GoldSliderFloat("NavCS", &cfg.cellSize, 0.45f, 2.0f, "%.2f m");
+                    UI::GoldSliderFloat("NavCS", &cfg.cellSize, 0.35f, 2.0f, "%.2f m");
                     UI::EndPropertyTable();
                 }
             }

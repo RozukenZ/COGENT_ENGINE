@@ -337,6 +337,32 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 ImGui::EndPopup();
             }
             ImGui::PopStyleColor(2);
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+
+            // [FIX-30] Recast-Style NavMesh Area Tag Selector (Walkable / Wall / Road / Water / Jump / Hazard / Custom)
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(C::TextMuted, "NavArea");
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int navAreaIdx = std::clamp(static_cast<int>(curObj.navArea), 0, 8);
+            const char* navAreaItems[9] = {
+                "Auto (Geometry)",
+                "Walkable (1.0x)",
+                "Not Walkable (Wall)",
+                "Road (0.6x Fast)",
+                "Water (3.5x Slow)",
+                "Jump Zone (1.8x)",
+                "Hazard (8.0x Avoid)",
+                "Custom A (1.2x)",
+                "Custom B (2.5x)"
+            };
+            if (ImGui::Combo("##ActorNavAreaCombo", &navAreaIdx, navAreaItems, 9)) {
+                curObj.navArea = static_cast<NavAreaType>(navAreaIdx);
+                sceneDirty = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Recast NavMesh Area Tag (re-bake NavMesh to apply).\nAuto = cut walls > stepHeight, keep steps <= stepHeight.\nHazard = high path cost (8x) so AI routes around it.");
+            }
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 

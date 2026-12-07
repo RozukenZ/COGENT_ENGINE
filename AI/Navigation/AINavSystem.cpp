@@ -57,7 +57,17 @@ void AINavSystem::bakeNavGrid(
     // Create a brand new immutable NavGrid snapshot so any in-flight worker jobs reading the old snapshot stay 100% safe!
     auto freshGrid = std::make_shared<NavGrid>();
     // [OLD CODE] freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, 0.42f, -24.0f, 24.0f);
-    freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, m_config.agentRadius, -24.0f, 24.0f);
+    // [OLD CODE] freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, m_config.agentRadius, -24.0f, 24.0f);
+    NavBakeConfig bakeCfg{};
+    bakeCfg.cellSize      = m_config.cellSize;
+    bakeCfg.agentRadius   = m_config.agentRadius;
+    bakeCfg.agentHeight   = m_config.agentHeight;
+    bakeCfg.stepHeight    = m_config.stepHeight;
+    bakeCfg.maxSlopeDeg   = m_config.maxSlopeDeg;
+    bakeCfg.minExtent     = -24.0f;
+    bakeCfg.maxExtent     =  24.0f;
+    bakeCfg.autoFitBounds = true;
+    freshGrid->bakeFromScene(objects, terrain, bakeCfg);
     m_navGrid = freshGrid;
 
     const auto& ns = m_navGrid->getStats();

@@ -9,6 +9,166 @@
 
 namespace Cogent::AI {
 
+namespace {
+
+struct NavObjectProxy {
+    const GameObject* obj = nullptr;
+    glm::mat4         invModel{1.0f};
+    glm::vec3         localMin{-0.5f};
+    glm::vec3         localMax{ 0.5f};
+    glm::vec3         worldMin{0.0f};
+    glm::vec3         worldMax{0.0f};
+    glm::vec3         axisScale{1.0f};
+    float             slopeDeg    = 0.0f;
+    bool              useOBB      = true;
+    bool              isWater     = false;
+    bool              isGround    = false;
+    bool              isExplicitArea = false;
+    bool              isExplicitWall = false;
+    bool              isDynamic   = false;
+};
+
+// Vertical ray (origin = (wx, wy, 0), dir = (0, 0, +1)) vs rotated local OBB [bmin..bmax]
+bool VerticalRayOBB(
+    const NavObjectProxy& p,
+    float wx,
+    float wy,
+    float padXY,
+    float& outBotZ,
+    float& outTopZ
+) {
+    if (!p.useOBB) {
+        if (wx < p.worldMin.x - padXY || wx > p.worldMax.x + padXY ||
+            wy < p.worldMin.y - padXY || wy > p.worldMax.y + padXY) {
+            return false;
+        }
+        outBotZ = p.worldMin.z;
+        outTopZ = p.worldMax.z;
+        return true;
+    }
+
+    const glm::vec3 bmin(
+        p.localMin.x - padXY / std::max(p.axisScale.x, 1e-3f),
+        p.localMin.y - padXY / std::max(p.axisScale.y, 1e-3f),
+        p.localMin.z
+    );
+    const glm::vec3 bmax(
+        p.localMax.x + padXY / std::max(p.axisScale.x, 1e-3f),
+        p.localMax.y + padXY / std::max(p.axisScale.y, 1e-3f),
+        p.localMax.z
+    );
+
+    glm::vec3 orig = glm::vec3(p.invModel * glm::vec4(wx, wy, 0.0f, 1.0f));
+    glm::vec3 dir  = glm::vec3(p.invModel * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
+
+    float tMin = -1e20f;
+    float tMax =  1e20f;
+    for (int axis = 0; axis < 3; ++axis) {
+        float o = orig[axis];
+        float d = dir[axis];
+        if (std::abs(d) < 1e-7f) {
+            if (o < bmin[axis] || o > bmax[axis]) return false;
+        } else {
+            float invD = 1.0f / d;
+            float t0 = (bmin[axis] - o) * invD;
+            float t1 = (bmax[axis] - o) * invD;
+            if (t0 > t1) std::swap(t0, t1);
+            tMin = std::max(tMin, t0);
+            tMax = std::min(tMax, t1);
+            if (tMin > tMax) return false;
+        }
+    }
+    outBotZ = tMin;
+    outTopZ = tMax;
+    return true;
+}
+
+NavObjectProxy BuildProxy(const GameObject& obj) {
+    NavObjectProxy p{};
+    p.obj = &obj;
+    p.axisScale = glm::vec3(
+        glm::length(glm::vec3(obj.model[0])),
+        glm::length(glm::vec3(obj.model[1])),
+        glm::length(glm::vec3(obj.model[2]))
+    );
+
+    const bool isBuiltinPrim = (obj.meshID >= MESH_CUBE && obj.meshID <= MESH_TORUS);
+    if (isBuiltinPrim && p.axisScale.x > 1e-4f && p.axisScale.y > 1e-4f && p.axisScale.z > 1e-4f) {
+        p.useOBB = true;
+        if (obj.meshID == MESH_PLANE) {
+            p.localMin = glm::vec3(-5.0f, -5.0f, -0.05f);
+            p.localMax = glm::vec3( 5.0f,  5.0f,  0.05f);
+        } else {
+            p.localMin = glm::vec3(-0.5f, -0.5f, -0.5f);
+            p.localMax = glm::vec3( 0.5f,  0.5f,  0.5f);
+        }
+        p.invModel = glm::inverse(obj.model);
+
+        glm::vec3 wMin( 1e20f), wMax(-1e20f);
+        for (int ix = 0; ix < 2; ++ix) {
+            for (int iy = 0; iy < 2; ++iy) {
+                for (int iz = 0; iz < 2; ++iz) {
+                    glm::vec3 lc(
+                        ix ? p.localMax.x : p.localMin.x,
+                        iy ? p.localMax.y : p.localMin.y,
+                        iz ? p.localMax.z : p.localMin.z
+                    );
+                    glm::vec3 wc = glm::vec3(obj.model * glm::vec4(lc, 1.0f));
+                    wMin = glm::min(wMin, wc);
+                    wMax = glm::max(wMax, wc);
+                }
+            }
+        }
+        p.worldMin = wMin;
+        p.worldMax = wMax;
+
+        glm::vec3 upAxis = glm::vec3(obj.model[2]) / std::max(p.axisScale.z, 1e-4f);
+        float cosSlope = std::clamp(std::abs(upAxis.z), 0.0f, 1.0f);
+        p.slopeDeg = glm::degrees(std::acos(cosSlope));
+    } else {
+        // Imported / custom mesh: use Arvo rotated world AABB directly
+        p.useOBB = false;
+        if (obj.aabbMax.x > obj.aabbMin.x + 1e-4f && obj.aabbMax.y > obj.aabbMin.y + 1e-4f) {
+            p.worldMin = obj.aabbMin;
+            p.worldMax = obj.aabbMax;
+        } else {
+            glm::vec3 pos = glm::vec3(obj.model[3]);
+            glm::vec3 half = glm::max(p.axisScale * 0.5f, glm::vec3(0.25f));
+            p.worldMin = pos - half;
+            p.worldMax = pos + half;
+        }
+        p.slopeDeg = 0.0f;
+    }
+
+    p.isDynamic = (obj.physics.enabled && obj.physics.motionType != PhysicsMotionType::Static && !obj.physics.isSensor);
+    p.isWater   = (obj.navArea == NavAreaType::Water) || obj.waterVolume.enabled || (obj.surface.tag == SurfaceTagType::Water);
+    p.isExplicitWall = (obj.navArea == NavAreaType::NotWalkable) || (obj.navArea == NavAreaType::Auto && obj.surface.tag == SurfaceTagType::Wall);
+    p.isExplicitArea = (obj.navArea == NavAreaType::Walkable ||
+                        obj.navArea == NavAreaType::Road     ||
+                        obj.navArea == NavAreaType::Water    ||
+                        obj.navArea == NavAreaType::Jump     ||
+                        obj.navArea == NavAreaType::Hazard   ||
+                        obj.navArea == NavAreaType::CustomA  ||
+                        obj.navArea == NavAreaType::CustomB);
+    const bool isWideFlatFloorSlab =
+        (obj.navArea == NavAreaType::Auto) &&
+        !p.isExplicitWall && !p.isWater && !p.isDynamic &&
+        (p.worldMax.x - p.worldMin.x >= 3.0f) &&
+        (p.worldMax.y - p.worldMin.y >= 3.0f) &&
+        (p.worldMax.z - p.worldMin.z <= 0.65f) &&
+        (p.worldMax.z <= 0.65f);
+    p.isGround = (!p.isExplicitWall) && (
+        obj.navArea == NavAreaType::Walkable ||
+        obj.surface.tag == SurfaceTagType::Ground ||
+        (obj.navArea == NavAreaType::Auto && obj.meshID == MESH_PLANE && !p.isWater) ||
+        isWideFlatFloorSlab ||
+        p.isExplicitArea
+    );
+    return p;
+}
+
+} // anonymous namespace
+
 void NavGrid::bakeFromScene(
     const std::vector<GameObject>& objects,
     const Cogent::Geometry::TerrainGenerator* terrain,
@@ -17,91 +177,235 @@ void NavGrid::bakeFromScene(
     float minExtent,
     float maxExtent
 ) {
+    NavBakeConfig cfg{};
+    cfg.cellSize    = cellSize;
+    cfg.agentRadius = agentRadius;
+    cfg.minExtent   = minExtent;
+    cfg.maxExtent   = maxExtent;
+    bakeFromScene(objects, terrain, cfg);
+}
+
+void NavGrid::bakeFromScene(
+    const std::vector<GameObject>& objects,
+    const Cogent::Geometry::TerrainGenerator* terrain,
+    const NavBakeConfig& cfg
+) {
     auto t0 = std::chrono::high_resolution_clock::now();
 
-    m_cellSize = std::clamp(cellSize, 0.35f, 3.0f);
-    m_originXY = glm::vec2(minExtent, minExtent);
-    float span = std::max(4.0f, maxExtent - minExtent);
-    m_width  = std::clamp(static_cast<int>(std::ceil(span / m_cellSize)), 8, 256);
-    m_height = std::clamp(static_cast<int>(std::ceil(span / m_cellSize)), 8, 256);
+    m_cellSize    = std::clamp(cfg.cellSize, 0.35f, 3.0f);
+    m_stepHeight  = std::clamp(cfg.stepHeight, 0.05f, 2.5f);
+    m_maxSlopeDeg = std::clamp(cfg.maxSlopeDeg, 10.0f, 80.0f);
+    const float agentHeight = std::clamp(cfg.agentHeight, 0.4f, 6.0f);
+    const float inflate     = std::clamp(cfg.agentRadius * 0.78f, 0.05f, 1.5f);
 
-    const size_t total = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
-    m_cells.assign(total, NavCell{});
+    // Build rotated proxies for all eligible scene objects
+    std::vector<NavObjectProxy> proxies;
+    proxies.reserve(objects.size());
 
-    // 1. Sample Terrain elevation if active
-    const bool hasTerrain = (terrain && terrain->GetStats().hasActiveTerrain);
-    for (int y = 0; y < m_height; ++y) {
-        for (int x = 0; x < m_width; ++x) {
-            auto& c = m_cells[static_cast<size_t>(y) * m_width + x];
-            c.walkable = 1;
-            c.isWater  = 0;
-            c.cost     = 1.0f;
-            float wx = m_originXY.x + (static_cast<float>(x) + 0.5f) * m_cellSize;
-            float wy = m_originXY.y + (static_cast<float>(y) + 0.5f) * m_cellSize;
-            c.heightZ = hasTerrain ? terrain->SampleHeightAt(wx, wy) : 0.0f;
-        }
-    }
+    float minXExt = cfg.minExtent;
+    float maxXExt = cfg.maxExtent;
+    float minYExt = cfg.minExtent;
+    float maxYExt = cfg.maxExtent;
 
-    // 2. Rasterize Ground surfaces, Water costs, and Static Obstacles (Walls / Blocks / Pillars)
-    const float inflate = std::clamp(agentRadius * 0.72f, 0.05f, 1.2f);
     for (const auto& obj : objects) {
         if (!obj.visible || obj.isLight || obj.meshID == MESH_EMPTY || obj.vfx.enabled) continue;
         if (obj.aiAgent.enabled || obj.aiAgent.isAITarget || obj.skeleton.enabled || obj.bodyPartRole != BodyPartRole::None) continue;
         if (obj.isTerrainMesh || obj.isTerrainNode) continue;
 
-        glm::vec3 pos = glm::vec3(obj.model[3]);
-        float sx = glm::length(glm::vec3(obj.model[0]));
-        float sy = glm::length(glm::vec3(obj.model[1]));
-        float sz = glm::length(glm::vec3(obj.model[2]));
-        float hx = (obj.meshID == MESH_PLANE) ? (sx * 5.0f) : (sx * 0.5f);
-        float hy = (obj.meshID == MESH_PLANE) ? (sy * 5.0f) : (sy * 0.5f);
-        float topZ = (obj.meshID == MESH_PLANE) ? pos.z : (pos.z + sz * 0.5f);
-        float botZ = (obj.meshID == MESH_PLANE) ? (pos.z - 0.1f) : (pos.z - sz * 0.5f);
+        NavObjectProxy p = BuildProxy(obj);
+        if (cfg.autoFitBounds && (p.isGround || p.isExplicitWall || p.isWater)) {
+            minXExt = std::min(minXExt, std::clamp(p.worldMin.x - 1.0f, -64.0f, 64.0f));
+            maxXExt = std::max(maxXExt, std::clamp(p.worldMax.x + 1.0f, -64.0f, 64.0f));
+            minYExt = std::min(minYExt, std::clamp(p.worldMin.y - 1.0f, -64.0f, 64.0f));
+            maxYExt = std::max(maxYExt, std::clamp(p.worldMax.y + 1.0f, -64.0f, 64.0f));
+        }
+        proxies.push_back(p);
+    }
 
-        bool isWater = obj.waterVolume.enabled || obj.surface.tag == SurfaceTagType::Water;
-        // [OLD CODE] Only counted objects with physics.enabled == true && Static, missing normal user-placed cubes/walls!
-        // bool isWallOrObstacle = (obj.surface.tag == SurfaceTagType::Wall) ||
-        //                         (!isWater && obj.surface.tag != SurfaceTagType::Ground &&
-        //                          obj.meshID != MESH_PLANE &&
-        //                          obj.physics.enabled && obj.physics.motionType == PhysicsMotionType::Static &&
-        //                          !obj.physics.isSensor &&
-        //                          topZ > 0.35f && botZ < 2.2f);
-        // [FIX-14] Treat explicit Walls and static/non-dynamic solid scene geometry resting near walkable elevation as obstacles
-        bool isStaticOrUnphysical = (!obj.physics.enabled || (obj.physics.motionType == PhysicsMotionType::Static && !obj.physics.isSensor));
-        bool isWallOrObstacle = (obj.surface.tag == SurfaceTagType::Wall) ||
-                                (!isWater && obj.surface.tag != SurfaceTagType::Ground &&
-                                 obj.meshID != MESH_PLANE &&
-                                 isStaticOrUnphysical &&
-                                 topZ > 0.30f && botZ < 2.4f);
-        bool isGroundSurface = (obj.surface.tag == SurfaceTagType::Ground) ||
-                               (!isWater && !isWallOrObstacle && obj.meshID == MESH_PLANE);
+    m_originXY = glm::vec2(minXExt, minYExt);
+    float spanX = std::max(4.0f, maxXExt - minXExt);
+    float spanY = std::max(4.0f, maxYExt - minYExt);
+    m_width  = std::clamp(static_cast<int>(std::ceil(spanX / m_cellSize)), 8, 256);
+    m_height = std::clamp(static_cast<int>(std::ceil(spanY / m_cellSize)), 8, 256);
 
-        float pad = isWallOrObstacle ? inflate : 0.0f;
-        int minX = std::clamp(static_cast<int>(std::floor(((pos.x - hx - pad) - m_originXY.x) / m_cellSize)), 0, m_width - 1);
-        int maxX = std::clamp(static_cast<int>(std::floor(((pos.x + hx + pad) - m_originXY.x) / m_cellSize)), 0, m_width - 1);
-        int minY = std::clamp(static_cast<int>(std::floor(((pos.y - hy - pad) - m_originXY.y) / m_cellSize)), 0, m_height - 1);
-        int maxY = std::clamp(static_cast<int>(std::floor(((pos.y + hy + pad) - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+    const size_t total = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
+    m_cells.assign(total, NavCell{}); // Empty void starts with hasSupport=0, walkable=0!
 
-        if (isWallOrObstacle) {
-            for (int cy = minY; cy <= maxY; ++cy) {
-                for (int cx = minX; cx <= maxX; ++cx) {
-                    m_cells[static_cast<size_t>(cy) * m_width + cx].walkable = 0;
+    // =========================================================================
+    // PASS 1: SOLID SUPPORT SURFACES (Terrain + Ground / Floor Planes / Walkable Platforms)
+    // Empty void remains hasSupport=0, walkable=0!
+    // =========================================================================
+    const bool hasTerrain = (terrain && terrain->GetStats().hasActiveTerrain);
+    const float maxSlopeTan = std::tan(glm::radians(m_maxSlopeDeg));
+
+    if (hasTerrain) {
+        const float halfSpan = std::max(4.0f, terrain->GetConfig().worldSize * 0.5f);
+        for (int y = 0; y < m_height; ++y) {
+            float wy = m_originXY.y + (static_cast<float>(y) + 0.5f) * m_cellSize;
+            if (std::abs(wy) > halfSpan) continue;
+            for (int x = 0; x < m_width; ++x) {
+                float wx = m_originXY.x + (static_cast<float>(x) + 0.5f) * m_cellSize;
+                if (std::abs(wx) > halfSpan) continue;
+                float hC = terrain->SampleHeightAt(wx, wy);
+                float hX = terrain->SampleHeightAt(wx + m_cellSize * 0.5f, wy);
+                float hY = terrain->SampleHeightAt(wx, wy + m_cellSize * 0.5f);
+                float grad = std::hypot((hX - hC) / (m_cellSize * 0.5f), (hY - hC) / (m_cellSize * 0.5f));
+                auto& c = m_cells[static_cast<size_t>(y) * m_width + x];
+                c.hasSupport = 1;
+                c.heightZ    = hC;
+                if (grad <= maxSlopeTan) {
+                    c.walkable = 1;
+                    c.areaId   = static_cast<uint8_t>(NavAreaType::Walkable);
+                    c.cost     = 1.0f;
+                } else {
+                    c.walkable = 0;
+                    c.areaId   = static_cast<uint8_t>(NavAreaType::NotWalkable);
                 }
             }
-        } else if (isWater) {
-            for (int cy = minY; cy <= maxY; ++cy) {
-                for (int cx = minX; cx <= maxX; ++cx) {
-                    auto& c = m_cells[static_cast<size_t>(cy) * m_width + cx];
-                    c.isWater = 1;
-                    c.cost    = 3.5f;
-                    c.heightZ = std::max(c.heightZ, topZ);
+        }
+    }
+
+    // Rasterize base ground / floor / walkable support objects
+    for (const auto& p : proxies) {
+        if (!p.isGround && !p.isWater) continue;
+        if (p.isExplicitArea && p.obj->navArea != NavAreaType::Walkable && p.obj->meshID != MESH_PLANE) {
+            // Non-plane area-tagged volumes (e.g. Hazard / Road / Jump cube placed on ground) are stamped in Pass 2
+            continue;
+        }
+        int minX = std::clamp(static_cast<int>(std::floor((p.worldMin.x - m_originXY.x) / m_cellSize)), 0, m_width - 1);
+        int maxX = std::clamp(static_cast<int>(std::floor((p.worldMax.x - m_originXY.x) / m_cellSize)), 0, m_width - 1);
+        int minY = std::clamp(static_cast<int>(std::floor((p.worldMin.y - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+        int maxY = std::clamp(static_cast<int>(std::floor((p.worldMax.y - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+
+        NavAreaType area = (p.obj->navArea != NavAreaType::Auto)
+            ? p.obj->navArea
+            : (p.isWater ? NavAreaType::Water : NavAreaType::Walkable);
+        float areaCost = NavAreaDefaultCost(area);
+        bool slopeOk   = (p.slopeDeg <= m_maxSlopeDeg);
+
+        for (int cy = minY; cy <= maxY; ++cy) {
+            float wy = m_originXY.y + (static_cast<float>(cy) + 0.5f) * m_cellSize;
+            for (int cx = minX; cx <= maxX; ++cx) {
+                float wx = m_originXY.x + (static_cast<float>(cx) + 0.5f) * m_cellSize;
+                float botZ = 0.0f, topZ = 0.0f;
+                if (!VerticalRayOBB(p, wx, wy, 0.0f, botZ, topZ)) continue;
+
+                auto& c = m_cells[static_cast<size_t>(cy) * m_width + cx];
+                if (!c.hasSupport || topZ >= c.heightZ - 0.02f) {
+                    c.hasSupport = 1;
+                    c.heightZ    = (p.obj->meshID == MESH_PLANE) ? (0.5f * (botZ + topZ)) : topZ;
+                    c.walkable   = slopeOk ? 1 : 0;
+                    c.isWater    = (area == NavAreaType::Water) ? 1 : 0;
+                    c.areaId     = slopeOk ? static_cast<uint8_t>(area) : static_cast<uint8_t>(NavAreaType::NotWalkable);
+                    c.cost       = areaCost;
                 }
             }
-        } else if (isGroundSurface) {
+        }
+    }
+
+    // Snapshot Pass-1 floor heights so Pass-2 step/height/clearance comparisons always measure against local floorZ!
+    std::vector<float> baseFloorZ(total, 0.0f);
+    for (size_t i = 0; i < total; ++i) baseFloorZ[i] = m_cells[i].heightZ;
+
+    // =========================================================================
+    // PASS 2: RECAST HEIGHT / CLIMB WALL CUTTING + STEP-UP ELEVATION + NAV AREA TAGS
+    // =========================================================================
+    for (const auto& p : proxies) {
+        const auto& obj = *p.obj;
+        if (p.isDynamic && !p.isExplicitWall && !p.isExplicitArea) continue;
+        if (obj.meshID == MESH_PLANE && !p.isExplicitWall && !p.isExplicitArea && !p.isWater) continue;
+        if (obj.navArea == NavAreaType::Auto && obj.surface.tag == SurfaceTagType::Ground) continue;
+
+        // Determine whether this object cuts walls (needs agentRadius inflation) or stamps a walkable/step-able zone
+        const bool explicitWalkableArea = p.isExplicitArea && !p.isExplicitWall;
+        const bool forceCutWall = p.isExplicitWall;
+
+        // First: handle Explicit Walkable Area Tags (Road / Water / Jump / Hazard / CustomA / CustomB / Walkable)
+        if (explicitWalkableArea) {
+            int minX = std::clamp(static_cast<int>(std::floor((p.worldMin.x - m_originXY.x) / m_cellSize)), 0, m_width - 1);
+            int maxX = std::clamp(static_cast<int>(std::floor((p.worldMax.x - m_originXY.x) / m_cellSize)), 0, m_width - 1);
+            int minY = std::clamp(static_cast<int>(std::floor((p.worldMin.y - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+            int maxY = std::clamp(static_cast<int>(std::floor((p.worldMax.y - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+
+            NavAreaType area = obj.navArea;
+            float areaCost   = NavAreaDefaultCost(area);
             for (int cy = minY; cy <= maxY; ++cy) {
+                float wy = m_originXY.y + (static_cast<float>(cy) + 0.5f) * m_cellSize;
                 for (int cx = minX; cx <= maxX; ++cx) {
-                    auto& c = m_cells[static_cast<size_t>(cy) * m_width + cx];
-                    c.heightZ = std::max(c.heightZ, topZ);
+                    float wx = m_originXY.x + (static_cast<float>(cx) + 0.5f) * m_cellSize;
+                    float botZ = 0.0f, topZ = 0.0f;
+                    if (!VerticalRayOBB(p, wx, wy, 0.0f, botZ, topZ)) continue;
+
+                    size_t idx = static_cast<size_t>(cy) * m_width + cx;
+                    auto& c = m_cells[idx];
+                    float floorZ = c.hasSupport ? baseFloorZ[idx] : botZ;
+                    // Skip floating zones high above agent headroom
+                    if (c.hasSupport && botZ >= floorZ + agentHeight) continue;
+
+                    c.hasSupport = 1;
+                    c.walkable   = (p.slopeDeg <= m_maxSlopeDeg) ? 1 : 0;
+                    c.areaId     = c.walkable ? static_cast<uint8_t>(area) : static_cast<uint8_t>(NavAreaType::NotWalkable);
+                    c.isWater    = (area == NavAreaType::Water) ? 1 : 0;
+                    c.cost       = areaCost;
+                    float climb  = topZ - floorZ;
+                    if (climb > 0.0f && climb <= m_stepHeight) {
+                        c.heightZ = std::max(c.heightZ, topZ);
+                    }
+                }
+            }
+            continue;
+        }
+
+        // Second: Auto-classified solid geometry & explicit NotWalkable/Wall obstacles
+        // Evaluate stepHeight vs wall cutting per-cell against local floorZ!
+        const float pad = inflate;
+        int minX = std::clamp(static_cast<int>(std::floor((p.worldMin.x - pad - m_originXY.x) / m_cellSize)), 0, m_width - 1);
+        int maxX = std::clamp(static_cast<int>(std::floor((p.worldMax.x + pad - m_originXY.x) / m_cellSize)), 0, m_width - 1);
+        int minY = std::clamp(static_cast<int>(std::floor((p.worldMin.y - pad - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+        int maxY = std::clamp(static_cast<int>(std::floor((p.worldMax.y + pad - m_originXY.y) / m_cellSize)), 0, m_height - 1);
+
+        for (int cy = minY; cy <= maxY; ++cy) {
+            float wy = m_originXY.y + (static_cast<float>(cy) + 0.5f) * m_cellSize;
+            for (int cx = minX; cx <= maxX; ++cx) {
+                float wx = m_originXY.x + (static_cast<float>(cx) + 0.5f) * m_cellSize;
+                size_t idx = static_cast<size_t>(cy) * m_width + cx;
+                auto& c = m_cells[idx];
+                if (!c.hasSupport) continue;
+
+                const float floorZ = baseFloorZ[idx];
+                float botZ = 0.0f, topZ = 0.0f;
+                const bool hitExact = VerticalRayOBB(p, wx, wy, 0.0f, botZ, topZ);
+                if (hitExact) {
+                    // Ceiling / bridge high enough for agent to pass underneath
+                    if (botZ >= floorZ + agentHeight) continue;
+                    // Buried completely below local floor
+                    if (topZ <= floorZ + 0.02f) continue;
+
+                    const float climbDelta = topZ - floorZ;
+                    const bool canClimbStep = (!forceCutWall) && (climbDelta <= m_stepHeight + 1e-3f) && (p.slopeDeg <= m_maxSlopeDeg);
+                    if (canClimbStep) {
+                        // Step / curb / ramp within walkableClimb: keep walkable & elevate heightZ!
+                        if (c.walkable) {
+                            c.heightZ = std::max(c.heightZ, topZ);
+                        }
+                        continue;
+                    } else {
+                        // Exceeds stepHeight or explicit Wall/NotWalkable -> cut solid obstacle!
+                        c.walkable = 0;
+                        c.areaId   = static_cast<uint8_t>(NavAreaType::NotWalkable);
+                        continue;
+                    }
+                }
+
+                // Inflated agentRadius ring around tall walls / blockers (never inflate climbable low steps!)
+                float padBotZ = 0.0f, padTopZ = 0.0f;
+                if (VerticalRayOBB(p, wx, wy, pad, padBotZ, padTopZ)) {
+                    if (padBotZ >= floorZ + agentHeight || padTopZ <= floorZ + 0.02f) continue;
+                    const float climbDelta = padTopZ - floorZ;
+                    if (forceCutWall || climbDelta > m_stepHeight + 1e-3f || p.slopeDeg > m_maxSlopeDeg) {
+                        c.walkable = 0;
+                        c.areaId   = static_cast<uint8_t>(NavAreaType::NotWalkable);
+                    }
                 }
             }
         }
@@ -120,7 +424,7 @@ void NavGrid::bakeFromScene(
     uint32_t walkCnt = 0, blockCnt = 0;
     for (const auto& c : m_cells) {
         if (c.walkable) walkCnt++;
-        else blockCnt++;
+        else if (c.hasSupport) blockCnt++; // Count actual cut obstacles on support surfaces (not outer void!)
     }
 
     auto t1 = std::chrono::high_resolution_clock::now();
@@ -133,6 +437,17 @@ void NavGrid::bakeFromScene(
     m_stats.lastBakeMs    = std::chrono::duration<float, std::milli>(t1 - t0).count();
     m_stats.bakeVersion++;
 }
+
+/* [OLD CODE - Replaced by Fix-30 Recast-Style 2-Pass Heightfield Baker]
+void NavGrid::bakeFromScene(
+    const std::vector<GameObject>& objects,
+    const Cogent::Geometry::TerrainGenerator* terrain,
+    float cellSize,
+    float agentRadius,
+    float minExtent,
+    float maxExtent
+) { ... }
+*/
 
 bool NavGrid::worldToCell(const glm::vec3& worldPos, int& outX, int& outY) const {
     if (!isValid()) return false;
@@ -216,7 +531,27 @@ glm::vec3 NavGrid::sampleWalkablePoint(uint32_t seed) const {
     return glm::vec3(0.0f);
 }
 
+bool NavGrid::canStepBetween(int cx, int cy, int nx, int ny) const {
+    if (!isCellWalkable(cx, cy) || !isCellWalkable(nx, ny)) return false;
+    const auto& a = m_cells[static_cast<size_t>(cy) * m_width + cx];
+    const auto& b = m_cells[static_cast<size_t>(ny) * m_width + nx];
+    const float dz = std::abs(b.heightZ - a.heightZ);
+    if (dz > m_stepHeight + 1e-3f) return false;
+    if (dz > 0.08f) {
+        // Also enforce maxSlopeDeg for steep vertical cliffs/ramps
+        const float horiz = ((cx != nx && cy != ny) ? 1.41421356f : 1.0f) * m_cellSize;
+        const float maxAllowedDz = std::max(m_stepHeight, horiz * std::tan(glm::radians(m_maxSlopeDeg)));
+        if (dz > maxAllowedDz + 1e-3f) return false;
+    }
+    return true;
+}
+
 bool NavGrid::hasGridLineOfSight(int x0, int y0, int x1, int y1) const {
+    if (!isCellWalkable(x0, y0) || !isCellWalkable(x1, y1)) return false;
+    const float startCost = m_cells[static_cast<size_t>(y0) * m_width + x0].cost;
+    const float endCost   = m_cells[static_cast<size_t>(y1) * m_width + x1].cost;
+    const float maxAllowedCost = std::max(startCost, endCost) + 0.25f;
+
     int dx = std::abs(x1 - x0);
     int dy = std::abs(y1 - y0);
     int sx = (x0 < x1) ? 1 : -1;
@@ -226,14 +561,17 @@ bool NavGrid::hasGridLineOfSight(int x0, int y0, int x1, int y1) const {
     int x = x0, y = y0;
     while (true) {
         if (!isCellWalkable(x, y)) return false;
+        // Never allow LOS string-pulling to cut straight through a Hazard / high-cost zone!
+        if (m_cells[static_cast<size_t>(y) * m_width + x].cost > maxAllowedCost) return false;
         if (x == x1 && y == y1) break;
         int e2 = 2 * err;
         int prevX = x, prevY = y;
         if (e2 > -dy) { err -= dy; x += sx; }
         if (e2 <  dx) { err += dx; y += sy; }
+        if (!canStepBetween(prevX, prevY, x, y)) return false;
         // Supercover corner guard: if diagonal step, both orthogonal neighbors must be clear
         if (x != prevX && y != prevY) {
-            if (!isCellWalkable(x, prevY) || !isCellWalkable(prevX, y)) return false;
+            if (!canStepBetween(prevX, prevY, x, prevY) || !canStepBetween(prevX, prevY, prevX, y)) return false;
         }
     }
     return true;
@@ -352,11 +690,12 @@ bool NavGrid::findPath(
         for (int dir = 0; dir < 8; ++dir) {
             int nx = cx + kDX[dir];
             int ny = cy + kDY[dir];
-            if (!isCellWalkable(nx, ny)) continue;
+            // [OLD CODE] if (!isCellWalkable(nx, ny)) continue;
+            if (!canStepBetween(cx, cy, nx, ny)) continue;
 
             // Corner-cutting prevention on diagonals
             if (dir >= 4) {
-                if (!isCellWalkable(cx + kDX[dir], cy) || !isCellWalkable(cx, cy + kDY[dir])) continue;
+                if (!canStepBetween(cx, cy, cx + kDX[dir], cy) || !canStepBetween(cx, cy, cx, cy + kDY[dir])) continue;
             }
 
             int32_t nIdx = ny * m_width + nx;

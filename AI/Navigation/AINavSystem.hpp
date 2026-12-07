@@ -19,6 +19,9 @@ struct AINavConfig {
     bool  asyncJobPathfinding   = true;  // Offload A* path batches onto Cogent::Threading::JobSystem workers!
     float cellSize              = 0.75f; // Auto-baked NavGrid resolution (m)
     float agentRadius           = 0.45f; // [FIX-14] Obstacle inflation radius used by bakeNavGrid()
+    float agentHeight           = 2.00f; // [FIX-30] Recast walkableHeight (overhead clearance in m)
+    float stepHeight            = 0.40f; // [FIX-30] Recast walkableClimb (max climbable step in m; > stepHeight cut as wall!)
+    float maxSlopeDeg           = 45.0f; // [FIX-30] Recast walkableSlopeAngle (max climbable slope in degrees)
     float repathIntervalSec     = 0.75f; // Re-evaluate moving target paths smoothly
     float rvoSeparationWeight   = 2.6f;  // Reciprocal Velocity Obstacle crowd avoidance strength
     int   maxRepathsPerFrame    = 24;    // Smooth amortized cap per frame

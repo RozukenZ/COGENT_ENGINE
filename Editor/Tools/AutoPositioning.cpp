@@ -1219,6 +1219,7 @@ void AutoPositioning::DrawAIVisuals(
         for (int y = 1; y < h - 1; y += step) {
             for (int x = 1; x < w - 1; x += step) {
                 const auto& c = cells[static_cast<size_t>(y) * w + x];
+                if (!c.hasSupport) continue; // [FIX-30] Skip outer void (only draw cells backed by solid ground/obstacles!)
                 float x0 = orig.x + static_cast<float>(x) * cs;
                 float y0 = orig.y + static_cast<float>(y) * cs;
                 float z0 = c.heightZ + (c.walkable ? 0.05f : 0.09f);
@@ -1229,12 +1230,33 @@ void AutoPositioning::DrawAIVisuals(
                     !ProjectWorldToViewport({ x0, y0 + qSz, z0 }, viewProj, vpOrigin, vpSize, s3)) {
                     continue;
                 }
-                ImU32 fillCol = c.walkable
-                    ? (c.isWater ? IM_COL32(56, 189, 248, 85) : IM_COL32(34, 197, 94, 52))
-                    : IM_COL32(239, 68, 68, 105);
-                ImU32 edgeCol = c.walkable
-                    ? (c.isWater ? IM_COL32(56, 189, 248, 130) : IM_COL32(34, 197, 94, 90))
-                    : IM_COL32(248, 113, 113, 175);
+                ImU32 fillCol = IM_COL32(34, 197, 94, 52);
+                ImU32 edgeCol = IM_COL32(34, 197, 94, 90);
+                if (!c.walkable) {
+                    fillCol = IM_COL32(239, 68, 68, 112);
+                    edgeCol = IM_COL32(248, 113, 113, 185);
+                } else {
+                    auto area = static_cast<NavAreaType>(c.areaId);
+                    if (c.isWater || area == NavAreaType::Water) {
+                        fillCol = IM_COL32(56, 189, 248, 88);
+                        edgeCol = IM_COL32(56, 189, 248, 145);
+                    } else if (area == NavAreaType::Road) {
+                        fillCol = IM_COL32(250, 204, 21, 78);
+                        edgeCol = IM_COL32(250, 204, 21, 145);
+                    } else if (area == NavAreaType::Jump) {
+                        fillCol = IM_COL32(251, 146, 60, 88);
+                        edgeCol = IM_COL32(251, 146, 60, 165);
+                    } else if (area == NavAreaType::Hazard) {
+                        fillCol = IM_COL32(168, 85, 247, 110);
+                        edgeCol = IM_COL32(250, 204, 21, 195);
+                    } else if (area == NavAreaType::CustomA) {
+                        fillCol = IM_COL32(45, 212, 191, 80);
+                        edgeCol = IM_COL32(45, 212, 191, 145);
+                    } else if (area == NavAreaType::CustomB) {
+                        fillCol = IM_COL32(244, 114, 182, 85);
+                        edgeCol = IM_COL32(244, 114, 182, 155);
+                    }
+                }
                 dl->AddQuadFilled(s0, s1, s2, s3, fillCol);
                 dl->AddQuad(s0, s1, s2, s3, edgeCol, 1.0f);
             }

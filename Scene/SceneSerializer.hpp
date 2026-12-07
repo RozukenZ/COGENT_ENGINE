@@ -61,6 +61,9 @@ public:
             if (obj.layer != 0) {
                 out << "LAYER " << static_cast<int>(obj.layer & 31u) << "\n";
             }
+            if (obj.navArea != NavAreaType::Auto) {
+                out << "NAVAREA " << static_cast<int>(obj.navArea) << "\n";
+            }
             out << "UUID " << obj.uuid << " " << obj.materialID << "\n";
             out << "PHYSICS "
                 << ((obj.physics.enabled || obj.surface.hiddenByStitch) ? 1 : 0) << " "
@@ -267,6 +270,10 @@ public:
                 int lv = 0;
                 ss >> lv;
                 current.layer = static_cast<uint8_t>(std::clamp(lv, 0, 31));
+            } else if (tag == "NAVAREA" && hasCurrent) {
+                int na = 0;
+                ss >> na;
+                current.navArea = static_cast<NavAreaType>(std::clamp(na, 0, 8));
             } else if (tag == "UUID" && hasCurrent) {
                 ss >> current.uuid >> current.materialID;
             } else if (tag == "PHYSICS" && hasCurrent) {

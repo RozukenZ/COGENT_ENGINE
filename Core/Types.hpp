@@ -516,11 +516,52 @@ struct AudioSourceComponent {
     float        maxDistance = 18.0f;
 };
 
+// [FIX-30] Recast-Style NavMesh Area Tags (per-GameObject traversal classification & path cost)
+enum class NavAreaType : uint8_t {
+    Auto        = 0, // Auto-classified by heightfield (stepHeight / agentHeight / maxSlopeDeg / SurfaceTag)
+    Walkable    = 1, // Explicit Walkable Floor / Platform (cost 1.0)
+    NotWalkable = 2, // Explicit Solid Wall / Blocker (unwalkable)
+    Road        = 3, // Preferred Road / Corridor (cost 0.6)
+    Water       = 4, // Shallow Water (cost 3.5)
+    Jump        = 5, // Jump / Climbable Link Zone (cost 1.8)
+    Hazard      = 6, // Danger / Lava / Trap (cost 8.0 — AI actively routes around!)
+    CustomA     = 7, // Custom Area A (cost 1.2)
+    CustomB     = 8  // Custom Area B (cost 2.5)
+};
+
+inline const char* NavAreaTypeName(NavAreaType a) {
+    switch (a) {
+        case NavAreaType::Auto:        return "Auto (Geometry)";
+        case NavAreaType::Walkable:    return "Walkable (1.0x)";
+        case NavAreaType::NotWalkable: return "Not Walkable (Wall)";
+        case NavAreaType::Road:        return "Road (0.6x Fast)";
+        case NavAreaType::Water:       return "Water (3.5x Slow)";
+        case NavAreaType::Jump:        return "Jump Zone (1.8x)";
+        case NavAreaType::Hazard:      return "Hazard (8.0x Avoid)";
+        case NavAreaType::CustomA:     return "Custom A (1.2x)";
+        case NavAreaType::CustomB:     return "Custom B (2.5x)";
+        default:                       return "Auto (Geometry)";
+    }
+}
+
+inline float NavAreaDefaultCost(NavAreaType a) {
+    switch (a) {
+        case NavAreaType::Road:    return 0.6f;
+        case NavAreaType::Water:   return 3.5f;
+        case NavAreaType::Jump:    return 1.8f;
+        case NavAreaType::Hazard:  return 8.0f;
+        case NavAreaType::CustomA: return 1.2f;
+        case NavAreaType::CustomB: return 2.5f;
+        default:                   return 1.0f;
+    }
+}
+
 struct GameObject {
     uint64_t uuid = Cogent::Core::GenerateUUID(); // Globally unique persistent Actor ID (Save/Anim/Blueprint/Collab)
     std::string name;                         // Name of the object (for editor)
     std::string tag = "Untagged";             // [FIX-18] Unity-style Actor Tag (Untagged, Player, Character, Enemy, NPC, Environment, Custom)
     uint8_t layer = 0;                        // [FIX-23] 32-Bit Engine Layer Index (0..31: 0=Default, 2=Ignore Raycast, 3=Ground, 4=Water, 6=Player, 7=Enemy...)
+    NavAreaType navArea = NavAreaType::Auto;  // [FIX-30] Recast-Style NavMesh Area Tag (Auto, Walkable, NotWalkable, Road, Water, Jump, Hazard...)
     glm::mat4 model = glm::mat4(1.0f);        // World-space transform model
     glm::mat4 localModel = glm::mat4(1.0f);   // Local-space transform (relative to parentId if >= 0)
     glm::mat4 prevModel = glm::mat4(1.0f);    // Previous world transform model for Motion Vectors
