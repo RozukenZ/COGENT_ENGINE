@@ -5294,9 +5294,10 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         lightCulling->updateLights(activeLights, frameIndex);
     }
 
-    // [PHASE C - v0.5.0] Rebuild Morton-sorted Software LBVH for Universal Ray-Traced Reflections
+    // [PHASE C + FIX-27] Sync Per-Mesh Triangle BLAS + Morton-sorted Instance TLAS for Triangle-Accurate RT Reflections
     if (reflectionPass && editorUI.settings.rayTracing) {
-        reflectionPass->updateSceneBVH(gameObjects, frameIndex);
+        // [OLD CODE] reflectionPass->updateSceneBVH(gameObjects, frameIndex);
+        reflectionPass->updateSceneBVH(gameObjects, meshes, editorUI.settings.viewportCullingMask, frameIndex);
     }
 }
 

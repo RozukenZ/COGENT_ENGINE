@@ -10,18 +10,48 @@
 #include <string>
 #include "../../Core/Graphics/GraphicsDevice.hpp"
 #include "../../Core/Types.hpp"
+#include "../../Resources/Model.hpp"
 #include "../GBuffer.hpp"
 
 namespace Cogent::Renderer::RT {
 
-// 64-byte GPU scene proxy primitive for universal low-spec Software Compute LBVH
+// [OLD CODE - Flat AABB-only 64-byte RTPrimitiveGPU reflected every mesh as a flat axis-aligned box!]
+// struct RTPrimitiveGPU {
+//     glm::vec4 boundsMinAndType;   // xyz = world AABB min, w = shapeType (0=Box, 1=Sphere)
+//     glm::vec4 boundsMaxAndEmiss;  // xyz = world AABB max, w = emissiveStrength
+//     glm::vec4 albedoAndRoughness; // rgb = linear albedo, w = roughness
+//     glm::vec4 centerAndRadius;    // xyz = world center, w = sphere radius (or metallic for box)
+// };
+
+// [FIX-27] 128-byte TLAS Instance Primitive with exact world->local invModel + Mesh BLAS root node!
 struct RTPrimitiveGPU {
-    glm::vec4 boundsMinAndType;   // xyz = world AABB min, w = shapeType (0=Box, 1=Sphere)
-    glm::vec4 boundsMaxAndEmiss;  // xyz = world AABB max, w = emissiveStrength
-    glm::vec4 albedoAndRoughness; // rgb = linear albedo, w = roughness
-    glm::vec4 centerAndRadius;    // xyz = world center, w = sphere radius (or metallic for box)
+    glm::mat4 invModel;           //   0..63: inverse world matrix (exact rotation/non-uniform scale!)
+    glm::vec4 boundsMinAndBlas;   //  64..79: xyz = world AABB min, w = float(blasRootNode) (-1 = OBB fallback)
+    glm::vec4 boundsMaxAndEmiss;  //  80..95: xyz = world AABB max, w = emissiveStrength
+    glm::vec4 albedoAndRoughness; //  96..111: rgb = linear albedo, w = roughness
+    glm::vec4 centerAndMeta;      // 112..127: xyz = world center, w = metallic
 };
-static_assert(sizeof(RTPrimitiveGPU) == 64, "RTPrimitiveGPU must be 64 bytes for std430");
+static_assert(sizeof(RTPrimitiveGPU) == 128, "RTPrimitiveGPU must be 128 bytes for std430");
+
+// [FIX-27] 64-byte Precomputed Local-Space Triangle for Moller-Trumbore Ray-Triangle Intersection
+struct RTTriangleGPU {
+    glm::vec4 v0;     // xyz = local vertex 0
+    glm::vec4 e1;     // xyz = v1 - v0
+    glm::vec4 e2;     // xyz = v2 - v0
+    glm::vec4 normal; // xyz = normalized local triangle/smooth normal
+};
+static_assert(sizeof(RTTriangleGPU) == 64, "RTTriangleGPU must be 64 bytes for std430");
+
+// [FIX-27] 32-byte Per-Mesh Bottom-Level BVH (BLAS) Node (matches GLSL std430 byte-for-byte)
+struct BLASNodeGPU {
+    glm::vec3 bMin;
+    int32_t   leftOrFirstTri;  // >= 0: internal left child; < 0: leaf => firstTri = -(leftOrFirstTri + 1)
+    glm::vec3 bMax;
+    int32_t   rightOrTriCount; // internal: right child; leaf: triangle count (1..4)
+};
+static_assert(sizeof(BLASNodeGPU) == 32, "BLASNodeGPU must be 32 bytes for std430");
+static_assert(offsetof(BLASNodeGPU, leftOrFirstTri) == 12, "BLASNodeGPU leftOrFirstTri offset mismatch");
+static_assert(offsetof(BLASNodeGPU, rightOrTriCount) == 28, "BLASNodeGPU rightOrTriCount offset mismatch");
 
 // 32-byte Morton-sorted Binary LBVH Node (matches GLSL std430 byte-for-byte)
 struct LBVHNodeGPU {
@@ -58,9 +88,12 @@ struct ReflectionTelemetry {
 
 class ReflectionPass {
 public:
-    static constexpr uint32_t MAX_FRAMES        = 2;
-    static constexpr uint32_t MAX_RT_PRIMITIVES = 2048;
-    static constexpr uint32_t MAX_LBVH_NODES    = MAX_RT_PRIMITIVES * 2;
+    static constexpr uint32_t MAX_FRAMES         = 2;
+    static constexpr uint32_t MAX_RT_PRIMITIVES  = 2048;
+    static constexpr uint32_t MAX_LBVH_NODES     = MAX_RT_PRIMITIVES * 2;
+    static constexpr uint32_t MAX_BLAS_TRIANGLES = 65536;
+    static constexpr uint32_t MAX_BLAS_NODES     = 65536;
+    static constexpr uint32_t MAX_TRIS_PER_MESH  = 2048;
 
     ReflectionPass(GraphicsDevice& device, VkExtent2D fullExtent);
     ~ReflectionPass();
@@ -69,7 +102,9 @@ public:
     void resize(VkExtent2D newFullExtent, const GBuffer& gbuffer);
     void updateGBufferDescriptors(const GBuffer& gbuffer);
 
-    // Builds Morton-sorted LBVH on CPU (< 0.15ms for 500 actors) and uploads to double-buffered SSBO
+    // [FIX-27] Incrementally builds Per-Mesh Triangle BLASes (cached once per mesh!) + Per-Frame Instance TLAS
+    void syncMeshBLASes(const std::vector<Model>& meshes);
+    void updateSceneBVH(const std::vector<GameObject>& gameObjects, const std::vector<Model>& meshes, uint32_t layerMask, uint32_t frameIndex);
     void updateSceneBVH(const std::vector<GameObject>& gameObjects, uint32_t frameIndex);
 
     // Dispatches Hybrid SSR-First -> Software Compute LBVH -> Temporal/Bilateral Denoiser
@@ -110,6 +145,14 @@ private:
                               std::vector<LBVHNodeGPU>& outNodes,
                               const std::vector<RTPrimitiveGPU>& prims);
 
+    int32_t buildBLASRecursive(std::vector<RTTriangleGPU>& tris,
+                               std::vector<glm::vec3>& centroids,
+                               std::vector<glm::vec3>& triMins,
+                               std::vector<glm::vec3>& triMaxs,
+                               uint32_t start, uint32_t end,
+                               uint32_t baseTriOffset,
+                               std::vector<BLASNodeGPU>& outNodes);
+
     GraphicsDevice& device;
     VkExtent2D fullExtent{};
     VkExtent2D halfExtent{};
@@ -140,6 +183,24 @@ private:
     VkBuffer       nodeBuffers[MAX_FRAMES]   = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     VkDeviceMemory nodeMemories[MAX_FRAMES]  = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     void*          nodeMapped[MAX_FRAMES]    = { nullptr, nullptr };
+
+    // [FIX-27] Persistent Per-Mesh Triangle BLAS SSBOs (built once per mesh, 0 per-frame rebuild!)
+    VkBuffer       blasTriBuffer  = VK_NULL_HANDLE;
+    VkDeviceMemory blasTriMemory  = VK_NULL_HANDLE;
+    void*          blasTriMapped  = nullptr;
+
+    VkBuffer       blasNodeBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory blasNodeMemory = VK_NULL_HANDLE;
+    void*          blasNodeMapped = nullptr;
+
+    struct MeshBLASRecord {
+        int32_t  rootNodeIndex = -1;
+        size_t   srcVertexCount = 0;
+        size_t   srcIndexCount  = 0;
+    };
+    std::vector<MeshBLASRecord> meshBlasRecords;
+    std::vector<RTTriangleGPU>  cpuBlasTriangles;
+    std::vector<BLASNodeGPU>    cpuBlasNodes;
 
     // Trace Pipeline (rt_reflect.comp)
     VkDescriptorSetLayout traceSetLayout = VK_NULL_HANDLE;

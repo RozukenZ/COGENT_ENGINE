@@ -1,9 +1,9 @@
 #version 450
 
-// [PHASE C - v0.5.0-alpha] Universal Low-Spec Hybrid Ray-Traced Reflection Shader
+// [PHASE C + FIX-27] Triangle-Accurate Hybrid Ray-Traced Reflection Shader
 // Tier 0: Per-Actor ReflectionComponent Early-Out (0 rays on matte/non-reflective actors!)
-// Tier 1: Fast Screen-Space Raymarch (SSR-First)
-// Tier 2: Off-Screen Morton-Sorted Software Compute LBVH Ray Tracing (Works on ANY GPU, including Intel UHD!)
+// Tier 1: Zoom-Consistent View-Space Binary-Search SSR (exact textured on-screen silhouettes)
+// Tier 2: Off-Screen Instance TLAS -> Per-Mesh Triangle BLAS (Moller-Trumbore Ray-Triangle Intersection!)
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform CameraUBO {
@@ -27,11 +27,13 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     float zFar;
 } ubo;
 
+// [FIX-27] 128-byte TLAS Instance Primitive with exact invModel & Mesh BLAS root node
 struct RTPrimitive {
-    vec4 boundsMinAndType;   // xyz = aabbMin, w = shapeType (0=Box, 1=Sphere)
-    vec4 boundsMaxAndEmiss;  // xyz = aabbMax, w = emissiveStrength
+    mat4 invModel;           // world -> local transform (exact rotation & non-uniform scale!)
+    vec4 boundsMinAndBlas;   // xyz = world aabbMin, w = float(blasRootNode)
+    vec4 boundsMaxAndEmiss;  // xyz = world aabbMax, w = emissiveStrength
     vec4 albedoAndRoughness; // rgb = linear albedo, w = roughness
-    vec4 centerAndRadius;    // xyz = center, w = sphere radius (or metallic)
+    vec4 centerAndMeta;      // xyz = world center, w = metallic
 };
 
 struct LBVHNode {
@@ -39,6 +41,22 @@ struct LBVHNode {
     int  leftChild;  // >= 0 internal; < 0 leaf => primIdx = -(leftChild + 1)
     vec3 bMax;
     int  rightChild;
+};
+
+// [FIX-27] 64-byte Local-Space Triangle for Moller-Trumbore Intersection
+struct RTTriangle {
+    vec4 v0;
+    vec4 e1;
+    vec4 e2;
+    vec4 normal;
+};
+
+// [FIX-27] 32-byte Per-Mesh Bottom-Level BVH Node
+struct BLASNode {
+    vec3 bMin;
+    int  leftOrFirstTri;  // >= 0: internal left child; < 0: leaf => firstTri = -(leftOrFirstTri + 1)
+    vec3 bMax;
+    int  rightOrTriCount; // internal: right child; leaf: triCount (1..4)
 };
 
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D outRawRefl;
@@ -55,6 +73,14 @@ layout(std430, set = 1, binding = 6) readonly buffer LBVHSSBO {
     LBVHNode nodes[];
 };
 
+layout(std430, set = 1, binding = 7) readonly buffer BLASTriSSBO {
+    RTTriangle blasTris[];
+};
+
+layout(std430, set = 1, binding = 8) readonly buffer BLASNodeSSBO {
+    BLASNode blasNodes[];
+};
+
 layout(push_constant) uniform ReflectionPC {
     vec4  skyZenithAndAmbient;  // rgb=zenith, w=ambientStrength
     vec4  skyHorizonAndMaxDist; // rgb=horizon, w=maxRayDist
@@ -64,7 +90,6 @@ layout(push_constant) uniform ReflectionPC {
     vec4  sunDirAndIntensity;   // xyz=sunTravelDir, w=sunIntensity
 } pc;
 
-// Fast Interleaved Gradient Noise for glossy ray jitter (deterministic & temporally stable)
 float ign(vec2 p, uint frame) {
     vec2 q = p + vec2(float(frame & 63u) * 5.588238);
     return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715))));
@@ -86,6 +111,14 @@ vec3 evalSky(vec3 dir) {
     return skyCol * max(amb, 0.35);
 }
 
+vec3 safeInvDir(vec3 rd) {
+    return 1.0 / vec3(
+        abs(rd.x) > 1e-6 ? rd.x : (rd.x >= 0.0 ? 1e-6 : -1e-6),
+        abs(rd.y) > 1e-6 ? rd.y : (rd.y >= 0.0 ? 1e-6 : -1e-6),
+        abs(rd.z) > 1e-6 ? rd.z : (rd.z >= 0.0 ? 1e-6 : -1e-6)
+    );
+}
+
 // Fast slab Ray-AABB test returning entry distance (or 1e30 on miss)
 float intersectAABB(vec3 ro, vec3 invDir, vec3 bMin, vec3 bMax, float tMax) {
     vec3 t0 = (bMin - ro) * invDir;
@@ -97,39 +130,81 @@ float intersectAABB(vec3 ro, vec3 invDir, vec3 bMin, vec3 bMax, float tMax) {
     return (tEnter <= tExit) ? tEnter : 1e30;
 }
 
-bool intersectBoxExact(vec3 ro, vec3 invDir, vec3 bMin, vec3 bMax, float tMax, out float outT, out vec3 outN) {
-    vec3 t0 = (bMin - ro) * invDir;
-    vec3 t1 = (bMax - ro) * invDir;
+// Exact Oriented Bounding Box fallback (only used if a mesh has no BLAS)
+bool intersectUnitOBB(vec3 localRo, vec3 localInvDir, float tMax, out float outT, out vec3 outLocalN) {
+    vec3 bMin = vec3(-0.5), bMax = vec3(0.5);
+    vec3 t0 = (bMin - localRo) * localInvDir;
+    vec3 t1 = (bMax - localRo) * localInvDir;
     vec3 tNear = min(t0, t1);
     vec3 tFar  = max(t0, t1);
     float tEnter = max(max(tNear.x, tNear.y), tNear.z);
     float tExit  = min(min(tFar.x,  tFar.y),  tFar.z);
     if (tEnter > tExit || tExit < 0.002 || tEnter > tMax) return false;
     outT = (tEnter > 0.002) ? tEnter : tExit;
-    vec3 hitP = ro + (1.0 / invDir) * outT;
-    vec3 center = 0.5 * (bMin + bMax);
-    vec3 halfE  = max(0.5 * (bMax - bMin), vec3(0.001));
-    vec3 d = (hitP - center) / halfE;
-    vec3 ad = abs(d);
-    if (ad.x > ad.y && ad.x > ad.z)      outN = vec3(sign(d.x), 0.0, 0.0);
-    else if (ad.y > ad.z)                outN = vec3(0.0, sign(d.y), 0.0);
-    else                                 outN = vec3(0.0, 0.0, sign(d.z));
+    vec3 hitP = localRo + (1.0 / localInvDir) * outT;
+    vec3 ad = abs(hitP);
+    if (ad.x > ad.y && ad.x > ad.z)      outLocalN = vec3(sign(hitP.x), 0.0, 0.0);
+    else if (ad.y > ad.z)                outLocalN = vec3(0.0, sign(hitP.y), 0.0);
+    else                                 outLocalN = vec3(0.0, 0.0, sign(hitP.z));
     return true;
 }
 
-bool intersectSphereExact(vec3 ro, vec3 rd, vec3 center, float radius, float tMax, out float outT, out vec3 outN) {
-    vec3 oc = ro - center;
-    float b = dot(oc, rd);
-    float c = dot(oc, oc) - radius * radius;
-    float disc = b * b - c;
-    if (disc < 0.0) return false;
-    float sq = sqrt(disc);
-    float t = -b - sq;
-    if (t < 0.002) t = -b + sq;
-    if (t < 0.002 || t > tMax) return false;
-    outT = t;
-    outN = normalize((ro + rd * t) - center);
-    return true;
+// [FIX-27] Per-Mesh Local-Space Triangle BLAS Traversal + Exact Moller-Trumbore Ray-Triangle Intersection!
+// Because localRd = mat3(invModel) * worldRd (unnormalized), parametric t is IDENTICAL to world-space t!
+bool intersectMeshBLAS(vec3 localRo, vec3 localRd, int blasRoot, inout float bestT, out vec3 outLocalN) {
+    vec3 localInv = safeInvDir(localRd);
+    bool hitAny = false;
+    outLocalN = vec3(0.0, 0.0, 1.0);
+
+    int bStack[20];
+    int bsp = 0;
+    bStack[bsp++] = blasRoot;
+
+    int iter = 72;
+    while (bsp > 0 && iter-- > 0) {
+        int nIdx = bStack[--bsp];
+        if (nIdx < 0) continue;
+
+        BLASNode node = blasNodes[nIdx];
+        if (intersectAABB(localRo, localInv, node.bMin, node.bMax, bestT) >= bestT) continue;
+
+        if (node.leftOrFirstTri < 0) {
+            int firstTri = -(node.leftOrFirstTri + 1);
+            int triCount = node.rightOrTriCount;
+            for (int k = 0; k < triCount; ++k) {
+                RTTriangle tri = blasTris[firstTri + k];
+                vec3 h = cross(localRd, tri.e2.xyz);
+                float a = dot(tri.e1.xyz, h);
+                if (abs(a) < 1e-7) continue;
+                float f = 1.0 / a;
+                vec3 s = localRo - tri.v0.xyz;
+                float u = f * dot(s, h);
+                if (u < 0.0 || u > 1.0) continue;
+                vec3 q = cross(s, tri.e1.xyz);
+                float v = f * dot(localRd, q);
+                if (v < 0.0 || u + v > 1.0) continue;
+                float t = f * dot(tri.e2.xyz, q);
+                if (t > 0.002 && t < bestT) {
+                    bestT = t;
+                    outLocalN = tri.normal.xyz;
+                    hitAny = true;
+                }
+            }
+        } else {
+            int lc = node.leftOrFirstTri;
+            int rc = node.rightOrTriCount;
+            float tL = (lc >= 0) ? intersectAABB(localRo, localInv, blasNodes[lc].bMin, blasNodes[lc].bMax, bestT) : 1e30;
+            float tR = (rc >= 0) ? intersectAABB(localRo, localInv, blasNodes[rc].bMin, blasNodes[rc].bMax, bestT) : 1e30;
+            if (tL < tR) {
+                if (tR < bestT && bsp < 20) bStack[bsp++] = rc;
+                if (tL < bestT && bsp < 20) bStack[bsp++] = lc;
+            } else {
+                if (tL < bestT && bsp < 20) bStack[bsp++] = lc;
+                if (tR < bestT && bsp < 20) bStack[bsp++] = rc;
+            }
+        }
+    }
+    return hitAny;
 }
 
 vec3 shadeHit(vec3 albedo, vec3 N, float emissive) {
@@ -142,7 +217,7 @@ vec3 shadeHit(vec3 albedo, vec3 N, float emissive) {
     return albedo * ambFill + direct + albedo * emissive;
 }
 
-// Iterative Stack-Based LBVH Ray Traversal (Zero Recursion, Register-Friendly for iGPU!)
+// [FIX-27] Two-Level Instance TLAS -> Triangle BLAS Traversal (Exact 3D Object Shape Reflections!)
 vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
     uint nodeCount = pc.bvhCounts.x;
     uint primCount = pc.bvhCounts.y;
@@ -150,12 +225,7 @@ vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
         return evalSky(rd);
     }
 
-    vec3 safeRd = vec3(
-        abs(rd.x) > 1e-6 ? rd.x : (rd.x >= 0.0 ? 1e-6 : -1e-6),
-        abs(rd.y) > 1e-6 ? rd.y : (rd.y >= 0.0 ? 1e-6 : -1e-6),
-        abs(rd.z) > 1e-6 ? rd.z : (rd.z >= 0.0 ? 1e-6 : -1e-6)
-    );
-    vec3 invDir = 1.0 / safeRd;
+    vec3 invDir = safeInvDir(rd);
 
     float bestT = maxDist;
     vec3  bestN = vec3(0.0, 0.0, 1.0);
@@ -165,7 +235,7 @@ vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
     int sp = 0;
     stack[sp++] = 0;
 
-    int iterBudget = 48;
+    int iterBudget = 56;
     while (sp > 0 && iterBudget-- > 0) {
         int nodeIdx = stack[--sp];
         if (nodeIdx < 0 || uint(nodeIdx) >= nodeCount) continue;
@@ -177,17 +247,29 @@ vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
             int pIdx = -(node.leftChild + 1);
             if (pIdx >= 0 && uint(pIdx) < primCount) {
                 RTPrimitive prim = primitives[pIdx];
-                float hitT;
-                vec3  hitN;
-                bool hit = false;
-                if (prim.boundsMinAndType.w > 0.5) {
-                    hit = intersectSphereExact(ro, rd, prim.centerAndRadius.xyz, prim.centerAndRadius.w, bestT, hitT, hitN);
+                // Transform ray into instance's exact local space
+                vec3 localRo = (prim.invModel * vec4(ro, 1.0)).xyz;
+                vec3 localRd = mat3(prim.invModel) * rd;
+                int  blasRoot = int(prim.boundsMinAndBlas.w + (prim.boundsMinAndBlas.w >= 0.0 ? 0.5 : -0.5));
+
+                float hitT = bestT;
+                vec3  localN = vec3(0.0, 0.0, 1.0);
+                bool  hit = false;
+
+                if (blasRoot >= 0) {
+                    hit = intersectMeshBLAS(localRo, localRd, blasRoot, hitT, localN);
                 } else {
-                    hit = intersectBoxExact(ro, invDir, prim.boundsMinAndType.xyz, prim.boundsMaxAndEmiss.xyz, bestT, hitT, hitN);
+                    hit = intersectUnitOBB(localRo, safeInvDir(localRd), bestT, hitT, localN);
                 }
+
                 if (hit && hitT < bestT) {
                     bestT = hitT;
-                    bestN = hitN;
+                    // Transform local normal to world space via inverse-transpose = transpose(mat3(invModel))
+                    vec3 worldN = transpose(mat3(prim.invModel)) * localN;
+                    float nl = length(worldN);
+                    worldN = (nl > 1e-5) ? (worldN / nl) : vec3(0.0, 0.0, 1.0);
+                    if (dot(worldN, rd) > 0.0) worldN = -worldN;
+                    bestN = worldN;
                     bestPrim = pIdx;
                 }
             }
@@ -196,7 +278,6 @@ vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
             int rc = node.rightChild;
             float tL = (lc >= 0 && uint(lc) < nodeCount) ? intersectAABB(ro, invDir, nodes[lc].bMin, nodes[lc].bMax, bestT) : 1e30;
             float tR = (rc >= 0 && uint(rc) < nodeCount) ? intersectAABB(ro, invDir, nodes[rc].bMin, nodes[rc].bMax, bestT) : 1e30;
-            // Push farther child first so nearer child is popped first!
             if (tL < tR) {
                 if (tR < bestT && sp < 24) stack[sp++] = rc;
                 if (tL < bestT && sp < 24) stack[sp++] = lc;
@@ -214,14 +295,17 @@ vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
     return evalSky(rd);
 }
 
-// Tier 1: Lightweight Screen-Space Reflection Raymarch (SSR-First)
-bool traceSSR(vec3 worldPos, vec3 R, int maxSteps, float maxDist, out vec3 hitColor, out float hitWeight) {
+// [FIX-27] Zoom-Consistent View-Space Depth-Crossing SSR + 5-Step Binary Search Refinement
+bool traceSSR(vec3 worldPos, vec3 R, float camDist, int maxSteps, float maxDist, out vec3 hitColor, out float hitWeight) {
     hitColor = vec3(0.0);
     hitWeight = 0.0;
 
     mat4 vp = ubo.proj * ubo.view;
-    float stepSize = 0.22;
-    float travel = 0.14;
+    // Scale march stride smoothly with camera distance so zoom-in gets fine precision & zoom-out covers far range!
+    float baseStep = clamp(camDist * 0.032, 0.035, 0.22);
+    float stepSize = baseStep;
+    float prevTravel = 0.0;
+    float travel = baseStep * 0.85;
 
     for (int i = 0; i < maxSteps; ++i) {
         vec3 sampleWorld = worldPos + R * travel;
@@ -229,31 +313,64 @@ bool traceSSR(vec3 worldPos, vec3 R, int maxSteps, float maxDist, out vec3 hitCo
         if (clip.w <= 0.05) break;
         vec3 ndc = clip.xyz / clip.w;
         vec2 uv = ndc.xy * 0.5 + 0.5;
-        if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || ndc.z < 0.0 || ndc.z > 1.0) {
+        if (uv.x < 0.005 || uv.x > 0.995 || uv.y < 0.005 || uv.y > 0.995 || ndc.z < 0.0 || ndc.z > 1.0) {
             break;
         }
 
         vec4 gP = texture(gPosition, uv);
         if (gP.w > 0.5) {
-            float distToSurf = length(gP.xyz - sampleWorld);
-            float thickness = stepSize * 1.15 + 0.10;
-            if (distToSurf < thickness) {
-                // Verify ray hit an actual surface distinct from origin
-                if (length(gP.xyz - worldPos) > 0.16) {
-                    vec3 hitAlb = texture(gAlbedo, uv).rgb;
-                    vec3 hitN   = normalize(texture(gNormal, uv).rgb + vec3(1e-5));
-                    float hitEm = texture(gMaterial, uv).a * 32.0;
+            float rayDepth  = -(ubo.view * vec4(sampleWorld, 1.0)).z;
+            float surfDepth = -(ubo.view * vec4(gP.xyz,      1.0)).z;
+            float diff      = rayDepth - surfDepth;
+            float maxThick  = stepSize * 1.65 + 0.14;
+
+            if (diff > 0.0 && diff < maxThick) {
+                // 5-Step Binary Search Refinement between [prevTravel, travel] for razor-sharp exact hit!
+                float lo = prevTravel;
+                float hi = travel;
+                vec2  bestUV = uv;
+                vec4  bestGP = gP;
+                float bestDiff = diff;
+                for (int b = 0; b < 5; ++b) {
+                    float mid = 0.5 * (lo + hi);
+                    vec3 mWorld = worldPos + R * mid;
+                    vec4 mClip  = vp * vec4(mWorld, 1.0);
+                    if (mClip.w <= 0.05) break;
+                    vec2 mUV = (mClip.xy / mClip.w) * 0.5 + 0.5;
+                    vec4 mGP = texture(gPosition, clamp(mUV, vec2(0.001), vec2(0.999)));
+                    if (mGP.w > 0.5) {
+                        float mRayZ  = -(ubo.view * vec4(mWorld, 1.0)).z;
+                        float mSurfZ = -(ubo.view * vec4(mGP.xyz, 1.0)).z;
+                        float mDiff  = mRayZ - mSurfZ;
+                        if (mDiff > 0.0) {
+                            hi = mid;
+                            bestUV = mUV;
+                            bestGP = mGP;
+                            bestDiff = mDiff;
+                        } else {
+                            lo = mid;
+                        }
+                    } else {
+                        lo = mid;
+                    }
+                }
+
+                if (bestDiff < maxThick && length(bestGP.xyz - worldPos) > max(0.08, baseStep * 1.2)) {
+                    vec3 hitAlb = texture(gAlbedo, bestUV).rgb;
+                    vec3 hitN   = normalize(texture(gNormal, bestUV).rgb + vec3(1e-5));
+                    float hitEm = texture(gMaterial, bestUV).a * 32.0;
                     hitColor = shadeHit(hitAlb, hitN, hitEm);
 
-                    vec2 edge = smoothstep(vec2(0.01), vec2(0.10), uv)
-                              * (1.0 - smoothstep(vec2(0.90), vec2(0.99), uv));
+                    vec2 edge = smoothstep(vec2(0.015), vec2(0.12), bestUV)
+                              * (1.0 - smoothstep(vec2(0.88), vec2(0.985), bestUV));
                     hitWeight = clamp(edge.x * edge.y, 0.0, 1.0);
                     return true;
                 }
             }
         }
+        prevTravel = travel;
         travel += stepSize;
-        stepSize *= 1.16; // Exponential march covers far scenes in few steps
+        stepSize *= 1.08;
         if (travel > maxDist) break;
     }
     return false;
@@ -270,7 +387,6 @@ void main() {
     uint backendMode = (flags >> 2u) & 3u;
     bool globalGloss = ((flags >> 5u) & 1u) != 0u;
 
-    // Low-spec Checkerboard Temporal Sub-Sampling (0=1/16th iGPU, 1=1/8th Balanced, 2/3=Full Half-Res)
     if (qualityTier == 0u) {
         if ((uint(px.x) & 1u) != (frameIdx & 1u) || (uint(px.y) & 1u) != ((frameIdx >> 1u) & 1u)) {
             imageStore(outRawRefl, px, vec4(0.0, 0.0, 0.0, -1.0));
@@ -295,7 +411,6 @@ void main() {
     float metallic  = matSample.r;
     float roughness = matSample.g;
 
-    // Per-Actor Opt-In ReflectionComponent Mask packed in gNormal.w!
     float reflIntensity = normSample.w;
     if (reflIntensity <= 0.001) {
         if (globalGloss && (metallic > 0.35 || roughness < 0.22)) {
@@ -313,43 +428,43 @@ void main() {
 
     vec3 W = posSample.xyz;
     vec3 N = normalize(normSample.rgb);
-    vec3 V = normalize(ubo.viewPos - W);
+    float camDist = max(length(ubo.viewPos - W), 0.25);
+    vec3 V = (ubo.viewPos - W) / camDist;
     vec3 R = reflect(-V, N);
 
-    // Subtle roughness cone perturbation for glossy surfaces (zero cost, denoised smoothly!)
     if (roughness > 0.08) {
         float n1 = ign(vec2(px), frameIdx) * 2.0 - 1.0;
         float n2 = ign(vec2(px) + vec2(17.0, 31.0), frameIdx) * 2.0 - 1.0;
         vec3 upRef = (abs(N.z) < 0.95) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
         vec3 T = normalize(cross(upRef, N));
         vec3 B = cross(N, T);
-        float spread = roughness * roughness * 0.22;
+        float spread = roughness * roughness * 0.20;
         R = normalize(R + (T * n1 + B * n2) * spread);
         if (dot(R, N) < 0.02) R = reflect(-V, N);
     }
 
-    vec3 rayOrigin = W + N * 0.05;
+    vec3 rayOrigin = W + N * clamp(camDist * 0.003, 0.015, 0.06);
     float maxDist  = pc.skyHorizonAndMaxDist.w;
-    int ssrSteps   = (qualityTier == 3u) ? 24 : ((qualityTier == 0u) ? 10 : 14);
+    int ssrSteps   = (qualityTier == 3u) ? 40 : ((qualityTier == 0u) ? 16 : 26);
 
     vec3 finalColor = vec3(0.0);
     if (backendMode == 1u) {
-        // Pure Software Compute LBVH (True Off-Screen Ray Tracing)
+        // Pure Triangle-Accurate TLAS->BLAS Ray Tracing
         finalColor = traceLBVH(rayOrigin, R, maxDist);
     } else if (backendMode == 2u) {
-        // Ultra-Light SSR-Only + Procedural Sky Fallback
+        // Ultra-Light Binary-Search SSR-Only + Sky
         vec3 ssrCol; float ssrW;
-        if (traceSSR(rayOrigin, R, ssrSteps, maxDist * 0.6, ssrCol, ssrW)) {
+        if (traceSSR(rayOrigin, R, camDist, ssrSteps, maxDist * 0.75, ssrCol, ssrW)) {
             finalColor = mix(evalSky(R), ssrCol, ssrW);
         } else {
             finalColor = evalSky(R);
         }
     } else {
-        // Auto Universal Hybrid: SSR-First -> Software Compute LBVH Fallback on Miss/Screen Edge!
+        // Auto Universal Hybrid: Zoom-Consistent Binary-Search SSR -> Seamless Triangle-Accurate BLAS/TLAS Fallback!
         vec3 ssrCol; float ssrW;
-        if (traceSSR(rayOrigin, R, ssrSteps, maxDist * 0.55, ssrCol, ssrW)) {
-            if (ssrW > 0.92) {
-                finalColor = ssrCol; // Zero BVH rays needed!
+        if (traceSSR(rayOrigin, R, camDist, ssrSteps, maxDist * 0.75, ssrCol, ssrW)) {
+            if (ssrW > 0.94) {
+                finalColor = ssrCol;
             } else {
                 vec3 bvhCol = traceLBVH(rayOrigin, R, maxDist);
                 finalColor = mix(bvhCol, ssrCol, ssrW);

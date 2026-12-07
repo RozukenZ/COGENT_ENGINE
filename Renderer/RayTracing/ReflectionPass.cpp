@@ -68,6 +68,20 @@ ReflectionPass::~ReflectionPass() {
         if (nodeMemories[i] != VK_NULL_HANDLE) vkFreeMemory(dev, nodeMemories[i], nullptr);
     }
 
+    if (blasTriMapped && blasTriMemory != VK_NULL_HANDLE) {
+        vkUnmapMemory(dev, blasTriMemory);
+        blasTriMapped = nullptr;
+    }
+    if (blasTriBuffer != VK_NULL_HANDLE)  vkDestroyBuffer(dev, blasTriBuffer, nullptr);
+    if (blasTriMemory != VK_NULL_HANDLE)  vkFreeMemory(dev, blasTriMemory, nullptr);
+
+    if (blasNodeMapped && blasNodeMemory != VK_NULL_HANDLE) {
+        vkUnmapMemory(dev, blasNodeMemory);
+        blasNodeMapped = nullptr;
+    }
+    if (blasNodeBuffer != VK_NULL_HANDLE) vkDestroyBuffer(dev, blasNodeBuffer, nullptr);
+    if (blasNodeMemory != VK_NULL_HANDLE) vkFreeMemory(dev, blasNodeMemory, nullptr);
+
     if (linearSampler != VK_NULL_HANDLE)    vkDestroySampler(dev, linearSampler, nullptr);
     if (nearestSampler != VK_NULL_HANDLE)   vkDestroySampler(dev, nearestSampler, nullptr);
     if (tracePipeline != VK_NULL_HANDLE)    vkDestroyPipeline(dev, tracePipeline, nullptr);
@@ -230,32 +244,40 @@ void ReflectionPass::createBuffers() {
         std::memset(mapped, 0, static_cast<size_t>(size));
     };
 
-    const VkDeviceSize primSize = sizeof(RTPrimitiveGPU) * MAX_RT_PRIMITIVES;
-    const VkDeviceSize nodeSize = sizeof(LBVHNodeGPU)    * MAX_LBVH_NODES;
+    const VkDeviceSize primSize     = sizeof(RTPrimitiveGPU) * MAX_RT_PRIMITIVES;
+    const VkDeviceSize nodeSize     = sizeof(LBVHNodeGPU)    * MAX_LBVH_NODES;
+    const VkDeviceSize blasTriSize  = sizeof(RTTriangleGPU)  * MAX_BLAS_TRIANGLES;
+    const VkDeviceSize blasNodeSize = sizeof(BLASNodeGPU)    * MAX_BLAS_NODES;
     for (uint32_t f = 0; f < MAX_FRAMES; ++f) {
         makeSSBO(primSize, primBuffers[f], primMemories[f], primMapped[f]);
         makeSSBO(nodeSize, nodeBuffers[f], nodeMemories[f], nodeMapped[f]);
     }
+    makeSSBO(blasTriSize,  blasTriBuffer,  blasTriMemory,  blasTriMapped);
+    makeSSBO(blasNodeSize, blasNodeBuffer, blasNodeMemory, blasNodeMapped);
 }
 
 void ReflectionPass::createDescriptors() {
     VkDevice dev = device.getDevice();
 
     // Set 1 for rt_reflect.comp:
-    // 0: outRawRefl (STORAGE_IMAGE)
-    // 1: gPosition  (COMBINED_IMAGE_SAMPLER)
-    // 2: gNormal    (COMBINED_IMAGE_SAMPLER)  [w = ReflectionComponent intensity!]
-    // 3: gAlbedo    (COMBINED_IMAGE_SAMPLER)
-    // 4: gMaterial  (COMBINED_IMAGE_SAMPLER)
-    // 5: primSSBO   (STORAGE_BUFFER)
-    // 6: nodeSSBO   (STORAGE_BUFFER)
-    std::array<VkDescriptorSetLayoutBinding, 7> tb{};
+    // 0: outRawRefl   (STORAGE_IMAGE)
+    // 1: gPosition    (COMBINED_IMAGE_SAMPLER)
+    // 2: gNormal      (COMBINED_IMAGE_SAMPLER)  [w = ReflectionComponent intensity!]
+    // 3: gAlbedo      (COMBINED_IMAGE_SAMPLER)
+    // 4: gMaterial    (COMBINED_IMAGE_SAMPLER)
+    // 5: primSSBO     (STORAGE_BUFFER — TLAS instances with invModel + blasRootNode)
+    // 6: nodeSSBO     (STORAGE_BUFFER — TLAS LBVH nodes)
+    // 7: blasTriSSBO  (STORAGE_BUFFER — Per-Mesh Local Triangles for Moller-Trumbore)
+    // 8: blasNodeSSBO (STORAGE_BUFFER — Per-Mesh Local BLAS BVH nodes)
+    std::array<VkDescriptorSetLayoutBinding, 9> tb{};
     tb[0] = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
     for (uint32_t i = 1; i <= 4; ++i) {
         tb[i] = { i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
     }
     tb[5] = { 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
     tb[6] = { 6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
+    tb[7] = { 7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
+    tb[8] = { 8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
 
     VkDescriptorSetLayoutCreateInfo tl{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     tl.bindingCount = static_cast<uint32_t>(tb.size());
@@ -287,7 +309,7 @@ void ReflectionPass::createDescriptors() {
     std::array<VkDescriptorPoolSize, 3> ps{};
     ps[0] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          MAX_FRAMES + 1 };
     ps[1] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * MAX_FRAMES + 5 };
-    ps[2] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         2 * MAX_FRAMES };
+    ps[2] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         4 * MAX_FRAMES };
 
     VkDescriptorPoolCreateInfo pi{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     pi.poolSizeCount = static_cast<uint32_t>(ps.size());
@@ -404,11 +426,13 @@ void ReflectionPass::updateGBufferDescriptors(const GBuffer& gbuffer) {
     VkDescriptorImageInfo matInfo { nearestSampler, gbuffer.getMaterialImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkDescriptorImageInfo velInfo { nearestSampler, gbuffer.getVelocityImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 
+    VkDescriptorBufferInfo blasTriBI { blasTriBuffer,  0, VK_WHOLE_SIZE };
+    VkDescriptorBufferInfo blasNodeBI{ blasNodeBuffer, 0, VK_WHOLE_SIZE };
     for (uint32_t f = 0; f < MAX_FRAMES; ++f) {
         VkDescriptorBufferInfo primBI{ primBuffers[f], 0, VK_WHOLE_SIZE };
         VkDescriptorBufferInfo nodeBI{ nodeBuffers[f], 0, VK_WHOLE_SIZE };
 
-        std::array<VkWriteDescriptorSet, 7> w{};
+        std::array<VkWriteDescriptorSet, 9> w{};
         w[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &rawOutInfo, nullptr, nullptr };
         w[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &posInfo,  nullptr, nullptr };
         w[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normInfo, nullptr, nullptr };
@@ -416,6 +440,8 @@ void ReflectionPass::updateGBufferDescriptors(const GBuffer& gbuffer) {
         w[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &matInfo,  nullptr, nullptr };
         w[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &primBI, nullptr };
         w[6] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 6, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &nodeBI, nullptr };
+        w[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 7, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &blasTriBI, nullptr };
+        w[8] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, traceSets[f], 8, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &blasNodeBI, nullptr };
         vkUpdateDescriptorSets(dev, static_cast<uint32_t>(w.size()), w.data(), 0, nullptr);
     }
 
@@ -443,7 +469,7 @@ int32_t ReflectionPass::buildBVHRecursive(const std::vector<uint32_t>& indices,
 
     if (end - start == 1) {
         uint32_t pIdx = indices[start];
-        outNodes[nodeIdx].bMin       = glm::vec3(prims[pIdx].boundsMinAndType);
+        outNodes[nodeIdx].bMin       = glm::vec3(prims[pIdx].boundsMinAndBlas);
         outNodes[nodeIdx].bMax       = glm::vec3(prims[pIdx].boundsMaxAndEmiss);
         outNodes[nodeIdx].leftChild  = -(static_cast<int32_t>(pIdx) + 1); // Leaf encoding
         outNodes[nodeIdx].rightChild = -1;
@@ -479,8 +505,177 @@ int32_t ReflectionPass::buildBVHRecursive(const std::vector<uint32_t>& indices,
     return nodeIdx;
 }
 
+int32_t ReflectionPass::buildBLASRecursive(std::vector<RTTriangleGPU>& tris,
+                                           std::vector<glm::vec3>& centroids,
+                                           std::vector<glm::vec3>& triMins,
+                                           std::vector<glm::vec3>& triMaxs,
+                                           uint32_t start, uint32_t end,
+                                           uint32_t baseTriOffset,
+                                           std::vector<BLASNodeGPU>& outNodes) {
+    if (outNodes.size() >= MAX_BLAS_NODES) return -1;
+    int32_t nodeIdx = static_cast<int32_t>(outNodes.size());
+    outNodes.push_back(BLASNodeGPU{});
+
+    glm::vec3 bMin( 1e9f);
+    glm::vec3 bMax(-1e9f);
+    glm::vec3 cMin( 1e9f);
+    glm::vec3 cMax(-1e9f);
+    for (uint32_t i = start; i < end; ++i) {
+        bMin = glm::min(bMin, triMins[i]);
+        bMax = glm::max(bMax, triMaxs[i]);
+        cMin = glm::min(cMin, centroids[i]);
+        cMax = glm::max(cMax, centroids[i]);
+    }
+    // Slight AABB pad prevents degenerate flat-plane precision misses
+    bMin -= glm::vec3(1e-4f);
+    bMax += glm::vec3(1e-4f);
+    outNodes[nodeIdx].bMin = bMin;
+    outNodes[nodeIdx].bMax = bMax;
+
+    uint32_t count = end - start;
+    if (count <= 4u) {
+        outNodes[nodeIdx].leftOrFirstTri  = -(static_cast<int32_t>(baseTriOffset + start) + 1);
+        outNodes[nodeIdx].rightOrTriCount = static_cast<int32_t>(count);
+        return nodeIdx;
+    }
+
+    // Split along longest centroid extent axis at midpoint
+    glm::vec3 ext = cMax - cMin;
+    int axis = 0;
+    if (ext.y > ext.x && ext.y >= ext.z) axis = 1;
+    else if (ext.z > ext.x && ext.z > ext.y) axis = 2;
+
+    uint32_t mid = start + count / 2u;
+    if (ext[axis] > 1e-5f) {
+        float splitVal = 0.5f * (cMin[axis] + cMax[axis]);
+        uint32_t i = start, j = end - 1u;
+        while (i <= j) {
+            if (centroids[i][axis] < splitVal) {
+                ++i;
+            } else {
+                std::swap(tris[i],      tris[j]);
+                std::swap(centroids[i], centroids[j]);
+                std::swap(triMins[i],   triMins[j]);
+                std::swap(triMaxs[i],   triMaxs[j]);
+                if (j == 0u) break;
+                --j;
+            }
+        }
+        if (i > start && i < end) mid = i;
+    }
+
+    int32_t leftIdx  = buildBLASRecursive(tris, centroids, triMins, triMaxs, start, mid, baseTriOffset, outNodes);
+    int32_t rightIdx = buildBLASRecursive(tris, centroids, triMins, triMaxs, mid, end, baseTriOffset, outNodes);
+    outNodes[nodeIdx].leftOrFirstTri  = leftIdx;
+    outNodes[nodeIdx].rightOrTriCount = rightIdx;
+    return nodeIdx;
+}
+
+void ReflectionPass::syncMeshBLASes(const std::vector<Model>& meshes) {
+    if (!initialized || !blasTriMapped || !blasNodeMapped) return;
+
+    bool dirty = (meshBlasRecords.size() != meshes.size());
+    if (!dirty) {
+        for (size_t i = 0; i < meshes.size(); ++i) {
+            if (meshBlasRecords[i].srcVertexCount != meshes[i].getVertices().size() ||
+                meshBlasRecords[i].srcIndexCount  != meshes[i].getIndices().size()) {
+                dirty = true;
+                break;
+            }
+        }
+    }
+    if (!dirty) return;
+
+    meshBlasRecords.resize(meshes.size());
+    cpuBlasTriangles.clear();
+    cpuBlasNodes.clear();
+
+    for (size_t m = 0; m < meshes.size(); ++m) {
+        const auto& verts = meshes[m].getVertices();
+        const auto& idxs  = meshes[m].getIndices();
+        meshBlasRecords[m] = { -1, verts.size(), idxs.size() };
+
+        size_t totalTris = idxs.size() / 3u;
+        if (verts.empty() || totalTris == 0u) continue;
+        if (cpuBlasTriangles.size() + 8u >= MAX_BLAS_TRIANGLES || cpuBlasNodes.size() + 8u >= MAX_BLAS_NODES) break;
+
+        size_t remainTris = MAX_BLAS_TRIANGLES - cpuBlasTriangles.size();
+        size_t capTris    = std::min<size_t>(MAX_TRIS_PER_MESH, remainTris);
+        size_t stride     = (totalTris > capTris) ? ((totalTris + capTris - 1u) / capTris) : 1u;
+
+        std::vector<RTTriangleGPU> localTris;
+        std::vector<glm::vec3> centroids;
+        std::vector<glm::vec3> triMins;
+        std::vector<glm::vec3> triMaxs;
+        localTris.reserve(std::min(totalTris, capTris));
+        centroids.reserve(std::min(totalTris, capTris));
+        triMins.reserve(std::min(totalTris, capTris));
+        triMaxs.reserve(std::min(totalTris, capTris));
+
+        for (size_t t = 0; t < totalTris && localTris.size() < capTris; t += stride) {
+            uint32_t i0 = idxs[t * 3u + 0u];
+            uint32_t i1 = idxs[t * 3u + 1u];
+            uint32_t i2 = idxs[t * 3u + 2u];
+            if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
+            glm::vec3 p0 = verts[i0].pos;
+            glm::vec3 p1 = verts[i1].pos;
+            glm::vec3 p2 = verts[i2].pos;
+            glm::vec3 e1 = p1 - p0;
+            glm::vec3 e2 = p2 - p0;
+            glm::vec3 fn = glm::cross(e1, e2);
+            float area2 = glm::length(fn);
+            if (area2 < 1e-8f) continue;
+
+            // Prefer smooth average vertex normal when valid; fallback to geometric face normal
+            glm::vec3 sn = verts[i0].normal + verts[i1].normal + verts[i2].normal;
+            glm::vec3 nrm = (glm::length(sn) > 1e-4f) ? glm::normalize(sn) : (fn / area2);
+
+            RTTriangleGPU tri{};
+            tri.v0     = glm::vec4(p0, 0.0f);
+            tri.e1     = glm::vec4(e1, 0.0f);
+            tri.e2     = glm::vec4(e2, 0.0f);
+            tri.normal = glm::vec4(nrm, 0.0f);
+            localTris.push_back(tri);
+            centroids.push_back((p0 + p1 + p2) * (1.0f / 3.0f));
+            triMins.push_back(glm::min(p0, glm::min(p1, p2)));
+            triMaxs.push_back(glm::max(p0, glm::max(p1, p2)));
+        }
+
+        if (localTris.empty()) continue;
+
+        uint32_t baseTriOffset = static_cast<uint32_t>(cpuBlasTriangles.size());
+        int32_t rootIdx = buildBLASRecursive(
+            localTris, centroids, triMins, triMaxs,
+            0u, static_cast<uint32_t>(localTris.size()),
+            baseTriOffset, cpuBlasNodes
+        );
+        cpuBlasTriangles.insert(cpuBlasTriangles.end(), localTris.begin(), localTris.end());
+        meshBlasRecords[m].rootNodeIndex = rootIdx;
+    }
+
+    if (!cpuBlasTriangles.empty()) {
+        std::memcpy(blasTriMapped, cpuBlasTriangles.data(), cpuBlasTriangles.size() * sizeof(RTTriangleGPU));
+    }
+    if (!cpuBlasNodes.empty()) {
+        std::memcpy(blasNodeMapped, cpuBlasNodes.data(), cpuBlasNodes.size() * sizeof(BLASNodeGPU));
+    }
+
+    LOG_INFO("ReflectionPass [FIX-27]: Synced Triangle BLAS for " + std::to_string(meshes.size())
+        + " meshes (" + std::to_string(cpuBlasTriangles.size()) + " triangles, "
+        + std::to_string(cpuBlasNodes.size()) + " BLAS nodes).");
+}
+
 void ReflectionPass::updateSceneBVH(const std::vector<GameObject>& gameObjects, uint32_t frameIndex) {
+    static const std::vector<Model> kEmptyMeshes;
+    updateSceneBVH(gameObjects, kEmptyMeshes, 0xFFFFFFFFu, frameIndex);
+}
+
+void ReflectionPass::updateSceneBVH(const std::vector<GameObject>& gameObjects, const std::vector<Model>& meshes, uint32_t layerMask, uint32_t frameIndex) {
     if (!initialized) return;
+    if (!meshes.empty()) {
+        syncMeshBLASes(meshes);
+    }
+
     auto t0 = std::chrono::steady_clock::now();
 
     cpuPrimitives.clear();
@@ -492,6 +687,7 @@ void ReflectionPass::updateSceneBVH(const std::vector<GameObject>& gameObjects, 
 
     for (const auto& obj : gameObjects) {
         if (!obj.visible) continue;
+        if ((layerMask & (1u << (obj.layer & 31u))) == 0u) continue; // [FIX-23] Respect Viewport Layer Culling Mask
         if (obj.reflection.enabled && obj.reflection.receiveRT) {
             mirrorCount++;
         }
@@ -501,18 +697,18 @@ void ReflectionPass::updateSceneBVH(const std::vector<GameObject>& gameObjects, 
 
         glm::vec3 bMin = obj.aabbMin;
         glm::vec3 bMax = obj.aabbMax;
-        // Pad degenerate thin planes slightly so rays never slip through 0-thickness AABBs
         glm::vec3 ext = bMax - bMin;
         if (ext.x < 0.04f) { bMin.x -= 0.02f; bMax.x += 0.02f; }
         if (ext.y < 0.04f) { bMin.y -= 0.02f; bMax.y += 0.02f; }
         if (ext.z < 0.04f) { bMin.z -= 0.02f; bMax.z += 0.02f; }
 
         glm::vec3 center = (bMin + bMax) * 0.5f;
-        glm::vec3 halfE  = (bMax - bMin) * 0.5f;
-        float shapeType  = (obj.meshID == MESH_SPHERE) ? 1.0f : 0.0f;
-        float radiusOrMet = (obj.meshID == MESH_SPHERE)
-            ? std::max(0.05f, (halfE.x + halfE.y + halfE.z) / 3.0f)
-            : obj.metallic;
+
+        // Look up cached Per-Mesh Triangle BLAS root (-1 falls back to exact OBB in local space)
+        int32_t blasRoot = -1;
+        if (obj.meshID >= 0 && static_cast<size_t>(obj.meshID) < meshBlasRecords.size()) {
+            blasRoot = meshBlasRecords[obj.meshID].rootNodeIndex;
+        }
 
         // Convert authored sRGB albedo to linear so RT reflections match Deferred PBR brightness!
         glm::vec3 linCol(
@@ -525,11 +721,18 @@ void ReflectionPass::updateSceneBVH(const std::vector<GameObject>& gameObjects, 
             emiss = std::max(emiss, 3.0f);
         }
 
+        // Safe inverse world matrix (guards against degenerate zero-scale objects)
+        glm::mat4 safeModel = obj.model;
+        if (std::abs(glm::determinant(glm::mat3(safeModel))) < 1e-8f) {
+            safeModel = glm::translate(glm::mat4(1.0f), center);
+        }
+
         RTPrimitiveGPU p{};
-        p.boundsMinAndType   = glm::vec4(bMin, shapeType);
+        p.invModel           = glm::inverse(safeModel);
+        p.boundsMinAndBlas   = glm::vec4(bMin, static_cast<float>(blasRoot));
         p.boundsMaxAndEmiss  = glm::vec4(bMax, emiss);
         p.albedoAndRoughness = glm::vec4(linCol, std::clamp(obj.roughness, 0.04f, 1.0f));
-        p.centerAndRadius    = glm::vec4(center, radiusOrMet);
+        p.centerAndMeta      = glm::vec4(center, obj.metallic);
         cpuPrimitives.push_back(p);
 
         sceneMin = glm::min(sceneMin, center);
@@ -542,7 +745,7 @@ void ReflectionPass::updateSceneBVH(const std::vector<GameObject>& gameObjects, 
         sortedIndices.resize(n);
         glm::vec3 span = glm::max(sceneMax - sceneMin, glm::vec3(0.001f));
         for (size_t i = 0; i < n; ++i) {
-            glm::vec3 c = (glm::vec3(cpuPrimitives[i].centerAndRadius) - sceneMin) / span;
+            glm::vec3 c = (glm::vec3(cpuPrimitives[i].centerAndMeta) - sceneMin) / span;
             mortonCodes[i]   = morton3D(c.x, c.y, c.z);
             sortedIndices[i] = static_cast<uint32_t>(i);
         }
