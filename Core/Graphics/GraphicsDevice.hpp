@@ -35,6 +35,7 @@ public:
     // [PHASE C - v0.5.0] Universal Hardware Capability Probes (RTX RayQuery vs Universal Compute LBVH)
     bool isHwRayQuerySupported() const { return hwRayQuerySupported; }
     bool isIntegratedGpu() const { return integratedGpu; }
+    bool isDepthClampSupported() const { return depthClampSupported; }
     const std::string& getDeviceName() const { return physicalDeviceName; }
 
     // Helper functions
@@ -77,5 +78,6 @@ private:
     // [PHASE C - v0.5.0] Detected GPU capabilities for adaptive RT reflections
     bool hwRayQuerySupported = false;
     bool integratedGpu = false;
+    bool depthClampSupported = false; // [FIX-26] Hardware depth clamping for zoom-stable CSM shadow casters
     std::string physicalDeviceName = "Vulkan GPU";
 };

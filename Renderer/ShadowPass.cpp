@@ -346,15 +346,16 @@ void ShadowPass::createPipeline() {
 
     VkPipelineRasterizationStateCreateInfo rasterizer{};
     rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    rasterizer.depthClampEnable = VK_FALSE;
+    // [OLD CODE] rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.depthClampEnable = device.isDepthClampSupported() ? VK_TRUE : VK_FALSE; // [FIX-26] Never clip tall casters behind cascade near plane on zoom!
     rasterizer.rasterizerDiscardEnable = VK_FALSE;
     rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
     rasterizer.lineWidth = 1.0f;
     rasterizer.cullMode = VK_CULL_MODE_NONE; // Two-sided shadow casters prevent thin-plane leaks
     rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rasterizer.depthBiasEnable = VK_TRUE;
-    rasterizer.depthBiasConstantFactor = 1.5f;
-    rasterizer.depthBiasSlopeFactor = 2.0f;
+    rasterizer.depthBiasConstantFactor = 1.1f;
+    rasterizer.depthBiasSlopeFactor = 1.6f;
 
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
@@ -579,82 +580,84 @@ void ShadowPass::executeInstanced(VkCommandBuffer cmd, VkDescriptorSet instanceD
 }
 
 void ShadowPass::updateCascades(const glm::mat4& cameraView, const glm::mat4& cameraProj, const glm::vec3& lightDir, uint32_t frameIndex) {
-    // [OLD BUG] Hardcoded farClip=1000 (Camera is 100), used Y-up (0,1,0) in Z-up engine,
-    // passed negative right-handed minZCS/maxZCS directly into glm::ortho, and built lightView 4 redundant times:
-    // float farClip = 1000.0f;
-    // lightView = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f) + glm::normalize(lightDir), glm::vec3(0.0f, 1.0f, 0.0f));
-    // glm::mat4 lightProj = glm::ortho(minX, maxX, minY, maxY, minZCS - 100.0f, maxZCS + 100.0f);
+    // [FIX-26] Microsoft DirectX / Vulkan Constant-Radius Bounding Sphere CSM Stabilization:
+    // 1. Radius is computed purely analytically from (tanHalfFovX, tanHalfFovY, zNearSlice, zFarSlice) ->
+    //    100% invariant to camera position, orbit rotation, and zoom movement (ZERO texel swimming!).
+    // 2. Cascade center is snapped in pure light-space BEFORE Vulkan Y-flip to integer multiples of worldTexelSize.
+    // 3. Generous Z pullback (>= 80m) + hardware depthClampEnable=VK_TRUE prevents shadow caster clipping when zoomed in.
 
     const float nearClip = 0.1f;
     const float farClip = 100.0f;
     const float clipRange = farClip - nearClip;
     const float ratio = farClip / nearClip;
-    const float lambda = 0.85f;
+    const float lambda = 0.82f;
 
-    float splitNormalized[CASCADE_COUNT];
+    float splitDepths[CASCADE_COUNT];
     for (int i = 0; i < CASCADE_COUNT; ++i) {
         float p = static_cast<float>(i + 1) / static_cast<float>(CASCADE_COUNT);
         float logSplit = nearClip * std::pow(ratio, p);
         float uniformSplit = nearClip + clipRange * p;
         float d = lambda * logSplit + (1.0f - lambda) * uniformSplit;
         cascades[i].splitDepth = d;
-        splitNormalized[i] = (d - nearClip) / clipRange;
+        splitDepths[i] = d;
     }
 
-    const glm::vec3 dir = glm::normalize(lightDir); // direction light travels
+    const glm::vec3 dir = (glm::length(lightDir) > 1e-4f) ? glm::normalize(lightDir) : glm::vec3(0.3f, 0.3f, -0.9f);
     const glm::vec3 upAxis = (std::abs(dir.z) > 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
-    const glm::mat4 invCam = glm::inverse(cameraProj * cameraView);
+    const glm::mat4 invView = glm::inverse(cameraView);
 
-    float lastSplitNorm = 0.0f;
+    // Extract view-space frustum tangents directly from projection matrix (constant across camera movement!)
+    const float tanHalfFovX = 1.0f / std::max(std::abs(cameraProj[0][0]), 1e-4f);
+    const float tanHalfFovY = 1.0f / std::max(std::abs(cameraProj[1][1]), 1e-4f);
+
+    // Pure light orientation basis (invariant to camera movement for fixed sun direction)
+    const glm::mat4 pureLightRot    = glm::lookAt(glm::vec3(0.0f), dir, upAxis);
+    const glm::mat4 invPureLightRot = glm::inverse(pureLightRot);
+
+    float texelSizes[CASCADE_COUNT] = { 0.01f, 0.03f, 0.08f };
+    float lastSplitDepth = nearClip;
+
     for (int i = 0; i < CASCADE_COUNT; ++i) {
-        glm::vec3 frustumCorners[8] = {
-            {-1.0f,  1.0f, 0.0f}, { 1.0f,  1.0f, 0.0f}, { 1.0f, -1.0f, 0.0f}, {-1.0f, -1.0f, 0.0f},
-            {-1.0f,  1.0f, 1.0f}, { 1.0f,  1.0f, 1.0f}, { 1.0f, -1.0f, 1.0f}, {-1.0f, -1.0f, 1.0f}
-        };
+        const float zNearSlice = lastSplitDepth;
+        const float zFarSlice  = splitDepths[i];
+        const float centerViewZ = -0.5f * (zNearSlice + zFarSlice);
 
-        for (int j = 0; j < 8; ++j) {
-            glm::vec4 invCorner = invCam * glm::vec4(frustumCorners[j], 1.0f);
-            frustumCorners[j] = glm::vec3(invCorner) / invCorner.w;
-        }
+        // Analytic bounding sphere radius of this view-space frustum slice (100% rotation/zoom invariant!)
+        const float dxN = zNearSlice * tanHalfFovX;
+        const float dyN = zNearSlice * tanHalfFovY;
+        const float dzN = -zNearSlice - centerViewZ;
+        const float dxF = zFarSlice  * tanHalfFovX;
+        const float dyF = zFarSlice  * tanHalfFovY;
+        const float dzF = -zFarSlice  - centerViewZ;
+        const float rNear = std::sqrt(dxN * dxN + dyN * dyN + dzN * dzN);
+        const float rFar  = std::sqrt(dxF * dxF + dyF * dyF + dzF * dzF);
+        float radius = std::ceil(std::max(rNear, rFar) * 4.0f) / 4.0f;
+        radius = std::max(radius, 4.0f);
 
-        for (int j = 0; j < 4; ++j) {
-            glm::vec3 ray = frustumCorners[j + 4] - frustumCorners[j];
-            glm::vec3 nearCorner = frustumCorners[j] + ray * lastSplitNorm;
-            glm::vec3 farCorner  = frustumCorners[j] + ray * splitNormalized[i];
-            frustumCorners[j] = nearCorner;
-            frustumCorners[j + 4] = farCorner;
-        }
+        const float worldTexelSize = (radius * 2.0f) / static_cast<float>(SHADOW_MAP_DIM);
+        texelSizes[i] = worldTexelSize;
 
-        glm::vec3 center(0.0f);
-        for (int j = 0; j < 8; ++j) center += frustumCorners[j];
-        center /= 8.0f;
+        // World center of the cascade sphere -> project into pure light space -> snap XY to exact texel grid BEFORE Y-flip!
+        const glm::vec3 worldCenter = glm::vec3(invView * glm::vec4(0.0f, 0.0f, centerViewZ, 1.0f));
+        glm::vec3 centerLS = glm::vec3(pureLightRot * glm::vec4(worldCenter, 1.0f));
+        centerLS.x = std::floor(centerLS.x / worldTexelSize + 0.5f) * worldTexelSize;
+        centerLS.y = std::floor(centerLS.y / worldTexelSize + 0.5f) * worldTexelSize;
+        const glm::vec3 snappedCenter = glm::vec3(invPureLightRot * glm::vec4(centerLS, 1.0f));
 
-        float radius = 0.0f;
-        for (int j = 0; j < 8; ++j) {
-            radius = std::max(radius, glm::length(frustumCorners[j] - center));
-        }
-        radius = std::ceil(radius * 16.0f) / 16.0f;
+        const float zPullBack = std::max(radius * 3.0f, 80.0f);
+        glm::mat4 lightView = glm::lookAt(snappedCenter - dir * zPullBack, snappedCenter, upAxis);
+        glm::mat4 lightProj = glm::ortho(-radius, radius, -radius, radius, 0.1f, zPullBack + radius * 2.5f);
+        lightProj[1][1] *= -1.0f; // Vulkan Y-flip AFTER texel snapping!
 
-        // Texel snapping in light space to eliminate cascade swimming
-        glm::mat4 baseView = glm::lookAt(center - dir * (radius * 2.0f), center, upAxis);
-        glm::vec4 originLS = baseView * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-        float texelSize = (radius * 2.0f) / static_cast<float>(SHADOW_MAP_DIM);
-        glm::vec2 snappedXY = glm::floor(glm::vec2(originLS.x, originLS.y) / texelSize) * texelSize;
-        glm::vec2 offsetXY = snappedXY - glm::vec2(originLS.x, originLS.y);
-
-        glm::mat4 lightProj = glm::ortho(-radius, radius, -radius, radius, 0.1f, radius * 4.0f);
-        lightProj[1][1] *= -1.0f; // Vulkan Y-flip
-        lightProj[3][0] += offsetXY.x * (2.0f / (radius * 2.0f));
-        lightProj[3][1] -= offsetXY.y * (2.0f / (radius * 2.0f));
-
-        cascades[i].viewProjMatrix = lightProj * baseView;
-        lastSplitNorm = splitNormalized[i];
+        cascades[i].viewProjMatrix = lightProj * lightView;
+        lastSplitDepth = zFarSlice;
     }
 
     for (int i = 0; i < CASCADE_COUNT; ++i) {
         cachedShadowUbo.cascadeViewProj[i] = cascades[i].viewProjMatrix;
     }
-    cachedShadowUbo.cascadeSplits = glm::vec4(cascades[0].splitDepth, cascades[1].splitDepth, cascades[2].splitDepth, 0.0015f);
+    cachedShadowUbo.cascadeSplits     = glm::vec4(cascades[0].splitDepth, cascades[1].splitDepth, cascades[2].splitDepth, 0.0009f);
+    cachedShadowUbo.cascadeTexelSizes = glm::vec4(texelSizes[0], texelSizes[1], texelSizes[2], 0.15f);
     uint32_t f = frameIndex % MAX_FRAMES;
     if (shadowUboMapped[f]) {
         std::memcpy(shadowUboMapped[f], &cachedShadowUbo, sizeof(ShadowUBO));
@@ -663,7 +666,7 @@ void ShadowPass::updateCascades(const glm::mat4& cameraView, const glm::mat4& ca
 
 void ShadowPass::updateLocalLights(const std::vector<LocalShadowCasterInput>& casters, bool shadowsEnabled, uint32_t frameIndex) {
     activeLocalLayerCount = 0;
-    cachedShadowUbo.localCounts = glm::ivec4(0, 0, shadowsEnabled ? 1 : 0, 0);
+    cachedShadowUbo.localCounts = glm::ivec4(0, 0, shadowsEnabled ? 1 : 0, LOCAL_SHADOW_DIM);
 
     if (shadowsEnabled && !casters.empty()) {
         // Sort by priority (highest priority = closest/brightest lights get guaranteed shadow slots!)
@@ -701,7 +704,24 @@ void ShadowPass::updateLocalLights(const std::vector<LocalShadowCasterInput>& ca
             const float farPlane = std::max(1.0f, c.range);
             const float nearPlane = std::clamp(farPlane * 0.01f, 0.08f, 0.25f);
 
-            if (c.lightType == 1) {
+            if (c.lightType == 0) {
+                // [FIX-26] Secondary Directional Light: 1 texel-snapped orthographic 1024x1024 shadow layer around camera focus!
+                glm::vec3 dir = (glm::length(c.direction) > 1e-4f) ? glm::normalize(c.direction) : glm::vec3(0.3f, 0.3f, -0.9f);
+                glm::vec3 upAxis = (std::abs(dir.z) > 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+                const float orthoR = 28.0f;
+                const float texel = (orthoR * 2.0f) / static_cast<float>(LOCAL_SHADOW_DIM);
+                glm::mat4 pureRot = glm::lookAt(glm::vec3(0.0f), dir, upAxis);
+                glm::vec3 cLS = glm::vec3(pureRot * glm::vec4(c.position, 1.0f));
+                cLS.x = std::floor(cLS.x / texel + 0.5f) * texel;
+                cLS.y = std::floor(cLS.y / texel + 0.5f) * texel;
+                glm::vec3 snapped = glm::vec3(glm::inverse(pureRot) * glm::vec4(cLS, 1.0f));
+                glm::mat4 view = glm::lookAt(snapped - dir * 80.0f, snapped, upAxis);
+                glm::mat4 proj = glm::ortho(-orthoR, orthoR, -orthoR, orthoR, 0.1f, 160.0f);
+                proj[1][1] *= -1.0f;
+                glm::mat4 vp = proj * view;
+                localLightVPs[usedLayers] = vp;
+                cachedShadowUbo.localLightVP[usedLayers] = vp;
+            } else if (c.lightType == 1) {
                 glm::mat4 proj = glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
                 proj[1][1] *= -1.0f; // Vulkan Y-flip
                 for (int face = 0; face < 6; ++face) {
@@ -730,7 +750,7 @@ void ShadowPass::updateLocalLights(const std::vector<LocalShadowCasterInput>& ca
         }
 
         activeLocalLayerCount = usedLayers;
-        cachedShadowUbo.localCounts = glm::ivec4(numLocal, usedLayers, 1, 0);
+        cachedShadowUbo.localCounts = glm::ivec4(numLocal, usedLayers, 1, LOCAL_SHADOW_DIM);
     }
 
     uint32_t f = frameIndex % MAX_FRAMES;

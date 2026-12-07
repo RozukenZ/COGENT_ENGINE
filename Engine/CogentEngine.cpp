@@ -5219,19 +5219,19 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         sl.spotAndAreaParams = glm::vec4(cIn, cOut, obj.lightAreaWidth, obj.lightAreaHeight);
         activeLights.push_back(sl);
 
-        // [FIX-09] Register user-spawned shadow-casting Point/Spot/Area lights for dynamic 360°/perspective shadows!
-        if (obj.castShadows && obj.lightIntensity > 0.01f && (obj.lightType == 1 || obj.lightType == 2 || obj.lightType == 3)) {
-            glm::vec3 lPos(obj.model[3]);
-            float camDist = glm::length(lPos - mainCamera.position);
+        // [FIX-09 + FIX-26] Register ALL shadow-casting lights (2nd Directional + Point 360° + Spot + Area) into 24-layer 1024x1024 atlas!
+        if (obj.castShadows && obj.lightIntensity > 0.01f && (obj.lightType >= 0 && obj.lightType <= 3)) {
+            glm::vec3 lPos = (obj.lightType == 0) ? (mainCamera.position + mainCamera.front * 8.0f) : glm::vec3(obj.model[3]);
+            float camDist = (obj.lightType == 0) ? 0.0f : glm::length(lPos - mainCamera.position);
             LocalShadowCasterInput lsc{};
             lsc.activeLightIndex = lightSlotIdx;
             lsc.lightType        = obj.lightType;
             lsc.position         = lPos;
             lsc.direction        = obj.getLightDirection();
-            lsc.range            = (std::max)(1.0f, obj.lightRange);
+            lsc.range            = (obj.lightType == 0) ? 60.0f : (std::max)(1.0f, obj.lightRange);
             lsc.outerAngleDeg    = obj.lightOuterAngle;
-            // Prioritize Spot/Area (1 layer) & closest bright Point lights so spawned user lights always cast shadows!
-            lsc.priorityScore    = (obj.lightIntensity / (1.0f + camDist * 0.25f)) * ((obj.lightType == 2) ? 1.25f : 1.0f);
+            // Prioritize Secondary Dir / Spot / Area (1 layer) & closest bright Point lights
+            lsc.priorityScore    = (obj.lightIntensity / (1.0f + camDist * 0.20f)) * ((obj.lightType == 0 || obj.lightType == 2) ? 1.35f : 1.0f);
             localShadowCasters.push_back(lsc);
         }
     }

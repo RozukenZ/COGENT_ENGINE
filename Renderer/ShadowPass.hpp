@@ -23,23 +23,34 @@ struct LocalShadowCasterInput {
 //     glm::mat4 cascadeViewProj[3];
 //     glm::vec4 cascadeSplits; // x=split0, y=split1, z=split2, w=bias
 // };
-// [FIX-09] Unified Directional CSM + 16-Layer Local Light Shadow UBO (std140, 1504 bytes)
+// [OLD CODE - Fix-09 16-Layer 512x512 Local Shadow UBO (1504 bytes)]
+// struct alignas(16) ShadowUBO {
+//     glm::mat4  cascadeViewProj[3];
+//     glm::vec4  cascadeSplits;
+//     glm::mat4  localLightVP[16];
+//     glm::vec4  localLightMeta[8];
+//     glm::ivec4 localLightInfo[8];
+//     glm::ivec4 localCounts;
+// };
+// [FIX-26] Zoom-Stable Directional CSM + 24-Layer 1024x1024 Local Light Shadow UBO (std140, 2160 bytes)
 struct alignas(16) ShadowUBO {
-    glm::mat4  cascadeViewProj[3];   //   0..191: 3-cascade directional CSM
-    glm::vec4  cascadeSplits;        // 192..207: x,y,z=splits, w=dir bias
-    glm::mat4  localLightVP[16];     // 208..1231: up to 16 local shadow slices (e.g. 2 Point 360° + 4 Spot)
-    glm::vec4  localLightMeta[8];    // 1232..1359: xyz=lightPos, w=range
-    glm::ivec4 localLightInfo[8];    // 1360..1487: x=firstLayer, y=layerCount(1|6), z=activeLightIdx, w=lightType
-    glm::ivec4 localCounts;          // 1488..1503: x=numLights(0..8), y=numLayers(0..16), z=shadowsEnabled(0|1), w=0
+    glm::mat4  cascadeViewProj[3];   //    0..191: 3-cascade directional CSM
+    glm::vec4  cascadeSplits;        //  192..207: x,y,z=splits, w=base bias
+    glm::vec4  cascadeTexelSizes;    //  208..223: x,y,z=world texel size per cascade (meters), w=overlap blend frac
+    glm::mat4  localLightVP[24];     //  224..1759: up to 24 local shadow slices (e.g. 3 Point 360° + 6 Spot/Area/Dir2)
+    glm::vec4  localLightMeta[12];   // 1760..1951: xyz=lightPos, w=range
+    glm::ivec4 localLightInfo[12];   // 1952..2143: x=firstLayer, y=layerCount(1|6), z=activeLightIdx, w=lightType
+    glm::ivec4 localCounts;          // 2144..2159: x=numLights(0..12), y=numLayers(0..24), z=shadowsEnabled(0|1), w=localDim
 };
 
 class ShadowPass {
 public:
     static const int CASCADE_COUNT = 3;
     static const int SHADOW_MAP_DIM = 2048;
-    static const int LOCAL_SHADOW_DIM = 512;
-    static const int MAX_LOCAL_SHADOW_LAYERS = 16;
-    static const int MAX_LOCAL_SHADOW_LIGHTS = 8;
+    // [OLD CODE] static const int LOCAL_SHADOW_DIM = 512; static const int MAX_LOCAL_SHADOW_LAYERS = 16; static const int MAX_LOCAL_SHADOW_LIGHTS = 8;
+    static const int LOCAL_SHADOW_DIM = 1024;
+    static const int MAX_LOCAL_SHADOW_LAYERS = 24;
+    static const int MAX_LOCAL_SHADOW_LIGHTS = 12;
     static constexpr uint32_t MAX_FRAMES = 2;
 
     struct Cascade {

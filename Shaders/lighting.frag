@@ -13,11 +13,12 @@ layout(set = 1, binding = 5) uniform sampler2D samplerSSAO;
 layout(set = 1, binding = 6) uniform sampler2DArrayShadow samplerShadowMap;
 layout(set = 1, binding = 7) uniform ShadowUBO {
     mat4  cascadeViewProj[3];
-    vec4  cascadeSplits;      // x,y,z = view-space split depths, w = normal/depth bias
-    mat4  localLightVP[16];   // [FIX-09] Up to 16 local shadow layers (Point 6-face 360° + Spot/Area 1-face)
-    vec4  localLightMeta[8];  // [FIX-09] xyz = lightPos, w = range
-    ivec4 localLightInfo[8];  // [FIX-09] x = firstLayer, y = layerCount (1|6), z = activeLightIdx, w = lightType
-    ivec4 localCounts;        // [FIX-09] x = numLights (0..8), y = numLayers (0..16), z = shadowsEnabled (0|1), w = 0
+    vec4  cascadeSplits;      // x,y,z = view-space split depths, w = base depth bias
+    vec4  cascadeTexelSizes;  // [FIX-26] x,y,z = world texel size per cascade (m), w = overlap blend fraction
+    mat4  localLightVP[24];   // [FIX-26] Up to 24 local shadow layers (1024x1024: Point 6-face + Spot/Area/Dir2 1-face)
+    vec4  localLightMeta[12]; // [FIX-26] xyz = lightPos, w = range
+    ivec4 localLightInfo[12]; // [FIX-26] x = firstLayer, y = layerCount (1|6), z = activeLightIdx, w = lightType
+    ivec4 localCounts;        // [FIX-26] x = numLights (0..12), y = numLayers (0..24), z = shadowsEnabled (0|1), w = localDim
 } shadowUbo;
 // [PHASE C - v0.5.0] Universal Low-Spec Ray-Traced Reflection Buffer (Half-Res Bilinear Upscaled)
 layout(set = 1, binding = 8) uniform sampler2D samplerReflection;
@@ -126,17 +127,30 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-// 3-Cascade Hardware PCF (3x3 kernel) Directional Shadow Calculation
-float computeCSMShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
-    int cascadeIdx = 2;
-    if (viewDepth < shadowUbo.cascadeSplits.x) {
-        cascadeIdx = 0;
-    } else if (viewDepth < shadowUbo.cascadeSplits.y) {
-        cascadeIdx = 1;
-    }
+// [FIX-26] 16-Tap Vogel / Poisson Disk Kernel + Interleaved Gradient Noise Rotation
+const vec2 kPoissonDisk16[16] = vec2[](
+    vec2(-0.94201624, -0.39906216), vec2( 0.94558609, -0.76890725),
+    vec2(-0.09418410, -0.92938870), vec2( 0.34495938,  0.29387760),
+    vec2(-0.91588581,  0.45771432), vec2(-0.81544232, -0.87912464),
+    vec2(-0.38277543,  0.27676845), vec2( 0.97484398,  0.75648379),
+    vec2( 0.44323325, -0.97511554), vec2( 0.53742981, -0.47373420),
+    vec2(-0.26496911, -0.41893023), vec2( 0.79197514,  0.19090188),
+    vec2(-0.24188840,  0.99706507), vec2(-0.81409955,  0.91437590),
+    vec2( 0.19984126,  0.78641367), vec2( 0.14383161, -0.14100790)
+);
 
-    // Normal offset bias scales with cascade distance to prevent shadow acne
-    float normalOffset = (0.015 + 0.02 * float(cascadeIdx)) * (1.0 - max(dot(N, L), 0.0));
+float interleavedGradientNoise(vec2 pixelPos) {
+    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+    return fract(magic.z * fract(dot(pixelPos, magic.xy)));
+}
+
+// Sample a single CSM cascade with texel-scaled normal offset & 16-tap rotated Poisson PCF
+float sampleCSMCascade(int cascadeIdx, vec3 worldPos, vec3 N, vec3 L, mat2 rotMat) {
+    float worldTexel = (cascadeIdx == 0) ? shadowUbo.cascadeTexelSizes.x
+                     : ((cascadeIdx == 1) ? shadowUbo.cascadeTexelSizes.y : shadowUbo.cascadeTexelSizes.z);
+    float NdotL = max(dot(N, L), 0.0);
+    // Texel-scaled normal offset keeps bias consistent in world space regardless of camera zoom!
+    float normalOffset = worldTexel * (1.35 + 1.15 * (1.0 - NdotL));
     vec4 lightClip = shadowUbo.cascadeViewProj[cascadeIdx] * vec4(worldPos + N * normalOffset, 1.0);
     vec3 projCoords = lightClip.xyz / lightClip.w;
     vec2 uv = projCoords.xy * 0.5 + 0.5;
@@ -146,25 +160,75 @@ float computeCSMShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
         return 1.0;
     }
 
-    float bias = max(shadowUbo.cascadeSplits.w * (1.0 - max(dot(N, L), 0.0)), 0.0005);
-    vec2 texelSize = 1.0 / vec2(textureSize(samplerShadowMap, 0).xy);
+    float bias = max(shadowUbo.cascadeSplits.w * (1.0 - NdotL), 0.00025);
+    vec2 invMapDim = 1.0 / vec2(textureSize(samplerShadowMap, 0).xy);
+    // Constant physical penumbra width (~0.025m in world space) clamped to [1.1, 2.6] texels
+    float filterTexels = clamp(0.025 / max(worldTexel, 0.002), 1.1, 2.6);
+    vec2 filterRadius = invMapDim * filterTexels;
 
     float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            vec2 sampleUV = uv + vec2(float(x), float(y)) * texelSize;
-            shadow += texture(samplerShadowMap, vec4(sampleUV, float(cascadeIdx), currentDepth - bias));
-        }
+    for (int i = 0; i < 16; ++i) {
+        vec2 offset = (rotMat * kPoissonDisk16[i]) * filterRadius;
+        vec2 sampleUV = clamp(uv + offset, vec2(0.0005), vec2(0.9995));
+        shadow += texture(samplerShadowMap, vec4(sampleUV, float(cascadeIdx), currentDepth - bias));
     }
-    return shadow / 9.0;
+    return shadow * (1.0 / 16.0);
 }
 
-// [FIX-09] Dynamic 360° Point Light & Spot/Area Light Hardware 3x3 PCF Shadow Calculation
+// [FIX-26] Zoom-Stable 3-Cascade Hardware PCF with 15% Smooth Cascade Overlap Blending
+float computeCSMShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
+    if (shadowUbo.localCounts.z == 0) {
+        return 1.0;
+    }
+
+    float angle = interleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
+    float s = sin(angle), c = cos(angle);
+    mat2 rotMat = mat2(c, -s, s, c);
+
+    float s0 = shadowUbo.cascadeSplits.x;
+    float s1 = shadowUbo.cascadeSplits.y;
+    float s2 = shadowUbo.cascadeSplits.z;
+    float blendFrac = max(shadowUbo.cascadeTexelSizes.w, 0.12);
+
+    int cascadeIdx = 2;
+    if (viewDepth < s0) {
+        cascadeIdx = 0;
+    } else if (viewDepth < s1) {
+        cascadeIdx = 1;
+    }
+
+    float vis = sampleCSMCascade(cascadeIdx, worldPos, N, L, rotMat);
+
+    // Smooth overlap band across cascade split transitions (eliminates quality popping on zoom!)
+    if (cascadeIdx == 0) {
+        float band = s0 * blendFrac;
+        if (viewDepth > s0 - band) {
+            float t = smoothstep(s0 - band, s0, viewDepth);
+            float visNext = sampleCSMCascade(1, worldPos, N, L, rotMat);
+            vis = mix(vis, visNext, t);
+        }
+    } else if (cascadeIdx == 1) {
+        float band = (s1 - s0) * blendFrac;
+        if (viewDepth > s1 - band) {
+            float t = smoothstep(s1 - band, s1, viewDepth);
+            float visNext = sampleCSMCascade(2, worldPos, N, L, rotMat);
+            vis = mix(vis, visNext, t);
+        }
+    } else {
+        // Graceful fade at far CSM distance
+        float farFade = 1.0 - smoothstep(s2 * 0.85, s2, viewDepth);
+        vis = mix(1.0, vis, farFade);
+    }
+
+    return vis;
+}
+
+// [FIX-09 + FIX-26] High-Res 1024x1024 24-Layer Local Light (Point 360° / Spot / Area / Dir2) 16-Tap Poisson PCF
 float computeLocalShadow(uint lightIndex, vec3 worldPos, vec3 N, vec3 L) {
     if (shadowUbo.localCounts.z == 0 || shadowUbo.localCounts.x <= 0) {
         return 1.0;
     }
-    int count = min(shadowUbo.localCounts.x, 8);
+    int count = min(shadowUbo.localCounts.x, 12);
     int matched = -1;
     for (int k = 0; k < count; ++k) {
         if (shadowUbo.localLightInfo[k].z == int(lightIndex)) {
@@ -176,6 +240,7 @@ float computeLocalShadow(uint lightIndex, vec3 worldPos, vec3 N, vec3 L) {
 
     int firstLayer = shadowUbo.localLightInfo[matched].x;
     int layerCount = shadowUbo.localLightInfo[matched].y;
+    int lType      = shadowUbo.localLightInfo[matched].w;
     int layer = firstLayer;
 
     if (layerCount == 6) {
@@ -193,7 +258,14 @@ float computeLocalShadow(uint lightIndex, vec3 worldPos, vec3 N, vec3 L) {
         layer = firstLayer + face;
     }
 
-    float normalOffset = 0.025 * (1.0 - max(dot(N, L), 0.0)) + 0.008;
+    float NdotL = max(dot(N, L), 0.0);
+    float lightRange = max(shadowUbo.localLightMeta[matched].w, 1.0);
+    float distToLight = (lType == 0) ? 10.0 : length(worldPos - shadowUbo.localLightMeta[matched].xyz);
+    // Distance-proportional world texel size at this receiver -> consistent bias & softness regardless of camera zoom!
+    float localDim = max(float(textureSize(samplerLocalShadowMap, 0).x), 512.0);
+    float worldTexel = (lType == 0) ? (56.0 / localDim) : ((2.0 * distToLight) / localDim);
+    float normalOffset = clamp(worldTexel * (1.5 + 1.2 * (1.0 - NdotL)), 0.004, 0.06);
+
     vec4 lightClip = shadowUbo.localLightVP[layer] * vec4(worldPos + N * normalOffset, 1.0);
     if (lightClip.w <= 0.0001) return 1.0;
 
@@ -205,17 +277,21 @@ float computeLocalShadow(uint lightIndex, vec3 worldPos, vec3 N, vec3 L) {
         return 1.0;
     }
 
-    float bias = max(0.0022 * (1.0 - max(dot(N, L), 0.0)), 0.0006);
-    vec2 texelSize = 1.0 / vec2(textureSize(samplerLocalShadowMap, 0).xy);
+    float bias = max(0.0012 * (1.0 - NdotL), 0.0003);
+    vec2 invMapDim = 1.0 / vec2(textureSize(samplerLocalShadowMap, 0).xy);
+    float filterTexels = (lType == 3) ? 3.2 : 2.0; // Area lights get softer penumbra, Point/Spot crisp & consistent
+    vec2 filterRadius = invMapDim * filterTexels;
+
+    float angle = interleavedGradientNoise(gl_FragCoord.xy + vec2(float(matched) * 17.3, 0.0)) * 6.2831853;
+    float s = sin(angle), c = cos(angle);
+    mat2 rotMat = mat2(c, -s, s, c);
 
     float vis = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            vec2 suv = clamp(uv + vec2(float(x), float(y)) * texelSize, vec2(0.001), vec2(0.999));
-            vis += texture(samplerLocalShadowMap, vec4(suv, float(layer), currentDepth - bias));
-        }
+    for (int i = 0; i < 16; ++i) {
+        vec2 suv = clamp(uv + (rotMat * kPoissonDisk16[i]) * filterRadius, vec2(0.001), vec2(0.999));
+        vis += texture(samplerLocalShadowMap, vec4(suv, float(layer), currentDepth - bias));
     }
-    return vis / 9.0;
+    return vis * (1.0 / 16.0);
 }
 
 void main() {
@@ -301,7 +377,8 @@ void main() {
     if (ubo.lightIntensity > 0.0001) {
         float csmVisibility = computeCSMShadow(WorldPos, N, L, viewDepth);
         float sssVisibility = texture(samplerSSS, inUV).r;
-        float shadowFactor = min(csmVisibility, mix(1.0, sssVisibility, 0.35));
+        // [FIX-26] Keep micro-contact SSS subtle (15%) so screen-space zoom scaling never blurs crisp CSM shadows
+        float shadowFactor = min(csmVisibility, mix(1.0, sssVisibility, 0.15));
         Lo += (kD * Albedo / PI + specular) * radiance * NdotL * shadowFactor;
     }
     
