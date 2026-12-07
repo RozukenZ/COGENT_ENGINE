@@ -515,6 +515,7 @@ struct GameObject {
     uint64_t uuid = Cogent::Core::GenerateUUID(); // Globally unique persistent Actor ID (Save/Anim/Blueprint/Collab)
     std::string name;                         // Name of the object (for editor)
     std::string tag = "Untagged";             // [FIX-18] Unity-style Actor Tag (Untagged, Player, Character, Enemy, NPC, Environment, Custom)
+    uint8_t layer = 0;                        // [FIX-23] 32-Bit Engine Layer Index (0..31: 0=Default, 2=Ignore Raycast, 3=Ground, 4=Water, 6=Player, 7=Enemy...)
     glm::mat4 model = glm::mat4(1.0f);        // World-space transform model
     glm::mat4 localModel = glm::mat4(1.0f);   // Local-space transform (relative to parentId if >= 0)
     glm::mat4 prevModel = glm::mat4(1.0f);    // Previous world transform model for Motion Vectors

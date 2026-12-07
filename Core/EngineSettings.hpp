@@ -2,6 +2,8 @@
 
 #include <string>
 #include <vector>
+#include <array>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -182,6 +184,69 @@ struct EngineSettings {
     // [FIX-22] Unity-Style Global Project Tag Registry (Built-in + User Custom Tags)
     std::vector<std::string> customTags;
 
+    // [FIX-23] 32-Bit Engine Layer System (Rendering Culling Mask, Physics Collision Matrix, Raycast Filter)
+    static constexpr int MAX_LAYERS = 32;
+    static constexpr uint8_t LAYER_DEFAULT        = 0;
+    static constexpr uint8_t LAYER_TRANSPARENT_FX = 1;
+    static constexpr uint8_t LAYER_IGNORE_RAYCAST = 2;
+    static constexpr uint8_t LAYER_GROUND         = 3;
+    static constexpr uint8_t LAYER_WATER          = 4;
+    static constexpr uint8_t LAYER_UI             = 5;
+    static constexpr uint8_t LAYER_PLAYER         = 6;
+    static constexpr uint8_t LAYER_ENEMY          = 7;
+    std::array<std::string, 32> layerNames{};
+    std::array<uint32_t, 32>    layerCollisionMatrix{};
+    uint32_t                    viewportCullingMask = 0xFFFFFFFFu;
+
+    void InitDefaultLayers() {
+        for (int i = 0; i < MAX_LAYERS; ++i) {
+            layerNames[i].clear();
+            layerCollisionMatrix[i] = 0xFFFFFFFFu;
+        }
+        layerNames[0] = "Default";
+        layerNames[1] = "TransparentFX";
+        layerNames[2] = "Ignore Raycast";
+        layerNames[3] = "Ground";
+        layerNames[4] = "Water";
+        layerNames[5] = "UI";
+        layerNames[6] = "Player";
+        layerNames[7] = "Enemy";
+        viewportCullingMask = 0xFFFFFFFFu;
+    }
+
+    std::string GetLayerName(uint8_t idx) const {
+        const uint8_t i = static_cast<uint8_t>(idx & 31u);
+        if (!layerNames[i].empty()) return layerNames[i];
+        return "Layer " + std::to_string(i);
+    }
+
+    std::string GetLayerDisplayName(uint8_t idx) const {
+        const uint8_t i = static_cast<uint8_t>(idx & 31u);
+        return std::to_string(i) + ": " + GetLayerName(i);
+    }
+
+    bool IsLayerVisible(uint8_t idx) const {
+        return (viewportCullingMask & (1u << (idx & 31u))) != 0u;
+    }
+
+    bool LayersCollide(uint8_t a, uint8_t b) const {
+        const uint8_t ia = static_cast<uint8_t>(a & 31u);
+        const uint8_t ib = static_cast<uint8_t>(b & 31u);
+        return (layerCollisionMatrix[ia] & (1u << ib)) != 0u;
+    }
+
+    void SetLayersCollide(uint8_t a, uint8_t b, bool collide) {
+        const uint8_t ia = static_cast<uint8_t>(a & 31u);
+        const uint8_t ib = static_cast<uint8_t>(b & 31u);
+        if (collide) {
+            layerCollisionMatrix[ia] |= (1u << ib);
+            layerCollisionMatrix[ib] |= (1u << ia);
+        } else {
+            layerCollisionMatrix[ia] &= ~(1u << ib);
+            layerCollisionMatrix[ib] &= ~(1u << ia);
+        }
+    }
+
     static const std::vector<std::string>& GetBuiltinTags() {
         static const std::vector<std::string> kBuiltins = {
             "Untagged", "Player", "Character", "Enemy", "NPC", "Environment", "MainCamera", "Respawn"
@@ -249,6 +314,7 @@ struct EngineSettings {
         detectedCpuCores = std::max(1u, std::thread::hardware_concurrency());
         workerThreads = static_cast<int>(std::max(1u, detectedCpuCores > 1 ? detectedCpuCores - 1 : 1));
         InitDefaultPlugins();
+        InitDefaultLayers();
     }
 
     void InitDefaultPlugins() {
@@ -322,6 +388,17 @@ struct EngineSettings {
             out << TrimTag(customTags[i]);
         }
         out << "\n";
+        out << "viewportCullingMask=" << viewportCullingMask << "\n";
+        for (int i = 8; i < MAX_LAYERS; ++i) {
+            if (!layerNames[i].empty()) {
+                out << "layerName_" << i << "=" << TrimTag(layerNames[i]) << "\n";
+            }
+        }
+        for (int i = 0; i < MAX_LAYERS; ++i) {
+            if (layerCollisionMatrix[i] != 0xFFFFFFFFu) {
+                out << "layerMatrix_" << i << "=" << layerCollisionMatrix[i] << "\n";
+            }
+        }
         return true;
     }
 
@@ -383,6 +460,17 @@ struct EngineSettings {
                     while (std::getline(ts, item, ',')) {
                         AddCustomTag(item);
                     }
+                }
+                else if (k == "viewportCullingMask") {
+                    viewportCullingMask = static_cast<uint32_t>(std::stoul(v));
+                }
+                else if (k.rfind("layerName_", 0) == 0) {
+                    int idx = std::stoi(k.substr(10));
+                    if (idx >= 8 && idx < MAX_LAYERS) layerNames[idx] = TrimTag(v);
+                }
+                else if (k.rfind("layerMatrix_", 0) == 0) {
+                    int idx = std::stoi(k.substr(12));
+                    if (idx >= 0 && idx < MAX_LAYERS) layerCollisionMatrix[idx] = static_cast<uint32_t>(std::stoul(v));
                 }
             } catch (...) {}
         }

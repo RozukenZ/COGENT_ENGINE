@@ -4856,6 +4856,9 @@ int EditorUI::PickObjectByRay(const glm::vec3& rayOrigin, const glm::vec3& rayDi
 
     for (int i = 0; i < static_cast<int>(objects.size()); ++i) {
         if (!objects[i].visible) continue;
+        // [FIX-23] Respect Viewport Layer Culling Mask & Ignore Raycast Layer (Layer 2)
+        if (!settings.IsLayerVisible(objects[i].layer)) continue;
+        if (objects[i].layer == Cogent::Core::EngineSettings::LAYER_IGNORE_RAYCAST) continue;
         const glm::vec3& bmin = objects[i].aabbMin;
         const glm::vec3& bmax = objects[i].aabbMax;
 
@@ -5486,6 +5489,59 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
                     static_cast<unsigned long long>(lastPhysicsCollisions));
             }
             ImGui::TextColored(C::TextMuted, "TIP: Press '> Play' to simulate real 3D collisions, tumbling, stacking & restitution. Press 'Stop' to restore exact scene snapshot.");
+
+            // [FIX-23] 32-Bit Engine Layer Names & Symmetric Physics Collision Matrix
+            sectionHeader("32-BIT LAYER COLLISION MATRIX");
+            ImGui::TextColored(C::TextMuted, "Uncheck any pair (e.g. Player x Enemy) to let those layers pass through each other in Jolt Physics.");
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+            // Collect active named layers (built-in 0..7 + any user-named 8..31)
+            std::vector<int> activeLayers;
+            for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
+                if (li < 8 || !settings.layerNames[li].empty()) activeLayers.push_back(li);
+            }
+
+            if (ImGui::BeginTable("##LayerColMatrix", static_cast<int>(activeLayers.size()) + 1,
+                ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX,
+                ImVec2(0.0f, std::min(260.0f, 26.0f * static_cast<float>(activeLayers.size() + 1) + 12.0f)))) {
+                ImGui::TableSetupColumn("Layer", ImGuiTableColumnFlags_WidthFixed, 128.0f);
+                for (int cIdx : activeLayers) {
+                    char colHdr[16];
+                    snprintf(colHdr, sizeof(colHdr), "L%d", cIdx);
+                    ImGui::TableSetupColumn(colHdr, ImGuiTableColumnFlags_WidthFixed, 28.0f);
+                }
+                ImGui::TableHeadersRow();
+                for (size_t r = 0; r < activeLayers.size(); ++r) {
+                    int rowLayer = activeLayers[r];
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextColored(C::TextSecondary, "%d: %s", rowLayer, settings.GetLayerName(static_cast<uint8_t>(rowLayer)).c_str());
+                    for (size_t c = 0; c <= r; ++c) {
+                        int colLayer = activeLayers[c];
+                        ImGui::TableSetColumnIndex(static_cast<int>(c) + 1);
+                        bool col = settings.LayersCollide(static_cast<uint8_t>(rowLayer), static_cast<uint8_t>(colLayer));
+                        char cbId[32];
+                        snprintf(cbId, sizeof(cbId), "##LM_%d_%d", rowLayer, colLayer);
+                        if (ImGui::Checkbox(cbId, &col)) {
+                            settings.SetLayersCollide(static_cast<uint8_t>(rowLayer), static_cast<uint8_t>(colLayer), col);
+                            settings.Save("engine_settings.cfg");
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s  x  %s : %s",
+                                settings.GetLayerName(static_cast<uint8_t>(rowLayer)).c_str(),
+                                settings.GetLayerName(static_cast<uint8_t>(colLayer)).c_str(),
+                                col ? "Collides" : "Ignored");
+                        }
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            if (Theme::SecondaryButton("Reset All Layer Collisions ON", ImVec2(210.0f, 24.0f))) {
+                settings.layerCollisionMatrix.fill(0xFFFFFFFFu);
+                settings.Save("engine_settings.cfg");
+                PushToast("Collision Matrix Reset", "All 32 layers collide", 0);
+            }
         }
         // ====================================================================
         // TAB 5: AI RUNTIME (CPU Cores, Backend, Precision, Real Compute Benchmark)

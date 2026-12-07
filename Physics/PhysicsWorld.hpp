@@ -71,7 +71,7 @@ public:
     void setLinearVelocity(int objIndex, const glm::vec3& velocity);
     glm::vec3 getLinearVelocity(int objIndex) const;
     glm::vec3 getAngularVelocity(int objIndex) const;
-    bool raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit) const;
+    bool raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit, uint32_t layerMask = ~(1u << 2)) const;
 
     std::vector<CollisionEvent> consumeCollisionEvents();
 

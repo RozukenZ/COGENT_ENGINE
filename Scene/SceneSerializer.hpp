@@ -58,6 +58,9 @@ public:
             if (!obj.tag.empty() && obj.tag != "Untagged") {
                 out << "ACTOR_TAG " << obj.tag << "\n";
             }
+            if (obj.layer != 0) {
+                out << "LAYER " << static_cast<int>(obj.layer & 31u) << "\n";
+            }
             out << "UUID " << obj.uuid << " " << obj.materialID << "\n";
             out << "PHYSICS "
                 << ((obj.physics.enabled || obj.surface.hiddenByStitch) ? 1 : 0) << " "
@@ -257,6 +260,10 @@ public:
                 std::string tVal;
                 std::getline(ss >> std::ws, tVal);
                 if (!tVal.empty()) current.tag = tVal;
+            } else if (tag == "LAYER" && hasCurrent) {
+                int lv = 0;
+                ss >> lv;
+                current.layer = static_cast<uint8_t>(std::clamp(lv, 0, 31));
             } else if (tag == "UUID" && hasCurrent) {
                 ss >> current.uuid >> current.materialID;
             } else if (tag == "PHYSICS" && hasCurrent) {

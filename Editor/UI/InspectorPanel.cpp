@@ -254,6 +254,89 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 ImGui::EndPopup();
             }
             ImGui::PopStyleColor(2);
+
+            // [FIX-23] Unity-Style 32-Bit Engine Layer Selector (+ Edit Layers... Popup)
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(C::TextMuted, "Layer");
+            ImGui::SameLine(0.0f, 8.0f);
+            bool openLayerManagerPopup = false;
+            std::string curLayerLabel = settings.GetLayerDisplayName(curObj.layer);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##ActorLayerCombo", curLayerLabel.c_str())) {
+                for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
+                    if (li >= 8 && settings.layerNames[li].empty()) continue;
+                    std::string lbl = settings.GetLayerDisplayName(static_cast<uint8_t>(li));
+                    bool sel = (curObj.layer == static_cast<uint8_t>(li));
+                    if (ImGui::Selectable(lbl.c_str(), sel)) {
+                        curObj.layer = static_cast<uint8_t>(li);
+                        sceneDirty = true;
+                    }
+                    if (sel) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::Separator();
+                ImGui::PushStyleColor(ImGuiCol_Text, C::GoldPrimary);
+                if (ImGui::Selectable("+ Add / Edit Layers...")) {
+                    openLayerManagerPopup = true;
+                }
+                ImGui::PopStyleColor();
+                ImGui::EndCombo();
+            }
+            if (openLayerManagerPopup) {
+                ImGui::OpenPopup("##CogentLayerManagerPopup");
+            }
+
+            ImGui::SetNextWindowSize(ImVec2(340.0f, 380.0f), ImGuiCond_Appearing);
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, C::SurfaceL2);
+            ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+            if (ImGui::BeginPopup("##CogentLayerManagerPopup")) {
+                if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+                ImGui::TextColored(C::GoldPrimary, "Layer Manager (32-Bit Layers)");
+                if (Theme::GetFonts().semibold) ImGui::PopFont();
+                ImGui::TextColored(C::TextMuted, "Layers 0-7 are built-in. Define User Layers 8-31 below.");
+                ImGui::Separator();
+
+                ImGui::BeginChild("##UserLayerScroll", ImVec2(0.0f, 270.0f), false);
+                for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
+                    ImGui::PushID(li);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(li < 8 ? C::TextMuted : C::GoldHover, "L%02d", li);
+                    ImGui::SameLine(34.0f);
+                    if (li < 8) {
+                        ImGui::TextColored(C::TextSecondary, "%s (Built-in)", settings.layerNames[li].c_str());
+                    } else {
+                        char lbuf[48] = {};
+                        snprintf(lbuf, sizeof(lbuf), "%s", settings.layerNames[li].c_str());
+                        ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 62.0f));
+                        if (ImGui::InputTextWithHint("##LayerNameIn", "Empty user layer...", lbuf, sizeof(lbuf))) {
+                            settings.layerNames[li] = Cogent::Core::EngineSettings::TrimTag(lbuf);
+                            settings.Save("engine_settings.cfg");
+                        }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        bool hasName = !settings.layerNames[li].empty();
+                        ImGui::BeginDisabled(!hasName);
+                        if (ImGui::SmallButton("Use")) {
+                            curObj.layer = static_cast<uint8_t>(li);
+                            sceneDirty = true;
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+                ImGui::Separator();
+                if (Cogent::UI::SecondaryButton("Physics Collision Matrix...", ImVec2(190.0f, 24.0f))) {
+                    showSettings = true;
+                    selectedSettingsTab = 4;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::SecondaryButton("Close", ImVec2(-FLT_MIN, 24.0f))) {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::PopStyleColor(2);
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 

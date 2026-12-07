@@ -160,9 +160,9 @@ void EditorUI::RenderViewportPanel(
             }
         }
 
-        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | RT | Skel | AI | Cam)
+        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | RT | Rig | AI | Layers | Cam)
         if (imgSize.x > 460.0f) {
-            float pillW = 224.0f;
+            float pillW = 282.0f;
             float pillH = 28.0f;
             ImVec2 q0(imgMin.x + imgSize.x - pillW - 76.0f, imgMin.y + 12.0f);
             ImVec2 q1(q0.x + pillW, q0.y + pillH);
@@ -189,10 +189,40 @@ void EditorUI::RenderViewportPanel(
             ImGui::SameLine();
             qTog("AI", &settings.showAIDebugOverlay, "Toggle AI Paths & Vision FOV");
             ImGui::SameLine();
+            const bool layerFiltered = (settings.viewportCullingMask != 0xFFFFFFFFu);
+            if (layerFiltered ? Cogent::UI::OutlineButton("Layers", ImVec2(54.0f, 22.0f), true)
+                              : Cogent::UI::SecondaryButton("Layers", ImVec2(54.0f, 22.0f))) {
+                ImGui::OpenPopup("##VPLayersPop");
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Viewport 32-Bit Layer Culling Mask");
+            ImGui::SameLine();
             if (Cogent::UI::SecondaryButton(Icons::Camera, ImVec2(36.0f, 22.0f))) {
                 ImGui::OpenPopup("##VPCamPop");
             }
             ImGui::PopStyleVar();
+
+            if (ImGui::BeginPopup("##VPLayersPop")) {
+                ImGui::TextColored(C::GoldPrimary, "Viewport Layer Mask");
+                ImGui::Separator();
+                if (Cogent::UI::SecondaryButton("Everything", ImVec2(92.0f, 22.0f))) {
+                    settings.viewportCullingMask = 0xFFFFFFFFu;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::SecondaryButton("Nothing", ImVec2(92.0f, 22.0f))) {
+                    settings.viewportCullingMask = 0u;
+                }
+                ImGui::Separator();
+                for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
+                    if (li >= 8 && settings.layerNames[li].empty()) continue;
+                    bool vis = settings.IsLayerVisible(static_cast<uint8_t>(li));
+                    std::string lbl = settings.GetLayerDisplayName(static_cast<uint8_t>(li));
+                    if (ImGui::Checkbox(lbl.c_str(), &vis)) {
+                        if (vis) settings.viewportCullingMask |=  (1u << li);
+                        else     settings.viewportCullingMask &= ~(1u << li);
+                    }
+                }
+                ImGui::EndPopup();
+            }
 
             if (ImGui::BeginPopup("##VPCamPop")) {
                 ImGui::TextColored(C::GoldPrimary, "Viewport Camera");

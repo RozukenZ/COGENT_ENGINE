@@ -3083,6 +3083,7 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
     if (editorUI.settings.enableShadows) {
         for (const auto& obj : gameObjects) {
             if (!obj.visible || !obj.castShadows || obj.isLight) continue;
+            if (!editorUI.settings.IsLayerVisible(obj.layer)) continue; // [FIX-23] Respect Viewport Layer Culling Mask
             if (obj.meshID >= 0 && static_cast<size_t>(obj.meshID) < meshCount) {
                 shadBuckets[obj.meshID].push_back(&obj);
             }
@@ -5157,7 +5158,7 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     localShadowCasters.reserve(16);
     bool foundPrimaryDir = false;
     for (const auto& obj : gameObjects) {
-        if (!obj.isLight || !obj.visible) continue;
+        if (!obj.isLight || !obj.visible || !editorUI.settings.IsLayerVisible(obj.layer)) continue;
         if (obj.lightType == 0 && !foundPrimaryDir) {
             foundPrimaryDir = true;
             ubo.lightDirection = obj.getLightDirection();
@@ -5220,6 +5221,14 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         for (const auto& obj : gameObjects) {
             if (obj.visible) visibleObjects.push_back(&obj);
         }
+    }
+    // [FIX-23] Apply 32-Bit Viewport Layer Culling Mask (zero-allocation in-place filter)
+    if (editorUI.settings.viewportCullingMask != 0xFFFFFFFFu) {
+        const uint32_t mask = editorUI.settings.viewportCullingMask;
+        visibleObjects.erase(std::remove_if(visibleObjects.begin(), visibleObjects.end(),
+            [mask](const GameObject* o) {
+                return !o || ((mask & (1u << (o->layer & 31u))) == 0u);
+            }), visibleObjects.end());
     }
 
     // Update 3-Cascade Directional Shadow Maps + Dynamic Local Light Shadow Maps for this frame-in-flight

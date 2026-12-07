@@ -25,6 +25,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -39,9 +40,25 @@ namespace Cogent::Physics {
 namespace {
 
 namespace Layers {
-    static constexpr JPH::ObjectLayer NON_MOVING = 0;
-    static constexpr JPH::ObjectLayer MOVING     = 1;
-    static constexpr JPH::ObjectLayer NUM_LAYERS = 2;
+    // [OLD CODE - Fixed 2-layer NonMoving/Moving without Engine Layer Matrix]
+    // static constexpr JPH::ObjectLayer NON_MOVING = 0;
+    // static constexpr JPH::ObjectLayer MOVING     = 1;
+    // static constexpr JPH::ObjectLayer NUM_LAYERS = 2;
+    // [FIX-23] 64 Encoded Object Layers: 0..31 = NON_MOVING (Engine Layer 0..31), 32..63 = MOVING (Engine Layer 0..31)
+    static constexpr JPH::ObjectLayer ENGINE_LAYER_COUNT = 32;
+    static constexpr JPH::ObjectLayer NON_MOVING_BASE    = 0;
+    static constexpr JPH::ObjectLayer MOVING_BASE        = 32;
+    static constexpr JPH::ObjectLayer NUM_LAYERS         = 64;
+
+    static constexpr JPH::ObjectLayer Encode(bool isMoving, uint8_t engineLayer) {
+        return static_cast<JPH::ObjectLayer>((isMoving ? MOVING_BASE : NON_MOVING_BASE) + (engineLayer & 31u));
+    }
+    static constexpr bool IsMoving(JPH::ObjectLayer layer) {
+        return layer >= MOVING_BASE;
+    }
+    static constexpr uint8_t EngineLayer(JPH::ObjectLayer layer) {
+        return static_cast<uint8_t>(layer & 31u);
+    }
 }
 
 namespace BroadPhaseLayers {
@@ -52,20 +69,28 @@ namespace BroadPhaseLayers {
 
 class ObjectLayerPairFilterImpl final : public JPH::ObjectLayerPairFilter {
 public:
+    std::array<uint32_t, 32> collisionMatrix{};
+
+    ObjectLayerPairFilterImpl() {
+        collisionMatrix.fill(0xFFFFFFFFu);
+    }
+
     bool ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const override {
-        switch (inObject1) {
-            case Layers::NON_MOVING: return inObject2 == Layers::MOVING;
-            case Layers::MOVING:     return true;
-            default:                 return false;
-        }
+        if (inObject1 >= Layers::NUM_LAYERS || inObject2 >= Layers::NUM_LAYERS) return false;
+        // Static-vs-Static bodies never collide
+        if (!Layers::IsMoving(inObject1) && !Layers::IsMoving(inObject2)) return false;
+        const uint8_t l1 = Layers::EngineLayer(inObject1);
+        const uint8_t l2 = Layers::EngineLayer(inObject2);
+        return (collisionMatrix[l1] & (1u << l2)) != 0u;
     }
 };
 
 class BPLayerInterfaceImpl final : public JPH::BroadPhaseLayerInterface {
 public:
     BPLayerInterfaceImpl() {
-        mObjectToBroadPhase[Layers::NON_MOVING] = BroadPhaseLayers::NON_MOVING;
-        mObjectToBroadPhase[Layers::MOVING]     = BroadPhaseLayers::MOVING;
+        for (JPH::ObjectLayer l = 0; l < Layers::NUM_LAYERS; ++l) {
+            mObjectToBroadPhase[l] = Layers::IsMoving(l) ? BroadPhaseLayers::MOVING : BroadPhaseLayers::NON_MOVING;
+        }
     }
 
     JPH::uint GetNumBroadPhaseLayers() const override {
@@ -73,7 +98,7 @@ public:
     }
 
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override {
-        return mObjectToBroadPhase[inLayer];
+        return (inLayer < Layers::NUM_LAYERS) ? mObjectToBroadPhase[inLayer] : BroadPhaseLayers::NON_MOVING;
     }
 
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
@@ -93,12 +118,20 @@ private:
 class ObjectVsBroadPhaseLayerFilterImpl final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
     bool ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const override {
-        switch (inLayer1) {
-            case Layers::NON_MOVING: return inLayer2 == BroadPhaseLayers::MOVING;
-            case Layers::MOVING:     return true;
-            default:                 return false;
-        }
+        if (inLayer1 >= Layers::NUM_LAYERS) return false;
+        if (!Layers::IsMoving(inLayer1)) return inLayer2 == BroadPhaseLayers::MOVING;
+        return true;
     }
+};
+
+class LayerMaskObjectFilter final : public JPH::ObjectLayerFilter {
+public:
+    explicit LayerMaskObjectFilter(uint32_t mask) : mMask(mask) {}
+    bool ShouldCollide(JPH::ObjectLayer inLayer) const override {
+        return (mMask & (1u << Layers::EngineLayer(inLayer))) != 0u;
+    }
+private:
+    uint32_t mMask;
 };
 
 struct BodyRecord {
@@ -428,6 +461,9 @@ bool PhysicsWorld::beginSimulation(
     if (!impl->initialized) init(static_cast<uint32_t>(std::max(1, settings.workerThreads)));
     endSimulation();
 
+    // [FIX-23] Sync 32x32 Layer Collision Matrix from EngineSettings
+    impl->objectVsObjectLayerFilter.collisionMatrix = settings.layerCollisionMatrix;
+
     JPH::BodyInterface& bodyInterface = impl->physicsSystem->GetBodyInterface();
     impl->physicsSystem->SetGravity(JPH::Vec3(settings.gravity[0], settings.gravity[1], settings.gravity[2]));
 
@@ -459,16 +495,17 @@ bool PhysicsWorld::beginSimulation(
         if (!shape) continue;
 
         JPH::EMotionType jMotion = JPH::EMotionType::Dynamic;
-        JPH::ObjectLayer jLayer  = Layers::MOVING;
+        const uint8_t objLayer   = static_cast<uint8_t>(obj.layer & 31u);
+        JPH::ObjectLayer jLayer  = Layers::Encode(true, objLayer);
         JPH::EActivation jAct    = JPH::EActivation::Activate;
 
         if (obj.physics.motionType == PhysicsMotionType::Static) {
             jMotion = JPH::EMotionType::Static;
-            jLayer  = Layers::NON_MOVING;
+            jLayer  = Layers::Encode(false, objLayer);
             jAct    = JPH::EActivation::DontActivate;
         } else if (obj.physics.motionType == PhysicsMotionType::Kinematic) {
             jMotion = JPH::EMotionType::Kinematic;
-            jLayer  = Layers::MOVING;
+            jLayer  = Layers::Encode(true, objLayer);
             jAct    = JPH::EActivation::Activate;
         }
 
@@ -525,8 +562,9 @@ void PhysicsWorld::step(
 ) {
     if (!impl->initialized || !impl->simulating || !impl->physicsSystem) return;
 
-    // Live gravity sync from Engine Settings -> Physics
+    // Live gravity & 32x32 layer collision matrix sync from Engine Settings -> Physics
     impl->physicsSystem->SetGravity(JPH::Vec3(settings.gravity[0], settings.gravity[1], settings.gravity[2]));
+    impl->objectVsObjectLayerFilter.collisionMatrix = settings.layerCollisionMatrix;
 
     float fixedDt = (settings.fixedStepPreset == 2) ? (1.0f / 120.0f)
                   : ((settings.fixedStepPreset == 1) ? (1.0f / 90.0f) : (1.0f / 60.0f));
@@ -685,13 +723,15 @@ glm::vec3 PhysicsWorld::getAngularVelocity(int objIndex) const {
     return glm::vec3(w.GetX(), w.GetY(), w.GetZ());
 }
 
-bool PhysicsWorld::raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit) const {
+bool PhysicsWorld::raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit, uint32_t layerMask) const {
     outHit = {};
     if (!impl->simulating || !impl->physicsSystem || maxDistance <= 0.0f) return false;
     glm::vec3 d = glm::normalize(direction) * maxDistance;
     JPH::RRayCast ray(JPH::RVec3(origin.x, origin.y, origin.z), JPH::Vec3(d.x, d.y, d.z));
     JPH::RayCastResult hitResult;
-    if (!impl->physicsSystem->GetNarrowPhaseQuery().CastRay(ray, hitResult)) {
+    JPH::BroadPhaseLayerFilter defaultBPFilter;
+    LayerMaskObjectFilter objLayerFilter(layerMask);
+    if (!impl->physicsSystem->GetNarrowPhaseQuery().CastRay(ray, hitResult, defaultBPFilter, objLayerFilter)) {
         return false;
     }
 
