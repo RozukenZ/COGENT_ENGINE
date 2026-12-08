@@ -17,7 +17,8 @@ public:
         int selectedIndex,
         ObjectPushConstant& selectedObject,
         Camera& camera,
-        bool isGamePlaying
+        bool isGamePlaying,
+        bool embedded = false
     );
 
     // Toast notification hook: (title, detail, kind)

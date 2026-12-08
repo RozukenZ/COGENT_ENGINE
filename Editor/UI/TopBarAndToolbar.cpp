@@ -64,7 +64,9 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     ImGui::DockBuilderDockWindow("Console",               dockDown);
 
     // Dock ALL Specialist Studios cleanly into right/bottom docks (NEVER floating over viewport!)
-    ImGui::DockBuilderDockWindow("Terrain Studio",                       dockRight);
+    // [FIX-34] Unified Character & Animation Studio Hub docked cleanly beside 3D Viewport (freely undockable!)
+    ImGui::DockBuilderDockWindow("Character & Animation Studio",           dockRight);
+    ImGui::DockBuilderDockWindow("Terrain Studio",                         dockRight);
     ImGui::DockBuilderDockWindow("Wind & Aerodynamics Studio",           dockRight);
     ImGui::DockBuilderDockWindow("Water Physics Studio",                 dockRight);
     ImGui::DockBuilderDockWindow("Skeleton & Smart Root Studio",         dockRight);
@@ -87,17 +89,18 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     settings.panelTerrain        = (mode == WorkspaceMode::World);
     settings.panelWind           = (mode == WorkspaceMode::World);
     settings.panelWater          = (mode == WorkspaceMode::World);
-    settings.panelSkeleton       = (mode == WorkspaceMode::RigAnim);
-    settings.panelAnimation      = (mode == WorkspaceMode::RigAnim || mode == WorkspaceMode::AudioVfx);
+    settings.panelCharacterStudio = (mode == WorkspaceMode::RigAnim); // [FIX-34] Unified Character Hub default in Rig & Anim!
+    settings.panelSkeleton       = false;
+    settings.panelAnimation      = (mode == WorkspaceMode::AudioVfx);
     settings.panelBlueprint      = (mode == WorkspaceMode::BlueprintCode);
     settings.panelScriptEditor   = (mode == WorkspaceMode::BlueprintCode);
     settings.panelAI             = (mode == WorkspaceMode::AiMl);
     settings.panelNAI            = (mode == WorkspaceMode::AiMl);
     settings.panelAudio          = (mode == WorkspaceMode::AudioVfx);
     settings.panelVFX            = (mode == WorkspaceMode::AudioVfx);
-    settings.panelSkeletonImport   = (mode == WorkspaceMode::RigAnim);
-    settings.panelAnimStateMachine = (mode == WorkspaceMode::RigAnim);
-    settings.panelAnimBehaviorSync = (mode == WorkspaceMode::RigAnim || mode == WorkspaceMode::AiMl);
+    settings.panelSkeletonImport   = false;
+    settings.panelAnimStateMachine = false;
+    settings.panelAnimBehaviorSync = (mode == WorkspaceMode::AiMl);
     settings.panelAeroWater        = (mode == WorkspaceMode::World);
     settings.panelNavMeshDock      = (mode == WorkspaceMode::AiMl);
 
@@ -134,12 +137,15 @@ void EditorUI::ApplyWorkspaceFocus(WorkspaceMode mode) {
             ImGui::SetWindowFocus("3D Viewport");
             break;
         case WorkspaceMode::RigAnim:
-            settings.panelSkeleton         = true;
-            settings.panelAnimation        = true;
-            settings.panelSkeletonImport   = true;
-            settings.panelAnimStateMachine = true;
-            settings.panelAnimBehaviorSync = true;
-            ImGui::SetWindowFocus("Animation State Machine");
+            // [OLD CODE] settings.panelSkeleton = true; settings.panelAnimation = true; settings.panelSkeletonImport = true;
+            // [OLD CODE] settings.panelAnimStateMachine = true; settings.panelAnimBehaviorSync = true;
+            // [OLD CODE] ImGui::SetWindowFocus("Animation State Machine");
+            // [FIX-34] Open Unified Character & Animation Studio Hub (Rig + Animator + BT + Collapsible Timeline)
+            // while keeping 3D Viewport ALWAYS visible & focused!
+            settings.panelCharacterStudio  = true;
+            activeCenterTab = 0;
+            ImGui::SetWindowFocus("Character & Animation Studio");
+            ImGui::SetWindowFocus("3D Viewport");
             break;
         case WorkspaceMode::BlueprintCode:
             settings.panelBlueprint    = true;
@@ -312,6 +318,7 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("Blueprint Node Graph", nullptr, &settings.panelBlueprint);
         ImGui::MenuItem("Script Editor (.luau)", nullptr, &settings.panelScriptEditor);
         ImGui::Separator();
+        ImGui::MenuItem("Character & Animation Studio (Unified)", nullptr, &settings.panelCharacterStudio);
         ImGui::MenuItem("Terrain Studio", nullptr, &settings.panelTerrain);
         ImGui::MenuItem("Wind & Aerodynamics Studio", nullptr, &settings.panelWind);
         ImGui::MenuItem("Water Physics Studio", nullptr, &settings.panelWater);

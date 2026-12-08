@@ -33,7 +33,8 @@ public:
         int selectedObjectIndex,
         bool isGamePlaying,
         const std::function<void()>& onRequestImport = nullptr,
-        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr
+        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr,
+        bool embedded = false
     );
 
 private:

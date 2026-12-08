@@ -92,16 +92,21 @@ void AnimStateMachineScene::RenderImGui(
     Cogent::Animation::AnimationController* animController,
     std::vector<GameObject>& gameObjects,
     int selectedObjectIndex,
-    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+    const std::function<void(const std::string&, const std::string&, int)>& onToast,
+    bool embedded)
 {
-    if (!pOpen || !*pOpen) return;
+    if (!embedded && (!pOpen || !*pOpen)) return;
 
     float dt = std::clamp(deltaTime, 0.001f, 0.05f);
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
-    if (!ImGui::Begin("Animation State Machine", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::End();
+    ImGui::PushStyleColor(embedded ? ImGuiCol_ChildBg : ImGuiCol_WindowBg, C::BgCanvas);
+    bool opened = embedded
+        ? ImGui::BeginChild("##AnimSMEmbedded", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+        : ImGui::Begin("Animation State Machine", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!opened) {
+        if (embedded) ImGui::EndChild();
+        else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return;
@@ -169,7 +174,8 @@ void AnimStateMachineScene::RenderImGui(
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
 
-        ImGui::End();
+        if (embedded) ImGui::EndChild();
+        else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return;
@@ -982,7 +988,8 @@ void AnimStateMachineScene::RenderImGui(
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    ImGui::End();
+    if (embedded) ImGui::EndChild();
+    else ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
 }

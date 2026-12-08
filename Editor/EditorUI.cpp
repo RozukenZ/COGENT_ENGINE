@@ -4467,6 +4467,148 @@ void EditorUI::RenderFolderBrowserModal() {
             [this]() { showAssetImporterModal = true; },
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
     }
+
+    // =========================================================================
+    // [FIX-34] UNIFIED CHARACTER & ANIMATION STUDIO HUB
+    // Single freely dockable/detachable studio uniting:
+    //   Tab 0: Skeleton & Auto-Rig (Fix-32)
+    //   Tab 1: Animator State Machine (Fix-17)
+    //   Tab 2: Behavior Tree & AI Sync + Shared Blackboard (Fix-33)
+    //   Integrated Collapsible Bottom Timeline Drawer (Fix-16)
+    // Keeps 3D Viewport ALWAYS visible!
+    // =========================================================================
+    if (settings.panelCharacterStudio) {
+        namespace UI = Cogent::UI;
+        namespace C  = Cogent::UI::Colors;
+        namespace Theme = Cogent::Editor::Theme;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
+        if (ImGui::Begin("Character & Animation Studio", &settings.panelCharacterStudio, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            const float totalW = ImGui::GetContentRegionAvail().x;
+            const float totalH = ImGui::GetContentRegionAvail().y;
+            const float topBarH = 36.0f;
+
+            // 1. UNIFIED TOP MODE-SWITCHER PILL BAR
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, C::HeaderBg);
+            ImGui::BeginChild("##CharStudioTopBar", ImVec2(totalW, topBarH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
+                ImDrawList* hdl = ImGui::GetWindowDrawList();
+                ImVec2 hMin = ImGui::GetWindowPos();
+                hdl->AddLine(ImVec2(hMin.x, hMin.y + topBarH - 1.0f), ImVec2(hMin.x + totalW, hMin.y + topBarH - 1.0f), C::ToU32(C::BorderDefault), 1.0f);
+
+                ImGui::SetCursorPos(ImVec2(8.0f, 6.0f));
+                const bool compact = (totalW < 640.0f);
+                const char* tabLbls[3] = {
+                    compact ? "Rig"      : "Skeleton & Auto-Rig",
+                    compact ? "Animator" : "Animator State Machine",
+                    compact ? "BT Sync"  : "Behavior Tree & Sync"
+                };
+                for (int ti = 0; ti < 3; ++ti) {
+                    if (ti > 0) ImGui::SameLine(0.0f, 5.0f);
+                    float w = compact ? 74.0f : 148.0f;
+                    if (characterStudioTab == ti) {
+                        if (UI::PrimaryButton(tabLbls[ti], ImVec2(w, 24.0f))) characterStudioTab = ti;
+                    } else {
+                        if (UI::OutlineButton(tabLbls[ti], ImVec2(w, 24.0f), false)) characterStudioTab = ti;
+                    }
+                }
+
+                // Right-side Collapsible Timeline Toggle + Pop-Out Standalone Button
+                float tlBtnW  = compact ? 68.0f : 98.0f;
+                float popBtnW = compact ? 54.0f : 72.0f;
+                float rX = std::max(ImGui::GetCursorPosX() + 10.0f, totalW - tlBtnW - popBtnW - 14.0f);
+                if (rX + tlBtnW <= totalW) {
+                    ImGui::SetCursorPos(ImVec2(rX, 6.0f));
+                    if (UI::OutlineButton(characterStudioShowTimeline ? "Timeline: ON" : "Timeline: OFF", ImVec2(tlBtnW, 24.0f), characterStudioShowTimeline)) {
+                        characterStudioShowTimeline = !characterStudioShowTimeline;
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::SecondaryButton("Pop-Out", ImVec2(popBtnW, 24.0f))) {
+                        if (characterStudioTab == 0)      { settings.panelSkeletonImport   = true; ImGui::SetWindowFocus("Model Import & Skeleton Inspector"); }
+                        else if (characterStudioTab == 1) { settings.panelAnimStateMachine = true; ImGui::SetWindowFocus("Animation State Machine"); }
+                        else                              { settings.panelAnimBehaviorSync = true; ImGui::SetWindowFocus("Anim & Behavior Tree Sync"); }
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open active sub-studio in its own standalone window");
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+
+            const float bodyH      = std::max(120.0f, totalH - topBarH);
+            const float drawerHdrH = 24.0f;
+            const float timelineH  = (animationController && characterStudioShowTimeline)
+                ? std::clamp(bodyH * 0.33f, 128.0f, 260.0f)
+                : 0.0f;
+            const float mainTabH   = std::max(90.0f, bodyH - drawerHdrH - timelineH);
+
+            // 2. EMBEDDED ACTIVE CHARACTER SUB-STUDIO
+            ImGui::BeginChild("##CharStudioMainTab", ImVec2(totalW, mainTabH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
+                bool dummyOpen = true;
+                if (characterStudioTab == 0 && skeletonSystem) {
+                    auto skImp = skeletonImportDock.RenderImGui(
+                        &dummyOpen, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+                        &settings.skeletonViewMode, true);
+                    settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
+                    if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
+                    if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
+                    if (skImp.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skImp.autoPartitionRootIdx;
+                    if (skImp.autoFitMeshActorIdx  >= 0) pendingSkeletonActions.autoFitMeshActorIdx  = skImp.autoFitMeshActorIdx;
+                    if (!skImp.requestImportPaths.empty()) {
+                        if (skImp.enableAutoBoneForImport) settings.autoBoneOnImport = true;
+                        for (const auto& p : skImp.requestImportPaths) pendingImportPaths.push_back(p);
+                    }
+                } else if (characterStudioTab == 1) {
+                    animStateMachineScene.RenderImGui(
+                        &dummyOpen, deltaTime, animationController, gameObjects, selectedIndex,
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                } else {
+                    animBehaviorSyncScene.RenderImGui(
+                        &dummyOpen, deltaTime, animationController, sceneMeshes,
+                        gameObjects, selectedIndex, isPlaying,
+                        [this]() { showAssetImporterModal = true; },
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                }
+            }
+            ImGui::EndChild();
+
+            // 3. INTEGRATED COLLAPSIBLE BOTTOM TIMELINE DRAWER (Fix-16 Trim/Curves/Sub-Clip live!)
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+            ImGui::BeginChild("##CharStudioTlHdr", ImVec2(totalW, drawerHdrH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
+                ImDrawList* ddl = ImGui::GetWindowDrawList();
+                ImVec2 dMin = ImGui::GetWindowPos();
+                ddl->AddLine(dMin, ImVec2(dMin.x + totalW, dMin.y), C::ToU32(C::GoldBorderSoft), 1.0f);
+
+                ImGui::SetCursorPos(ImVec2(8.0f, 2.0f));
+                if (UI::SecondaryButton(characterStudioShowTimeline ? "v Timeline" : "> Timeline", ImVec2(88.0f, 20.0f))) {
+                    characterStudioShowTimeline = !characterStudioShowTimeline;
+                }
+                if (animationController) {
+                    const auto& ac = animationController->getActiveClip();
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(C::GoldHover, "%s", ac.name.c_str());
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(C::TextMuted, "%.2fs / %.2fs (%zu clips)",
+                        animationController->currentTime, ac.getEffectiveEnd(), animationController->getClips().size());
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+
+            if (animationController && characterStudioShowTimeline && timelineH > 40.0f) {
+                ImGui::BeginChild("##CharStudioTlBody", ImVec2(totalW, timelineH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                animationPanel.RenderImGui(*animationController, gameObjects, selectedIndex, selectedObject, camera, isPlaying, true);
+                ImGui::EndChild();
+            }
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
     if (uiStressActive) {
         TickUIStressTest(deltaTime);
     }

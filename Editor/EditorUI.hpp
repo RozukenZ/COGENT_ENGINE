@@ -295,6 +295,9 @@ private:
     // [FIX-31] Non-destructive confirmation guard before launching Demo / Stress scenes that replace current scene
     bool showConfirmReplaceSceneModal = false;
     int  pendingDemoReplaceAction = 0; // 1 = 100-Agent AI Maze, 2 = 100-NPC Pure ML + BT
+    // [FIX-34] Unified Character & Animation Studio Hub State
+    int  characterStudioTab          = 0;     // 0=Skeleton & Auto-Rig, 1=Animator State Machine, 2=Behavior Tree & AI Sync
+    bool characterStudioShowTimeline = true;  // Integrated collapsible bottom Timeline drawer!
     bool sceneDirty = false;
     int  buildPlatformIdx = 0;
     bool buildCompressTex = true;

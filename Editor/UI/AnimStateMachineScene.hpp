@@ -28,7 +28,8 @@ public:
         Cogent::Animation::AnimationController* animController,
         std::vector<GameObject>& gameObjects,
         int selectedObjectIndex,
-        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr
+        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr,
+        bool embedded = false
     );
 
 private:

@@ -111,7 +111,8 @@ struct EngineSettings {
     bool  showAIDebugOverlay      = true;
     bool  showNavGridOverlay      = false;
     bool  panelNAI                = false;
-    // [FASE UI-5, UI-6 & UI-7] Advanced Inspection Docks & Scenes
+    // [FASE UI-5, UI-6 & UI-7 + FIX-34] Advanced Inspection Docks & Unified Character Studio Hub
+    bool  panelCharacterStudio    = false; // [FIX-34] Unified Character Studio (Rig + Animator + BT + Collapsible Timeline)
     bool  panelSkeletonImport     = false;
     bool  panelAeroWater          = false;
     bool  showAeroPressureOverlay = false; // [FIX-15] Show 3D Pressure Heatmap & Gravity/Wind/Buoyancy vectors in Viewport

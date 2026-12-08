@@ -83,16 +83,21 @@ void AnimationPanel::RenderImGui(
     int selectedIndex,
     ObjectPushConstant& selectedObject,
     Camera& camera,
-    bool isGamePlaying
+    bool isGamePlaying,
+    bool embedded
 ) {
     namespace UI = Cogent::UI;
     namespace C  = Cogent::UI::Colors;
     namespace Theme = Cogent::Editor::Theme;
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
-    if (!ImGui::Begin("Animation Timeline", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::End();
+    ImGui::PushStyleColor(embedded ? ImGuiCol_ChildBg : ImGuiCol_WindowBg, C::BgCanvas);
+    bool opened = embedded
+        ? ImGui::BeginChild("##AnimTimelineEmbedded", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+        : ImGui::Begin("Animation Timeline", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!opened) {
+        if (embedded) ImGui::EndChild();
+        else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return;
@@ -892,7 +897,8 @@ void AnimationPanel::RenderImGui(
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    ImGui::End();
+    if (embedded) ImGui::EndChild();
+    else ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
 

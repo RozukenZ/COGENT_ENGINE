@@ -142,9 +142,10 @@ void AnimBehaviorSyncScene::RenderImGui(
     int selectedObjectIndex,
     bool isGamePlaying,
     const std::function<void()>& onRequestImport,
-    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+    const std::function<void(const std::string&, const std::string&, int)>& onToast,
+    bool embedded)
 {
-    if (!pOpen || !*pOpen) return;
+    if (!embedded && (!pOpen || !*pOpen)) return;
 
     float dt = std::clamp(deltaTime, 0.001f, 0.05f);
     const bool animateSignals = isGamePlaying || m_livePreviewRun;
@@ -153,9 +154,13 @@ void AnimBehaviorSyncScene::RenderImGui(
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
-    if (!ImGui::Begin("Anim & Behavior Tree Sync", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::End();
+    ImGui::PushStyleColor(embedded ? ImGuiCol_ChildBg : ImGuiCol_WindowBg, C::BgCanvas);
+    bool opened = embedded
+        ? ImGui::BeginChild("##AnimBTEmbedded", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+        : ImGui::Begin("Anim & Behavior Tree Sync", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!opened) {
+        if (embedded) ImGui::EndChild();
+        else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return;
@@ -212,7 +217,8 @@ void AnimBehaviorSyncScene::RenderImGui(
         }
         ImGui::EndGroup();
 
-        ImGui::End();
+        if (embedded) ImGui::EndChild();
+        else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return;
@@ -1124,7 +1130,8 @@ void AnimBehaviorSyncScene::RenderImGui(
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
 
-    ImGui::End();
+    if (embedded) ImGui::EndChild();
+    else ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
 }

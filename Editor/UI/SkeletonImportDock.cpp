@@ -125,10 +125,11 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     int selectedObjectIndex,
     Cogent::Resources::AssetRegistry* assetRegistry,
     const std::function<void(const std::string&, const std::string&, int)>& onToast,
-    int* skeletonViewMode)
+    int* skeletonViewMode,
+    bool embedded)
 {
     SkeletonPanelActions actions{};
-    if (!pOpen || !*pOpen) return actions;
+    if (!embedded && (!pOpen || !*pOpen)) return actions;
 
     // [FIX-32] Sync dock preview flags from unified 3-mode Viewport skeleton toggle (0=Model Only, 1=Model+Bones, 2=Bones Only)
     if (skeletonViewMode) {
@@ -137,9 +138,13 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
-    if (!ImGui::Begin("Model Import & Skeleton Inspector", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::End();
+    ImGui::PushStyleColor(embedded ? ImGuiCol_ChildBg : ImGuiCol_WindowBg, C::BgCanvas);
+    bool opened = embedded
+        ? ImGui::BeginChild("##SkelImportEmbedded", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+        : ImGui::Begin("Model Import & Skeleton Inspector", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!opened) {
+        if (embedded) ImGui::EndChild();
+        else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return actions;
@@ -656,7 +661,8 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
 
-    ImGui::End();
+    if (embedded) ImGui::EndChild();
+    else ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     return actions;
