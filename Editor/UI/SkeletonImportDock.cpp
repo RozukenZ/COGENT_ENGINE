@@ -230,10 +230,14 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 float rowH = 24.0f;
                 ImVec2 rowMax(rowMin.x + rowW, rowMin.y + rowH);
                 ImDrawList* dl = ImGui::GetWindowDrawList();
+                bool rowHovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(rowMin, rowMax, true);
 
+                // [FIX-37] Full-row seamless gold selection & neutral hover (zero grey inner box!)
                 if (sel) {
                     dl->AddRectFilled(rowMin, rowMax, C::ToU32(C::GoldSubtle), 3.0f);
                     dl->AddRect(rowMin, rowMax, C::ToU32(C::GoldPrimary), 3.0f, 0, 1.0f);
+                } else if (rowHovered) {
+                    dl->AddRectFilled(rowMin, rowMax, C::ToU32(C::HoverNeutral), 3.0f);
                 }
 
                 float ind = std::min(56.0f, static_cast<float>(b.depth) * 10.0f);
@@ -242,14 +246,26 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 ImVec4 txtCol = sel ? C::GoldHover
                               : (b.footContact ? C::Success
                               : (b.springBone  ? C::InfoCyan : C::TextPrimary));
+                /* [OLD CODE - Missing transparent ImGuiCol_Header override caused ugly dark grey box inside gold highlight]
                 ImGui::PushStyleColor(ImGuiCol_Text, txtCol);
                 if (ImGui::Selectable((std::string(UI::Icons::Pin) + " " + b.name + "##BN").c_str(), sel, 0, ImVec2(std::max(40.0f, rowW - ind - 52.0f), rowH - 4.0f))) {
+                ...
+                ImGui::PopStyleColor();
+                */
+                ImGui::PushStyleColor(ImGuiCol_Text, txtCol);
+                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+                float labelW = std::max(40.0f, rowW - ind - 52.0f);
+                ImGui::PushClipRect(ImVec2(rowMin.x + 4.0f + ind, rowMin.y), ImVec2(rowMax.x - 45.0f, rowMax.y), true);
+                if (ImGui::Selectable((std::string(UI::Icons::Pin) + " " + b.name + "##BN").c_str(), sel, 0, ImVec2(labelW, rowH - 4.0f))) {
                     m_selectedBoneIdx = i;
                     if (activeRootIdx >= 0 && i < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
                         gameObjects[activeRootIdx].skeleton.selectedBoneIdx = i;
                     }
                 }
-                ImGui::PopStyleColor();
+                ImGui::PopClipRect();
+                ImGui::PopStyleColor(4);
 
                 // Inline Eye (Visibility) & Lock buttons (Ref #9!)
                 int maskIdx = i % 256;

@@ -426,22 +426,39 @@ inline void PushSparklineSample(float* ring, int count, float value) {
 // [OLD CODE] inline void StudioHeader(const char* icon, const char* title, const char* versionTag = "v0.9.5-beta") {
 inline void StudioHeader(const char* icon, const char* title, const char* versionTag = COGENT_VERSION_TAG) {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float startX = ImGui::GetCursorPosX();
     float w = ImGui::GetContentRegionAvail().x;
+    float iconW = 0.0f;
+
     ImGui::PushStyleColor(ImGuiCol_Text, Colors::GoldPrimary);
     if (icon && icon[0]) {
+        iconW = ImGui::CalcTextSize(icon).x + 8.0f;
         ImGui::TextUnformatted(icon);
         ImGui::SameLine(0.0f, 8.0f);
     }
     ImGui::PopStyleColor();
 
+    float titleW = 0.0f;
     if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
+    titleW = ImGui::CalcTextSize(title).x;
     ImGui::TextColored(Colors::TextPrimary, "%s", title);
     if (Theme::GetFonts().heading) ImGui::PopFont();
 
+    /* [OLD CODE - Used GetCursorPosX() after line wrap, causing versionTag to overlap narrow Studio headers]
     if (versionTag && versionTag[0]) {
         ImVec2 vtSz = ImGui::CalcTextSize(versionTag);
         if (w > 180.0f) {
             ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 6.0f, ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - vtSz.x - 2.0f));
+            ImGui::TextColored(Colors::TextMuted, "%s", versionTag);
+        }
+    }
+    */
+    // [FIX-37] Only draw right-aligned version badge when guaranteed non-overlapping space exists
+    if (versionTag && versionTag[0]) {
+        ImVec2 vtSz = ImGui::CalcTextSize(versionTag);
+        float minRequiredW = iconW + titleW + vtSz.x + 14.0f;
+        if (w >= minRequiredW) {
+            ImGui::SameLine(startX + w - vtSz.x - 2.0f);
             ImGui::TextColored(Colors::TextMuted, "%s", versionTag);
         }
     }
