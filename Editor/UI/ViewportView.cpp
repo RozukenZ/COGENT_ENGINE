@@ -185,7 +185,34 @@ void EditorUI::RenderViewportPanel(
             ImGui::SameLine();
             qTog("RT", &settings.rayTracing, "Toggle Universal Low-Spec RT");
             ImGui::SameLine();
-            qTog("Rig", &settings.showSkeletonOverlay, "Toggle 3D Skeleton Bones");
+            // [OLD CODE] qTog("Rig", &settings.showSkeletonOverlay, "Toggle 3D Skeleton Bones");
+            // [FIX-32] Unified 3-Mode Skeleton Viewport Toggle (0=Model Only, 1=Model+Bones X-Ray, 2=Bones Only)
+            {
+                const char* rigModeLbls[3] = { "Rig:Off", "Rig:XRay", "Rig:Bone" };
+                const int vm = std::clamp(settings.skeletonViewMode, 0, 2);
+                const bool active = (vm != 0);
+                bool clicked = active
+                    ? Cogent::UI::OutlineButton(rigModeLbls[vm], ImVec2(64.0f, 22.0f), true)
+                    : Cogent::UI::SecondaryButton(rigModeLbls[vm], ImVec2(64.0f, 22.0f));
+                if (clicked) {
+                    settings.skeletonViewMode = (vm + 1) % 3;
+                    settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
+                }
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    ImGui::OpenPopup("##VPRigModePop");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Skeleton View Mode (Left-Click cycle / Right-Click select):\n  Model Only | Model + Bones (X-Ray) | Bones Only");
+                }
+                if (ImGui::BeginPopup("##VPRigModePop")) {
+                    ImGui::TextColored(C::GoldPrimary, "Skeleton View Mode");
+                    ImGui::Separator();
+                    if (ImGui::Selectable("Model Only (Hide Bones)", vm == 0))            { settings.skeletonViewMode = 0; settings.showSkeletonOverlay = false; }
+                    if (ImGui::Selectable("Model + Bones (X-Ray)", vm == 1))              { settings.skeletonViewMode = 1; settings.showSkeletonOverlay = true; }
+                    if (ImGui::Selectable("Bones Only (Hide Rigged Mesh)", vm == 2))      { settings.skeletonViewMode = 2; settings.showSkeletonOverlay = true; }
+                    ImGui::EndPopup();
+                }
+            }
             ImGui::SameLine();
             qTog("AI", &settings.showAIDebugOverlay, "Toggle AI Paths & Vision FOV");
             ImGui::SameLine();
@@ -375,7 +402,9 @@ void EditorUI::RenderViewportPanel(
                     camera, viewportOrigin, imgSize);
             }
         }
-        if (settings.showSkeletonOverlay) {
+        // [FIX-32] Unified 3-Mode Skeleton Viewport Toggle (show bones in X-Ray [1] and Bones Only [2])
+        settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
+        if (settings.skeletonViewMode != 0) {
             int clickedRoot = -1, clickedBone = -1;
             Cogent::Editor::Tools::AutoPositioning::DrawSkeletonVisuals(dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize, &clickedRoot, &clickedBone);
             if (clickedRoot >= 0 && clickedRoot < static_cast<int>(gameObjects.size()) && clickedBone >= 0) {

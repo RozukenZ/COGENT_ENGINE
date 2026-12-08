@@ -4374,12 +4374,14 @@ void EditorUI::RenderFolderBrowserModal() {
         if (wtAct.spawnWaterPool)     pendingWaterActions.spawnWaterPool     = true;
     }
     if (settings.panelSkeleton && skeletonSystem) {
-        auto skAct = skeletonPanel.RenderImGui(&settings.panelSkeleton, *skeletonSystem, gameObjects, selectedIndex, settings.showSkeletonOverlay);
+        auto skAct = skeletonPanel.RenderImGui(&settings.panelSkeleton, *skeletonSystem, gameObjects, selectedIndex, settings.showSkeletonOverlay, &settings.skeletonViewMode);
+        settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
         if (skAct.spawnSkeletonLabScene)  pendingSkeletonActions.spawnSkeletonLabScene = true;
         if (skAct.spawnHumanoidActor)     pendingSkeletonActions.spawnHumanoidActor    = true;
         if (skAct.spawnQuadrupedActor)    pendingSkeletonActions.spawnQuadrupedActor   = true;
         if (skAct.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skAct.autoPartitionRootIdx;
         if (skAct.buildArticulatedIdx  >= 0) pendingSkeletonActions.buildArticulatedIdx  = skAct.buildArticulatedIdx;
+        if (skAct.autoFitMeshActorIdx  >= 0) pendingSkeletonActions.autoFitMeshActorIdx  = skAct.autoFitMeshActorIdx;
         if (skAct.selectActorIndex     >= 0 && skAct.selectActorIndex < static_cast<int>(gameObjects.size())) {
             selectedIndex = skAct.selectActorIndex;
         }
@@ -4405,10 +4407,13 @@ void EditorUI::RenderFolderBrowserModal() {
     if (settings.panelSkeletonImport && skeletonSystem) {
         auto skImp = skeletonImportDock.RenderImGui(
             &settings.panelSkeletonImport, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
-            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+            &settings.skeletonViewMode);
+        settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
         if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
         if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
         if (skImp.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skImp.autoPartitionRootIdx;
+        if (skImp.autoFitMeshActorIdx  >= 0) pendingSkeletonActions.autoFitMeshActorIdx  = skImp.autoFitMeshActorIdx;
         if (!skImp.requestImportPaths.empty()) {
             if (skImp.enableAutoBoneForImport) settings.autoBoneOnImport = true;
             for (const auto& p : skImp.requestImportPaths) pendingImportPaths.push_back(p);

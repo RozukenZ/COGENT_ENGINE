@@ -311,6 +311,381 @@ void SkeletonSystem::BuildBoneHierarchy(SkeletonRootComponent& skel) {
     addBone("R_Foot",       21, BodyPartRole::RightFoot, { 0.11f,  0.08f, 0.06f}, true, false); // 22
 }
 
+// ============================================================================
+// [FIX-32] PRIORITY #1: NATIVE FBX / glTF JOINT HIERARCHY EXTRACTOR
+// ============================================================================
+bool SkeletonSystem::BuildFromImportedBones(
+    SkeletonRootComponent& skel,
+    const std::vector<Model::ImportedBone>& nativeBones
+) {
+    if (nativeBones.size() < 3) return false;
+    skel.bones.clear();
+    skel.bones.reserve(nativeBones.size());
+
+    float minZ = 1e20f, maxZ = -1e20f;
+    for (const auto& nb : nativeBones) {
+        minZ = std::min(minZ, nb.localRestPos.z);
+        maxZ = std::max(maxZ, nb.localRestPos.z);
+    }
+    if (maxZ > minZ + 0.15f) {
+        skel.heightMeters = std::clamp(maxZ - minZ, 0.4f, 4.5f);
+    }
+
+    for (size_t i = 0; i < nativeBones.size(); ++i) {
+        const auto& nb = nativeBones[i];
+        SkeletonBoneRuntime b{};
+        b.name            = nb.name.empty() ? ("Bone_" + std::to_string(i)) : nb.name;
+        b.parentBoneIndex = nb.parentIndex;
+        b.localRestPos    = nb.localRestPos;
+        b.worldPos        = nb.localRestPos;
+
+        std::string nm = ToLowerStr(b.name);
+        bool isLeft  = (nm.find("left") != std::string::npos || nm.find("_l") != std::string::npos ||
+                        nm.find(".l") != std::string::npos || nm.find("l_") == 0 || nm.find("bip01 l ") != std::string::npos);
+        bool isRight = (nm.find("right") != std::string::npos || nm.find("_r") != std::string::npos ||
+                        nm.find(".r") != std::string::npos || nm.find("r_") == 0 || nm.find("bip01 r ") != std::string::npos);
+
+        if (nm.find("hair") != std::string::npos || nm.find("bang") != std::string::npos ||
+            nm.find("ponytail") != std::string::npos || nm.find("ahoge") != std::string::npos) {
+            b.role = BodyPartRole::Hair;
+            b.hasSpringBone = true;
+        } else if (nm.find("skirt") != std::string::npos || nm.find("cape") != std::string::npos ||
+                   nm.find("ribbon") != std::string::npos || nm.find("cloth") != std::string::npos ||
+                   nm.find("coat") != std::string::npos || nm.find("sleeve") != std::string::npos) {
+            b.role = BodyPartRole::Cloth;
+            b.hasSpringBone = true;
+        } else if (nm.find("tail") != std::string::npos) {
+            b.role = BodyPartRole::Tail;
+            b.hasSpringBone = true;
+        } else if (nm.find("foot") != std::string::npos || nm.find("ankle") != std::string::npos ||
+                   nm.find("toe") != std::string::npos) {
+            b.role = isRight ? BodyPartRole::RightFoot : BodyPartRole::LeftFoot;
+            b.hasFootContact = (nm.find("toe") == std::string::npos);
+        } else if (nm.find("thigh") != std::string::npos || nm.find("upleg") != std::string::npos ||
+                   nm.find("calf") != std::string::npos || nm.find("shin") != std::string::npos ||
+                   nm.find("knee") != std::string::npos || nm.find("leg") != std::string::npos) {
+            b.role = isRight ? BodyPartRole::RightLeg : BodyPartRole::LeftLeg;
+        } else if (nm.find("shoulder") != std::string::npos || nm.find("clavicle") != std::string::npos ||
+                   nm.find("arm") != std::string::npos || nm.find("elbow") != std::string::npos ||
+                   nm.find("hand") != std::string::npos || nm.find("wrist") != std::string::npos) {
+            b.role = isRight ? BodyPartRole::RightArm : BodyPartRole::LeftArm;
+        } else if (nm.find("head") != std::string::npos || nm.find("skull") != std::string::npos) {
+            b.role = BodyPartRole::Head;
+        } else if (nm.find("hips") != std::string::npos || nm.find("pelvis") != std::string::npos) {
+            b.role = BodyPartRole::Pelvis;
+        } else if (nm.find("spine") != std::string::npos || nm.find("chest") != std::string::npos ||
+                   nm.find("neck") != std::string::npos || nm.find("torso") != std::string::npos) {
+            b.role = BodyPartRole::Torso;
+        } else if (b.parentBoneIndex < 0) {
+            b.role = BodyPartRole::Root;
+        } else {
+            b.role = BodyPartRole::None;
+        }
+
+        skel.bones.push_back(std::move(b));
+    }
+    return true;
+}
+
+// ============================================================================
+// [FIX-32] PRIORITY #2: PINOCCHIO-INSPIRED VOLUMETRIC T-POSE / A-POSE AUTO-RIG
+// Fits 23 canonical humanoid joints directly to actual mesh vertex silhouette!
+// ============================================================================
+bool SkeletonSystem::FitHumanoidRigToMesh(
+    SkeletonRootComponent& skel,
+    const std::vector<Vertex>& vertices,
+    const glm::vec3& localMin,
+    const glm::vec3& localMax
+) {
+    if (vertices.size() < 24) {
+        BuildBoneHierarchy(skel);
+        return false;
+    }
+
+    glm::vec3 bMin = localMin;
+    glm::vec3 bMax = localMax;
+    if (bMax.z <= bMin.z + 1e-4f) {
+        bMin = glm::vec3(1e20f);
+        bMax = glm::vec3(-1e20f);
+        for (const auto& v : vertices) {
+            bMin = glm::min(bMin, v.pos);
+            bMax = glm::max(bMax, v.pos);
+        }
+    }
+
+    const float H = bMax.z - bMin.z;
+    if (H < 0.05f) {
+        BuildBoneHierarchy(skel);
+        return false;
+    }
+
+    skel.archetype    = RigArchetype::Humanoid;
+    skel.heightMeters = std::clamp(H, 0.4f, 4.5f);
+
+    // Detect lateral (Left-Right) axis vs depth (Front-Back) axis (handles 90-deg rotated models!)
+    const float spanX = bMax.x - bMin.x;
+    const float spanY = bMax.y - bMin.y;
+    const bool lateralIsY = (spanY > spanX * 1.18f);
+
+    auto getLat = [&](const glm::vec3& p) -> float { return lateralIsY ? p.y : p.x; };
+    auto getDep = [&](const glm::vec3& p) -> float { return lateralIsY ? p.x : p.y; };
+    auto makeP  = [&](float lat, float dep, float z) -> glm::vec3 {
+        return lateralIsY ? glm::vec3(dep, lat, z) : glm::vec3(lat, dep, z);
+    };
+
+    // Subsample large anime meshes (>40k verts) uniformly so fitting runs in <1ms!
+    const size_t step = std::max<size_t>(1, vertices.size() / 16000);
+
+    // 1. Estimate torso centerline (centerLat, centerDep) from mid-upper torso vertices (48%..78% height)
+    double sumLat = 0.0, sumDep = 0.0;
+    size_t coreCnt = 0;
+    for (size_t i = 0; i < vertices.size(); i += step) {
+        const auto& p = vertices[i].pos;
+        float relZ = (p.z - bMin.z) / H;
+        if (relZ >= 0.48f && relZ <= 0.78f) {
+            sumLat += getLat(p);
+            sumDep += getDep(p);
+            coreCnt++;
+        }
+    }
+    const float centerLat = (coreCnt > 0) ? static_cast<float>(sumLat / coreCnt) : (0.5f * (getLat(bMin) + getLat(bMax)));
+    const float centerDep = (coreCnt > 0) ? static_cast<float>(sumDep / coreCnt) : (0.5f * (getDep(bMin) + getDep(bMax)));
+
+    // 2. Build 32 horizontal silhouette slices for Crotch, Torso Width, and Neck Pinch detection
+    constexpr int kSlices = 32;
+    struct SliceInfo {
+        float minLat = 1e20f, maxLat = -1e20f;
+        int   total = 0, leftCnt = 0, rightCnt = 0, gapCnt = 0;
+        double leftLatSum = 0.0, rightLatSum = 0.0;
+        double depSum = 0.0;
+    };
+    SliceInfo slices[kSlices];
+    const float gapHalf = 0.032f * H;
+
+    for (size_t i = 0; i < vertices.size(); i += step) {
+        const auto& p = vertices[i].pos;
+        int s = std::clamp(static_cast<int>(((p.z - bMin.z) / H) * kSlices), 0, kSlices - 1);
+        float lat = getLat(p);
+        float dep = getDep(p);
+        auto& sl = slices[s];
+        sl.minLat = std::min(sl.minLat, lat);
+        sl.maxLat = std::max(sl.maxLat, lat);
+        sl.total++;
+        sl.depSum += dep;
+        if (std::abs(lat - centerLat) < gapHalf) sl.gapCnt++;
+        if (lat < centerLat) { sl.leftCnt++;  sl.leftLatSum  += lat; }
+        else                 { sl.rightCnt++; sl.rightLatSum += lat; }
+    }
+
+    // 3. Detect Crotch / Pelvis height (highest slice in 25%..55% height where legs split into Left & Right clusters)
+    float crotchRelZ = 0.46f;
+    for (int s = 8; s <= 17; ++s) {
+        const auto& sl = slices[s];
+        if (sl.total >= 6 && sl.leftCnt >= 2 && sl.rightCnt >= 2) {
+            float lMean = static_cast<float>(sl.leftLatSum / sl.leftCnt);
+            float rMean = static_cast<float>(sl.rightLatSum / sl.rightCnt);
+            float gapRatio = static_cast<float>(sl.gapCnt) / static_cast<float>(sl.total);
+            if ((rMean - lMean) > 0.055f * H && gapRatio < 0.16f) {
+                crotchRelZ = (static_cast<float>(s) + 0.85f) / static_cast<float>(kSlices);
+            }
+        }
+    }
+    crotchRelZ = std::clamp(crotchRelZ, 0.38f, 0.54f);
+    const float crotchZ = bMin.z + crotchRelZ * H;
+    const float hipsZ   = bMin.z + std::min(0.60f, crotchRelZ + 0.06f) * H;
+
+    // 4. Detect Neck Pinch (narrowest horizontal slice in 77%..89% height)
+    float neckRelZ = 0.84f;
+    float bestNeckW = 1e20f;
+    for (int s = 24; s <= 28; ++s) {
+        const auto& sl = slices[s];
+        if (sl.total >= 4 && sl.maxLat > sl.minLat) {
+            float w = sl.maxLat - sl.minLat;
+            if (w < bestNeckW) {
+                bestNeckW = w;
+                neckRelZ = (static_cast<float>(s) + 0.5f) / static_cast<float>(kSlices);
+            }
+        }
+    }
+    const float neckZ  = bMin.z + neckRelZ * H;
+    const float spineZ = glm::mix(hipsZ, neckZ, 0.36f);
+    const float chestZ = glm::mix(hipsZ, neckZ, 0.72f);
+
+    // 5. Estimate Core Torso Half-Width at waist/ribcage (52%..68% height)
+    std::vector<float> coreAbsLats;
+    coreAbsLats.reserve(1024);
+    for (size_t i = 0; i < vertices.size(); i += step) {
+        const auto& p = vertices[i].pos;
+        float relZ = (p.z - bMin.z) / H;
+        if (relZ >= 0.54f && relZ <= 0.67f) {
+            float al = std::abs(getLat(p) - centerLat);
+            if (al < 0.24f * H) coreAbsLats.push_back(al);
+        }
+    }
+    float torsoHalfW = 0.105f * H;
+    if (coreAbsLats.size() >= 12) {
+        std::sort(coreAbsLats.begin(), coreAbsLats.end());
+        torsoHalfW = std::clamp(coreAbsLats[static_cast<size_t>(coreAbsLats.size() * 0.72f)], 0.072f * H, 0.135f * H);
+    }
+
+    // Helper: average vertex centroid inside a (side, relZ band, lateral range) filter
+    auto sampleBandCentroid = [&](int side, float relZMin, float relZMax, float minAbsLat, float maxAbsLat,
+                                  const glm::vec3& fallback) -> glm::vec3 {
+        double sL = 0.0, sD = 0.0, sZ = 0.0;
+        size_t cnt = 0;
+        for (size_t i = 0; i < vertices.size(); i += step) {
+            const auto& p = vertices[i].pos;
+            float rZ = (p.z - bMin.z) / H;
+            if (rZ < relZMin || rZ > relZMax) continue;
+            float dL = getLat(p) - centerLat;
+            if (side < 0 && dL >= 0.0f) continue;
+            if (side > 0 && dL <= 0.0f) continue;
+            float aL = std::abs(dL);
+            if (aL < minAbsLat || aL > maxAbsLat) continue;
+            sL += getLat(p); sD += getDep(p); sZ += p.z;
+            cnt++;
+        }
+        if (cnt < 3) return fallback;
+        return makeP(static_cast<float>(sL / cnt), static_cast<float>(sD / cnt), static_cast<float>(sZ / cnt));
+    };
+
+    // 6. Fit Head & Spine Depth
+    glm::vec3 headPos = sampleBandCentroid(0, neckRelZ + 0.02f, 0.98f, 0.0f, torsoHalfW * 1.35f,
+                                           makeP(centerLat, centerDep, bMin.z + 0.92f * H));
+    glm::vec3 neckPos = sampleBandCentroid(0, neckRelZ - 0.02f, neckRelZ + 0.02f, 0.0f, torsoHalfW * 0.9f,
+                                           makeP(centerLat, centerDep, neckZ));
+    glm::vec3 chestPos = makeP(centerLat, glm::mix(centerDep, getDep(neckPos), 0.5f), chestZ);
+    glm::vec3 spinePos = makeP(centerLat, centerDep, spineZ);
+    glm::vec3 hipsPos  = makeP(centerLat, centerDep, hipsZ);
+    glm::vec3 rootPos  = makeP(centerLat, centerDep, bMin.z);
+
+    // 7. Fit Left & Right Legs (automatically matches A-Pose open stance & straight stance!)
+    auto fitLeg = [&](int side, glm::vec3& outThigh, glm::vec3& outShin, glm::vec3& outFoot) {
+        float sgn = static_cast<float>(side);
+        outThigh = sampleBandCentroid(side, crotchRelZ - 0.02f, crotchRelZ + 0.05f, 0.015f * H, torsoHalfW * 1.4f,
+                                      makeP(centerLat + sgn * 0.062f * H, centerDep, crotchZ));
+        outShin  = sampleBandCentroid(side, 0.22f, 0.32f, 0.012f * H, torsoHalfW * 1.8f,
+                                      makeP(centerLat + sgn * 0.068f * H, centerDep, bMin.z + 0.27f * H));
+        outFoot  = sampleBandCentroid(side, 0.01f, 0.09f, 0.012f * H, torsoHalfW * 2.2f,
+                                      makeP(centerLat + sgn * 0.072f * H, centerDep + 0.03f * H, bMin.z + 0.04f * H));
+        // Prevent wide dresses/skirts from pulling knee/thigh into center
+        if (std::abs(getLat(outThigh) - centerLat) < 0.042f * H) {
+            outThigh = makeP(centerLat + sgn * 0.058f * H, getDep(outThigh), outThigh.z);
+        }
+        if (std::abs(getLat(outShin) - centerLat) < 0.040f * H) {
+            outShin = makeP(centerLat + sgn * 0.065f * H, getDep(outShin), outShin.z);
+        }
+    };
+    glm::vec3 lThigh, lShin, lFoot, rThigh, rShin, rFoot;
+    fitLeg(-1, lThigh, lShin, lFoot);
+    fitLeg(+1, rThigh, rShin, rFoot);
+
+    // 8. Fit Left & Right Arms along REAL T-Pose / A-Pose Arm Axis!
+    const float shoulderZEst = glm::mix(chestZ, neckZ, 0.55f);
+    auto fitArm = [&](int side, glm::vec3& outSh, glm::vec3& outUp, glm::vec3& outFo, glm::vec3& outHa) {
+        float sgn = static_cast<float>(side);
+        float startLat = centerLat + sgn * torsoHalfW * 0.88f;
+
+        // Find extreme lateral fingertip reach on this side in upper-body height window
+        float maxReachLat = startLat;
+        for (size_t i = 0; i < vertices.size(); i += step) {
+            const auto& p = vertices[i].pos;
+            float rZ = (p.z - bMin.z) / H;
+            if (rZ < 0.30f || rZ > neckRelZ + 0.05f) continue;
+            float lat = getLat(p);
+            if ((side < 0 && lat < maxReachLat) || (side > 0 && lat > maxReachLat)) {
+                maxReachLat = lat;
+            }
+        }
+        float armSpan = std::abs(maxReachLat - startLat);
+
+        if (armSpan >= 0.09f * H) {
+            // Extended T-Pose (0 deg) or A-Pose (30-55 deg): bin arm vertices along lateral progress u in [0..1]!
+            auto sampleArmBin = [&](float u0, float u1, const glm::vec3& fallback) -> glm::vec3 {
+                std::vector<float> zVals;
+                double sL = 0.0, sD = 0.0;
+                size_t cnt = 0;
+                for (size_t i = 0; i < vertices.size(); i += step) {
+                    const auto& p = vertices[i].pos;
+                    float rZ = (p.z - bMin.z) / H;
+                    if (rZ < 0.28f || rZ > neckRelZ + 0.05f) continue;
+                    float lat = getLat(p);
+                    float u = (lat - startLat) / (maxReachLat - startLat);
+                    if (u < u0 || u > u1) continue;
+                    sL += lat; sD += getDep(p);
+                    zVals.push_back(p.z);
+                    cnt++;
+                }
+                if (cnt < 3) return fallback;
+                // Use 62nd percentile Z so flowing anime sleeves hanging below the arm don't drag joints below the limb!
+                std::sort(zVals.begin(), zVals.end());
+                float robustZ = zVals[static_cast<size_t>(zVals.size() * 0.62f)];
+                return makeP(static_cast<float>(sL / cnt), static_cast<float>(sD / cnt), robustZ);
+            };
+
+            outSh = makeP(centerLat + sgn * torsoHalfW * 0.82f, getDep(chestPos), shoulderZEst);
+            outUp = sampleArmBin(0.20f, 0.44f, makeP(glm::mix(startLat, maxReachLat, 0.32f), getDep(chestPos), shoulderZEst - 0.06f * H));
+            outFo = sampleArmBin(0.48f, 0.72f, makeP(glm::mix(startLat, maxReachLat, 0.60f), getDep(chestPos), shoulderZEst - 0.14f * H));
+            outHa = sampleArmBin(0.78f, 0.98f, makeP(glm::mix(startLat, maxReachLat, 0.88f), getDep(chestPos), shoulderZEst - 0.22f * H));
+        } else {
+            // Arms resting straight down at sides
+            float armLat = centerLat + sgn * (torsoHalfW + 0.035f * H);
+            outSh = makeP(centerLat + sgn * torsoHalfW * 0.82f, getDep(chestPos), shoulderZEst);
+            outUp = makeP(armLat, getDep(chestPos), glm::mix(shoulderZEst, hipsZ, 0.35f));
+            outFo = makeP(armLat, getDep(chestPos) + 0.02f * H, glm::mix(shoulderZEst, hipsZ, 0.72f));
+            outHa = makeP(armLat, getDep(chestPos) + 0.04f * H, hipsZ - 0.06f * H);
+        }
+    };
+
+    glm::vec3 lSh, lUp, lFo, lHa, rSh, rUp, rFo, rHa;
+    fitArm(-1, lSh, lUp, lFo, lHa);
+    fitArm(+1, rSh, rUp, rFo, rHa);
+
+    // 9. Populate Canonical 23-Bone Humanoid Hierarchy with Mesh-Fitted Joint Positions!
+    skel.bones.clear();
+    auto addFitBone = [&](const char* name, int parent, BodyPartRole role, const glm::vec3& p,
+                          bool footContact = false, bool springBone = false) {
+        SkeletonBoneRuntime b{};
+        b.name            = name;
+        b.parentBoneIndex = parent;
+        b.role            = role;
+        b.localRestPos    = p;
+        b.worldPos        = p;
+        b.hasFootContact  = footContact;
+        b.hasSpringBone   = springBone;
+        skel.bones.push_back(std::move(b));
+    };
+
+    addFitBone("Root",       -1, BodyPartRole::Root,      rootPos);  // 0
+    addFitBone("Hips",        0, BodyPartRole::Pelvis,    hipsPos);  // 1
+    addFitBone("Spine",       1, BodyPartRole::Torso,     spinePos); // 2
+    addFitBone("Chest",       2, BodyPartRole::Torso,     chestPos); // 3
+    addFitBone("Neck",        3, BodyPartRole::Torso,     neckPos);  // 4
+    addFitBone("Head",        4, BodyPartRole::Head,      headPos);  // 5
+    addFitBone("HairTip",     5, BodyPartRole::Hair,      makeP(getLat(headPos), getDep(headPos) - 0.12f * H, headPos.z - 0.06f * H), false, true); // 6
+    addFitBone("CapeMid",     3, BodyPartRole::None,      makeP(getLat(chestPos), getDep(chestPos) - 0.11f * H, spinePos.z), false, true); // 7
+    addFitBone("CapeTip",     7, BodyPartRole::Cloth,     makeP(getLat(chestPos), getDep(chestPos) - 0.16f * H, crotchZ - 0.08f * H), false, true); // 8
+    // Left Arm (fitted to T-Pose / A-Pose!)
+    addFitBone("L_Shoulder",  3, BodyPartRole::LeftArm,   lSh);      // 9
+    addFitBone("L_UpperArm",  9, BodyPartRole::LeftArm,   lUp);      // 10
+    addFitBone("L_Forearm",  10, BodyPartRole::LeftArm,   lFo);      // 11
+    addFitBone("L_Hand",     11, BodyPartRole::LeftArm,   lHa);      // 12
+    // Right Arm (fitted to T-Pose / A-Pose!)
+    addFitBone("R_Shoulder",  3, BodyPartRole::RightArm,  rSh);      // 13
+    addFitBone("R_UpperArm", 13, BodyPartRole::RightArm,  rUp);      // 14
+    addFitBone("R_Forearm",  14, BodyPartRole::RightArm,  rFo);      // 15
+    addFitBone("R_Hand",     15, BodyPartRole::RightArm,  rHa);      // 16
+    // Left Leg + Foot
+    addFitBone("L_Thigh",     1, BodyPartRole::LeftLeg,   lThigh);   // 17
+    addFitBone("L_Shin",     17, BodyPartRole::LeftLeg,   lShin);    // 18
+    addFitBone("L_Foot",     18, BodyPartRole::LeftFoot,  lFoot, true, false); // 19
+    // Right Leg + Foot
+    addFitBone("R_Thigh",     1, BodyPartRole::RightLeg,  rThigh);   // 20
+    addFitBone("R_Shin",     20, BodyPartRole::RightLeg,  rShin);    // 21
+    addFitBone("R_Foot",     21, BodyPartRole::RightFoot, rFoot, true, false); // 22
+    return true;
+}
+
 int SkeletonSystem::AutoPartitionRoot(int rootIdx, std::vector<GameObject>& objects) {
     if (rootIdx < 0 || rootIdx >= static_cast<int>(objects.size())) return 0;
     auto& root = objects[rootIdx];
@@ -624,17 +999,21 @@ void SkeletonSystem::update(
 
         const float ph = skel.gaitPhase;
         const float sc = std::clamp(skel.heightMeters / 1.80f, 0.35f, 4.0f);
-        const bool moving = (skel.animState == SkeletonAnimState::Walk || skel.animState == SkeletonAnimState::Run);
-        const float stride = (skel.animState == SkeletonAnimState::Run) ? 0.44f : (moving ? 0.28f : 0.0f);
-        const float lift   = (skel.animState == SkeletonAnimState::Run) ? 0.24f : (moving ? 0.15f : 0.0f);
-        const float bobZ   = moving ? (std::abs(std::sin(ph)) * 0.055f * sc) : (std::sin(ph * 0.8f) * 0.018f * sc);
+        const bool moving = isPlaying && (skel.animState == SkeletonAnimState::Walk || skel.animState == SkeletonAnimState::Run);
+        const float stride = (isPlaying && skel.animState == SkeletonAnimState::Run) ? 0.44f : (moving ? 0.28f : 0.0f);
+        const float lift   = (isPlaying && skel.animState == SkeletonAnimState::Run) ? 0.24f : (moving ? 0.15f : 0.0f);
+        // [FIX-32] Keep rest-pose bones dead-accurate in Edit Mode (0 idle bob drift while inspecting T/A-Pose!)
+        const float bobZ   = isPlaying
+            ? (moving ? (std::abs(std::sin(ph)) * 0.055f * sc) : (std::sin(ph * 0.8f) * 0.018f * sc))
+            : 0.0f;
 
-        // Extract clean unit rotation matrix of root (Z-up)
+        // Extract clean unit rotation matrix of root (Z-up) for limb orientation/wind drag, and FULL model matrix for exact mesh-locked bones!
         glm::vec3 axisX = glm::normalize(glm::vec3(root.model[0]));
         glm::vec3 axisY = glm::normalize(glm::vec3(root.model[1]));
         glm::vec3 axisZ = glm::normalize(glm::vec3(root.model[2]));
+        // [OLD CODE] auto toWorld = [&](const glm::vec3& localP) -> glm::vec3 { return rootPos + axisX * localP.x + axisY * localP.y + axisZ * localP.z; };
         auto toWorld = [&](const glm::vec3& localP) -> glm::vec3 {
-            return rootPos + axisX * localP.x + axisY * localP.y + axisZ * localP.z;
+            return glm::vec3(root.model * glm::vec4(localP, 1.0f));
         };
 
         // 2. Evaluate FK pose for every bone + SpringBone Wind deflection
@@ -686,8 +1065,8 @@ void SkeletonSystem::update(
 
             glm::vec3 worldP = toWorld(localP);
 
-            // SpringBone Wind Coupling (Hair / Cloth / Tail)
-            if (bone.hasSpringBone) {
+            // SpringBone Wind Coupling (Hair / Cloth / Tail — active in Play Mode so Edit Mode T/A-Pose stays 100% locked!)
+            if (isPlaying && bone.hasSpringBone) {
                 m_telemetry.activeSpringBones++;
                 GameObject* childPtr = nullptr;
                 if (bone.boundActorId >= 0 && bone.boundActorId <= maxId && idToIndex[bone.boundActorId] >= 0) {

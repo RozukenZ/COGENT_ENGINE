@@ -25,7 +25,8 @@ public:
         std::vector<GameObject>& gameObjects,
         int selectedObjectIndex,
         Cogent::Resources::AssetRegistry* assetRegistry,
-        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr
+        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr,
+        int* skeletonViewMode = nullptr
     );
 
     // Triggered by Content Browser / Asset Importer when inspecting a model

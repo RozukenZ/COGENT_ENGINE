@@ -1109,9 +1109,11 @@ void AutoPositioning::DrawSkeletonVisuals(
 
     for (int oi = 0; oi < static_cast<int>(objects.size()); ++oi) {
         const auto& obj = objects[oi];
-        if (!obj.skeleton.enabled || !obj.skeleton.showSkeletonInVP || obj.skeleton.bones.empty()) continue;
-
         const bool isSelectedRig = (oi == selectedRootIdx);
+        // [FIX-32] Draw all active rigs cleanly when global Skeleton Overlay is ON (skip non-selected AI crowd to stay uncluttered)
+        if (!obj.skeleton.enabled || obj.skeleton.bones.empty()) continue;
+        if (!isSelectedRig && !obj.skeleton.showSkeletonInVP) continue;
+
         const auto& bones = obj.skeleton.bones;
 
         // 1. Draw parent -> child bone links

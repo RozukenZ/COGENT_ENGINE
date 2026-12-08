@@ -447,7 +447,8 @@ SkeletonPanelActions SkeletonPanel::RenderImGui(
     Cogent::Animation::SkeletonSystem& skeletonSystem,
     std::vector<GameObject>& gameObjects,
     int selectedObjectIndex,
-    bool& showSkeletonOverlay)
+    bool& showSkeletonOverlay,
+    int* skeletonViewMode)
 {
     SkeletonPanelActions actions{};
     if (!pOpen || !*pOpen) return actions;
@@ -526,12 +527,28 @@ SkeletonPanelActions SkeletonPanel::RenderImGui(
     // Layer 4: Scrollable Collapsible Parameter Groups
     UI::BeginStickyScrollBody("##SkelScroll", 46.0f);
     {
-        if (UI::StudioGroupBegin("SkelSpawn", "Quick Spawn & Viewport", true)) {
-            if (UI::BeginPropertyTable("##SkelVpTbl")) {
-                UI::PropertyRow("3D Bone Overlay");
-                UI::ToggleSwitch("##SkelVpOv", &showSkeletonOverlay);
-                UI::EndPropertyTable();
+        if (UI::StudioGroupBegin("SkelSpawn", "Quick Spawn & Viewport Mode", true)) {
+            // [FIX-32] Unified 3-Mode Skeleton Viewport Toggle (Model Only | Model+Bones X-Ray | Bones Only)
+            int vm = skeletonViewMode ? *skeletonViewMode : (showSkeletonOverlay ? 1 : 0);
+            float w3 = std::max(54.0f, (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f);
+            auto setMode = [&](int m) {
+                vm = m;
+                if (skeletonViewMode) *skeletonViewMode = m;
+                showSkeletonOverlay = (m != 0);
+            };
+            if (UI::OutlineButton("Model##SkM0", ImVec2(w3, 22.0f), vm == 0)) setMode(0);
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::OutlineButton("X-Ray##SkM1", ImVec2(w3, 22.0f), vm == 1)) setMode(1);
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::OutlineButton("Bones##SkM2", ImVec2(w3, 22.0f), vm == 2)) setMode(2);
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            const int fitIdx = (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()))
+                ? selectedObjectIndex : activeRootIdx;
+            ImGui::BeginDisabled(fitIdx < 0);
+            if (UI::PrimaryButton("Auto-Fit Rig to Mesh (T/A-Pose)", ImVec2(-FLT_MIN, 24.0f))) {
+                actions.autoFitMeshActorIdx = fitIdx;
             }
+            ImGui::EndDisabled();
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
             float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
             if (UI::OutlineButton("+ Humanoid", ImVec2(halfW, 25.0f), false)) actions.spawnHumanoidActor = true;

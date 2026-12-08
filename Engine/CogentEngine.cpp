@@ -3284,16 +3284,26 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
         obj.albedoTexPath = res.albedoTexPath;
         updateSceneHierarchyAndAABBs();
 
-        // [FIX-04] Optional Auto-Bone Rig generation fitted to imported model's real world height!
+        // [FIX-04 + FIX-32] Priority #1: Native FBX/glTF Skeleton Bones; Priority #2: Real T-Pose/A-Pose Mesh-Fitted Volumetric Auto-Rig!
         bool autoRigged = false;
+        bool usedNativeBones = false;
         if (editorUI.settings.autoBoneOnImport) {
+            const auto& mRef = meshes[res.meshID];
             float meshHeight = std::clamp(obj.aabbMax.z - obj.aabbMin.z, 0.5f, 4.0f);
             obj.skeleton.enabled = true;
             obj.skeleton.archetype = RigArchetype::Humanoid;
             obj.skeleton.heightMeters = meshHeight;
             obj.skeleton.showSkeletonInVP = true;
-            Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(obj.skeleton);
+            if (mRef.hasImportedBones() &&
+                Cogent::Animation::SkeletonSystem::BuildFromImportedBones(obj.skeleton, mRef.getImportedBones())) {
+                usedNativeBones = true;
+            } else {
+                // [OLD CODE] Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(obj.skeleton);
+                Cogent::Animation::SkeletonSystem::FitHumanoidRigToMesh(
+                    obj.skeleton, mRef.getVertices(), mRef.getLocalAabbMin(), mRef.getLocalAabbMax());
+            }
             Cogent::Animation::SkeletonSystem::AutoPartitionRoot(newIdx, gameObjects);
+            editorUI.settings.skeletonViewMode    = 1;
             editorUI.settings.showSkeletonOverlay = true;
             autoRigged = true;
         }
@@ -3305,7 +3315,11 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
         if (res.subMeshCount > 1) det += ", " + std::to_string(res.subMeshCount) + " materials";
         if (res.loadedTextureCount > 0) det += ", " + std::to_string(res.loadedTextureCount) + " tex";
         if (res.loadedFromCache) det += " (.cmesh)";
-        if (autoRigged) det += " + Auto-Bone (" + std::to_string(obj.skeleton.bones.size()) + " bones)";
+        if (autoRigged) {
+            det += usedNativeBones
+                ? (" + Native Rig (" + std::to_string(obj.skeleton.bones.size()) + " bones)")
+                : (" + Mesh-Fitted Auto-Rig (" + std::to_string(obj.skeleton.bones.size()) + " bones)");
+        }
         editorUI.NotifyToast(autoRigged ? "Imported + Auto-Rigged" : "Imported 3D Asset", res.assetName + " (" + det + ")", 0);
     }
 }
@@ -3557,6 +3571,34 @@ void CogentEngine::mainLoop() {
             if (skAct.spawnSkeletonLabScene) {
                 spawnStressTestSkeleton();
                 editorUI.NotifyToast("Skeleton & Smart Root Lab", "8 Rigs walking Stone/Grass/Wood/Water", 0);
+            }
+            // [FIX-32] On-demand Native Rig Extraction or T-Pose / A-Pose Mesh-Fitted Auto-Rig!
+            if (skAct.autoFitMeshActorIdx >= 0 && skAct.autoFitMeshActorIdx < static_cast<int>(gameObjects.size())) {
+                auto& obj = gameObjects[skAct.autoFitMeshActorIdx];
+                obj.skeleton.enabled = true;
+                obj.skeleton.archetype = RigArchetype::Humanoid;
+                obj.skeleton.showSkeletonInVP = true;
+                bool usedNative = false;
+                if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size()) && obj.meshID != MESH_EMPTY) {
+                    const auto& mRef = meshes[obj.meshID];
+                    if (mRef.hasImportedBones() &&
+                        Cogent::Animation::SkeletonSystem::BuildFromImportedBones(obj.skeleton, mRef.getImportedBones())) {
+                        usedNative = true;
+                    } else {
+                        Cogent::Animation::SkeletonSystem::FitHumanoidRigToMesh(
+                            obj.skeleton, mRef.getVertices(), mRef.getLocalAabbMin(), mRef.getLocalAabbMax());
+                    }
+                } else {
+                    Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(obj.skeleton);
+                }
+                Cogent::Animation::SkeletonSystem::AutoPartitionRoot(skAct.autoFitMeshActorIdx, gameObjects);
+                if (editorUI.settings.skeletonViewMode == 0) editorUI.settings.skeletonViewMode = 1;
+                editorUI.settings.showSkeletonOverlay = true;
+                editorUI.NotifyToast(
+                    usedNative ? "Native Rig Extracted" : "Mesh-Fitted Auto-Rig Ready",
+                    obj.name + " (" + std::to_string(obj.skeleton.bones.size()) + " bones)",
+                    0
+                );
             }
             if (skAct.spawnHumanoidActor || skAct.spawnQuadrupedActor) {
                 glm::vec3 spPos = mainCamera.position + mainCamera.front * 5.0f;
@@ -5296,6 +5338,13 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         visibleObjects.erase(std::remove_if(visibleObjects.begin(), visibleObjects.end(),
             [mask](const GameObject* o) {
                 return !o || ((mask & (1u << (o->layer & 31u))) == 0u);
+            }), visibleObjects.end());
+    }
+    // [FIX-32] Skeleton Viewport "Bones Only" Mode (skeletonViewMode == 2): hide rigged actor meshes so bones are 100% unobstructed!
+    if (editorUI.settings.skeletonViewMode == 2) {
+        visibleObjects.erase(std::remove_if(visibleObjects.begin(), visibleObjects.end(),
+            [](const GameObject* o) {
+                return o && (o->skeleton.enabled || o->bodyPartRole != BodyPartRole::None);
             }), visibleObjects.end());
     }
 

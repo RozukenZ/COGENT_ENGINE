@@ -558,6 +558,7 @@ ImportResult AssetImporter::ImportMesh(
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<Model::SubMesh> subMeshes;
+    std::vector<Model::ImportedBone> importedBones; // [FIX-32] Native FBX/glTF skeleton joints
     glm::vec4 baseColor(1.0f);
     float metallic = 0.08f;
     float roughness = 0.50f;
@@ -592,6 +593,85 @@ ImportResult AssetImporter::ImportMesh(
             if (albedoTexSlot != 0) loadedTexCount++;
         }
         hasAnyNormal = true;
+
+        // [FIX-32] Lightweight native skeleton read when geometry came from .cmesh cache
+        if (ext == ".fbx") {
+            ufbx_load_opts skOpts{};
+            skOpts.target_axes = ufbx_axes_right_handed_z_up;
+            skOpts.target_unit_meters = 1.0f;
+            skOpts.ignore_geometry = true;
+            skOpts.ignore_animation = true;
+            ufbx_error skErr{};
+            if (ufbx_scene* skScene = ufbx_load_file(filepath.c_str(), &skOpts, &skErr)) {
+                std::vector<const ufbx_node*> boneNodes;
+                std::unordered_map<const ufbx_node*, int> nodeToIdx;
+                auto addBoneNode = [&](const ufbx_node* n) {
+                    if (!n || nodeToIdx.count(n)) return;
+                    nodeToIdx[n] = static_cast<int>(boneNodes.size());
+                    boneNodes.push_back(n);
+                };
+                for (size_t di = 0; di < skScene->skin_deformers.count; ++di) {
+                    const ufbx_skin_deformer* sd = skScene->skin_deformers.data[di];
+                    if (!sd) continue;
+                    for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                        if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addBoneNode(sd->clusters.data[ci]->bone_node);
+                    }
+                }
+                for (size_t ni = 0; ni < skScene->nodes.count; ++ni) {
+                    const ufbx_node* n = skScene->nodes.data[ni];
+                    if (n && n->bone) addBoneNode(n);
+                }
+                importedBones.reserve(boneNodes.size());
+                for (const ufbx_node* n : boneNodes) {
+                    Model::ImportedBone b{};
+                    b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
+                    b.localRestPos = glm::vec3(
+                        static_cast<float>(n->node_to_world.m03),
+                        static_cast<float>(n->node_to_world.m13),
+                        static_cast<float>(n->node_to_world.m23)
+                    ) * importScale;
+                    const ufbx_node* p = n->parent;
+                    while (p) {
+                        auto it = nodeToIdx.find(p);
+                        if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
+                        p = p->parent;
+                    }
+                    importedBones.push_back(std::move(b));
+                }
+                ufbx_free_scene(skScene);
+            }
+        } else if (ext == ".gltf" || ext == ".glb") {
+            cgltf_options skOpts{};
+            cgltf_data* skData = nullptr;
+            if (cgltf_parse_file(&skOpts, filepath.c_str(), &skData) == cgltf_result_success && skData) {
+                if (skData->skins_count > 0) {
+                    const cgltf_skin& skin = skData->skins[0];
+                    std::unordered_map<const cgltf_node*, int> nodeToIdx;
+                    for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
+                        if (skin.joints[ji]) nodeToIdx[skin.joints[ji]] = static_cast<int>(ji);
+                    }
+                    importedBones.reserve(skin.joints_count);
+                    for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
+                        const cgltf_node* jn = skin.joints[ji];
+                        Model::ImportedBone b{};
+                        b.name = (jn && jn->name && jn->name[0]) ? std::string(jn->name) : ("Joint_" + std::to_string(ji));
+                        if (jn) {
+                            cgltf_float wm[16] = {};
+                            cgltf_node_transform_world(jn, wm);
+                            b.localRestPos = glm::vec3(wm[12], -wm[14], wm[13]) * importScale;
+                            const cgltf_node* p = jn->parent;
+                            while (p) {
+                                auto it = nodeToIdx.find(p);
+                                if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
+                                p = p->parent;
+                            }
+                        }
+                        importedBones.push_back(std::move(b));
+                    }
+                }
+                cgltf_free(skData);
+            }
+        }
     }
     // ========================================================================
     // 1. FBX LOADER (ufbx — Multi-Material SubMeshes, PBR + Anime HSR Protection!)
@@ -827,6 +907,45 @@ ImportResult AssetImporter::ImportMesh(
             }
         }
 
+        // [FIX-32] Extract Native FBX Skeleton Hierarchy (exact Z-up rest-pose joint positions!)
+        {
+            std::vector<const ufbx_node*> boneNodes;
+            std::unordered_map<const ufbx_node*, int> nodeToIdx;
+            auto addBoneNode = [&](const ufbx_node* n) {
+                if (!n || nodeToIdx.count(n)) return;
+                nodeToIdx[n] = static_cast<int>(boneNodes.size());
+                boneNodes.push_back(n);
+            };
+            for (size_t di = 0; di < scene->skin_deformers.count; ++di) {
+                const ufbx_skin_deformer* sd = scene->skin_deformers.data[di];
+                if (!sd) continue;
+                for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                    if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addBoneNode(sd->clusters.data[ci]->bone_node);
+                }
+            }
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* n = scene->nodes.data[ni];
+                if (n && n->bone) addBoneNode(n);
+            }
+            importedBones.reserve(boneNodes.size());
+            for (const ufbx_node* n : boneNodes) {
+                Model::ImportedBone b{};
+                b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
+                b.localRestPos = glm::vec3(
+                    static_cast<float>(n->node_to_world.m03),
+                    static_cast<float>(n->node_to_world.m13),
+                    static_cast<float>(n->node_to_world.m23)
+                ) * importScale;
+                const ufbx_node* p = n->parent;
+                while (p) {
+                    auto it = nodeToIdx.find(p);
+                    if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
+                    p = p->parent;
+                }
+                importedBones.push_back(std::move(b));
+            }
+        }
+
         FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
         ufbx_free_scene(scene);
     }
@@ -1012,6 +1131,33 @@ ImportResult AssetImporter::ImportMesh(
                 }
             }
         }
+        // [FIX-32] Extract Native glTF/GLB Skin Joints (converted to COGENT Z-up meter space!)
+        if (data->skins_count > 0) {
+            const cgltf_skin& skin = data->skins[0];
+            std::unordered_map<const cgltf_node*, int> nodeToIdx;
+            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
+                if (skin.joints[ji]) nodeToIdx[skin.joints[ji]] = static_cast<int>(ji);
+            }
+            importedBones.reserve(skin.joints_count);
+            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
+                const cgltf_node* jn = skin.joints[ji];
+                Model::ImportedBone b{};
+                b.name = (jn && jn->name && jn->name[0]) ? std::string(jn->name) : ("Joint_" + std::to_string(ji));
+                if (jn) {
+                    cgltf_float wm[16] = {};
+                    cgltf_node_transform_world(jn, wm);
+                    b.localRestPos = toZUp(glm::vec3(wm[12], wm[13], wm[14])) * importScale;
+                    const cgltf_node* p = jn->parent;
+                    while (p) {
+                        auto it = nodeToIdx.find(p);
+                        if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
+                        p = p->parent;
+                    }
+                }
+                importedBones.push_back(std::move(b));
+            }
+        }
+
         FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
         cgltf_free(data);
     }
@@ -1145,10 +1291,14 @@ ImportResult AssetImporter::ImportMesh(
         SaveCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath);
     }
 
-    // Upload mesh into DEVICE_LOCAL Vulkan VRAM + attach Multi-Material SubMeshes
+    // Upload mesh into DEVICE_LOCAL Vulkan VRAM + attach Multi-Material SubMeshes & Native Skeleton Bones
     Model gpuModel;
     gpuModel.loadFromMesh(device, vertices, indices);
     gpuModel.setSubMeshes(subMeshes);
+    const uint32_t nativeBoneCnt = static_cast<uint32_t>(importedBones.size());
+    if (!importedBones.empty()) {
+        gpuModel.setImportedBones(std::move(importedBones));
+    }
     int newMeshID = static_cast<int>(meshes.size());
     meshes.push_back(std::move(gpuModel));
     registry.registerMeshMeta(newMeshID, res.assetName, filepath, false);
@@ -1176,6 +1326,7 @@ ImportResult AssetImporter::ImportMesh(
     res.indexCount         = static_cast<uint32_t>(indices.size());
     res.subMeshCount       = std::max<uint32_t>(1u, static_cast<uint32_t>(subMeshes.size()));
     res.loadedTextureCount = loadedTexCount;
+    res.importedBoneCount  = nativeBoneCnt;
     res.albedoTexPath      = albedoTexDiskPath;
 
     LOG_INFO("AssetImporter: Loaded '" + res.assetName + "' (MeshID=" + std::to_string(newMeshID)
@@ -1183,6 +1334,7 @@ ImportResult AssetImporter::ImportMesh(
         + ", Tris=" + std::to_string(res.indexCount / 3)
         + ", SubMeshes=" + std::to_string(res.subMeshCount)
         + ", Textures=" + std::to_string(res.loadedTextureCount)
+        + (nativeBoneCnt > 0 ? (", NativeBones=" + std::to_string(nativeBoneCnt)) : "")
         + (res.loadedFromCache ? ", CACHED .cmesh v2" : ", FRESH") + ")");
     return res;
 }

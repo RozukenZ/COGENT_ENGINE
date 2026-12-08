@@ -106,6 +106,7 @@ struct EngineSettings {
     bool  panelWater              = false;
     bool  panelSkeleton           = false;
     bool  showSkeletonOverlay     = true;
+    int   skeletonViewMode        = 1;     // [FIX-32] Unified 3-Mode Viewport Toggle: 0=Model Only, 1=Model + Bones (X-Ray), 2=Bones Only
     bool  panelAI                 = false;
     bool  showAIDebugOverlay      = true;
     bool  showNavGridOverlay      = false;
@@ -375,6 +376,7 @@ struct EngineSettings {
         out << "musicVolume=" << musicVolume << "\n";
         out << "uiVolume=" << uiVolume << "\n";
         out << "ambientVolume=" << ambientVolume << "\n";
+        out << "skeletonViewMode=" << skeletonViewMode << "\n";
         out << "enablePhysicsInPlay=" << (enablePhysicsInPlay ? 1 : 0) << "\n";
         out << "gravityZ=" << gravity[2] << "\n";
         out << "defaultRestitution=" << defaultRestitution << "\n";
@@ -448,6 +450,10 @@ struct EngineSettings {
                 else if (k == "musicVolume") musicVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
                 else if (k == "uiVolume") uiVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
                 else if (k == "ambientVolume") ambientVolume = std::clamp(std::stof(v), 0.0f, 1.0f);
+                else if (k == "skeletonViewMode") {
+                    skeletonViewMode = std::clamp(std::stoi(v), 0, 2);
+                    showSkeletonOverlay = (skeletonViewMode != 0);
+                }
                 else if (k == "enablePhysicsInPlay") enablePhysicsInPlay = (std::stoi(v) != 0);
                 else if (k == "gravityZ") gravity[2] = std::stof(v);
                 else if (k == "defaultRestitution") defaultRestitution = std::clamp(std::stof(v), 0.0f, 0.98f);

@@ -25,6 +25,7 @@ struct ImportResult {
     uint32_t    indexCount  = 0;
     uint32_t    subMeshCount = 1;       // [FIX-25] Multi-material SubMesh count
     uint32_t    loadedTextureCount = 0; // [FIX-25] Total bound textures across all SubMeshes
+    uint32_t    importedBoneCount = 0;  // [FIX-32] Native FBX/glTF skeleton joint count (0 = fallback geometric Auto-Rig)
     bool        loadedFromCache = false;
     std::string assetName;
     std::string sourcePath;

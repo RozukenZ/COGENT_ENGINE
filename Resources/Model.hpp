@@ -23,6 +23,13 @@ public:
         std::string albedoTexPath;
     };
 
+    // [FIX-32] Native Skeleton Joint extracted directly from .fbx (ufbx) or .gltf/.glb (cgltf)
+    struct ImportedBone {
+        std::string name;
+        int         parentIndex = -1;
+        glm::vec3   localRestPos = glm::vec3(0.0f);
+    };
+
     void loadModel(VkDevice device, VkPhysicalDevice physDevice, const std::string& filepath);
     void loadModel(GraphicsDevice& graphicsDevice, const std::string& filepath);
     void draw(VkCommandBuffer cmd) const; 
@@ -56,6 +63,9 @@ public:
     void setSubMeshes(std::vector<SubMesh> subs) { subMeshes = std::move(subs); }
     const std::vector<SubMesh>& getSubMeshes() const { return subMeshes; }
     bool hasMultiSubMeshes() const { return subMeshes.size() > 1; }
+    void setImportedBones(std::vector<ImportedBone> bones) { importedBones = std::move(bones); }
+    const std::vector<ImportedBone>& getImportedBones() const { return importedBones; }
+    bool hasImportedBones() const { return !importedBones.empty(); }
 
 private:
     void computeLocalAABB();
@@ -65,6 +75,7 @@ private:
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<SubMesh> subMeshes;
+    std::vector<ImportedBone> importedBones;
     
     // Data GPU (Buffer)
     // [FIX] Hanya deklarasikan SEKALI dengan inisialisasi

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include "../Core/Types.hpp"
+#include "../Resources/Model.hpp"
 #include "../Physics/WindSystem.hpp"
 #include "../Physics/WaterSystem.hpp"
 
@@ -57,6 +58,20 @@ public:
 
     // Populates canonical Unity/Unreal-style bone hierarchy (Humanoid 23 bones, Quadruped 19, Avian 15)
     static void BuildBoneHierarchy(SkeletonRootComponent& skel);
+
+    // [FIX-32] Priority #1: Build exact SkeletonBoneRuntime directly from native FBX/glTF joints
+    static bool BuildFromImportedBones(
+        SkeletonRootComponent& skel,
+        const std::vector<Model::ImportedBone>& nativeBones
+    );
+
+    // [FIX-32] Priority #2: Pinocchio-inspired Volumetric Silhouette & Limb-Axis Auto-Rig (fits T-Pose & A-Pose meshes!)
+    static bool FitHumanoidRigToMesh(
+        SkeletonRootComponent& skel,
+        const std::vector<Vertex>& vertices,
+        const glm::vec3& localMin,
+        const glm::vec3& localMax
+    );
 
     // Smart Root Auto-Partition: reads child actors of rootIdx (by name heuristics or vertical/lateral bounds),
     // classifies important body parts (Head, Torso, Arms, Legs, Feet, Hair, Cloth), binds bones, and auto-attaches

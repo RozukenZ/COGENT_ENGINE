@@ -124,10 +124,17 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     std::vector<GameObject>& gameObjects,
     int selectedObjectIndex,
     Cogent::Resources::AssetRegistry* assetRegistry,
-    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+    const std::function<void(const std::string&, const std::string&, int)>& onToast,
+    int* skeletonViewMode)
 {
     SkeletonPanelActions actions{};
     if (!pOpen || !*pOpen) return actions;
+
+    // [FIX-32] Sync dock preview flags from unified 3-mode Viewport skeleton toggle (0=Model Only, 1=Model+Bones, 2=Bones Only)
+    if (skeletonViewMode) {
+        m_showMeshOverlay  = (*skeletonViewMode != 2);
+        m_showBonesOverlay = (*skeletonViewMode != 0);
+    }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
@@ -419,14 +426,22 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 10.0f), C::ToU32(C::TextMuted), "3D VIEWPORT");
         dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 26.0f), C::ToU32(C::GoldHover), m_inspectedAssetName.c_str());
 
-        // Top-Right Quick Viewport Controls (Ref #9!)
+        // Top-Right Quick Viewport Controls (Ref #9 + Fix-32 Unified 3-Mode Toggle!)
         ImGui::SetCursorScreenPos(ImVec2(vMax.x - 166.0f, vMin.y + 8.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(3.0f, 0.0f));
         if (UI::OutlineButton(UI::Icons::Magnet, ImVec2(26.0f, 24.0f), m_showFloorGrid))  m_showFloorGrid  = !m_showFloorGrid;
         ImGui::SameLine();
-        if (UI::OutlineButton(UI::Icons::Pin,    ImVec2(26.0f, 24.0f), m_showBonesOverlay)) m_showBonesOverlay = !m_showBonesOverlay;
+        if (UI::OutlineButton(UI::Icons::Pin,    ImVec2(26.0f, 24.0f), m_showBonesOverlay)) {
+            m_showBonesOverlay = !m_showBonesOverlay;
+            if (skeletonViewMode) *skeletonViewMode = m_showBonesOverlay ? (m_showMeshOverlay ? 1 : 2) : 0;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle 3D Skeleton Bones Overlay");
         ImGui::SameLine();
-        if (UI::OutlineButton(UI::Icons::Cube,   ImVec2(26.0f, 24.0f), m_showMeshOverlay))  m_showMeshOverlay  = !m_showMeshOverlay;
+        if (UI::OutlineButton(UI::Icons::Cube,   ImVec2(26.0f, 24.0f), m_showMeshOverlay)) {
+            m_showMeshOverlay = !m_showMeshOverlay;
+            if (skeletonViewMode) *skeletonViewMode = m_showMeshOverlay ? (m_showBonesOverlay ? 1 : 0) : 2;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Mesh Visibility (Bones Only Mode)");
         ImGui::SameLine();
         if (UI::OutlineButton(UI::Icons::Rotate, ImVec2(26.0f, 24.0f), m_showGizmoRing))    m_showGizmoRing    = !m_showGizmoRing;
         ImGui::SameLine();
@@ -516,6 +531,34 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         // Layer 4: Scrollable Collapsible Parameter Groups
         UI::BeginStickyScrollBody("##SkelImpScroll", 46.0f);
         {
+            if (UI::StudioGroupBegin("ImpViewMode", "Viewport Rig Display (Fix-32)", true)) {
+                int vm = skeletonViewMode ? *skeletonViewMode : (m_showMeshOverlay ? (m_showBonesOverlay ? 1 : 0) : 2);
+                const float w3 = std::max(54.0f, (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f);
+                auto modeBtn = [&](const char* lbl, int targetMode) {
+                    if (UI::OutlineButton(lbl, ImVec2(w3, 22.0f), vm == targetMode)) {
+                        vm = targetMode;
+                        if (skeletonViewMode) *skeletonViewMode = targetMode;
+                        m_showMeshOverlay  = (targetMode != 2);
+                        m_showBonesOverlay = (targetMode != 0);
+                    }
+                };
+                modeBtn("Model", 0);
+                ImGui::SameLine(0.0f, 4.0f);
+                modeBtn("X-Ray", 1);
+                ImGui::SameLine(0.0f, 4.0f);
+                modeBtn("Bones", 2);
+
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                const int fitTargetIdx = (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()))
+                    ? selectedObjectIndex : activeRootIdx;
+                ImGui::BeginDisabled(fitTargetIdx < 0);
+                if (UI::PrimaryButton("Auto-Fit Rig to Mesh (T/A-Pose)", ImVec2(-FLT_MIN, 24.0f))) {
+                    actions.autoFitMeshActorIdx = fitTargetIdx;
+                }
+                ImGui::EndDisabled();
+            }
+            UI::StudioGroupEnd();
+
             if (UI::StudioGroupBegin("ImpBoneXform", "Bone Transform", true)) {
                 if (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(bones.size())) {
                     ImGui::TextColored(C::GoldHover, "Joint: %s", bones[m_selectedBoneIdx].name.c_str());
@@ -582,14 +625,22 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         }
         UI::EndStickyScrollBodyAndBeginFooter();
 
-        // Layer 5: Sticky Metallic Gold Primary Action CTA (Ref #9!)
-        if (UI::StudioStickyFooterCTA("Apply & Reimport")) {
-            if (activeRootIdx >= 0) {
-                auto& skel = gameObjects[activeRootIdx].skeleton;
-                skel.archetype = (m_presetIdx == 1) ? RigArchetype::LifeformQuadruped : RigArchetype::Humanoid;
-                skel.heightMeters = std::clamp(1.75f * m_importScale, 0.8f, 3.0f);
-                Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(skel);
-                actions.autoPartitionRootIdx = activeRootIdx;
+        // Layer 5: Sticky Metallic Gold Primary Action CTA (Ref #9 + Fix-32 Mesh-Fitted Auto-Rig!)
+        if (UI::StudioStickyFooterCTA("Apply & Fit Rig")) {
+            const int targetIdx = (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()))
+                ? selectedObjectIndex : activeRootIdx;
+            if (targetIdx >= 0) {
+                auto& obj = gameObjects[targetIdx];
+                obj.skeleton.enabled = true;
+                obj.skeleton.archetype = (m_presetIdx == 1) ? RigArchetype::LifeformQuadruped : RigArchetype::Humanoid;
+                obj.skeleton.showSkeletonInVP = true;
+                if (m_presetIdx == 0 && obj.meshID >= 0 && obj.meshID != MESH_EMPTY) {
+                    actions.autoFitMeshActorIdx = targetIdx;
+                } else {
+                    obj.skeleton.heightMeters = std::clamp(1.75f * m_importScale, 0.8f, 3.0f);
+                    Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(obj.skeleton);
+                    actions.autoPartitionRootIdx = targetIdx;
+                }
             } else {
                 if (m_presetIdx == 1) actions.spawnQuadrupedActor = true;
                 else actions.spawnHumanoidActor = true;
@@ -597,7 +648,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
             (void)assetRegistry;
             (void)skeletonSystem;
             if (onToast) {
-                onToast("Skeleton Reimported", m_inspectedAssetName + " (" + std::to_string(bones.size()) + " bones, Scale " + std::to_string(m_importScale).substr(0, 4) + "x)", 0);
+                onToast("Skeleton Fitted", m_inspectedAssetName + " (" + std::to_string(bones.size()) + " bones)", 0);
             }
         }
     }
