@@ -112,6 +112,10 @@ std::string TranspileCtx::emitOutput(uint32_t outPinId, int depth) {
     if (t == "transform.get_pos") return "{ self:getPosition() }";
     if (t == "var.get")           return "(vars[" + inE(0) + "] or 0)";
     if (t == "var.literal_float") return inE(0);
+    if (t == "anim.get_param") {
+        if (pin->name == "Bool") return "self:getBool(tostring(" + inE(0) + "))";
+        return "self:getFloat(tostring(" + inE(0) + "))";
+    }
 
     return "0";
 }
@@ -221,6 +225,10 @@ void TranspileCtx::emitNodeStmt(const EditorNode& node, std::ostringstream& out,
         return;
     } else if (t == "var.set") {
         out << ind << "vars[" << inE(1) << "] = " << inE(2) << "\n";
+    } else if (t == "anim.set_param") {
+        out << ind << "do local _pt = tostring(" << inE(4) << "); if _pt == \"Bool\" then self:setBool(tostring(" << inE(1) << "), " << inE(3) << ") elseif _pt == \"Int\" then self:setInt(tostring(" << inE(1) << "), math.floor(" << inE(2) << ")) elseif _pt == \"Trigger\" then self:fireTrigger(tostring(" << inE(1) << ")) else self:setFloat(tostring(" << inE(1) << "), " << inE(2) << ") end end\n";
+    } else if (t == "anim.fire_trigger") {
+        out << ind << "self:fireTrigger(tostring(" << inE(1) << "))\n";
     } else if (t == "debug.print") {
         out << ind << "Debug.log(\"[BP:\" .. self:getName() .. \"] \" .. tostring(" << inE(1) << "))\n";
     } else if (t == "debug.toast") {

@@ -230,16 +230,32 @@ void AnimBehaviorSyncScene::RenderImGui(
     GameObject& actor = gameObjects[activeCharIdx];
     EnsureDefaultTreeForActor(actor);
 
+    // [FIX-33] Always ensure actor has a shared AnimatorControllerAsset holding Shared Blackboard + CustomBTGraph!
+    if (!actor.animator.controller) {
+        actor.animator.controller = std::make_shared<Cogent::Animation::AnimatorControllerAsset>();
+        actor.animator.controller->name = actor.name + "_Animator";
+    }
+    auto& ctrl = *actor.animator.controller;
+    ctrl.ensureDefaultBTGraph(animController);
+    auto& btGraph = ctrl.btGraph;
+
+    // Evaluate BT live in Edit Preview Mode (in Play Mode CogentEngine evaluates it every frame!)
+    if (!isGamePlaying && m_livePreviewRun) {
+        ctrl.evaluateBT(dt, animController, &actor);
+    }
+
     // Check if NAIManager has a live runtime BT for this exact actor
     auto& nai = Cogent::AI::NAIManager::Get();
     auto* liveNAIBT = nai.FindAgentTree(actor.id);
 
     const float topBarH   = 34.0f;
-    const float bodyH     = std::max(140.0f, totalH - topBarH);
-    const float topH      = std::max(130.0f, bodyH * 0.72f);
-    const float botH      = std::max(84.0f, bodyH - topH);
-    const float topLeftW  = std::max(160.0f, totalW * 0.44f);
-    const float topRightW = std::max(180.0f, totalW - topLeftW);
+    const float bodyH     = std::max(160.0f, totalH - topBarH);
+    const float botH      = std::clamp(bodyH * 0.24f, 96.0f, 138.0f);
+    const float topH      = std::max(140.0f, bodyH - botH);
+    const float topLeftW  = std::clamp(totalW * 0.34f, 220.0f, 360.0f);
+    const float topRightW = std::max(220.0f, totalW - topLeftW);
+    const float previewH  = std::max(110.0f, topH * 0.48f);
+    const float bbH       = std::max(100.0f, topH - previewH);
 
     // =========================================================================
     // 0. TOP BAR: REAL TAGGED CHARACTER PICKER + LIVE SIGNAL TOGGLE
@@ -280,18 +296,30 @@ void AnimBehaviorSyncScene::RenderImGui(
 
         if (!liveNAIBT) {
             ImGui::SameLine();
-            if (UI::SecondaryButton("+ Action Node", ImVec2(98.0f, 22.0f))) {
-                int parIdx = (m_selectedNodeIdx >= 0 && m_selectedNodeIdx < static_cast<int>(m_customTree.size()) &&
-                              (m_customTree[m_selectedNodeIdx].kind == "Selector" || m_customTree[m_selectedNodeIdx].kind == "Sequence"))
-                                 ? m_selectedNodeIdx
-                                 : 1;
-                std::string stLink;
-                if (actor.animator.enabled && actor.animator.controller && !actor.animator.controller->states.empty()) {
-                    stLink = actor.animator.controller->states.back().name;
-                }
-                m_customTree.push_back({ m_nextBtId++, "Action_" + std::to_string(m_customTree.size()), "PlayAnim", stLink, parIdx });
-                m_activeLeafIdx = static_cast<int>(m_customTree.size()) - 1;
-                m_selectedNodeIdx = m_activeLeafIdx;
+            if (UI::OutlineButton("+ Node", ImVec2(66.0f, 22.0f), false)) {
+                m_ctxMenuCanvasPos = ImVec2(240.0f - m_panOffset.x, 160.0f - m_panOffset.y);
+                ImGui::OpenPopup("##BTAddNodeMenuTop");
+            }
+            if (ImGui::BeginPopup("##BTAddNodeMenuTop")) {
+                auto spawnHere = [&](const char* kind, const char* title) {
+                    auto& nn = btGraph.addNode(kind, title, m_ctxMenuCanvasPos.x, m_ctxMenuCanvasPos.y);
+                    m_selectedBtNodeId = nn.id;
+                    if (std::string(kind) == "PlayAnim" && animController && !animController->getClips().empty()) {
+                        nn.clipName = animController->getClips()[0].name;
+                    }
+                };
+                if (ImGui::MenuItem("+ Selector"))  spawnHere("Selector",  "Selector");
+                if (ImGui::MenuItem("+ Sequence"))  spawnHere("Sequence",  "Sequence");
+                if (ImGui::MenuItem("+ Condition")) spawnHere("Condition", "Condition");
+                if (ImGui::MenuItem("+ Play Animation")) spawnHere("PlayAnim", "Play Anim");
+                if (ImGui::MenuItem("+ Move To Target")) spawnHere("MoveTo",   "Move To");
+                if (ImGui::MenuItem("+ Wait"))      spawnHere("Wait",      "Wait 1.0s");
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine();
+            if (UI::SecondaryButton("Auto-Layout", ImVec2(88.0f, 22.0f))) {
+                btGraph.autoLayout(std::max(420.0f, topRightW - 24.0f));
+                m_panOffset = ImVec2(0.0f, 0.0f);
             }
         }
         ImGui::PopStyleVar();
@@ -300,10 +328,11 @@ void AnimBehaviorSyncScene::RenderImGui(
     ImGui::PopStyleColor();
 
     // =========================================================================
-    // 1. TOP-LEFT: REAL CHARACTER MESH / SKELETON 3D PREVIEW (ZERO fake warrior!)
+    // 1. LEFT COLUMN: 3D CHARACTER PREVIEW (TOP) + SHARED TYPED BLACKBOARD (BOTTOM)
     // =========================================================================
+    ImGui::BeginGroup();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
-    ImGui::BeginChild("##SyncVP3D", ImVec2(topLeftW, topH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild("##SyncVP3D", ImVec2(topLeftW, previewH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, C::HeaderBg);
         ImGui::BeginChild("##SyncVPHdr", ImVec2(0.0f, 26.0f), false, ImGuiWindowFlags_NoScrollbar);
@@ -463,10 +492,95 @@ void AnimBehaviorSyncScene::RenderImGui(
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
+    // =========================================================================
+    // 1B. [FIX-33] SHARED TYPED BLACKBOARD PARAMETERS (BT <-> Animator <-> Luau <-> Blueprint!)
+    // =========================================================================
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+    ImGui::BeginChild("##SyncBlackboard", ImVec2(topLeftW, bbH), true);
+    {
+        if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
+        ImGui::TextColored(C::GoldHover, "SHARED BLACKBOARD (%zu)", ctrl.parameters.size());
+        if (Theme::GetFonts().semibold) ImGui::PopFont();
+        ImGui::TextColored(C::TextMuted, "Luau: self:setFloat / Int / Bool / fireTrigger");
+
+        // Add Parameter Row
+        float availW = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(std::max(60.0f, availW - 118.0f));
+        ImGui::InputTextWithHint("##BBNewName", "Param name...", m_newParamName, sizeof(m_newParamName));
+        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SetNextItemWidth(68.0f);
+        const char* pTypes[4] = { "Float", "Int", "Bool", "Trig" };
+        ImGui::Combo("##BBNewType", &m_newParamType, pTypes, 4);
+        ImGui::SameLine(0.0f, 4.0f);
+        if (UI::PrimaryButton("+##BBAdd", ImVec2(36.0f, 22.0f))) {
+            std::string nm(m_newParamName);
+            if (!nm.empty()) {
+                ctrl.addParameter(nm, static_cast<Cogent::Animation::AnimatorParamType>(m_newParamType));
+                actor.animator.enabled = true;
+            }
+        }
+        ImGui::Separator();
+
+        int deleteParamIdx = -1;
+        for (int pi = 0; pi < static_cast<int>(ctrl.parameters.size()); ++pi) {
+            auto& p = ctrl.parameters[static_cast<size_t>(pi)];
+            ImGui::PushID(7000 + pi);
+            float rowW = ImGui::GetContentRegionAvail().x;
+            float nameW = std::clamp(rowW * 0.34f, 64.0f, 108.0f);
+            float valW  = std::max(54.0f, rowW - nameW - 64.0f);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(C::TextPrimary, "%.*s", 14, p.name.c_str());
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s (%s)", p.name.c_str(), Cogent::Animation::AnimatorParamTypeName(p.type));
+            }
+            ImGui::SameLine(nameW);
+
+            if (p.type == Cogent::Animation::AnimatorParamType::Float) {
+                ImGui::SetNextItemWidth(valW);
+                UI::GoldSliderFloat("##BBF", &p.floatVal, 0.0f, 10.0f, "%.2f");
+            } else if (p.type == Cogent::Animation::AnimatorParamType::Int) {
+                ImGui::SetNextItemWidth(valW);
+                ImGui::DragInt("##BBI", &p.intVal, 0.25f, -99, 99);
+            } else if (p.type == Cogent::Animation::AnimatorParamType::Bool) {
+                UI::ToggleSwitch("##BBB", &p.boolVal);
+            } else {
+                if (UI::OutlineButton(p.boolVal ? "ARMED" : "Fire", ImVec2(valW, 20.0f), p.boolVal)) {
+                    p.boolVal = !p.boolVal;
+                }
+            }
+
+            // Copy Luau bridge snippet
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::SecondaryButton("Luau##CpLua", ImVec2(36.0f, 20.0f))) {
+                std::string snip;
+                if (p.type == Cogent::Animation::AnimatorParamType::Float)
+                    snip = "self:setFloat(\"" + p.name + "\", 3.0)";
+                else if (p.type == Cogent::Animation::AnimatorParamType::Int)
+                    snip = "self:setInt(\"" + p.name + "\", 1)";
+                else if (p.type == Cogent::Animation::AnimatorParamType::Bool)
+                    snip = "self:setBool(\"" + p.name + "\", true)";
+                else
+                    snip = "self:fireTrigger(\"" + p.name + "\")";
+                ImGui::SetClipboardText(snip.c_str());
+                if (onToast) onToast("Copied Luau Param API", snip, 0);
+            }
+            ImGui::SameLine(0.0f, 3.0f);
+            if (UI::SecondaryButton("x##DelP", ImVec2(20.0f, 20.0f))) deleteParamIdx = pi;
+            ImGui::PopID();
+        }
+        if (deleteParamIdx >= 0) ctrl.deleteParameter(static_cast<size_t>(deleteParamIdx));
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::EndGroup();
+
     ImGui::SameLine(0.0f, 0.0f);
 
     // =========================================================================
-    // 2. TOP-RIGHT: REAL BEHAVIOR TREE GRAPH + ANIMATED SIGNAL CONNECTIONS!
+    // 2. RIGHT PANE: FULL INTERACTIVE BEHAVIOR TREE GRAPH EDITOR (Fix-33!)
     // =========================================================================
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
     ImGui::BeginChild("##SyncBTPane", ImVec2(topRightW, topH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -476,11 +590,14 @@ void AnimBehaviorSyncScene::RenderImGui(
         {
             ImGui::SetCursorPos(ImVec2(10.0f, 4.0f));
             if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
-            ImGui::TextColored(C::TextPrimary, "Behavior Tree Sync");
+            ImGui::TextColored(C::TextPrimary, "Interactive Behavior Tree Editor");
             if (Theme::GetFonts().semibold) ImGui::PopFont();
             ImGui::SameLine(0.0f, 10.0f);
-            ImGui::TextColored(liveNAIBT ? C::Success : C::GoldHover,
-                liveNAIBT ? "Source: Live NAI Tree (%s)" : "Source: Custom Character BT (%s)", actor.name.c_str());
+            if (liveNAIBT) {
+                ImGui::TextColored(C::Success, "Source: Live NAI Tree (%s)", actor.name.c_str());
+            } else {
+                ImGui::TextColored(C::GoldHover, "RMB Canvas: Add Node | Drag Pin: Wire | Nodes: %zu", btGraph.nodes.size());
+            }
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -491,142 +608,352 @@ void AnimBehaviorSyncScene::RenderImGui(
         bSz.x = std::max(80.0f, bSz.x);
         bSz.y = std::max(80.0f, bSz.y);
         ImVec2 bMax(bMin.x + bSz.x, bMin.y + bSz.y);
+        ImGuiIO& io = ImGui::GetIO();
 
         dl->PushClipRect(bMin, bMax, true);
         dl->AddRectFilled(bMin, bMax, C::ToU32(C::BgCanvas));
 
-        for (float x = 14.0f; x < bSz.x; x += 22.0f)
-            for (float y = 14.0f; y < bSz.y; y += 22.0f)
+        // Subtle scrolling dot grid
+        float offX = std::fmod(m_panOffset.x, 22.0f);
+        float offY = std::fmod(m_panOffset.y, 22.0f);
+        for (float x = offX; x < bSz.x; x += 22.0f) {
+            if (x < 0.0f) continue;
+            for (float y = offY; y < bSz.y; y += 22.0f) {
+                if (y < 0.0f) continue;
                 dl->AddRectFilled(ImVec2(bMin.x + x, bMin.y + y), ImVec2(bMin.x + x + 1.5f, bMin.y + y + 1.5f), C::ToU32(C::GridDot));
+            }
+        }
 
-        // Build flattened node list (either real NAIManager tree or editable Character BT!)
-        std::vector<LiveBTLayoutNode> layoutNodes;
+        const bool canvasHovered = ImGui::IsMouseHoveringRect(bMin, bMax, true) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+        if (canvasHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+            m_panOffset.x += io.MouseDelta.x;
+            m_panOffset.y += io.MouseDelta.y;
+        }
+
         if (liveNAIBT && liveNAIBT->rootNode) {
+            // Read-only Live NAIManager tree visualization
+            std::vector<LiveBTLayoutNode> layoutNodes;
             FlattenRealNAIBT(liveNAIBT->rootNode.get(), -1, layoutNodes);
+            std::vector<int> depths(layoutNodes.size(), 0);
+            int maxDepth = 0;
+            for (size_t i = 0; i < layoutNodes.size(); ++i) {
+                int p = layoutNodes[i].parentIdx;
+                depths[i] = (p >= 0 && p < static_cast<int>(i)) ? (depths[p] + 1) : 0;
+                maxDepth = std::max(maxDepth, depths[i]);
+            }
+            std::vector<std::vector<int>> rows(static_cast<size_t>(maxDepth + 1));
+            for (size_t i = 0; i < layoutNodes.size(); ++i) rows[depths[i]].push_back(static_cast<int>(i));
+            const float nodeW = std::clamp(bSz.x * 0.22f, 114.0f, 158.0f);
+            const float nodeH = 46.0f;
+            for (int d = 0; d <= maxDepth; ++d) {
+                float y = bMin.y + 38.0f + static_cast<float>(d) * std::min(88.0f, (bSz.y - 76.0f) / std::max(1, maxDepth));
+                const auto& r = rows[d];
+                for (size_t k = 0; k < r.size(); ++k) {
+                    float frac = (static_cast<float>(k) + 0.5f) / static_cast<float>(std::max<size_t>(1, r.size()));
+                    layoutNodes[r[k]].center = ImVec2(bMin.x + frac * bSz.x, y);
+                }
+            }
+            for (size_t i = 0; i < layoutNodes.size(); ++i) {
+                const auto& n = layoutNodes[i];
+                if (n.parentIdx < 0) continue;
+                const auto& par = layoutNodes[n.parentIdx];
+                bool activeEdge = n.onActivePath && par.onActivePath;
+                DrawBTSignalWire(dl, ImVec2(par.center.x, par.center.y + nodeH * 0.5f),
+                                 ImVec2(n.center.x, n.center.y - nodeH * 0.5f),
+                                 activeEdge ? C::Success : C::BorderDefault,
+                                 activeEdge, animateSignals, m_pulseClock, static_cast<float>(i) * 0.17f);
+            }
+            for (const auto& n : layoutNodes) {
+                ImVec2 p0(n.center.x - nodeW * 0.5f, n.center.y - nodeH * 0.5f);
+                ImVec2 p1(n.center.x + nodeW * 0.5f, n.center.y + nodeH * 0.5f);
+                dl->AddRectFilled(p0, p1, C::ToU32(n.onActivePath ? C::Hex(0x143D2E, 0.96f) : C::SurfaceL2), 6.0f);
+                dl->AddRect(p0, p1, C::ToU32(n.onActivePath ? C::Success : C::BorderDefault), 6.0f, 0, n.onActivePath ? 2.0f : 1.1f);
+                ImFont* f = Theme::GetFonts().semibold ? Theme::GetFonts().semibold : ImGui::GetFont();
+                ImVec2 ts = f->CalcTextSizeA(12.5f, FLT_MAX, 0.0f, n.title.c_str());
+                dl->AddText(f, 12.5f, ImVec2(p0.x + (nodeW - ts.x) * 0.5f, p0.y + 8.0f), C::ToU32(C::TextPrimary), n.title.c_str());
+            }
         } else {
-            // Sync active path from active leaf back up to root
-            std::vector<bool> activeMask(m_customTree.size(), false);
-            int cur = std::clamp(m_activeLeafIdx, 0, std::max(0, static_cast<int>(m_customTree.size()) - 1));
-            while (cur >= 0 && cur < static_cast<int>(m_customTree.size())) {
-                activeMask[cur] = true;
-                cur = m_customTree[cur].parentIdx;
-            }
-            for (int i = 0; i < static_cast<int>(m_customTree.size()); ++i) {
-                LiveBTLayoutNode ln{};
-                ln.title        = m_customTree[i].title;
-                ln.kind         = m_customTree[i].kind;
-                ln.linkedState  = m_customTree[i].linkedState;
-                ln.parentIdx    = m_customTree[i].parentIdx;
-                ln.onActivePath = activeMask[i];
-                ln.status       = activeMask[i] ? (animateSignals ? 1 : 2) : 0;
-                ln.customIndex  = i;
-                layoutNodes.push_back(std::move(ln));
-            }
-        }
+            // =================================================================
+            // [FIX-33] FULL FREE-DRAG + FREE-WIRE CUSTOM BEHAVIOR TREE EDITOR!
+            // =================================================================
+            const float nodeW = 152.0f;
+            const float nodeH = 54.0f;
+            auto toScreen = [&](float cx, float cy) -> ImVec2 {
+                return ImVec2(bMin.x + cx + m_panOffset.x, bMin.y + cy + m_panOffset.y);
+            };
+            auto nodeOutPin = [&](const Cogent::Animation::BTGraphNode& n) -> ImVec2 {
+                ImVec2 c = toScreen(n.posX, n.posY);
+                return ImVec2(c.x, c.y + nodeH * 0.5f);
+            };
+            auto nodeInPin = [&](const Cogent::Animation::BTGraphNode& n) -> ImVec2 {
+                ImVec2 c = toScreen(n.posX, n.posY);
+                return ImVec2(c.x, c.y - nodeH * 0.5f);
+            };
+            auto nodeCanHaveOutput = [](const std::string& kind) -> bool {
+                return (kind == "Selector" || kind == "Sequence" || kind == "Condition");
+            };
 
-        // Compute clean top-down layered layout (depth 0 = root, depth 1, depth 2...)
-        std::vector<int> depths(layoutNodes.size(), 0);
-        int maxDepth = 0;
-        for (size_t i = 0; i < layoutNodes.size(); ++i) {
-            int p = layoutNodes[i].parentIdx;
-            depths[i] = (p >= 0 && p < static_cast<int>(i)) ? (depths[p] + 1) : 0;
-            maxDepth = std::max(maxDepth, depths[i]);
-        }
-        std::vector<std::vector<int>> rows(static_cast<size_t>(maxDepth + 1));
-        for (size_t i = 0; i < layoutNodes.size(); ++i) rows[depths[i]].push_back(static_cast<int>(i));
+            // Point-to-Bezier distance for clicking/deleting wires
+            auto distToEdge = [&](const Cogent::Animation::BTGraphEdge& e, const ImVec2& mp) -> float {
+                const auto* fn = btGraph.findNode(e.fromNodeId);
+                const auto* tn = btGraph.findNode(e.toNodeId);
+                if (!fn || !tn) return 1e9f;
+                ImVec2 a = nodeOutPin(*fn);
+                ImVec2 b = nodeInPin(*tn);
+                float midY = (a.y + b.y) * 0.5f;
+                ImVec2 cp1(a.x, midY), cp2(b.x, midY);
+                float best = 1e9f;
+                for (int s = 0; s <= 16; ++s) {
+                    ImVec2 pt = EvalCubicBez(a, cp1, cp2, b, static_cast<float>(s) / 16.0f);
+                    float d = std::hypot(mp.x - pt.x, mp.y - pt.y);
+                    best = std::min(best, d);
+                }
+                return best;
+            };
 
-        const float nodeW = std::clamp(bSz.x * 0.24f, 114.0f, 158.0f);
-        const float nodeH = 44.0f;
-        for (int d = 0; d <= maxDepth; ++d) {
-            float y = bMin.y + 38.0f + static_cast<float>(d) * std::min(88.0f, (bSz.y - 76.0f) / std::max(1, maxDepth));
-            const auto& r = rows[d];
-            for (size_t k = 0; k < r.size(); ++k) {
-                float frac = (static_cast<float>(k) + 0.5f) / static_cast<float>(std::max<size_t>(1, r.size()));
-                layoutNodes[r[k]].center = ImVec2(bMin.x + frac * bSz.x, y);
-            }
-        }
-
-        // 1. Draw Animated Signal Connections (Parent -> Child)
-        for (size_t i = 0; i < layoutNodes.size(); ++i) {
-            const auto& n = layoutNodes[i];
-            if (n.parentIdx < 0 || n.parentIdx >= static_cast<int>(layoutNodes.size())) continue;
-            const auto& par = layoutNodes[n.parentIdx];
-            ImVec2 pA(par.center.x, par.center.y + nodeH * 0.5f);
-            ImVec2 pB(n.center.x,   n.center.y   - nodeH * 0.5f);
-            bool activeEdge = n.onActivePath && par.onActivePath;
-            ImVec4 edgeCol = activeEdge ? C::Success : C::BorderDefault;
-            DrawBTSignalWire(dl, pA, pB, edgeCol, activeEdge, animateSignals, m_pulseClock, static_cast<float>(i) * 0.17f);
-        }
-
-        // 2. Draw Interactive BT Nodes (Click leaf to switch active branch & trigger real Animator state!)
-        for (size_t i = 0; i < layoutNodes.size(); ++i) {
-            const auto& n = layoutNodes[i];
-            ImVec2 p0(n.center.x - nodeW * 0.5f, n.center.y - nodeH * 0.5f);
-            ImVec2 p1(n.center.x + nodeW * 0.5f, n.center.y + nodeH * 0.5f);
-            bool active = n.onActivePath;
-            bool sel    = (n.customIndex >= 0 && n.customIndex == m_selectedNodeIdx);
-
-            if (active && animateSignals) {
-                dl->AddRect(ImVec2(p0.x - 3.0f, p0.y - 3.0f), ImVec2(p1.x + 3.0f, p1.y + 3.0f),
-                            C::ToU32(C::Hex(0x2ECC71, 0.28f)), 9.0f, 0, 3.5f);
-            }
-            dl->AddRectFilled(p0, p1, C::ToU32(active ? C::Hex(0x143D2E, 0.96f) : C::SurfaceL2), 6.0f);
-            dl->AddRect(p0, p1, C::ToU32(active ? C::Success : (sel ? C::GoldPrimary : C::BorderDefault)),
-                        6.0f, 0, active ? 2.0f : 1.1f);
-
-            ImFont* f = Theme::GetFonts().semibold ? Theme::GetFonts().semibold : ImGui::GetFont();
-            ImVec2 ts = f->CalcTextSizeA(12.5f, FLT_MAX, 0.0f, n.title.c_str());
-            dl->AddText(f, 12.5f, ImVec2(p0.x + (nodeW - ts.x) * 0.5f, p0.y + 8.0f), C::ToU32(C::TextPrimary), n.title.c_str());
-            char kBuf[48];
-            snprintf(kBuf, sizeof(kBuf), "<%s>", n.kind.c_str());
-            ImVec2 ks = ImGui::GetFont()->CalcTextSizeA(10.0f, FLT_MAX, 0.0f, kBuf);
-            dl->AddText(ImGui::GetFont(), 10.0f, ImVec2(p0.x + (nodeW - ks.x) * 0.5f, p0.y + 25.0f),
-                        C::ToU32(active ? C::GoldHover : C::TextMuted), kBuf);
-
-            if (active && animateSignals) {
-                const char* badge = (n.status == 1) ? "RUNNING" : "SYNCED";
-                ImVec2 bs = f->CalcTextSizeA(9.5f, FLT_MAX, 0.0f, badge);
-                ImVec2 bp1(p1.x, p0.y + 2.0f);
-                ImVec2 bp0(bp1.x - bs.x - 8.0f, p0.y - bs.y - 3.0f);
-                dl->AddRectFilled(bp0, bp1, C::ToU32(C::Success), 3.0f);
-                dl->AddText(f, 9.5f, ImVec2(bp0.x + 4.0f, bp0.y + 1.0f), C::ToU32(C::TextOnGold), badge);
+            // 1. Draw All Edges + Animated Directional Pulses
+            uint32_t hoveredEdgeId = 0;
+            for (size_t ei = 0; ei < btGraph.edges.size(); ++ei) {
+                const auto& e = btGraph.edges[ei];
+                const auto* fn = btGraph.findNode(e.fromNodeId);
+                const auto* tn = btGraph.findNode(e.toNodeId);
+                if (!fn || !tn) continue;
+                ImVec2 pA = nodeOutPin(*fn);
+                ImVec2 pB = nodeInPin(*tn);
+                bool selEdge = (e.id == m_selectedBtEdgeId);
+                if (canvasHovered && distToEdge(e, io.MousePos) < 9.0f) hoveredEdgeId = e.id;
+                ImVec4 col = selEdge ? C::Danger : (e.activeSignal ? C::Success : ((hoveredEdgeId == e.id) ? C::GoldHover : C::BorderDefault));
+                DrawBTSignalWire(dl, pA, pB, col, e.activeSignal, animateSignals, m_pulseClock, static_cast<float>(ei) * 0.19f);
             }
 
-            if (n.customIndex >= 0) {
-                ImGui::PushID(static_cast<int>(i) + 40000);
-                ImGui::SetCursorScreenPos(p0);
-                if (ImGui::InvisibleButton("##BTNodeBtn", ImVec2(nodeW, nodeH))) {
-                    m_selectedNodeIdx = n.customIndex;
-                    m_activeLeafIdx   = n.customIndex;
-                    // Immediately synchronize linked Animator state / clip / Skeleton on click!
-                    if (!n.linkedState.empty()) {
-                        if (actor.animator.enabled && actor.animator.controller) {
-                            for (const auto& st : actor.animator.controller->states) {
-                                if (st.name == n.linkedState) {
-                                    actor.animator.controller->activeStateId = st.id;
-                                    actor.animator.controller->applyStateToRuntime(st, 0.20f, animController, &actor);
-                                    break;
-                                }
-                            }
-                        }
-                        if (animController) animController->playClipByName(n.linkedState, 0.20f);
-                        if (actor.skeleton.enabled) {
-                            if (n.linkedState == "Walk")      actor.skeleton.animState = SkeletonAnimState::Walk;
-                            else if (n.linkedState == "Run")  actor.skeleton.animState = SkeletonAnimState::Run;
-                            else if (n.linkedState == "Wave") actor.skeleton.animState = SkeletonAnimState::Wave;
-                            else                              actor.skeleton.animState = SkeletonAnimState::Idle;
-                        }
-                        if (onToast) onToast("BT -> Animator Sync", actor.name + " triggered '" + n.linkedState + "'", 0);
+            // Live rubber-band wire while dragging from an Output Pin
+            if (m_wiringFromNodeId != 0) {
+                if (const auto* srcN = btGraph.findNode(m_wiringFromNodeId)) {
+                    ImVec2 a = nodeOutPin(*srcN);
+                    ImVec2 b = io.MousePos;
+                    float midY = (a.y + b.y) * 0.5f;
+                    dl->AddBezierCubic(a, ImVec2(a.x, midY), ImVec2(b.x, midY), b, C::ToU32(C::GoldHover), 2.4f);
+                }
+            }
+
+            // 2. Draw Interactive Draggable Nodes + Input/Output Pins
+            uint32_t hoveredNodeId = 0;
+            uint32_t hoveredInPinNodeId = 0;
+            uint32_t hoveredOutPinNodeId = 0;
+            const float pinR = 6.0f;
+
+            for (auto& n : btGraph.nodes) {
+                ImVec2 c  = toScreen(n.posX, n.posY);
+                ImVec2 p0(c.x - nodeW * 0.5f, c.y - nodeH * 0.5f);
+                ImVec2 p1(c.x + nodeW * 0.5f, c.y + nodeH * 0.5f);
+                ImVec2 inP  = nodeInPin(n);
+                ImVec2 outP = nodeOutPin(n);
+                const bool hasOut = nodeCanHaveOutput(n.kind);
+                const bool isRoot = (n.id == btGraph.rootNodeId);
+                const bool sel    = (n.id == m_selectedBtNodeId);
+                const bool active = n.onActivePath && (n.runtimeStatus == 1 || n.runtimeStatus == 2);
+                const bool failed = n.onActivePath && (n.runtimeStatus == 3);
+
+                if (canvasHovered) {
+                    if (!isRoot && std::hypot(io.MousePos.x - inP.x, io.MousePos.y - inP.y) <= pinR + 5.0f) {
+                        hoveredInPinNodeId = n.id;
+                    } else if (hasOut && std::hypot(io.MousePos.x - outP.x, io.MousePos.y - outP.y) <= pinR + 5.0f) {
+                        hoveredOutPinNodeId = n.id;
+                    } else if (io.MousePos.x >= p0.x && io.MousePos.x <= p1.x && io.MousePos.y >= p0.y && io.MousePos.y <= p1.y) {
+                        hoveredNodeId = n.id;
                     }
                 }
-                ImGui::PopID();
+
+                // Header accent color by BT Node Kind
+                ImVec4 hdrCol = C::Hex(0x3B82F6); // Selector = Blue
+                if (n.kind == "Sequence")       hdrCol = C::Hex(0x8B5CF6); // Purple
+                else if (n.kind == "Condition") hdrCol = C::Hex(0xF59E0B); // Amber
+                else if (n.kind == "PlayAnim")  hdrCol = C::Hex(0x10B981); // Emerald
+                else if (n.kind == "MoveTo")    hdrCol = C::Hex(0x06B6D4); // Cyan
+                else if (n.kind == "Wait")      hdrCol = C::Hex(0x64748B); // Slate
+
+                if (active && animateSignals) {
+                    dl->AddRect(ImVec2(p0.x - 3.0f, p0.y - 3.0f), ImVec2(p1.x + 3.0f, p1.y + 3.0f),
+                                C::ToU32(C::Hex(0x2ECC71, 0.30f)), 9.0f, 0, 3.5f);
+                }
+                ImVec4 bodyBg = active ? C::Hex(0x13382B, 0.96f) : (failed ? C::Hex(0x3B181E, 0.94f) : C::SurfaceL2);
+                ImVec4 bordCol = sel ? C::GoldPrimary : (active ? C::Success : (failed ? C::Danger : C::BorderDefault));
+                dl->AddRectFilled(p0, p1, C::ToU32(bodyBg), 6.0f);
+                dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + 18.0f), C::ToU32(ImVec4(hdrCol.x, hdrCol.y, hdrCol.z, 0.28f)), 6.0f, ImDrawFlags_RoundCornersTop);
+                dl->AddRect(p0, p1, C::ToU32(bordCol), 6.0f, 0, (sel || active) ? 2.0f : 1.1f);
+
+                // Kind tag & Title
+                ImFont* f = Theme::GetFonts().semibold ? Theme::GetFonts().semibold : ImGui::GetFont();
+                std::string hdrTag = isRoot ? ("ROOT : " + n.kind) : n.kind;
+                dl->AddText(ImGui::GetFont(), 10.0f, ImVec2(p0.x + 8.0f, p0.y + 3.0f), C::ToU32(hdrCol), hdrTag.c_str());
+
+                std::string subtitle;
+                if (n.kind == "Condition") {
+                    char cBuf[64];
+                    if (n.condition.op == Cogent::Animation::AnimatorCompareOp::IfTrue)
+                        snprintf(cBuf, sizeof(cBuf), "%s == true", n.condition.paramName.c_str());
+                    else if (n.condition.op == Cogent::Animation::AnimatorCompareOp::IfFalse)
+                        snprintf(cBuf, sizeof(cBuf), "%s == false", n.condition.paramName.c_str());
+                    else
+                        snprintf(cBuf, sizeof(cBuf), "%s %s %.1f", n.condition.paramName.c_str(),
+                                 Cogent::Animation::AnimatorCompareOpSymbol(n.condition.op), n.condition.threshold);
+                    subtitle = cBuf;
+                } else if (n.kind == "PlayAnim" || n.kind == "MoveTo") {
+                    subtitle = !n.clipName.empty() ? ("Clip: " + n.clipName) : (!n.stateName.empty() ? ("State: " + n.stateName) : "(Pick Clip)");
+                } else if (n.kind == "Wait") {
+                    char wBuf[32];
+                    snprintf(wBuf, sizeof(wBuf), "Wait %.1fs", n.waitSeconds);
+                    subtitle = wBuf;
+                } else {
+                    subtitle = n.title;
+                }
+
+                dl->AddText(f, 12.0f, ImVec2(p0.x + 8.0f, p0.y + 21.0f), C::ToU32(C::TextPrimary), n.title.c_str());
+                dl->AddText(ImGui::GetFont(), 10.5f, ImVec2(p0.x + 8.0f, p0.y + 37.0f),
+                            C::ToU32(active ? C::GoldHover : C::TextMuted), subtitle.c_str());
+
+                // Live status pill (RUNNING / PASS / FAIL)
+                if (animateSignals && n.onActivePath && n.runtimeStatus != 0) {
+                    const char* badge = (n.runtimeStatus == 1) ? "RUNNING" : ((n.runtimeStatus == 2) ? "PASS" : "FAIL");
+                    ImVec4 bCol = (n.runtimeStatus == 3) ? C::Danger : C::Success;
+                    ImVec2 bs = f->CalcTextSizeA(9.0f, FLT_MAX, 0.0f, badge);
+                    ImVec2 bp1(p1.x, p0.y + 2.0f);
+                    ImVec2 bp0(bp1.x - bs.x - 8.0f, p0.y - bs.y - 3.0f);
+                    dl->AddRectFilled(bp0, bp1, C::ToU32(bCol), 3.0f);
+                    dl->AddText(f, 9.0f, ImVec2(bp0.x + 4.0f, bp0.y + 1.0f), C::ToU32(C::TextOnGold), badge);
+                }
+
+                // Top Input Pin
+                if (!isRoot) {
+                    bool hi = (hoveredInPinNodeId == n.id);
+                    dl->AddCircleFilled(inP, hi ? pinR + 1.5f : pinR, C::ToU32(hi ? C::GoldHover : C::SurfaceL1), 12);
+                    dl->AddCircle(inP, hi ? pinR + 1.5f : pinR, C::ToU32(hi ? C::Success : C::GoldPrimary), 12, 1.8f);
+                }
+                // Bottom Output Pin
+                if (hasOut) {
+                    bool ho = (hoveredOutPinNodeId == n.id || m_wiringFromNodeId == n.id);
+                    dl->AddCircleFilled(outP, ho ? pinR + 1.5f : pinR, C::ToU32(ho ? C::GoldHover : C::GoldPrimary), 12);
+                    dl->AddCircle(outP, ho ? pinR + 1.5f : pinR, C::ToU32(C::BgCanvas), 12, 1.5f);
+                }
+            }
+
+            // 3. Mouse Interactions: Pin Drag Wiring, Node Dragging, Wire Selection, Delete Key, Right-Click Context Menu!
+            if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                if (hoveredOutPinNodeId != 0) {
+                    m_wiringFromNodeId = hoveredOutPinNodeId;
+                    m_selectedBtNodeId = hoveredOutPinNodeId;
+                    m_selectedBtEdgeId = 0;
+                } else if (hoveredNodeId != 0) {
+                    m_selectedBtNodeId = hoveredNodeId;
+                    m_selectedBtEdgeId = 0;
+                    m_draggingNodeId   = hoveredNodeId;
+                    if (const auto* dn = btGraph.findNode(hoveredNodeId)) {
+                        ImVec2 sc = toScreen(dn->posX, dn->posY);
+                        m_dragGrabOffset = ImVec2(io.MousePos.x - sc.x, io.MousePos.y - sc.y);
+                    }
+                } else if (hoveredEdgeId != 0) {
+                    m_selectedBtEdgeId = hoveredEdgeId;
+                    m_selectedBtNodeId = 0;
+                } else {
+                    m_selectedBtEdgeId = 0;
+                }
+            }
+
+            // Dragging node smoothly
+            if (m_draggingNodeId != 0) {
+                if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    if (auto* dn = btGraph.findNode(m_draggingNodeId)) {
+                        dn->posX = (io.MousePos.x - m_dragGrabOffset.x) - bMin.x - m_panOffset.x;
+                        dn->posY = (io.MousePos.y - m_dragGrabOffset.y) - bMin.y - m_panOffset.y;
+                    }
+                } else {
+                    m_draggingNodeId = 0;
+                }
+            }
+
+            // Dropping a dragged wire onto a target Input Pin (or target node body!)
+            if (m_wiringFromNodeId != 0 && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                uint32_t targetId = (hoveredInPinNodeId != 0) ? hoveredInPinNodeId : hoveredNodeId;
+                if (targetId != 0 && targetId != m_wiringFromNodeId) {
+                    if (btGraph.addEdge(m_wiringFromNodeId, targetId)) {
+                        if (onToast) onToast("BT Wire Connected", "Connected node #" + std::to_string(m_wiringFromNodeId) + " -> #" + std::to_string(targetId), 0);
+                    } else if (onToast) {
+                        onToast("Invalid Connection", "Connection would create a cycle in the Behavior Tree", 2);
+                    }
+                }
+                m_wiringFromNodeId = 0;
+            }
+
+            // Delete key deletes selected wire or selected non-root node
+            if (canvasHovered && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
+                if (m_selectedBtEdgeId != 0) {
+                    btGraph.deleteEdge(m_selectedBtEdgeId);
+                    m_selectedBtEdgeId = 0;
+                } else if (m_selectedBtNodeId != 0 && m_selectedBtNodeId != btGraph.rootNodeId) {
+                    btGraph.deleteNode(m_selectedBtNodeId);
+                    m_selectedBtNodeId = btGraph.rootNodeId;
+                }
+            }
+
+            // Right-Click Context Menu (Node / Wire / Empty Canvas Add Menu!)
+            if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                m_ctxMenuCanvasPos = ImVec2(io.MousePos.x - bMin.x - m_panOffset.x, io.MousePos.y - bMin.y - m_panOffset.y);
+                m_ctxNodeId = hoveredNodeId;
+                m_ctxEdgeId = (hoveredNodeId == 0) ? hoveredEdgeId : 0;
+                if (m_ctxNodeId != 0) m_selectedBtNodeId = m_ctxNodeId;
+                if (m_ctxEdgeId != 0) m_selectedBtEdgeId = m_ctxEdgeId;
+                ImGui::OpenPopup("##BTCanvasCtx");
+            }
+
+            if (ImGui::BeginPopup("##BTCanvasCtx")) {
+                if (m_ctxNodeId != 0) {
+                    if (auto* cn = btGraph.findNode(m_ctxNodeId)) {
+                        ImGui::TextColored(C::GoldPrimary, "Node: %s (%s)", cn->title.c_str(), cn->kind.c_str());
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Set as Root Node")) { btGraph.rootNodeId = m_ctxNodeId; }
+                        if (ImGui::MenuItem("Disconnect All Wires")) { btGraph.disconnectNode(m_ctxNodeId); }
+                        ImGui::Separator();
+                        if (m_ctxNodeId != btGraph.rootNodeId && ImGui::MenuItem("Delete Node")) {
+                            btGraph.deleteNode(m_ctxNodeId);
+                            m_selectedBtNodeId = btGraph.rootNodeId;
+                        }
+                    }
+                } else if (m_ctxEdgeId != 0) {
+                    ImGui::TextColored(C::GoldPrimary, "Wire Connection");
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Delete Wire")) {
+                        btGraph.deleteEdge(m_ctxEdgeId);
+                        m_selectedBtEdgeId = 0;
+                    }
+                } else {
+                    ImGui::TextColored(C::GoldPrimary, "Add Behavior Tree Node");
+                    ImGui::Separator();
+                    auto spawnCtx = [&](const char* kind, const char* title) {
+                        auto& nn = btGraph.addNode(kind, title, m_ctxMenuCanvasPos.x, m_ctxMenuCanvasPos.y);
+                        m_selectedBtNodeId = nn.id;
+                        if (std::string(kind) == "PlayAnim" && animController && !animController->getClips().empty()) {
+                            nn.clipName = animController->getClips()[0].name;
+                        }
+                    };
+                    if (ImGui::MenuItem("+ Selector (Fallback)"))          spawnCtx("Selector",  "Selector");
+                    if (ImGui::MenuItem("+ Sequence (All Must Pass)"))     spawnCtx("Sequence",  "Sequence");
+                    if (ImGui::MenuItem("+ Condition (Float/Int/Bool/Tr)"))spawnCtx("Condition", "Condition");
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("+ Play Animation (Clip/State)"))  spawnCtx("PlayAnim",  "Play Anim");
+                    if (ImGui::MenuItem("+ Move To Target"))               spawnCtx("MoveTo",    "Move To");
+                    if (ImGui::MenuItem("+ Wait (Timer)"))                 spawnCtx("Wait",      "Wait 1.0s");
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Auto-Layout Tree")) {
+                        btGraph.autoLayout(std::max(420.0f, bSz.x - 24.0f));
+                        m_panOffset = ImVec2(0.0f, 0.0f);
+                    }
+                }
+                ImGui::EndPopup();
             }
         }
 
         dl->AddText(ImVec2(bMin.x + 10.0f, bMax.y - 18.0f), C::ToU32(C::TextMuted),
-            animateSignals
-                ? "Active branch pulses live | Click any node to test branch & trigger Animator sync"
-                : "Click 'Signal Preview' or press Play to watch directional execution pulses");
+            "RMB Canvas: Add Node | Drag Bottom Gold Pin -> Top Pin: Connect | MMB Drag: Pan | Del: Delete Node/Wire");
 
         ImGui::SetCursorScreenPos(bMin);
         ImGui::Dummy(ImVec2(1.0f, 1.0f));
@@ -636,7 +963,7 @@ void AnimBehaviorSyncScene::RenderImGui(
     ImGui::PopStyleColor();
 
     // =========================================================================
-    // 3. BOTTOM BAR: REAL SHARED ANIMATION CLIP SYNC & SELECTED BT NODE EDITOR
+    // 3. BOTTOM BAR: REAL SHARED CLIP SYNC & RICH SELECTED BT NODE INSPECTOR (Fix-33!)
     // =========================================================================
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
@@ -647,45 +974,148 @@ void AnimBehaviorSyncScene::RenderImGui(
             float tIn  = clip.getEffectiveStart();
             float tOut = clip.getEffectiveEnd();
             float norm = std::clamp((animController->currentTime - tIn) / std::max(0.05f, tOut - tIn), 0.0f, 1.0f);
-            ImGui::TextColored(C::GoldHover, "Synced Clip: %s  (Range %.2fs .. %.2fs | %zu tracks)",
-                               clip.name.c_str(), tIn, tOut, clip.tracks.size());
-            ImGui::SameLine(std::max(320.0f, totalW - 210.0f));
-            if (UI::PrimaryButton(animController->isPlaying ? "Pause Clip" : "Play Clip", ImVec2(88.0f, 20.0f))) {
+            ImGui::TextColored(C::GoldHover, "Synced Clip: %s  (%.2fs..%.2fs | %zu clips in Library)",
+                               clip.name.c_str(), tIn, tOut, animController->getClips().size());
+            ImGui::SameLine(std::max(360.0f, totalW - 110.0f));
+            if (UI::PrimaryButton(animController->isPlaying ? "Pause Clip" : "Play Clip", ImVec2(92.0f, 20.0f))) {
                 animController->isPlaying = !animController->isPlaying;
             }
-            ImGui::ProgressBar(norm, ImVec2(-FLT_MIN, 12.0f));
+            ImGui::ProgressBar(norm, ImVec2(-FLT_MIN, 10.0f));
         }
 
-        if (!liveNAIBT && m_selectedNodeIdx >= 0 && m_selectedNodeIdx < static_cast<int>(m_customTree.size())) {
-            auto& sn = m_customTree[m_selectedNodeIdx];
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            char nBuf[64] = {};
-            std::strncpy(nBuf, sn.title.c_str(), sizeof(nBuf) - 1);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(C::TextSecondary, "Selected BT Node:");
-            ImGui::SameLine();
-            ImGui::PushItemWidth(150.0f);
-            if (ImGui::InputText("##BTNodeRen", nBuf, sizeof(nBuf))) sn.title = nBuf;
-            ImGui::PopItemWidth();
-            ImGui::SameLine();
-            char lkBuf[64] = {};
-            std::strncpy(lkBuf, sn.linkedState.c_str(), sizeof(lkBuf) - 1);
-            ImGui::TextColored(C::TextMuted, "Linked State/Clip:");
-            ImGui::SameLine();
-            ImGui::PushItemWidth(140.0f);
-            if (ImGui::InputText("##BTNodeLk", lkBuf, sizeof(lkBuf))) sn.linkedState = lkBuf;
-            ImGui::PopItemWidth();
-            if (m_selectedNodeIdx > 0) {
-                ImGui::SameLine();
-                if (UI::DangerButton("Delete Node", ImVec2(94.0f, 22.0f))) {
-                    int delIdx = m_selectedNodeIdx;
-                    m_customTree.erase(m_customTree.begin() + delIdx);
-                    for (auto& cn : m_customTree) {
-                        if (cn.parentIdx == delIdx) cn.parentIdx = 0;
-                        else if (cn.parentIdx > delIdx) cn.parentIdx--;
+        if (!liveNAIBT) {
+            auto* selNode = btGraph.findNode(m_selectedBtNodeId);
+            if (!selNode && !btGraph.nodes.empty()) {
+                selNode = &btGraph.nodes.front();
+                m_selectedBtNodeId = selNode->id;
+            }
+            if (selNode) {
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                char nBuf[64] = {};
+                std::strncpy(nBuf, selNode->title.c_str(), sizeof(nBuf) - 1);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(C::GoldPrimary, "[%s]", selNode->kind.c_str());
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::PushItemWidth(138.0f);
+                if (ImGui::InputText("##BTNodeRen", nBuf, sizeof(nBuf))) selNode->title = nBuf;
+                ImGui::PopItemWidth();
+
+                if (selNode->kind == "PlayAnim" || selNode->kind == "MoveTo") {
+                    // REAL Animation Clip Dropdown (includes cropped sub-clips from Fix-16!)
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(C::TextMuted, "Clip:");
+                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::PushItemWidth(155.0f);
+                    const char* curClipLbl = selNode->clipName.empty() ? "(Select Clip)" : selNode->clipName.c_str();
+                    if (ImGui::BeginCombo("##BTClipDrop", curClipLbl)) {
+                        if (animController) {
+                            for (const auto& cl : animController->getClips()) {
+                                bool isCur = (selNode->clipName == cl.name);
+                                if (ImGui::Selectable(cl.name.c_str(), isCur)) {
+                                    selNode->clipName = cl.name;
+                                    btGraph.lastPlayedClip.clear(); // Retrigger immediately
+                                }
+                            }
+                        }
+                        ImGui::EndCombo();
                     }
-                    m_selectedNodeIdx = 0;
-                    m_activeLeafIdx = std::min(m_activeLeafIdx, std::max(0, static_cast<int>(m_customTree.size()) - 1));
+                    ImGui::PopItemWidth();
+
+                    // Optional Animator State Dropdown
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(C::TextMuted, "State:");
+                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::PushItemWidth(110.0f);
+                    const char* curStLbl = selNode->stateName.empty() ? "(Auto)" : selNode->stateName.c_str();
+                    if (ImGui::BeginCombo("##BTStateDrop", curStLbl)) {
+                        if (ImGui::Selectable("(Auto)", selNode->stateName.empty())) selNode->stateName.clear();
+                        for (const auto& st : ctrl.states) {
+                            if (ImGui::Selectable(st.name.c_str(), selNode->stateName == st.name)) selNode->stateName = st.name;
+                        }
+                        const char* builtins[4] = { "Idle", "Walk", "Run", "Wave" };
+                        for (int b = 0; b < 4; ++b) {
+                            if (ImGui::Selectable(builtins[b], selNode->stateName == builtins[b])) selNode->stateName = builtins[b];
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::PopItemWidth();
+
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::PushItemWidth(76.0f);
+                    UI::GoldSliderFloat("##BTSpd", &selNode->animSpeed, 0.2f, 2.5f, "%.1fx");
+                    ImGui::PopItemWidth();
+                    ImGui::SameLine(0.0f, 6.0f);
+                    ImGui::PushItemWidth(76.0f);
+                    UI::GoldSliderFloat("##BTBld", &selNode->blendDuration, 0.0f, 1.0f, "%.2fs");
+                    ImGui::PopItemWidth();
+                } else if (selNode->kind == "Condition") {
+                    // Shared Blackboard Parameter Dropdown + Operator + Threshold!
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(C::TextMuted, "Param:");
+                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::PushItemWidth(130.0f);
+                    const char* curPLbl = selNode->condition.paramName.empty() ? "(Select Param)" : selNode->condition.paramName.c_str();
+                    if (ImGui::BeginCombo("##BTCondParam", curPLbl)) {
+                        for (const auto& p : ctrl.parameters) {
+                            if (ImGui::Selectable(p.name.c_str(), selNode->condition.paramName == p.name)) {
+                                selNode->condition.paramName = p.name;
+                                if (p.type == Cogent::Animation::AnimatorParamType::Bool ||
+                                    p.type == Cogent::Animation::AnimatorParamType::Trigger) {
+                                    selNode->condition.op = Cogent::Animation::AnimatorCompareOp::IfTrue;
+                                } else {
+                                    selNode->condition.op = Cogent::Animation::AnimatorCompareOp::Greater;
+                                }
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::PopItemWidth();
+
+                    const auto* boundP = ctrl.findParameter(selNode->condition.paramName);
+                    ImGui::SameLine(0.0f, 6.0f);
+                    ImGui::PushItemWidth(86.0f);
+                    if (boundP && (boundP->type == Cogent::Animation::AnimatorParamType::Bool ||
+                                   boundP->type == Cogent::Animation::AnimatorParamType::Trigger)) {
+                        int opB = (selNode->condition.op == Cogent::Animation::AnimatorCompareOp::IfFalse) ? 1 : 0;
+                        const char* bOps[2] = { "== True", "== False" };
+                        if (ImGui::Combo("##BTCondOpB", &opB, bOps, 2)) {
+                            selNode->condition.op = (opB == 1)
+                                ? Cogent::Animation::AnimatorCompareOp::IfFalse
+                                : Cogent::Animation::AnimatorCompareOp::IfTrue;
+                        }
+                    } else {
+                        int opN = std::clamp(static_cast<int>(selNode->condition.op), 0, 3);
+                        const char* nOps[4] = { ">", "<", "==", "!=" };
+                        if (ImGui::Combo("##BTCondOpN", &opN, nOps, 4)) {
+                            selNode->condition.op = static_cast<Cogent::Animation::AnimatorCompareOp>(opN);
+                        }
+                        ImGui::SameLine(0.0f, 6.0f);
+                        ImGui::PushItemWidth(76.0f);
+                        if (boundP && boundP->type == Cogent::Animation::AnimatorParamType::Int) {
+                            ImGui::DragInt("##BTCondInt", &selNode->condition.intThreshold, 0.25f, -99, 99);
+                            selNode->condition.threshold = static_cast<float>(selNode->condition.intThreshold);
+                        } else {
+                            ImGui::DragFloat("##BTCondFlt", &selNode->condition.threshold, 0.1f, -50.0f, 50.0f, "%.2f");
+                        }
+                        ImGui::PopItemWidth();
+                    }
+                    ImGui::PopItemWidth();
+                } else if (selNode->kind == "Wait") {
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(C::TextMuted, "Duration:");
+                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::PushItemWidth(110.0f);
+                    UI::GoldSliderFloat("##BTWaitS", &selNode->waitSeconds, 0.1f, 10.0f, "%.1f s");
+                    ImGui::PopItemWidth();
+                }
+
+                if (selNode->id != btGraph.rootNodeId) {
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (UI::DangerButton("Delete", ImVec2(62.0f, 22.0f))) {
+                        uint32_t delId = selNode->id;
+                        btGraph.deleteNode(delId);
+                        m_selectedBtNodeId = btGraph.rootNodeId;
+                    }
                 }
             }
         }

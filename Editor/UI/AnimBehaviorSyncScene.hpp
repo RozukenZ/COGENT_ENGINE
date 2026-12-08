@@ -54,7 +54,7 @@ private:
     int                        m_boundActorId    = -1;
     int                        m_activeLeafIdx   = 2;
     int                        m_selectedNodeIdx = 2;
-    bool                       m_livePreviewRun  = false;
+    bool                       m_livePreviewRun  = true; // [FIX-33] Live signal evaluation ON by default for immediate feedback!
     float                      m_pulseClock      = 0.0f;
     int                        m_shadingMode     = 0; // 0=Shaded, 1=Gold Wire, 2=Skeleton
     float                      m_camYawDeg       = 28.0f;
@@ -63,6 +63,19 @@ private:
     uint32_t                   m_nextBtId        = 10;
     std::vector<CustomBTNode>  m_customTree;
     std::vector<PreviewTri>    m_previewTris;
+
+    // [FIX-33] Interactive Free-Wiring BT Graph Editor & Shared Typed Blackboard State
+    uint32_t                   m_selectedBtNodeId = 0;
+    uint32_t                   m_selectedBtEdgeId = 0;
+    uint32_t                   m_draggingNodeId   = 0;
+    ImVec2                     m_dragGrabOffset{ 0.0f, 0.0f };
+    uint32_t                   m_wiringFromNodeId = 0;
+    ImVec2                     m_panOffset{ 0.0f, 0.0f };
+    ImVec2                     m_ctxMenuCanvasPos{ 240.0f, 160.0f };
+    uint32_t                   m_ctxNodeId        = 0;
+    uint32_t                   m_ctxEdgeId        = 0;
+    char                       m_newParamName[48] = "NewParam";
+    int                        m_newParamType     = 0; // 0=Float, 1=Int, 2=Bool, 3=Trigger
 
     void EnsureDefaultTreeForActor(const GameObject& obj);
 };

@@ -4,6 +4,7 @@
 
 #include "LuauRuntime.hpp"
 #include "../BlueprintToLuau.hpp"
+#include "../../Animation/AnimatorController.hpp"
 #include "../../Core/Logger.hpp"
 
 #include "lua.h"
@@ -208,6 +209,91 @@ int l_actor_setVelocity(lua_State* L) {
             static_cast<float>(luaL_checknumber(L, 4))
         );
         ctx->physicsWorld->setLinearVelocity(idx, vel);
+    }
+    return 0;
+}
+
+// [FIX-33] Shared Typed Parameter Bridge (Luau <-> Behavior Tree <-> AnimatorController)
+Cogent::Animation::AnimatorControllerAsset* EnsureActorController(GameObject* o) {
+    if (!o) return nullptr;
+    o->animator.enabled = true;
+    if (!o->animator.controller) {
+        o->animator.controller = std::make_shared<Cogent::Animation::AnimatorControllerAsset>();
+        o->animator.controller->name = o->name + "_Animator";
+    }
+    return o->animator.controller.get();
+}
+
+int l_actor_setFloat(lua_State* L) {
+    if (auto* ctrl = EnsureActorController(GetSelfActor(L))) {
+        const char* pName = luaL_checkstring(L, 2);
+        float val = static_cast<float>(luaL_checknumber(L, 3));
+        ctrl->setFloat(pName, val);
+    }
+    return 0;
+}
+
+int l_actor_getFloat(lua_State* L) {
+    const char* pName = luaL_checkstring(L, 2);
+    float def = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+    if (GameObject* o = GetSelfActor(L)) {
+        if (o->animator.controller) {
+            lua_pushnumber(L, o->animator.controller->getFloat(pName, def));
+            return 1;
+        }
+    }
+    lua_pushnumber(L, def);
+    return 1;
+}
+
+int l_actor_setInt(lua_State* L) {
+    if (auto* ctrl = EnsureActorController(GetSelfActor(L))) {
+        const char* pName = luaL_checkstring(L, 2);
+        int val = static_cast<int>(luaL_checkinteger(L, 3));
+        ctrl->setInt(pName, val);
+    }
+    return 0;
+}
+
+int l_actor_getInt(lua_State* L) {
+    const char* pName = luaL_checkstring(L, 2);
+    int def = static_cast<int>(luaL_optinteger(L, 3, 0));
+    if (GameObject* o = GetSelfActor(L)) {
+        if (o->animator.controller) {
+            lua_pushinteger(L, o->animator.controller->getInt(pName, def));
+            return 1;
+        }
+    }
+    lua_pushinteger(L, def);
+    return 1;
+}
+
+int l_actor_setBool(lua_State* L) {
+    if (auto* ctrl = EnsureActorController(GetSelfActor(L))) {
+        const char* pName = luaL_checkstring(L, 2);
+        bool val = (lua_toboolean(L, 3) != 0);
+        ctrl->setBool(pName, val);
+    }
+    return 0;
+}
+
+int l_actor_getBool(lua_State* L) {
+    const char* pName = luaL_checkstring(L, 2);
+    bool def = (lua_gettop(L) >= 3) ? (lua_toboolean(L, 3) != 0) : false;
+    if (GameObject* o = GetSelfActor(L)) {
+        if (o->animator.controller) {
+            lua_pushboolean(L, o->animator.controller->getBool(pName, def) ? 1 : 0);
+            return 1;
+        }
+    }
+    lua_pushboolean(L, def ? 1 : 0);
+    return 1;
+}
+
+int l_actor_fireTrigger(lua_State* L) {
+    if (auto* ctrl = EnsureActorController(GetSelfActor(L))) {
+        const char* pName = luaL_checkstring(L, 2);
+        ctrl->fireTrigger(pName);
     }
     return 0;
 }
@@ -638,6 +724,15 @@ void LuauRuntime::init() {
         { "addImpulse",  l_actor_addImpulse },
         { "addForce",    l_actor_addForce },
         { "setVelocity", l_actor_setVelocity },
+        // [FIX-33] Shared Animator & Behavior Tree Typed Parameter Bridge
+        { "setFloat",    l_actor_setFloat },
+        { "getFloat",    l_actor_getFloat },
+        { "setInt",      l_actor_setInt },
+        { "getInt",      l_actor_getInt },
+        { "setBool",     l_actor_setBool },
+        { "getBool",     l_actor_getBool },
+        { "fireTrigger", l_actor_fireTrigger },
+        { "setTrigger",  l_actor_fireTrigger },
         { nullptr,       nullptr }
     };
     luaL_register(L, nullptr, actorMethods);

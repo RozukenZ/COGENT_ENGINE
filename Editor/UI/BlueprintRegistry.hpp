@@ -211,7 +211,14 @@ private:
             { "var.set", "Set Variable", "Variables", "Writes a custom Blueprint variable by Name.", NodeHeaderKind::VARIABLE,
               { InExec("Exec"), InStr("Name", "MoveSpeed"), InFloat("Float", 5.0f), OutExec("Exec") } },
             { "var.literal_float", "Float Constant", "Variables", "Outputs a constant float number.", NodeHeaderKind::VARIABLE,
-              { InFloat("Value", 1.0f), OutFloat("Out") } }
+              { InFloat("Value", 1.0f), OutFloat("Out") } },
+            // [FIX-33] Shared Animator & Behavior Tree Parameter Bridge Nodes
+            { "anim.set_param", "Set Anim/BT Param", "Variables", "Sets a shared Float/Bool/Int parameter on Actor Animator & Behavior Tree.", NodeHeaderKind::ACTION,
+              { InExec("Exec"), InStr("Param", "Speed"), InFloat("FloatVal", 3.0f), InBool("BoolVal", false), InStr("Type", "Float"), OutExec("Exec") } },
+            { "anim.get_param", "Get Anim/BT Param", "Variables", "Reads a shared Float/Bool parameter from Actor Animator & Behavior Tree.", NodeHeaderKind::VARIABLE,
+              { InStr("Param", "Speed"), OutFloat("Float"), OutBool("Bool") } },
+            { "anim.fire_trigger", "Fire Anim/BT Trigger", "Variables", "Fires a Trigger parameter on Actor Animator & Behavior Tree.", NodeHeaderKind::ACTION,
+              { InExec("Exec"), InStr("Trigger", "Jump"), OutExec("Exec") } }
         };
     }
 };

@@ -417,6 +417,10 @@ void BlueprintRuntime::executeNode(Instance& inst, const EditorNode& node, Bluep
         LOG_INFO("[BP Audio] PlaySound('" + inVal(1).s + "', vol=" + std::to_string(inVal(2).f) + ")");
     } else if (t == "audio.play_event") {
         LOG_INFO("[BP Audio] PlayEvent('" + inVal(1).s + "', volScale=" + std::to_string(inVal(3).f) + ")");
+    } else if (t == "anim.set_param") {
+        LOG_INFO("[BP Anim/BT] SetParam('" + inVal(1).s + "', val=" + std::to_string(inVal(2).f) + ")");
+    } else if (t == "anim.fire_trigger") {
+        LOG_INFO("[BP Anim/BT] FireTrigger('" + inVal(1).s + "')");
     } else if (t == "vfx.spawn") {
         LOG_INFO("[BP VFX] SpawnVFX('" + inVal(1).s + "')");
     }

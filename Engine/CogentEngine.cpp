@@ -4339,6 +4339,8 @@ void CogentEngine::mainLoop() {
             for (auto& obj : gameObjects) {
                 if (obj.visible && obj.animator.enabled && obj.animator.controller) {
                     obj.animator.controller->evaluate(deltaTime, &animationController, &obj);
+                    // [FIX-33] Evaluate actor's interactive Behavior Tree synced to shared typed parameters (Luau/BP/Animator)
+                    obj.animator.controller->evaluateBT(deltaTime, &animationController, &obj);
                 }
             }
             // [PHASE 7] Advance keyframed Animation Clips / Cross-Fade State Machine during Play Mode

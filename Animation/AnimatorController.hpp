@@ -111,6 +111,180 @@ struct AnimatorState {
 };
 
 // ============================================================================
+// [FIX-33] FULL INTERACTIVE BEHAVIOR TREE GRAPH + SHARED TYPED BLACKBOARD
+// ============================================================================
+struct BTGraphNode {
+    uint32_t          id            = 0;
+    std::string       title         = "Node";
+    std::string       kind          = "PlayAnim"; // "Selector", "Sequence", "Condition", "PlayAnim", "MoveTo", "Wait"
+    float             posX          = 240.0f;
+    float             posY          = 60.0f;
+    // Condition node config (reads shared AnimatorControllerAsset::parameters!)
+    AnimatorCondition condition{};
+    // PlayAnim / MoveTo node config
+    std::string       clipName;
+    std::string       stateName;
+    float             animSpeed     = 1.0f;
+    float             blendDuration = 0.20f;
+    // Wait node config
+    float             waitSeconds   = 1.0f;
+    float             waitElapsed   = 0.0f;
+    // Live runtime execution state (visualized with animated pulses!)
+    int               runtimeStatus = 0; // 0=Idle, 1=Running, 2=Success, 3=Failure
+    bool              onActivePath  = false;
+};
+
+struct BTGraphEdge {
+    uint32_t id           = 0;
+    uint32_t fromNodeId   = 0;
+    uint32_t toNodeId     = 0;
+    bool     activeSignal = false;
+};
+
+struct CustomBTGraph {
+    uint32_t                 nextNodeId = 1;
+    uint32_t                 nextEdgeId = 1;
+    uint32_t                 rootNodeId = 0;
+    std::string              lastPlayedClip;
+    std::vector<BTGraphNode> nodes;
+    std::vector<BTGraphEdge> edges;
+
+    BTGraphNode* findNode(uint32_t id) {
+        for (auto& n : nodes) if (n.id == id) return &n;
+        return nullptr;
+    }
+    const BTGraphNode* findNode(uint32_t id) const {
+        for (const auto& n : nodes) if (n.id == id) return &n;
+        return nullptr;
+    }
+
+    BTGraphNode& addNode(const std::string& kind, const std::string& title, float x, float y) {
+        BTGraphNode n{};
+        n.id    = nextNodeId++;
+        n.kind  = kind;
+        n.title = title.empty() ? kind : title;
+        n.posX  = x;
+        n.posY  = y;
+        if (kind == "Condition") {
+            n.condition.paramName = "Speed";
+            n.condition.op        = AnimatorCompareOp::Greater;
+            n.condition.threshold = 1.5f;
+        }
+        nodes.push_back(std::move(n));
+        if (rootNodeId == 0) rootNodeId = nodes.back().id;
+        return nodes.back();
+    }
+
+    bool wouldCreateCycle(uint32_t fromId, uint32_t toId) const {
+        if (fromId == toId) return true;
+        // BFS/DFS starting from toId to see if we can reach fromId
+        std::vector<uint32_t> stack{ toId };
+        std::vector<uint32_t> visited;
+        while (!stack.empty()) {
+            uint32_t cur = stack.back();
+            stack.pop_back();
+            if (cur == fromId) return true;
+            if (std::find(visited.begin(), visited.end(), cur) != visited.end()) continue;
+            visited.push_back(cur);
+            for (const auto& e : edges) {
+                if (e.fromNodeId == cur) stack.push_back(e.toNodeId);
+            }
+        }
+        return false;
+    }
+
+    BTGraphEdge* addEdge(uint32_t fromId, uint32_t toId) {
+        if (fromId == 0 || toId == 0 || fromId == toId) return nullptr;
+        if (!findNode(fromId) || !findNode(toId)) return nullptr;
+        for (auto& e : edges) {
+            if (e.fromNodeId == fromId && e.toNodeId == toId) return &e;
+        }
+        if (wouldCreateCycle(fromId, toId)) return nullptr;
+        BTGraphEdge e{};
+        e.id         = nextEdgeId++;
+        e.fromNodeId = fromId;
+        e.toNodeId   = toId;
+        edges.push_back(e);
+        return &edges.back();
+    }
+
+    void deleteEdge(uint32_t edgeId) {
+        edges.erase(std::remove_if(edges.begin(), edges.end(),
+            [edgeId](const BTGraphEdge& e) { return e.id == edgeId; }), edges.end());
+    }
+
+    void disconnectNode(uint32_t nodeId) {
+        edges.erase(std::remove_if(edges.begin(), edges.end(),
+            [nodeId](const BTGraphEdge& e) { return e.fromNodeId == nodeId || e.toNodeId == nodeId; }), edges.end());
+    }
+
+    void deleteNode(uint32_t nodeId) {
+        disconnectNode(nodeId);
+        nodes.erase(std::remove_if(nodes.begin(), nodes.end(),
+            [nodeId](const BTGraphNode& n) { return n.id == nodeId; }), nodes.end());
+        if (rootNodeId == nodeId) {
+            rootNodeId = nodes.empty() ? 0u : nodes.front().id;
+        }
+    }
+
+    std::vector<uint32_t> getOrderedChildren(uint32_t parentId) const {
+        std::vector<std::pair<float, uint32_t>> ch;
+        for (const auto& e : edges) {
+            if (e.fromNodeId == parentId) {
+                if (const auto* child = findNode(e.toNodeId)) {
+                    ch.emplace_back(child->posX, child->id);
+                }
+            }
+        }
+        std::sort(ch.begin(), ch.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<uint32_t> out;
+        out.reserve(ch.size());
+        for (const auto& p : ch) out.push_back(p.second);
+        return out;
+    }
+
+    void autoLayout(float canvasWidth = 620.0f) {
+        if (nodes.empty()) return;
+        if (rootNodeId == 0 || !findNode(rootNodeId)) rootNodeId = nodes.front().id;
+        std::vector<std::vector<uint32_t>> levels;
+        std::vector<uint32_t> visited;
+        levels.push_back({ rootNodeId });
+        visited.push_back(rootNodeId);
+        for (size_t d = 0; d < levels.size() && d < 12; ++d) {
+            std::vector<uint32_t> nextLvl;
+            for (uint32_t nid : levels[d]) {
+                for (uint32_t cid : getOrderedChildren(nid)) {
+                    if (std::find(visited.begin(), visited.end(), cid) == visited.end()) {
+                        visited.push_back(cid);
+                        nextLvl.push_back(cid);
+                    }
+                }
+            }
+            if (!nextLvl.empty()) levels.push_back(std::move(nextLvl));
+        }
+        // Append any disconnected nodes to the bottom row so nothing is lost
+        std::vector<uint32_t> orphans;
+        for (const auto& n : nodes) {
+            if (std::find(visited.begin(), visited.end(), n.id) == visited.end()) orphans.push_back(n.id);
+        }
+        if (!orphans.empty()) levels.push_back(std::move(orphans));
+
+        const float spanW = std::max(420.0f, canvasWidth);
+        for (size_t d = 0; d < levels.size(); ++d) {
+            const auto& row = levels[d];
+            float y = 38.0f + static_cast<float>(d) * 102.0f;
+            for (size_t k = 0; k < row.size(); ++k) {
+                if (auto* n = findNode(row[k])) {
+                    float frac = (static_cast<float>(k) + 0.5f) / static_cast<float>(std::max<size_t>(1, row.size()));
+                    n->posX = frac * spanW;
+                    n->posY = y;
+                }
+            }
+        }
+    }
+};
+
+// ============================================================================
 // [FIX-17] Unity-Style Fully Custom Animation Controller Runtime & Serializer
 // Zero per-frame heap allocations during evaluate()!
 // ============================================================================
@@ -126,6 +300,229 @@ struct AnimatorControllerAsset {
     std::vector<AnimatorParameter>  parameters;
     std::vector<AnimatorState>      states;
     std::vector<AnimatorTransition> transitions;
+    CustomBTGraph                   btGraph; // [FIX-33] Interactive Behavior Tree sharing parameters & clips!
+
+    // [FIX-33] Shared Typed Parameter Bridge API (Luau self:setFloat/Int/Bool/Trigger, Blueprints, BT & Animator!)
+    void setFloat(const std::string& pName, float val) {
+        if (auto* p = findParameter(pName)) { p->type = AnimatorParamType::Float; p->floatVal = val; return; }
+        auto& p = addParameter(pName, AnimatorParamType::Float);
+        p.floatVal = val;
+    }
+    float getFloat(const std::string& pName, float fallback = 0.0f) const {
+        if (const auto* p = findParameter(pName)) {
+            if (p->type == AnimatorParamType::Int) return static_cast<float>(p->intVal);
+            if (p->type == AnimatorParamType::Bool || p->type == AnimatorParamType::Trigger) return p->boolVal ? 1.0f : 0.0f;
+            return p->floatVal;
+        }
+        return fallback;
+    }
+    void setInt(const std::string& pName, int val) {
+        if (auto* p = findParameter(pName)) { p->type = AnimatorParamType::Int; p->intVal = val; return; }
+        auto& p = addParameter(pName, AnimatorParamType::Int);
+        p.intVal = val;
+    }
+    int getInt(const std::string& pName, int fallback = 0) const {
+        if (const auto* p = findParameter(pName)) {
+            if (p->type == AnimatorParamType::Float) return static_cast<int>(p->floatVal);
+            if (p->type == AnimatorParamType::Bool || p->type == AnimatorParamType::Trigger) return p->boolVal ? 1 : 0;
+            return p->intVal;
+        }
+        return fallback;
+    }
+    void setBool(const std::string& pName, bool val) {
+        if (auto* p = findParameter(pName)) { p->type = AnimatorParamType::Bool; p->boolVal = val; return; }
+        auto& p = addParameter(pName, AnimatorParamType::Bool);
+        p.boolVal = val;
+    }
+    bool getBool(const std::string& pName, bool fallback = false) const {
+        if (const auto* p = findParameter(pName)) {
+            if (p->type == AnimatorParamType::Float) return std::abs(p->floatVal) > 1e-4f;
+            if (p->type == AnimatorParamType::Int) return p->intVal != 0;
+            return p->boolVal;
+        }
+        return fallback;
+    }
+    void fireTrigger(const std::string& pName) {
+        if (auto* p = findParameter(pName)) { p->type = AnimatorParamType::Trigger; p->boolVal = true; return; }
+        auto& p = addParameter(pName, AnimatorParamType::Trigger);
+        p.boolVal = true;
+    }
+    void resetTrigger(const std::string& pName) {
+        if (auto* p = findParameter(pName)) { p->boolVal = false; }
+    }
+
+    // [FIX-33] Ensure default interactive BT graph + starter shared parameters
+    void ensureDefaultBTGraph(const AnimationController* animCtrl = nullptr) {
+        if (parameters.empty()) {
+            setFloat("Speed", 0.0f);
+            setBool("IsGrounded", true);
+            setBool("IsAttacking", false);
+            auto& tr = addParameter("Jump", AnimatorParamType::Trigger);
+            tr.boolVal = false;
+        }
+        if (!btGraph.nodes.empty()) return;
+
+        std::string firstClip = (animCtrl && !animCtrl->getClips().empty()) ? animCtrl->getClips()[0].name : "Idle";
+        std::string runClip   = (animCtrl && animCtrl->getClips().size() > 1) ? animCtrl->getClips()[1].name : firstClip;
+
+        uint32_t rootId = btGraph.addNode("Selector",  "Root Selector", 310.0f, 38.0f).id;
+        uint32_t seqId  = btGraph.addNode("Sequence",  "Move Sequence", 180.0f, 136.0f).id;
+        uint32_t condId = btGraph.addNode("Condition", "Speed > 1.5",   100.0f, 238.0f).id;
+        uint32_t runId  = btGraph.addNode("PlayAnim",  "Play: Run",     255.0f, 238.0f).id;
+        uint32_t idleId = btGraph.addNode("PlayAnim",  "Play: Idle",    450.0f, 136.0f).id;
+
+        if (auto* c = btGraph.findNode(condId)) {
+            c->condition.paramName = "Speed";
+            c->condition.op        = AnimatorCompareOp::Greater;
+            c->condition.threshold = 1.5f;
+        }
+        if (auto* r = btGraph.findNode(runId))  { r->clipName = runClip;   r->stateName = "Run";  }
+        if (auto* i = btGraph.findNode(idleId)) { i->clipName = firstClip; i->stateName = "Idle"; }
+
+        btGraph.rootNodeId = rootId;
+        btGraph.addEdge(rootId, seqId);
+        btGraph.addEdge(rootId, idleId);
+        btGraph.addEdge(seqId, condId);
+        btGraph.addEdge(seqId, runId);
+    }
+
+    // [FIX-33] Recursive Custom Behavior Tree Evaluator driving AnimationController + Skeleton + Live Signal Pulses!
+    int evaluateBTNode(uint32_t nodeId, float dt, AnimationController* animCtrl, GameObject* targetObj, int depth = 0) {
+        if (depth > 24) return 3;
+        BTGraphNode* node = btGraph.findNode(nodeId);
+        if (!node) return 3;
+
+        node->onActivePath = true;
+
+        auto markEdgeActive = [&](uint32_t fromId, uint32_t toId) {
+            for (auto& e : btGraph.edges) {
+                if (e.fromNodeId == fromId && e.toNodeId == toId) { e.activeSignal = true; break; }
+            }
+        };
+
+        if (node->kind == "Selector") {
+            auto children = btGraph.getOrderedChildren(nodeId);
+            for (uint32_t cid : children) {
+                markEdgeActive(nodeId, cid);
+                int st = evaluateBTNode(cid, dt, animCtrl, targetObj, depth + 1);
+                if (st == 1 || st == 2) {
+                    node->runtimeStatus = st;
+                    return st;
+                }
+            }
+            node->runtimeStatus = 3;
+            return 3;
+        }
+        if (node->kind == "Sequence") {
+            auto children = btGraph.getOrderedChildren(nodeId);
+            int finalSt = 2;
+            for (uint32_t cid : children) {
+                markEdgeActive(nodeId, cid);
+                int st = evaluateBTNode(cid, dt, animCtrl, targetObj, depth + 1);
+                if (st == 3) {
+                    node->runtimeStatus = 3;
+                    return 3;
+                }
+                if (st == 1) finalSt = 1;
+            }
+            node->runtimeStatus = finalSt;
+            return finalSt;
+        }
+        if (node->kind == "Condition") {
+            bool pass = checkCondition(node->condition);
+            if (!pass) {
+                node->runtimeStatus = 3;
+                return 3;
+            }
+            // If Condition has child nodes wired directly underneath it (decorator style!), evaluate them!
+            auto children = btGraph.getOrderedChildren(nodeId);
+            if (!children.empty()) {
+                int finalSt = 2;
+                for (uint32_t cid : children) {
+                    markEdgeActive(nodeId, cid);
+                    int st = evaluateBTNode(cid, dt, animCtrl, targetObj, depth + 1);
+                    if (st == 3) { node->runtimeStatus = 3; return 3; }
+                    if (st == 1) finalSt = 1;
+                }
+                node->runtimeStatus = finalSt;
+                return finalSt;
+            }
+            node->runtimeStatus = 2;
+            return 2;
+        }
+        if (node->kind == "PlayAnim") {
+            node->runtimeStatus = 1;
+            // Sync linked Animator State if matched
+            if (!node->stateName.empty()) {
+                for (const auto& st : states) {
+                    if (st.name == node->stateName) {
+                        if (activeStateId != st.id) {
+                            activeStateId = st.id;
+                            stateElapsedSec = 0.0f;
+                            applyStateToRuntime(st, node->blendDuration, animCtrl, targetObj);
+                        }
+                        break;
+                    }
+                }
+            }
+            // Play bound Animation Clip directly when changed!
+            if (animCtrl && !node->clipName.empty() && btGraph.lastPlayedClip != node->clipName) {
+                for (auto& c : animCtrl->getClips()) {
+                    if (c.name == node->clipName) {
+                        c.playbackSpeed = std::clamp(node->animSpeed, 0.1f, 3.0f);
+                        break;
+                    }
+                }
+                animCtrl->playClipByName(node->clipName, node->blendDuration);
+                btGraph.lastPlayedClip = node->clipName;
+            }
+            // Sync Skeleton procedural locomotion state cleanly
+            if (targetObj && targetObj->skeleton.enabled) {
+                std::string hint = !node->stateName.empty() ? node->stateName : (!node->clipName.empty() ? node->clipName : node->title);
+                if (hint.find("Run") != std::string::npos || hint.find("Sprint") != std::string::npos)
+                    targetObj->skeleton.animState = SkeletonAnimState::Run;
+                else if (hint.find("Walk") != std::string::npos || hint.find("Move") != std::string::npos)
+                    targetObj->skeleton.animState = SkeletonAnimState::Walk;
+                else if (hint.find("Wave") != std::string::npos || hint.find("Attack") != std::string::npos || hint.find("Jump") != std::string::npos)
+                    targetObj->skeleton.animState = SkeletonAnimState::Wave;
+                else
+                    targetObj->skeleton.animState = SkeletonAnimState::Idle;
+            }
+            return 1;
+        }
+        if (node->kind == "MoveTo") {
+            node->runtimeStatus = 1;
+            if (targetObj && targetObj->skeleton.enabled) {
+                targetObj->skeleton.animState = SkeletonAnimState::Walk;
+            }
+            if (animCtrl && !node->clipName.empty() && btGraph.lastPlayedClip != node->clipName) {
+                animCtrl->playClipByName(node->clipName, node->blendDuration);
+                btGraph.lastPlayedClip = node->clipName;
+            }
+            return 1;
+        }
+        if (node->kind == "Wait") {
+            node->waitElapsed += std::max(0.0f, dt);
+            if (node->waitElapsed >= std::max(0.05f, node->waitSeconds)) {
+                node->waitElapsed = 0.0f;
+                node->runtimeStatus = 2;
+                return 2;
+            }
+            node->runtimeStatus = 1;
+            return 1;
+        }
+        node->runtimeStatus = 2;
+        return 2;
+    }
+
+    void evaluateBT(float dt, AnimationController* animCtrl, GameObject* targetObj = nullptr) {
+        if (btGraph.nodes.empty()) return;
+        for (auto& n : btGraph.nodes) { n.runtimeStatus = 0; n.onActivePath = false; }
+        for (auto& e : btGraph.edges) { e.activeSignal = false; }
+        uint32_t rootId = (btGraph.rootNodeId != 0 && btGraph.findNode(btGraph.rootNodeId))
+            ? btGraph.rootNodeId : btGraph.nodes.front().id;
+        evaluateBTNode(rootId, dt, animCtrl, targetObj, 0);
+    }
 
     AnimatorState* findState(uint32_t id) {
         for (auto& s : states) if (s.id == id) return &s;
