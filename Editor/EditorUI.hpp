@@ -292,6 +292,9 @@ private:
     bool showAssetImporterModal = false;
     bool showUnsavedChangesModal = false;
     bool pendingExitAfterSavePrompt = false;
+    // [FIX-31] Non-destructive confirmation guard before launching Demo / Stress scenes that replace current scene
+    bool showConfirmReplaceSceneModal = false;
+    int  pendingDemoReplaceAction = 0; // 1 = 100-Agent AI Maze, 2 = 100-NPC Pure ML + BT
     bool sceneDirty = false;
     int  buildPlatformIdx = 0;
     bool buildCompressTex = true;

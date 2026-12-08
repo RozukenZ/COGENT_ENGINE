@@ -422,10 +422,82 @@ void NavGrid::bakeFromScene(
     }
 
     uint32_t walkCnt = 0, blockCnt = 0;
-    for (const auto& c : m_cells) {
-        if (c.walkable) walkCnt++;
-        else if (c.hasSupport) blockCnt++; // Count actual cut obstacles on support surfaces (not outer void!)
+    int suppMinX = m_width, suppMaxX = -1, suppMinY = m_height, suppMaxY = -1;
+    for (int y = 0; y < m_height; ++y) {
+        for (int x = 0; x < m_width; ++x) {
+            const auto& c = m_cells[static_cast<size_t>(y) * m_width + x];
+            if (c.walkable) walkCnt++;
+            else if (c.hasSupport) blockCnt++;
+            if (c.hasSupport) {
+                suppMinX = std::min(suppMinX, x);
+                suppMaxX = std::max(suppMaxX, x);
+                suppMinY = std::min(suppMinY, y);
+                suppMaxY = std::max(suppMaxY, y);
+            }
+        }
     }
+
+    // =========================================================================
+    // [FIX-31] AUTO-GRID NAVMESH SECTORS (Partition baked arena into <= 32 Sectors)
+    // =========================================================================
+    if (suppMaxX < suppMinX || suppMaxY < suppMinY) {
+        suppMinX = 0; suppMaxX = m_width - 1;
+        suppMinY = 0; suppMaxY = m_height - 1;
+    }
+    const float activeSpanX = std::max(m_cellSize, static_cast<float>(suppMaxX - suppMinX + 1) * m_cellSize);
+    const float activeSpanY = std::max(m_cellSize, static_cast<float>(suppMaxY - suppMinY + 1) * m_cellSize);
+
+    int sCols = std::clamp(cfg.sectorCols, 1, 8);
+    int sRows = std::clamp(cfg.sectorRows, 1, 8);
+    if (cfg.sectorSizeMeters > 1.0f) {
+        sCols = std::clamp(static_cast<int>(std::ceil(activeSpanX / cfg.sectorSizeMeters)), 1, 8);
+        sRows = std::clamp(static_cast<int>(std::ceil(activeSpanY / cfg.sectorSizeMeters)), 1, 8);
+    }
+    while (sCols * sRows > 32) {
+        if (sCols >= sRows) sCols--;
+        else sRows--;
+    }
+    m_sectorCols = std::max(1, sCols);
+    m_sectorRows = std::max(1, sRows);
+
+    const float secOrigX = m_originXY.x + static_cast<float>(suppMinX) * m_cellSize;
+    const float secOrigY = m_originXY.y + static_cast<float>(suppMinY) * m_cellSize;
+    const float secW     = activeSpanX / static_cast<float>(m_sectorCols);
+    const float secH     = activeSpanY / static_cast<float>(m_sectorRows);
+
+    m_sectors.clear();
+    m_sectors.resize(static_cast<size_t>(m_sectorCols * m_sectorRows));
+    for (int gy = 0; gy < m_sectorRows; ++gy) {
+        for (int gx = 0; gx < m_sectorCols; ++gx) {
+            int sid = gy * m_sectorCols + gx;
+            auto& s = m_sectors[static_cast<size_t>(sid)];
+            s.id            = static_cast<uint8_t>(sid);
+            s.gx            = gx;
+            s.gy            = gy;
+            s.name          = "S[" + std::to_string(gx) + "," + std::to_string(gy) + "]";
+            s.worldMin      = glm::vec2(secOrigX + static_cast<float>(gx) * secW,     secOrigY + static_cast<float>(gy) * secH);
+            s.worldMax      = glm::vec2(secOrigX + static_cast<float>(gx + 1) * secW, secOrigY + static_cast<float>(gy + 1) * secH);
+            s.walkableCells = 0;
+            s.supportCells  = 0;
+        }
+    }
+
+    for (int y = 0; y < m_height; ++y) {
+        float wy = m_originXY.y + (static_cast<float>(y) + 0.5f) * m_cellSize;
+        int gy = std::clamp(static_cast<int>(std::floor((wy - secOrigY) / std::max(0.01f, secH))), 0, m_sectorRows - 1);
+        for (int x = 0; x < m_width; ++x) {
+            float wx = m_originXY.x + (static_cast<float>(x) + 0.5f) * m_cellSize;
+            int gx = std::clamp(static_cast<int>(std::floor((wx - secOrigX) / std::max(0.01f, secW))), 0, m_sectorCols - 1);
+            int sid = gy * m_sectorCols + gx;
+            auto& c = m_cells[static_cast<size_t>(y) * m_width + x];
+            c.sectorId = static_cast<uint8_t>(sid);
+            if (c.hasSupport) {
+                m_sectors[static_cast<size_t>(sid)].supportCells++;
+                if (c.walkable) m_sectors[static_cast<size_t>(sid)].walkableCells++;
+            }
+        }
+    }
+    m_globalSectorMask.store(0xFFFFFFFFu, std::memory_order_release);
 
     auto t1 = std::chrono::high_resolution_clock::now();
     m_stats.width         = m_width;
@@ -473,15 +545,54 @@ glm::vec3 NavGrid::cellToWorld(int cx, int cy) const {
     );
 }
 
-bool NavGrid::isCellWalkable(int cx, int cy) const {
-    if (cx < 0 || cx >= m_width || cy < 0 || cy >= m_height) return false;
-    return m_cells[static_cast<size_t>(cy) * m_width + cx].walkable != 0;
+// [FIX-31] Live O(1) Global Sector Control (Atomic Bitmask — ZERO Rebake!)
+void NavGrid::setSectorEnabled(int sectorId, bool enabled) {
+    if (sectorId < 0 || sectorId >= 32) return;
+    uint32_t bit = (1u << static_cast<uint32_t>(sectorId));
+    if (enabled) m_globalSectorMask.fetch_or(bit, std::memory_order_acq_rel);
+    else         m_globalSectorMask.fetch_and(~bit, std::memory_order_acq_rel);
 }
 
-bool NavGrid::isWorldWalkable(const glm::vec3& worldPos) const {
+bool NavGrid::isSectorEnabled(int sectorId) const {
+    if (sectorId < 0 || sectorId >= 32) return false;
+    return (m_globalSectorMask.load(std::memory_order_acquire) & (1u << static_cast<uint32_t>(sectorId))) != 0u;
+}
+
+void NavGrid::toggleSector(int sectorId) {
+    if (sectorId < 0 || sectorId >= 32) return;
+    uint32_t bit = (1u << static_cast<uint32_t>(sectorId));
+    m_globalSectorMask.fetch_xor(bit, std::memory_order_acq_rel);
+}
+
+void NavGrid::setAllSectorsEnabled(bool enabled) {
+    m_globalSectorMask.store(enabled ? 0xFFFFFFFFu : 0u, std::memory_order_release);
+}
+
+int NavGrid::getSectorAtWorld(const glm::vec3& worldPos) const {
+    if (!isValid()) return -1;
+    int cx = 0, cy = 0;
+    if (!worldToCell(worldPos, cx, cy)) return -1;
+    return static_cast<int>(m_cells[static_cast<size_t>(cy) * m_width + cx].sectorId);
+}
+
+bool NavGrid::isCellPassableInternal(int cx, int cy, uint32_t effectiveSectorMask, uint16_t agentAreaMask) const {
+    if (cx < 0 || cx >= m_width || cy < 0 || cy >= m_height) return false;
+    const auto& c = m_cells[static_cast<size_t>(cy) * m_width + cx];
+    if (c.walkable == 0) return false;
+    if ((effectiveSectorMask & (1u << (c.sectorId & 31u))) == 0u) return false;
+    if (c.areaId > 0 && (agentAreaMask & (1u << (c.areaId & 15u))) == 0u) return false;
+    return true;
+}
+
+bool NavGrid::isCellWalkable(int cx, int cy, uint32_t agentSectorMask, uint16_t agentAreaMask) const {
+    const uint32_t effSector = m_globalSectorMask.load(std::memory_order_acquire) & agentSectorMask;
+    return isCellPassableInternal(cx, cy, effSector, agentAreaMask);
+}
+
+bool NavGrid::isWorldWalkable(const glm::vec3& worldPos, uint32_t agentSectorMask, uint16_t agentAreaMask) const {
     int cx = 0, cy = 0;
     if (!worldToCell(worldPos, cx, cy)) return false;
-    return isCellWalkable(cx, cy);
+    return isCellWalkable(cx, cy, agentSectorMask, agentAreaMask);
 }
 
 float NavGrid::sampleHeightZ(const glm::vec3& worldPos) const {
@@ -491,11 +602,13 @@ float NavGrid::sampleHeightZ(const glm::vec3& worldPos) const {
     return m_cells[static_cast<size_t>(cy) * m_width + cx].heightZ;
 }
 
-bool NavGrid::findNearestWalkableCell(int cx, int cy, int& outX, int& outY, int maxRadiusCells) const {
+bool NavGrid::findNearestWalkableCell(int cx, int cy, int& outX, int& outY, int maxRadiusCells,
+                                      uint32_t agentSectorMask, uint16_t agentAreaMask) const {
     if (!isValid()) return false;
+    const uint32_t effSector = m_globalSectorMask.load(std::memory_order_acquire) & agentSectorMask;
     cx = std::clamp(cx, 0, m_width - 1);
     cy = std::clamp(cy, 0, m_height - 1);
-    if (isCellWalkable(cx, cy)) {
+    if (isCellPassableInternal(cx, cy, effSector, agentAreaMask)) {
         outX = cx; outY = cy;
         return true;
     }
@@ -504,7 +617,7 @@ bool NavGrid::findNearestWalkableCell(int cx, int cy, int& outX, int& outY, int 
             for (int dx = -r; dx <= r; ++dx) {
                 if (std::abs(dx) != r && std::abs(dy) != r) continue;
                 int nx = cx + dx, ny = cy + dy;
-                if (isCellWalkable(nx, ny)) {
+                if (isCellPassableInternal(nx, ny, effSector, agentAreaMask)) {
                     outX = nx; outY = ny;
                     return true;
                 }
@@ -514,25 +627,35 @@ bool NavGrid::findNearestWalkableCell(int cx, int cy, int& outX, int& outY, int 
     return false;
 }
 
-glm::vec3 NavGrid::sampleWalkablePoint(uint32_t seed) const {
+glm::vec3 NavGrid::sampleWalkablePoint(uint32_t seed, uint32_t agentSectorMask, uint16_t agentAreaMask) const {
     if (!isValid() || m_stats.walkableCells == 0) return glm::vec3(0.0f);
+    const uint32_t effSector = m_globalSectorMask.load(std::memory_order_acquire) & agentSectorMask;
     uint32_t h = seed * 747796405u + 2891336453u;
-    for (int attempt = 0; attempt < 24; ++attempt) {
+    for (int attempt = 0; attempt < 48; ++attempt) {
         h ^= h >> 15;
         h *= 2246822519u;
         int cx = 1 + static_cast<int>(h % static_cast<uint32_t>(std::max(1, m_width - 2)));
         h ^= h >> 13;
         h *= 3266489917u;
         int cy = 1 + static_cast<int>(h % static_cast<uint32_t>(std::max(1, m_height - 2)));
-        if (isCellWalkable(cx, cy)) {
+        if (isCellPassableInternal(cx, cy, effSector, agentAreaMask)) {
             return cellToWorld(cx, cy);
+        }
+    }
+    // Deterministic fallback scan if agent is restricted to a small subset of sectors
+    for (int y = 1; y < m_height - 1; y += 2) {
+        for (int x = 1; x < m_width - 1; x += 2) {
+            if (isCellPassableInternal(x, y, effSector, agentAreaMask)) {
+                return cellToWorld(x, y);
+            }
         }
     }
     return glm::vec3(0.0f);
 }
 
-bool NavGrid::canStepBetween(int cx, int cy, int nx, int ny) const {
-    if (!isCellWalkable(cx, cy) || !isCellWalkable(nx, ny)) return false;
+bool NavGrid::canStepBetween(int cx, int cy, int nx, int ny, uint32_t effectiveSectorMask, uint16_t agentAreaMask) const {
+    if (!isCellPassableInternal(cx, cy, effectiveSectorMask, agentAreaMask) ||
+        !isCellPassableInternal(nx, ny, effectiveSectorMask, agentAreaMask)) return false;
     const auto& a = m_cells[static_cast<size_t>(cy) * m_width + cx];
     const auto& b = m_cells[static_cast<size_t>(ny) * m_width + nx];
     const float dz = std::abs(b.heightZ - a.heightZ);
@@ -546,8 +669,9 @@ bool NavGrid::canStepBetween(int cx, int cy, int nx, int ny) const {
     return true;
 }
 
-bool NavGrid::hasGridLineOfSight(int x0, int y0, int x1, int y1) const {
-    if (!isCellWalkable(x0, y0) || !isCellWalkable(x1, y1)) return false;
+bool NavGrid::hasGridLineOfSight(int x0, int y0, int x1, int y1, uint32_t effectiveSectorMask, uint16_t agentAreaMask) const {
+    if (!isCellPassableInternal(x0, y0, effectiveSectorMask, agentAreaMask) ||
+        !isCellPassableInternal(x1, y1, effectiveSectorMask, agentAreaMask)) return false;
     const float startCost = m_cells[static_cast<size_t>(y0) * m_width + x0].cost;
     const float endCost   = m_cells[static_cast<size_t>(y1) * m_width + x1].cost;
     const float maxAllowedCost = std::max(startCost, endCost) + 0.25f;
@@ -560,7 +684,7 @@ bool NavGrid::hasGridLineOfSight(int x0, int y0, int x1, int y1) const {
 
     int x = x0, y = y0;
     while (true) {
-        if (!isCellWalkable(x, y)) return false;
+        if (!isCellPassableInternal(x, y, effectiveSectorMask, agentAreaMask)) return false;
         // Never allow LOS string-pulling to cut straight through a Hazard / high-cost zone!
         if (m_cells[static_cast<size_t>(y) * m_width + x].cost > maxAllowedCost) return false;
         if (x == x1 && y == y1) break;
@@ -568,38 +692,45 @@ bool NavGrid::hasGridLineOfSight(int x0, int y0, int x1, int y1) const {
         int prevX = x, prevY = y;
         if (e2 > -dy) { err -= dy; x += sx; }
         if (e2 <  dx) { err += dx; y += sy; }
-        if (!canStepBetween(prevX, prevY, x, y)) return false;
+        if (!canStepBetween(prevX, prevY, x, y, effectiveSectorMask, agentAreaMask)) return false;
         // Supercover corner guard: if diagonal step, both orthogonal neighbors must be clear
         if (x != prevX && y != prevY) {
-            if (!canStepBetween(prevX, prevY, x, prevY) || !canStepBetween(prevX, prevY, prevX, y)) return false;
+            if (!canStepBetween(prevX, prevY, x, prevY, effectiveSectorMask, agentAreaMask) ||
+                !canStepBetween(prevX, prevY, prevX, y, effectiveSectorMask, agentAreaMask)) return false;
         }
     }
     return true;
 }
 
-bool NavGrid::hasLineOfSight(const glm::vec3& worldA, const glm::vec3& worldB) const {
+bool NavGrid::hasLineOfSight(const glm::vec3& worldA, const glm::vec3& worldB,
+                             uint32_t agentSectorMask, uint16_t agentAreaMask) const {
     if (!isValid()) return true;
+    const uint32_t effSector = m_globalSectorMask.load(std::memory_order_acquire) & agentSectorMask;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     worldToCell(worldA, x0, y0);
     worldToCell(worldB, x1, y1);
-    return hasGridLineOfSight(x0, y0, x1, y1);
+    return hasGridLineOfSight(x0, y0, x1, y1, effSector, agentAreaMask);
 }
 
 bool NavGrid::findPath(
     const glm::vec3& startWorld,
     const glm::vec3& goalWorld,
     std::vector<glm::vec3>& outPath,
-    AStarScratch& scratch
+    AStarScratch& scratch,
+    uint32_t agentSectorMask,
+    uint16_t agentAreaMask
 ) const {
     outPath.clear();
     if (!isValid()) return false;
+    const uint32_t effSector = m_globalSectorMask.load(std::memory_order_acquire) & agentSectorMask;
+    if (effSector == 0u) return false;
 
     int sx = 0, sy = 0, gx = 0, gy = 0;
     worldToCell(startWorld, sx, sy);
     worldToCell(goalWorld, gx, gy);
 
-    if (!findNearestWalkableCell(sx, sy, sx, sy, 6)) return false;
-    if (!findNearestWalkableCell(gx, gy, gx, gy, 8)) return false;
+    if (!findNearestWalkableCell(sx, sy, sx, sy, 8, agentSectorMask, agentAreaMask)) return false;
+    if (!findNearestWalkableCell(gx, gy, gx, gy, 10, agentSectorMask, agentAreaMask)) return false;
 
     if (sx == gx && sy == gy) {
         outPath.push_back(cellToWorld(gx, gy));
@@ -607,7 +738,7 @@ bool NavGrid::findPath(
     }
 
     // Fast path: direct clear Line-of-Sight skips A* completely!
-    if (hasGridLineOfSight(sx, sy, gx, gy)) {
+    if (hasGridLineOfSight(sx, sy, gx, gy, effSector, agentAreaMask)) {
         outPath.push_back(cellToWorld(gx, gy));
         return true;
     }
@@ -691,11 +822,12 @@ bool NavGrid::findPath(
             int nx = cx + kDX[dir];
             int ny = cy + kDY[dir];
             // [OLD CODE] if (!isCellWalkable(nx, ny)) continue;
-            if (!canStepBetween(cx, cy, nx, ny)) continue;
+            if (!canStepBetween(cx, cy, nx, ny, effSector, agentAreaMask)) continue;
 
             // Corner-cutting prevention on diagonals
             if (dir >= 4) {
-                if (!canStepBetween(cx, cy, cx + kDX[dir], cy) || !canStepBetween(cx, cy, cx, cy + kDY[dir])) continue;
+                if (!canStepBetween(cx, cy, cx + kDX[dir], cy, effSector, agentAreaMask) ||
+                    !canStepBetween(cx, cy, cx, cy + kDY[dir], effSector, agentAreaMask)) continue;
             }
 
             int32_t nIdx = ny * m_width + nx;
@@ -731,7 +863,8 @@ bool NavGrid::findPath(
         size_t furthest = anchor + 1;
         for (size_t test = rawCells.size() - 1; test > anchor + 1; --test) {
             if (hasGridLineOfSight(rawCells[anchor].first, rawCells[anchor].second,
-                                   rawCells[test].first, rawCells[test].second)) {
+                                   rawCells[test].first, rawCells[test].second,
+                                   effSector, agentAreaMask)) {
                 furthest = test;
                 break;
             }

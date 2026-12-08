@@ -54,10 +54,11 @@ private:
     float m_sparkHist[28]    = {};
     float m_lastSparkSample  = -1.0f;
 
-    // [FIX-14] Reusable zero-allocation A* preview cache synced to real baked NavGrid version
+    // [FIX-14 + FIX-31] Reusable zero-allocation A* preview cache synced to real baked NavGrid version & live sector mask
     Cogent::AI::AStarScratch m_previewScratch;
     std::vector<glm::vec3>   m_cachedPreviewPath;
     uint32_t                 m_cachedBakeVersion = 0;
+    uint32_t                 m_cachedSectorMask  = 0xFFFFFFFFu;
     int                      m_cachedTargetIdx   = -1;
 };
 

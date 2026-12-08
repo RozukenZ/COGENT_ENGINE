@@ -22,6 +22,9 @@ struct AINavConfig {
     float agentHeight           = 2.00f; // [FIX-30] Recast walkableHeight (overhead clearance in m)
     float stepHeight            = 0.40f; // [FIX-30] Recast walkableClimb (max climbable step in m; > stepHeight cut as wall!)
     float maxSlopeDeg           = 45.0f; // [FIX-30] Recast walkableSlopeAngle (max climbable slope in degrees)
+    int   sectorCols            = 4;     // [FIX-31] Auto-Grid NavMesh Sector Columns (default 4x4 = 16 sectors)
+    int   sectorRows            = 4;     // [FIX-31] Auto-Grid NavMesh Sector Rows
+    float sectorSizeMeters      = 0.0f;  // [FIX-31] Optional custom meter size per sector (0 = use sectorCols x sectorRows)
     float repathIntervalSec     = 0.75f; // Re-evaluate moving target paths smoothly
     float rvoSeparationWeight   = 2.6f;  // Reciprocal Velocity Obstacle crowd avoidance strength
     int   maxRepathsPerFrame    = 24;    // Smooth amortized cap per frame
@@ -78,11 +81,18 @@ public:
     const AINavTelemetry& GetTelemetry() const { return m_telemetry; }
     std::shared_ptr<const NavGrid> getNavGrid() const { return m_navGrid; }
 
+    // [FIX-31] Live O(1) Global Sector Controls (Thread-Safe Atomic Mask — ZERO Rebake!)
+    void toggleSector(int sectorId) { if (m_navGrid) m_navGrid->toggleSector(sectorId); }
+    void setSectorEnabled(int sectorId, bool enabled) { if (m_navGrid) m_navGrid->setSectorEnabled(sectorId, enabled); }
+    void setAllSectorsEnabled(bool enabled) { if (m_navGrid) m_navGrid->setAllSectorsEnabled(enabled); }
+
 private:
     struct PathRequest {
         int       actorId = -1;
         glm::vec3 start{0.0f};
         glm::vec3 goal{0.0f};
+        uint32_t  allowedSectorMask = 0xFFFFFFFFu; // [FIX-31] Per-agent sector permissions
+        uint16_t  allowedAreaMask   = 0xFFFFu;     // [FIX-31] Per-agent area permissions
     };
 
     struct PathResult {

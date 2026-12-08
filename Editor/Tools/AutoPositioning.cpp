@@ -1235,6 +1235,10 @@ void AutoPositioning::DrawAIVisuals(
                 if (!c.walkable) {
                     fillCol = IM_COL32(239, 68, 68, 112);
                     edgeCol = IM_COL32(248, 113, 113, 185);
+                } else if (!navGrid->isSectorEnabled(c.sectorId)) {
+                    // [FIX-31] Disabled sector cell shaded slate-gray with crimson edge
+                    fillCol = IM_COL32(71, 85, 105, 92);
+                    edgeCol = IM_COL32(239, 68, 68, 150);
                 } else {
                     auto area = static_cast<NavAreaType>(c.areaId);
                     if (c.isWater || area == NavAreaType::Water) {
@@ -1259,6 +1263,35 @@ void AutoPositioning::DrawAIVisuals(
                 }
                 dl->AddQuadFilled(s0, s1, s2, s3, fillCol);
                 dl->AddQuad(s0, s1, s2, s3, edgeCol, 1.0f);
+            }
+        }
+
+        // [FIX-31] Draw 3D Auto-Grid Sector Boundaries, Labels, and Red Cross-Hatch over Disabled Sectors!
+        for (const auto& sec : navGrid->getSectors()) {
+            if (sec.supportCells == 0) continue;
+            const bool en = navGrid->isSectorEnabled(sec.id);
+            const float z = 0.12f;
+            ImVec2 p0, p1, p2, p3, pc;
+            if (ProjectWorldToViewport({ sec.worldMin.x, sec.worldMin.y, z }, viewProj, vpOrigin, vpSize, p0) &&
+                ProjectWorldToViewport({ sec.worldMax.x, sec.worldMin.y, z }, viewProj, vpOrigin, vpSize, p1) &&
+                ProjectWorldToViewport({ sec.worldMax.x, sec.worldMax.y, z }, viewProj, vpOrigin, vpSize, p2) &&
+                ProjectWorldToViewport({ sec.worldMin.x, sec.worldMax.y, z }, viewProj, vpOrigin, vpSize, p3)) {
+                ImU32 bCol = en ? IM_COL32(74, 222, 128, 175) : IM_COL32(239, 68, 68, 235);
+                dl->AddQuad(p0, p1, p2, p3, bCol, en ? 1.5f : 2.4f);
+                if (!en) {
+                    dl->AddLine(p0, p2, IM_COL32(239, 68, 68, 215), 2.2f);
+                    dl->AddLine(p1, p3, IM_COL32(239, 68, 68, 215), 2.2f);
+                }
+            }
+            glm::vec2 mid = 0.5f * (sec.worldMin + sec.worldMax);
+            if (ProjectWorldToViewport({ mid.x, mid.y, z + 0.12f }, viewProj, vpOrigin, vpSize, pc)) {
+                std::string lbl = en ? sec.name : (sec.name + " [OFF]");
+                ImVec2 ts = ImGui::CalcTextSize(lbl.c_str());
+                dl->AddRectFilled(ImVec2(pc.x - ts.x * 0.5f - 4.0f, pc.y - ts.y * 0.5f - 2.0f),
+                                  ImVec2(pc.x + ts.x * 0.5f + 4.0f, pc.y + ts.y * 0.5f + 2.0f),
+                                  IM_COL32(11, 14, 20, 195), 3.0f);
+                dl->AddText(ImVec2(pc.x - ts.x * 0.5f, pc.y - ts.y * 0.5f),
+                            en ? IM_COL32(134, 239, 172, 240) : IM_COL32(252, 165, 165, 255), lbl.c_str());
             }
         }
     }

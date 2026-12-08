@@ -710,15 +710,17 @@ AIPanelActions AIPanel::RenderImGui(
     // Layer 1: Header
     UI::StudioHeader(UI::Icons::Graph, "AI Navigation Studio");
 
-    // Layer 2: Preset Strip
-    const char* presets[4] = { "Fine 0.5m", "Balanced", "Fast 1.2m", "100-Agent Lab" };
-    int pClick = UI::StudioPresetStrip("Preset Strip", presets, 4, s_aiPresetIdx);
+    // Layer 2: Non-Destructive Preset Strip (Fix-31: NEVER wipes user scene on preset click!)
+    // [OLD CODE] const char* presets[4] = { "Fine 0.5m", "Balanced", "Fast 1.2m", "100-Agent Lab" };
+    // [OLD CODE] int pClick = UI::StudioPresetStrip("Preset Strip", presets, 4, s_aiPresetIdx);
+    const char* presets[3] = { "Fine 0.5m", "Balanced", "Fast 1.2m" };
+    if (s_aiPresetIdx > 2) s_aiPresetIdx = 1;
+    int pClick = UI::StudioPresetStrip("Resolution Preset", presets, 3, s_aiPresetIdx);
     if (pClick >= 0) {
         s_aiPresetIdx = pClick;
         if (pClick == 0)      { cfg.cellSize = 0.50f; cfg.repathIntervalSec = 0.40f; }
-        else if (pClick == 1) { cfg.cellSize = 0.80f; cfg.repathIntervalSec = 0.65f; }
+        else if (pClick == 1) { cfg.cellSize = 0.75f; cfg.repathIntervalSec = 0.65f; }
         else if (pClick == 2) { cfg.cellSize = 1.25f; cfg.repathIntervalSec = 1.10f; }
-        else if (pClick == 3) { act.spawnAIStressMaze = true; }
     }
 
     // Layer 3: Live Telemetry Card
@@ -770,6 +772,70 @@ AIPanelActions AIPanel::RenderImGui(
         }
         UI::StudioGroupEnd();
 
+        // [FIX-31] Auto-Grid NavMesh Sectors (Live Instant ON/OFF Toggle — ZERO Rebake!)
+        if (UI::StudioGroupBegin("AiSectors", "Map Sectors (Live Toggle)", true)) {
+            if (UI::BeginPropertyTable("##AiSecCfgTbl")) {
+                UI::PropertyRow("Grid Cols");
+                if (UI::GoldSliderInt("##SecCols", &cfg.sectorCols, 1, 6)) cfg.sectorSizeMeters = 0.0f;
+                UI::PropertyRow("Grid Rows");
+                if (UI::GoldSliderInt("##SecRows", &cfg.sectorRows, 1, 5)) cfg.sectorSizeMeters = 0.0f;
+                UI::PropertyRow("Custom Size");
+                UI::GoldSliderFloat("##SecSzM", &cfg.sectorSizeMeters, 0.0f, 30.0f, cfg.sectorSizeMeters > 0.5f ? "%.1f m" : "Auto Grid");
+                UI::EndPropertyTable();
+            }
+
+            auto navSnap = aiSystem.getNavGrid();
+            if (navSnap && navSnap->isValid() && !navSnap->getSectors().empty()) {
+                const auto& secs = navSnap->getSectors();
+                const int sCols  = std::max(1, navSnap->getSectorCols());
+                const int sRows  = std::max(1, navSnap->getSectorRows());
+                ImGui::TextColored(C::TextMuted, "Click any sector to toggle ON/OFF live (no rebake):");
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+
+                float availW = ImGui::GetContentRegionAvail().x;
+                float gap = 3.0f;
+                float btnW = std::max(28.0f, (availW - gap * static_cast<float>(sCols - 1)) / static_cast<float>(sCols));
+
+                // Draw top-to-bottom in world +Y order (row sRows-1 down to 0) so map matches 3D Viewport!
+                for (int gy = sRows - 1; gy >= 0; --gy) {
+                    for (int gx = 0; gx < sCols; ++gx) {
+                        int sid = gy * sCols + gx;
+                        if (sid >= static_cast<int>(secs.size())) continue;
+                        if (gx > 0) ImGui::SameLine(0.0f, gap);
+                        ImGui::PushID(4000 + sid);
+                        bool en = navSnap->isSectorEnabled(sid);
+                        const auto& s = secs[static_cast<size_t>(sid)];
+                        char lbl[24];
+                        snprintf(lbl, sizeof(lbl), "%d,%d", gx, gy);
+                        ImVec4 bg  = en ? C::Hex(0x166534, 0.90f) : C::Hex(0x7F1D1D, 0.85f);
+                        ImVec4 hov = en ? C::Hex(0x15803D, 1.00f) : C::Hex(0x991B1B, 1.00f);
+                        ImGui::PushStyleColor(ImGuiCol_Button, bg);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, C::GoldPrimary);
+                        ImGui::PushStyleColor(ImGuiCol_Text, en ? C::TextPrimary : C::Hex(0xFCA5A5));
+                        if (ImGui::Button(lbl, ImVec2(btnW, 24.0f))) {
+                            aiSystem.toggleSector(sid);
+                        }
+                        ImGui::PopStyleColor(4);
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s | %s\nWalkable cells: %u\nClick to %s live",
+                                s.name.c_str(), en ? "ACTIVE (Passable)" : "DISABLED (Blocked)",
+                                s.walkableCells, en ? "DISABLE" : "ENABLE");
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                float halfW = std::max(60.0f, (availW - 6.0f) * 0.5f);
+                if (UI::OutlineButton("Enable All", ImVec2(halfW, 22.0f), false)) aiSystem.setAllSectorsEnabled(true);
+                ImGui::SameLine(0.0f, 6.0f);
+                if (UI::SecondaryButton("Disable All", ImVec2(halfW, 22.0f))) aiSystem.setAllSectorsEnabled(false);
+            } else {
+                ImGui::TextColored(C::TextMuted, "Bake NavMesh below to partition scene into interactive sectors.");
+            }
+        }
+        UI::StudioGroupEnd();
+
         if (UI::StudioGroupBegin("AiActors", "NavGrid Stats & Spawner", true)) {
             ImGui::TextColored(C::TextSecondary, "Cells: %u (Walk %u | Wall %u)",
                 tel.navTotalCells, tel.navWalkableCells, tel.navBlockedCells);
@@ -782,8 +848,8 @@ AIPanelActions AIPanel::RenderImGui(
             ImGui::SameLine(0.0f, 6.0f);
             if (UI::OutlineButton("+ Chaser Rig", ImVec2(halfW, 25.0f), false)) act.spawnChaserHumanoid = true;
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            if (UI::SecondaryButton("Launch 100-Agent AI Maze", ImVec2(-FLT_MIN, 25.0f))) {
-                act.spawnAIStressMaze = true;
+            if (UI::SecondaryButton("Demo: 100-Agent AI Maze...", ImVec2(-FLT_MIN, 25.0f))) {
+                act.spawnAIStressMaze = true; // Routed through Confirmation Modal in EditorUI!
             }
         }
         UI::StudioGroupEnd();
@@ -868,12 +934,14 @@ NAIPanelActions NAIPanel::RenderImGui(
     // Layer 1: Header
     UI::StudioHeader(UI::Icons::Graph, "CogentML & BT Studio");
 
-    // Layer 2: Preset / Mode Strip
-    const char* modes[4] = { "BT Live", "Blackboard", "CogentML .cml", "100-NPC Test" };
-    int pClick = UI::StudioPresetStrip("Studio View", modes, 4, s_naiMode);
+    // Layer 2: Non-Destructive Mode Strip (Fix-31: NEVER wipes user scene on tab click!)
+    // [OLD CODE] const char* modes[4] = { "BT Live", "Blackboard", "CogentML .cml", "100-NPC Test" };
+    // [OLD CODE] int pClick = UI::StudioPresetStrip("Studio View", modes, 4, s_naiMode);
+    const char* modes[3] = { "BT Live", "Blackboard", "CogentML .cml" };
+    if (s_naiMode > 2) s_naiMode = 0;
+    int pClick = UI::StudioPresetStrip("Studio View", modes, 3, s_naiMode);
     if (pClick >= 0) {
-        if (pClick < 3) s_naiMode = pClick;
-        else act.spawnNAIStressTest = true;
+        s_naiMode = pClick;
     }
 
     // Layer 3: Live Telemetry Card (Real Loss Curve or Inference Sparkline!)

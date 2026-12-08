@@ -669,6 +669,88 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     Cogent::UI::ToggleSwitch("##AITg", &curObj.aiAgent.isAITarget);
                     Cogent::UI::EndPropertyTable();
                 }
+
+                // [FIX-31] Per-AI-Agent Allowed NavMesh Sectors & Area Filter Masks
+                if (curObj.aiAgent.enabled) {
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::TextColored(C::GoldHover, "Allowed Nav Sectors (Per-Agent Zone)");
+                    int sCols = 4, sRows = 4;
+                    if (aiNavSystem && aiNavSystem->getNavGrid() && aiNavSystem->getNavGrid()->isValid()) {
+                        sCols = std::max(1, aiNavSystem->getNavGrid()->getSectorCols());
+                        sRows = std::max(1, aiNavSystem->getNavGrid()->getSectorRows());
+                    }
+                    float availW = ImGui::GetContentRegionAvail().x;
+                    float gap = 3.0f;
+                    float btnW = std::max(24.0f, (availW - gap * static_cast<float>(sCols - 1)) / static_cast<float>(sCols));
+                    for (int gy = sRows - 1; gy >= 0; --gy) {
+                        for (int gx = 0; gx < sCols; ++gx) {
+                            int sid = gy * sCols + gx;
+                            if (sid >= 32) continue;
+                            if (gx > 0) ImGui::SameLine(0.0f, gap);
+                            ImGui::PushID(6000 + sid);
+                            uint32_t bit = (1u << static_cast<uint32_t>(sid));
+                            bool allowed = (curObj.aiAgent.allowedSectorMask & bit) != 0u;
+                            char lbl[16];
+                            snprintf(lbl, sizeof(lbl), "%d,%d", gx, gy);
+                            ImGui::PushStyleColor(ImGuiCol_Button, allowed ? C::Hex(0x166534, 0.88f) : C::Hex(0x334155, 0.72f));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, allowed ? C::Hex(0x15803D, 1.0f) : C::Hex(0x475569, 0.95f));
+                            if (ImGui::Button(lbl, ImVec2(btnW, 20.0f))) {
+                                curObj.aiAgent.allowedSectorMask ^= bit;
+                                curObj.aiAgent.currentPath.clear();
+                                sceneDirty = true;
+                            }
+                            ImGui::PopStyleColor(2);
+                            ImGui::PopID();
+                        }
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    float qW = std::max(46.0f, (availW - 8.0f) / 3.0f);
+                    if (Cogent::UI::OutlineButton("All##AISecAll", ImVec2(qW, 20.0f), curObj.aiAgent.allowedSectorMask == 0xFFFFFFFFu)) {
+                        curObj.aiAgent.allowedSectorMask = 0xFFFFFFFFu;
+                        curObj.aiAgent.currentPath.clear();
+                        sceneDirty = true;
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (Cogent::UI::SecondaryButton("Left##AISecL", ImVec2(qW, 20.0f))) {
+                        uint32_t m = 0u;
+                        for (int gy = 0; gy < sRows; ++gy)
+                            for (int gx = 0; gx < std::max(1, sCols / 2); ++gx)
+                                m |= (1u << static_cast<uint32_t>(gy * sCols + gx));
+                        curObj.aiAgent.allowedSectorMask = m;
+                        curObj.aiAgent.currentPath.clear();
+                        sceneDirty = true;
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (Cogent::UI::SecondaryButton("Right##AISecR", ImVec2(qW, 20.0f))) {
+                        uint32_t m = 0u;
+                        for (int gy = 0; gy < sRows; ++gy)
+                            for (int gx = std::max(1, sCols / 2); gx < sCols; ++gx)
+                                m |= (1u << static_cast<uint32_t>(gy * sCols + gx));
+                        curObj.aiAgent.allowedSectorMask = m;
+                        curObj.aiAgent.currentPath.clear();
+                        sceneDirty = true;
+                    }
+
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImGui::TextColored(C::TextSecondary, "Allowed Areas:");
+                    struct AreaOpt { const char* lbl; uint8_t id; };
+                    const AreaOpt areaOpts[] = {
+                        { "Walk", 1 }, { "Road", 3 }, { "Water", 4 }, { "Jump", 5 }, { "Hazard", 6 }, { "A", 7 }, { "B", 8 }
+                    };
+                    for (int ai = 0; ai < 7; ++ai) {
+                        if (ai > 0 && ai != 4) ImGui::SameLine(0.0f, 4.0f);
+                        ImGui::PushID(6200 + ai);
+                        uint16_t bit = static_cast<uint16_t>(1u << areaOpts[ai].id);
+                        bool on = (curObj.aiAgent.allowedAreaMask & bit) != 0u;
+                        if (Cogent::UI::OutlineButton(areaOpts[ai].lbl, ImVec2(0.0f, 20.0f), on)) {
+                            curObj.aiAgent.allowedAreaMask ^= bit;
+                            curObj.aiAgent.currentPath.clear();
+                            sceneDirty = true;
+                        }
+                        ImGui::PopID();
+                    }
+                }
             }
             Cogent::UI::ComponentCardEnd();
         }

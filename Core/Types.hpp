@@ -458,6 +458,10 @@ struct AIAgentComponent {
     float          agentHealth       = 1.0f;  // Normalized 0..1 HP fed into ML Tactical Policy
     int            lastMLAction      = 0;     // 0=Patrol, 1=Chase, 2=Flee, 3=Guard
     float          lastMLConfidence  = 0.0f;  // Softmax confidence 0..1
+
+    // [FIX-31] Per-AI-Agent NavMesh Sector & Area Permission Masks (bit i = Sector i / NavAreaType i allowed)
+    uint32_t       allowedSectorMask = 0xFFFFFFFFu; // Bitmask over up to 32 auto-grid NavSectors (e.g. 4x4 = bits 0..15)
+    uint16_t       allowedAreaMask   = 0xFFFFu;     // Bitmask over NavAreaType values (bit 1=Walkable, 3=Road, 4=Water, 5=Jump, 6=Hazard...)
 };
 
 struct PhysicsComponent {

@@ -253,11 +253,18 @@ AIPanelActions NavMeshDock::RenderImGui(
                     float x0 = orig.x + static_cast<float>(cx) * cs;
                     float y0 = orig.y + static_cast<float>(cy) * cs;
                     float z0 = cell.heightZ;
+                    const bool secEnabled = navGrid->isSectorEnabled(cell.sectorId);
                     if (!cell.walkable) {
                         DrawNavQuad3D(dl,
                             { x0, y0, z0 + 0.04f }, { x0 + drawCs, y0, z0 + 0.04f },
                             { x0 + drawCs, y0 + drawCs, z0 + 0.04f }, { x0, y0 + drawCs, z0 + 0.04f },
                             vp, vMin, vSz, blockFill, blockEdge, false);
+                    } else if (!secEnabled) {
+                        // [FIX-31] Disabled sector cell shaded dark crimson/slate
+                        DrawNavQuad3D(dl,
+                            { x0, y0, z0 + 0.03f }, { x0 + drawCs, y0, z0 + 0.03f },
+                            { x0 + drawCs, y0 + drawCs, z0 + 0.03f }, { x0, y0 + drawCs, z0 + 0.03f },
+                            vp, vMin, vSz, C::Hex(0x475569, 0.42f), C::Hex(0xEF4444, 0.65f), false);
                     } else {
                         ImVec4 fCol = walkFill;
                         ImVec4 eCol = walkEdge;
@@ -274,6 +281,36 @@ AIPanelActions NavMeshDock::RenderImGui(
                             { x0 + drawCs, y0 + drawCs, z0 + 0.02f }, { x0, y0 + drawCs, z0 + 0.02f },
                             vp, vMin, vSz, fCol, eCol, wire);
                     }
+                }
+            }
+
+            // [FIX-31] Draw Auto-Grid Sector Boundaries, S[x,y] Labels, and Disabled Red X Overlays!
+            for (const auto& sec : navGrid->getSectors()) {
+                if (sec.supportCells == 0) continue;
+                const bool en = navGrid->isSectorEnabled(sec.id);
+                const float z = 0.08f;
+                ImVec2 p0, p1, p2, p3, pc;
+                bool ok0 = ProjectNav3D({ sec.worldMin.x, sec.worldMin.y, z }, vp, vMin, vSz, p0);
+                bool ok1 = ProjectNav3D({ sec.worldMax.x, sec.worldMin.y, z }, vp, vMin, vSz, p1);
+                bool ok2 = ProjectNav3D({ sec.worldMax.x, sec.worldMax.y, z }, vp, vMin, vSz, p2);
+                bool ok3 = ProjectNav3D({ sec.worldMin.x, sec.worldMax.y, z }, vp, vMin, vSz, p3);
+                if (ok0 && ok1 && ok2 && ok3) {
+                    ImU32 bCol = en ? C::ToU32(C::Hex(0x22C55E, 0.72f)) : C::ToU32(C::Hex(0xEF4444, 0.92f));
+                    dl->AddQuad(p0, p1, p2, p3, bCol, en ? 1.4f : 2.2f);
+                    if (!en) {
+                        dl->AddLine(p0, p2, C::ToU32(C::Hex(0xEF4444, 0.85f)), 2.0f);
+                        dl->AddLine(p1, p3, C::ToU32(C::Hex(0xEF4444, 0.85f)), 2.0f);
+                    }
+                }
+                glm::vec2 mid = 0.5f * (sec.worldMin + sec.worldMax);
+                if (ProjectNav3D({ mid.x, mid.y, z + 0.1f }, vp, vMin, vSz, pc)) {
+                    std::string tag = en ? sec.name : (sec.name + " OFF");
+                    ImVec2 ts = ImGui::CalcTextSize(tag.c_str());
+                    dl->AddRectFilled(ImVec2(pc.x - ts.x * 0.5f - 3.0f, pc.y - ts.y * 0.5f - 1.0f),
+                                      ImVec2(pc.x + ts.x * 0.5f + 3.0f, pc.y + ts.y * 0.5f + 1.0f),
+                                      C::ToU32(C::Hex(0x0B0E14, 0.78f)), 3.0f);
+                    dl->AddText(ImVec2(pc.x - ts.x * 0.5f, pc.y - ts.y * 0.5f),
+                                en ? C::ToU32(C::Hex(0x86EFAC)) : C::ToU32(C::Hex(0xFCA5A5)), tag.c_str());
                 }
             }
 
@@ -326,8 +363,10 @@ AIPanelActions NavMeshDock::RenderImGui(
             // If no AI agents have active paths yet, compute a REAL A* test path on the user's baked NavGrid!
             if (m_showPathPreview && drawnRealAgentPaths == 0 && navGrid->getStats().walkableCells > 4) {
                 uint32_t bakeVer = navGrid->getStats().bakeVersion;
-                if (m_cachedBakeVersion != bakeVer || m_cachedTargetIdx != m_targetIdx) {
+                uint32_t secMask = navGrid->getGlobalSectorMask();
+                if (m_cachedBakeVersion != bakeVer || m_cachedSectorMask != secMask || m_cachedTargetIdx != m_targetIdx) {
                     m_cachedBakeVersion = bakeVer;
+                    m_cachedSectorMask  = secMask;
                     m_cachedTargetIdx   = m_targetIdx;
                     m_cachedPreviewPath.clear();
                     glm::vec3 sPt = navGrid->sampleWalkablePoint(17u + static_cast<uint32_t>(m_targetIdx * 31));
@@ -596,12 +635,51 @@ AIPanelActions NavMeshDock::RenderImGui(
             }
             UI::StudioGroupEnd();
 
+            // [FIX-31] Interactive Auto-Grid Map Sectors right inside NavMesh Studio
+            if (UI::StudioGroupBegin("NavSectorsGrp", "Map Sectors (Live Toggle)", true)) {
+                if (hasBakedNav && !navGrid->getSectors().empty()) {
+                    const auto& secs = navGrid->getSectors();
+                    const int sCols = std::max(1, navGrid->getSectorCols());
+                    const int sRows = std::max(1, navGrid->getSectorRows());
+                    float availW = ImGui::GetContentRegionAvail().x;
+                    float gap = 3.0f;
+                    float btnW = std::max(28.0f, (availW - gap * static_cast<float>(sCols - 1)) / static_cast<float>(sCols));
+                    for (int gy = sRows - 1; gy >= 0; --gy) {
+                        for (int gx = 0; gx < sCols; ++gx) {
+                            int sid = gy * sCols + gx;
+                            if (sid >= static_cast<int>(secs.size())) continue;
+                            if (gx > 0) ImGui::SameLine(0.0f, gap);
+                            ImGui::PushID(5000 + sid);
+                            bool en = navGrid->isSectorEnabled(sid);
+                            char lbl[20];
+                            snprintf(lbl, sizeof(lbl), "%d,%d", gx, gy);
+                            ImGui::PushStyleColor(ImGuiCol_Button, en ? C::Hex(0x166534, 0.90f) : C::Hex(0x7F1D1D, 0.85f));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, en ? C::Hex(0x15803D, 1.00f) : C::Hex(0x991B1B, 1.00f));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonActive, C::GoldPrimary);
+                            if (ImGui::Button(lbl, ImVec2(btnW, 22.0f))) {
+                                aiSystem.toggleSector(sid);
+                            }
+                            ImGui::PopStyleColor(3);
+                            ImGui::PopID();
+                        }
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    float halfW = std::max(60.0f, (availW - 6.0f) * 0.5f);
+                    if (UI::OutlineButton("All ON##NMSecOn", ImVec2(halfW, 20.0f), false)) aiSystem.setAllSectorsEnabled(true);
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (UI::SecondaryButton("All OFF##NMSecOff", ImVec2(halfW, 20.0f))) aiSystem.setAllSectorsEnabled(false);
+                } else {
+                    ImGui::TextColored(C::TextMuted, "Bake NavMesh first to toggle sectors.");
+                }
+            }
+            UI::StudioGroupEnd();
+
             if (UI::StudioGroupBegin("NavToolsGrp", "Pathfinding Diagnostics", false)) {
                 ImGui::TextColored(C::TextSecondary, "Active Agents: %u | Paths: %llu",
                     tel.activeAgents, static_cast<unsigned long long>(tel.pathsSolvedTotal));
                 ImGui::Dummy(ImVec2(0.0f, 4.0f));
-                if (UI::OutlineButton("Launch 100-Agent AI Maze", ImVec2(-FLT_MIN, 24.0f), false)) {
-                    act.spawnAIStressMaze = true;
+                if (UI::OutlineButton("Demo: 100-Agent AI Maze...", ImVec2(-FLT_MIN, 24.0f), false)) {
+                    act.spawnAIStressMaze = true; // Routed through Confirmation Modal!
                 }
             }
             UI::StudioGroupEnd();

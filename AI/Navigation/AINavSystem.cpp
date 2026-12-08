@@ -59,15 +59,25 @@ void AINavSystem::bakeNavGrid(
     // [OLD CODE] freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, 0.42f, -24.0f, 24.0f);
     // [OLD CODE] freshGrid->bakeFromScene(objects, terrain, m_config.cellSize, m_config.agentRadius, -24.0f, 24.0f);
     NavBakeConfig bakeCfg{};
-    bakeCfg.cellSize      = m_config.cellSize;
-    bakeCfg.agentRadius   = m_config.agentRadius;
-    bakeCfg.agentHeight   = m_config.agentHeight;
-    bakeCfg.stepHeight    = m_config.stepHeight;
-    bakeCfg.maxSlopeDeg   = m_config.maxSlopeDeg;
-    bakeCfg.minExtent     = -24.0f;
-    bakeCfg.maxExtent     =  24.0f;
-    bakeCfg.autoFitBounds = true;
+    bakeCfg.cellSize         = m_config.cellSize;
+    bakeCfg.agentRadius      = m_config.agentRadius;
+    bakeCfg.agentHeight      = m_config.agentHeight;
+    bakeCfg.stepHeight       = m_config.stepHeight;
+    bakeCfg.maxSlopeDeg      = m_config.maxSlopeDeg;
+    bakeCfg.minExtent        = -24.0f;
+    bakeCfg.maxExtent        =  24.0f;
+    bakeCfg.autoFitBounds    = true;
+    bakeCfg.sectorCols       = m_config.sectorCols;
+    bakeCfg.sectorRows       = m_config.sectorRows;
+    bakeCfg.sectorSizeMeters = m_config.sectorSizeMeters;
+    const uint32_t prevMask = (m_navGrid && m_navGrid->isValid() &&
+                               m_navGrid->getSectorCols() == m_config.sectorCols &&
+                               m_navGrid->getSectorRows() == m_config.sectorRows)
+        ? m_navGrid->getGlobalSectorMask() : 0xFFFFFFFFu;
     freshGrid->bakeFromScene(objects, terrain, bakeCfg);
+    if (freshGrid->getSectorCols() == m_config.sectorCols && freshGrid->getSectorRows() == m_config.sectorRows) {
+        freshGrid->setGlobalSectorMask(prevMask);
+    }
     m_navGrid = freshGrid;
 
     const auto& ns = m_navGrid->getStats();
@@ -206,7 +216,8 @@ void AINavSystem::update(
             ai.homePosition = pos;
             ai.hasHome = true;
             if (glm::length(ai.patrolPointB - ai.homePosition) < 1.0f) {
-                ai.patrolPointB = m_navGrid->sampleWalkablePoint(static_cast<uint32_t>(obj.id * 37 + 19));
+                ai.patrolPointB = m_navGrid->sampleWalkablePoint(
+                    static_cast<uint32_t>(obj.id * 37 + 19), ai.allowedSectorMask, ai.allowedAreaMask);
             }
         }
 
@@ -312,7 +323,8 @@ void AINavSystem::update(
                 } else {
                     ai.activeState = AIStateRuntime::Patrolling;
                     if (ai.currentPath.empty() || ai.currentWaypoint >= static_cast<int>(ai.currentPath.size())) {
-                        desiredGoal = m_navGrid->sampleWalkablePoint(m_frameSeed + static_cast<uint32_t>(obj.id * 97));
+                        desiredGoal = m_navGrid->sampleWalkablePoint(
+                            m_frameSeed + static_cast<uint32_t>(obj.id * 97), ai.allowedSectorMask, ai.allowedAreaMask);
                         needGoal = true;
                     }
                 }
@@ -321,24 +333,34 @@ void AINavSystem::update(
             case AIBehaviorMode::Wander:
                 ai.activeState = AIStateRuntime::Patrolling;
                 if (ai.currentPath.empty() || ai.currentWaypoint >= static_cast<int>(ai.currentPath.size())) {
-                    desiredGoal = m_navGrid->sampleWalkablePoint(m_frameSeed * 13u + static_cast<uint32_t>(obj.id * 53));
+                    desiredGoal = m_navGrid->sampleWalkablePoint(
+                        m_frameSeed * 13u + static_cast<uint32_t>(obj.id * 53), ai.allowedSectorMask, ai.allowedAreaMask);
                     needGoal = true;
                 }
                 break;
         }
 
-        // 3C. Enqueue Async A* Repath Request when needed
+        // 3C. Enqueue Async A* Repath Request when needed (also immediately reroute if a live-toggled sector blocked our path!)
         if (ai.repathTimer > 0.0f) ai.repathTimer = std::max(0.0f, ai.repathTimer - dt);
         bool pathEmpty = (ai.currentPath.empty() || ai.currentWaypoint >= static_cast<int>(ai.currentPath.size()));
+        bool pathBlockedBySector = false;
+        if (!pathEmpty) {
+            for (int wi = ai.currentWaypoint; wi < static_cast<int>(ai.currentPath.size()); ++wi) {
+                if (!m_navGrid->isWorldWalkable(ai.currentPath[wi], ai.allowedSectorMask, ai.allowedAreaMask)) {
+                    pathBlockedBySector = true;
+                    break;
+                }
+            }
+        }
         bool goalShifted = (glm::length(glm::vec2(desiredGoal.x - ai.currentGoal.x, desiredGoal.y - ai.currentGoal.y)) > 1.35f);
 
         if (ai.activeState != AIStateRuntime::Idle && !ai.pathPending &&
-            (needGoal || pathEmpty || (ai.repathTimer <= 0.0f && goalShifted)) &&
+            (needGoal || pathEmpty || pathBlockedBySector || (ai.repathTimer <= 0.0f && goalShifted)) &&
             static_cast<int>(repathBatch.size()) < m_config.maxRepathsPerFrame) {
             ai.currentGoal = desiredGoal;
             ai.repathTimer = m_config.repathIntervalSec + static_cast<float>(obj.id % 7) * 0.06f;
             ai.pathPending = true;
-            repathBatch.push_back({ obj.id, pos, desiredGoal });
+            repathBatch.push_back({ obj.id, pos, desiredGoal, ai.allowedSectorMask, ai.allowedAreaMask });
         }
 
         // 3D. Follow Smoothed Path Waypoints + Spatial-Hash RVO Crowd Avoidance!
@@ -403,12 +425,12 @@ void AINavSystem::update(
         ai.velocity = glm::mix(ai.velocity, finalVel, std::min(1.0f, dt * 10.0f));
         glm::vec3 nextPos = pos + ai.velocity * dt;
 
-        // Keep agent on walkable NavGrid cells (slide along X or Y if RVO pushed into a wall)
-        if (!m_navGrid->isWorldWalkable(nextPos)) {
+        // Keep agent on walkable NavGrid cells respecting per-agent Sector & Area masks!
+        if (!m_navGrid->isWorldWalkable(nextPos, ai.allowedSectorMask, ai.allowedAreaMask)) {
             glm::vec3 tryX(nextPos.x, pos.y, pos.z);
             glm::vec3 tryY(pos.x, nextPos.y, pos.z);
-            if (m_navGrid->isWorldWalkable(tryX)) nextPos = tryX;
-            else if (m_navGrid->isWorldWalkable(tryY)) nextPos = tryY;
+            if (m_navGrid->isWorldWalkable(tryX, ai.allowedSectorMask, ai.allowedAreaMask)) nextPos = tryX;
+            else if (m_navGrid->isWorldWalkable(tryY, ai.allowedSectorMask, ai.allowedAreaMask)) nextPos = tryY;
             else nextPos = pos;
         }
 
@@ -478,7 +500,8 @@ void AINavSystem::update(
                 for (const auto& req : *batchPtr) {
                     PathResult res{};
                     res.actorId = req.actorId;
-                    res.success = gridSnap->findPath(req.start, req.goal, res.path, localScratch);
+                    res.success = gridSnap->findPath(req.start, req.goal, res.path, localScratch,
+                                                     req.allowedSectorMask, req.allowedAreaMask);
                     localResults.push_back(std::move(res));
                 }
 
@@ -494,7 +517,8 @@ void AINavSystem::update(
             // Fast synchronous fallback (e.g. standalone Runtime without JobSystem or Sync toggle)
             for (const auto& req : repathBatch) {
                 std::vector<glm::vec3> p;
-                bool ok = gridSnap->findPath(req.start, req.goal, p, m_syncScratch);
+                bool ok = gridSnap->findPath(req.start, req.goal, p, m_syncScratch,
+                                             req.allowedSectorMask, req.allowedAreaMask);
                 if (req.actorId >= 0 && req.actorId <= maxId) {
                     int idx = idToIndex[req.actorId];
                     if (idx >= 0 && objects[idx].aiAgent.enabled) {

@@ -315,6 +315,42 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
     if (showUnsavedChangesModal) {
         RenderUnsavedChangesModal();
     }
+    // [FIX-31] Explicit Confirmation Modal before replacing user's scene with AI/NAI demo scenes
+    if (showConfirmReplaceSceneModal) {
+        namespace C = Cogent::UI::Colors;
+        ImGui::OpenPopup("Replace Current Scene?##DemoConfirm");
+        ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(430.0f, 0.0f), ImGuiCond_Appearing);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, C::SurfaceL2);
+        ImGui::PushStyleColor(ImGuiCol_Border, C::Danger);
+        if (ImGui::BeginPopupModal("Replace Current Scene?##DemoConfirm", &showConfirmReplaceSceneModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+            const char* demoTitle = (pendingDemoReplaceAction == 1)
+                ? "100-Agent AI NavGrid Maze Demo"
+                : "100-NPC Pure ML + Behavior Tree Demo";
+            ImGui::TextColored(C::Warning, "%s", demoTitle);
+            ImGui::Separator();
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::TextWrapped("This demo scene will clear and replace all objects currently in your scene. Unsaved changes in the current scene will be lost.\n\nDo you want to continue?");
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            float halfW = (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f;
+            if (Cogent::UI::DangerButton("Replace Current Scene", ImVec2(halfW, 28.0f))) {
+                if (pendingDemoReplaceAction == 1)      pendingAIActions.spawnAIStressMaze    = true;
+                else if (pendingDemoReplaceAction == 2) pendingNAIActions.spawnNAIStressTest  = true;
+                pendingDemoReplaceAction = 0;
+                showConfirmReplaceSceneModal = false;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (Cogent::UI::SecondaryButton("Cancel (Keep Scene)", ImVec2(halfW, 28.0f))) {
+                pendingDemoReplaceAction = 0;
+                showConfirmReplaceSceneModal = false;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor(2);
+    }
 
     // 3. State Machine Logic
     if (requestReturnToHub) {
@@ -4350,7 +4386,8 @@ void EditorUI::RenderFolderBrowserModal() {
     }
     if (settings.panelAI && aiNavSystem) {
         auto aiAct = aiPanel.RenderImGui(&settings.panelAI, *aiNavSystem, gameObjects, settings.showAIDebugOverlay, settings.showNavGridOverlay);
-        if (aiAct.spawnAIStressMaze)   pendingAIActions.spawnAIStressMaze   = true;
+        // [OLD CODE] if (aiAct.spawnAIStressMaze)   pendingAIActions.spawnAIStressMaze   = true;
+        if (aiAct.spawnAIStressMaze)   { pendingDemoReplaceAction = 1; showConfirmReplaceSceneModal = true; }
         if (aiAct.bakeNavGridNow)      pendingAIActions.bakeNavGridNow      = true;
         if (aiAct.clearNavGridNow)     pendingAIActions.clearNavGridNow     = true;
         if (aiAct.spawnPatrolAgent)    pendingAIActions.spawnPatrolAgent    = true;
@@ -4358,7 +4395,8 @@ void EditorUI::RenderFolderBrowserModal() {
     }
     if (settings.panelNAI) {
         auto naiAct = naiPanel.RenderImGui(&settings.panelNAI, gameObjects, selectedIndex, playAutoOptimizer);
-        if (naiAct.spawnNAIStressTest) pendingNAIActions.spawnNAIStressTest = true;
+        // [OLD CODE] if (naiAct.spawnNAIStressTest) pendingNAIActions.spawnNAIStressTest = true;
+        if (naiAct.spawnNAIStressTest) { pendingDemoReplaceAction = 2; showConfirmReplaceSceneModal = true; }
         if (naiAct.retrainPolicyML)    pendingNAIActions.retrainPolicyML    = true;
         if (naiAct.savePolicyCML)      pendingNAIActions.savePolicyCML      = true;
         if (naiAct.reloadPolicyCML)    pendingNAIActions.reloadPolicyCML    = true;
@@ -4408,7 +4446,8 @@ void EditorUI::RenderFolderBrowserModal() {
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
         if (nmAct.bakeNavGridNow)    pendingAIActions.bakeNavGridNow    = true;
         if (nmAct.clearNavGridNow)   pendingAIActions.clearNavGridNow   = true;
-        if (nmAct.spawnAIStressMaze) pendingAIActions.spawnAIStressMaze = true;
+        // [OLD CODE] if (nmAct.spawnAIStressMaze) pendingAIActions.spawnAIStressMaze = true;
+        if (nmAct.spawnAIStressMaze) { pendingDemoReplaceAction = 1; showConfirmReplaceSceneModal = true; }
     }
     if (settings.panelAnimStateMachine) {
         animStateMachineScene.RenderImGui(

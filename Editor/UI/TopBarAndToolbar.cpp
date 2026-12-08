@@ -152,7 +152,10 @@ void EditorUI::ApplyWorkspaceFocus(WorkspaceMode mode) {
             settings.panelNAI              = true;
             settings.panelNavMeshDock      = true;
             settings.panelAnimBehaviorSync = true;
-            ImGui::SetWindowFocus("NavMesh & Pathfinding Inspector");
+            // [OLD CODE] ImGui::SetWindowFocus("NavMesh & Pathfinding Inspector");
+            // [FIX-31] Always keep 3D Viewport visible & focused in AI & ML workspace!
+            activeCenterTab = 0;
+            ImGui::SetWindowFocus("3D Viewport");
             break;
         case WorkspaceMode::AudioVfx:
             settings.panelAudio     = true;
@@ -288,8 +291,11 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
             if (ImGui::MenuItem("Wind Tunnel + 2K Flora"))     requestSpawnStressWind = true;
             if (ImGui::MenuItem("Water Gerstner Buoyancy"))    requestSpawnStressWater = true;
             if (ImGui::MenuItem("Skeleton + 4-Surface SFX"))   requestSpawnStressSkeleton = true;
-            if (ImGui::MenuItem("100-Agent AI NavGrid Maze"))  requestSpawnStressAI = true;
-            if (ImGui::MenuItem("100-NPC Pure ML + BT"))       requestSpawnStressNAI = true;
+            // [OLD CODE] if (ImGui::MenuItem("100-Agent AI NavGrid Maze"))  requestSpawnStressAI = true;
+            // [OLD CODE] if (ImGui::MenuItem("100-NPC Pure ML + BT"))       requestSpawnStressNAI = true;
+            // [FIX-31] Guard destructive demo scenes with explicit Confirmation Modal!
+            if (ImGui::MenuItem("100-Agent AI NavGrid Maze...")) { pendingDemoReplaceAction = 1; showConfirmReplaceSceneModal = true; }
+            if (ImGui::MenuItem("100-NPC Pure ML + BT..."))      { pendingDemoReplaceAction = 2; showConfirmReplaceSceneModal = true; }
             ImGui::EndMenu();
         }
         ImGui::Separator();
