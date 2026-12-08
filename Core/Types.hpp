@@ -488,22 +488,41 @@ enum class AudioBusType : int {
     Ambient = 4
 };
 
-// [FIX-12] Per-Actor GPU Compute VFX Particle Emitter Component
+// [FIX-12 / FIX-35] Per-Actor GPU Compute VFX Particle Emitter Component (Custom Sprite + Dual Blend + Depth Test)
 struct VFXEmitterComponent {
     bool      enabled         = false;
     int       presetId        = 0;       // 0=Gold Sparks, 1=Ember Fire, 2=Arcane Portal, 3=Heavy Smoke, 4=Cyber Snow
-    int       particleCount   = 4096;    // 256..32768
+    int       particleCount   = 4096;    // 256..65536
+    int       emitterShape    = 0;       // [FIX-35] 0=Sphere, 1=Point, 2=Cone, 3=Box, 4=Ring
     float     emitRadius      = 0.30f;
+    float     coneAngleDeg    = 28.0f;   // [FIX-35] Used when emitterShape == 2 (Cone)
+    float     boxHeight       = 1.0f;    // [FIX-35] Used when emitterShape == 3 (Box)
+    glm::vec3 baseVelocity    = glm::vec3(0.0f, 0.0f, 3.8f); // [FIX-35]
     float     velocitySpread  = 2.6f;
     float     gravityZ        = -5.2f;
+    float     drag            = 0.45f;   // [FIX-35]
     float     swirlStrength   = 2.2f;
+    float     turbulence      = 1.6f;    // [FIX-35]
+    float     floorBounce     = 0.55f;   // [FIX-35]
     float     startSize       = 0.065f;
     float     endSize         = 0.014f;
+    float     minLife         = 0.8f;    // [FIX-35]
+    float     maxLife         = 2.4f;    // [FIX-35]
     glm::vec3 startColor      = glm::vec3(1.00f, 0.84f, 0.32f);
+    glm::vec3 midColor        = glm::vec3(1.00f, 0.62f, 0.18f); // [FIX-35] 3-stop Color-over-Life
     glm::vec3 endColor        = glm::vec3(0.92f, 0.36f, 0.08f);
     float     hdrBloomBoost   = 3.0f;
+    float     rotationSpeed   = 1.2f;    // [FIX-35] Billboard spin rad/sec
+    int       blendMode       = 0;       // [FIX-35] 0=Additive HDR, 1=Alpha Blend
+    bool      depthTest       = true;    // [FIX-35] Occlude behind opaque GBuffer geometry
+    float     softDepthFade   = 0.35f;   // [FIX-35] Soft particle intersection fade distance (m)
+    int       flipbookCols    = 1;       // [FIX-35] Sprite sheet columns (1..16)
+    int       flipbookRows    = 1;       // [FIX-35] Sprite sheet rows (1..16)
+    float     flipbookSpeed   = 1.0f;    // [FIX-35] Flipbook playback cycles over life
+    std::string customTexturePath;       // [FIX-35] Optional imported PNG/JPG/TGA particle sprite
     bool      previewInEditor = true;
     bool      burstRequested  = false;
+    bool      dirty           = false;   // [FIX-35] True when edited from Inspector -> syncs to VFXSystem once without fighting VFX Studio
 };
 
 struct AudioSourceComponent {

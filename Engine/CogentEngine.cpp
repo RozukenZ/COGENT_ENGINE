@@ -550,10 +550,11 @@ void CogentEngine::initResources() {
     audioEngine.init(sr);
     editorUI.audioEngine = &audioEngine;
 
-    // [PHASE 9] Initialize Vulkan Compute GPU VFX System (65,536 HDR Particles)
+    // [PHASE 9 / FIX-35] Initialize Vulkan Compute GPU VFX System (65,536 Depth-Tested Dual-Blend HDR Particles)
     if (hdrPipeline) {
         vfxSystem = std::make_unique<Cogent::Renderer::VFX::VFXSystem>(graphicsDevice);
         vfxSystem->init(descriptorSetLayout, hdrPipeline->getHDRRenderPass());
+        vfxSystem->updateDepthDescriptor(gBuffer.getDepthImageView(), textureSampler);
         editorUI.vfxSystem = vfxSystem.get();
     }
 
@@ -3819,22 +3820,59 @@ void CogentEngine::mainLoop() {
             }
 
             auto& vc = vfxSystem->getConfig();
+            // [FIX-35] True 2-Way Sync: NEVER overwrite VFX Studio edits every frame!
+            // Only push actor.vfx -> VFXSystem when switching active VFX actor OR when Inspector sets actor.vfx.dirty = true.
+            static int s_lastSyncedVfxActor = -1;
             if (activeVfxIdx >= 0) {
                 auto& emitterObj = gameObjects[activeVfxIdx];
                 vc.enabled          = true;
                 vc.attachedActorIdx = activeVfxIdx;
-                vc.presetId         = emitterObj.vfx.presetId;
                 vc.emitterPos       = glm::vec3(emitterObj.model[3]);
-                vc.particleCount    = static_cast<uint32_t>(std::clamp(emitterObj.vfx.particleCount, 256, 32768));
-                vc.emitRadius       = emitterObj.vfx.emitRadius;
-                vc.velocitySpread   = emitterObj.vfx.velocitySpread;
-                vc.gravityZ         = emitterObj.vfx.gravityZ;
-                vc.swirlStrength    = emitterObj.vfx.swirlStrength;
-                vc.startSize        = emitterObj.vfx.startSize;
-                vc.endSize          = emitterObj.vfx.endSize;
-                vc.colorStart       = emitterObj.vfx.startColor;
-                vc.colorEnd         = emitterObj.vfx.endColor;
-                vc.hdrBloomBoost    = emitterObj.vfx.hdrBloomBoost;
+
+                if (activeVfxIdx != s_lastSyncedVfxActor || emitterObj.vfx.dirty) {
+                    /* [OLD CODE - Unconditionally overwrote VFX Studio edits every frame]
+                    vc.presetId         = emitterObj.vfx.presetId;
+                    vc.particleCount    = static_cast<uint32_t>(std::clamp(emitterObj.vfx.particleCount, 256, 32768));
+                    ...
+                    */
+                    vc.presetId       = emitterObj.vfx.presetId;
+                    vc.particleCount  = static_cast<uint32_t>(std::clamp(emitterObj.vfx.particleCount, 256, static_cast<int>(Cogent::Renderer::VFX::MAX_VFX_PARTICLES)));
+                    vc.emitterShape   = std::clamp(emitterObj.vfx.emitterShape, 0, 4);
+                    vc.emitRadius     = emitterObj.vfx.emitRadius;
+                    vc.coneAngleDeg   = emitterObj.vfx.coneAngleDeg;
+                    vc.boxHeight      = emitterObj.vfx.boxHeight;
+                    vc.baseVelocity   = emitterObj.vfx.baseVelocity;
+                    vc.velocitySpread = emitterObj.vfx.velocitySpread;
+                    vc.gravityZ       = emitterObj.vfx.gravityZ;
+                    vc.drag           = emitterObj.vfx.drag;
+                    vc.swirlStrength  = emitterObj.vfx.swirlStrength;
+                    vc.turbulence     = emitterObj.vfx.turbulence;
+                    vc.floorBounce    = emitterObj.vfx.floorBounce;
+                    vc.startSize      = emitterObj.vfx.startSize;
+                    vc.endSize        = emitterObj.vfx.endSize;
+                    vc.minLife        = emitterObj.vfx.minLife;
+                    vc.maxLife        = emitterObj.vfx.maxLife;
+                    vc.colorStart     = emitterObj.vfx.startColor;
+                    vc.colorMid       = emitterObj.vfx.midColor;
+                    vc.colorEnd       = emitterObj.vfx.endColor;
+                    vc.hdrBloomBoost  = emitterObj.vfx.hdrBloomBoost;
+                    vc.rotationSpeed  = emitterObj.vfx.rotationSpeed;
+                    vc.blendMode      = std::clamp(emitterObj.vfx.blendMode, 0, 1);
+                    vc.depthTest      = emitterObj.vfx.depthTest;
+                    vc.softDepthFade  = emitterObj.vfx.softDepthFade;
+                    vc.flipbookCols   = std::clamp(emitterObj.vfx.flipbookCols, 1, 16);
+                    vc.flipbookRows   = std::clamp(emitterObj.vfx.flipbookRows, 1, 16);
+                    vc.flipbookSpeed  = emitterObj.vfx.flipbookSpeed;
+                    if (emitterObj.vfx.customTexturePath != vfxSystem->getLoadedTexturePath()) {
+                        if (emitterObj.vfx.customTexturePath.empty()) {
+                            vfxSystem->clearCustomTexture();
+                        } else {
+                            vfxSystem->loadCustomTexture(emitterObj.vfx.customTexturePath);
+                        }
+                    }
+                    emitterObj.vfx.dirty = false;
+                    s_lastSyncedVfxActor = activeVfxIdx;
+                }
                 if (emitterObj.vfx.burstRequested) {
                     vfxSystem->requestBurst();
                     emitterObj.vfx.burstRequested = false;
@@ -3843,8 +3881,12 @@ void CogentEngine::mainLoop() {
                 // Actors exist with VFX disabled/preview-off -> keep GPU VFX idle in Edit Mode
                 vc.enabled = false;
                 vc.attachedActorIdx = -1;
+                s_lastSyncedVfxActor = -1;
             } else if (vc.attachedActorIdx >= 0 && vc.attachedActorIdx < static_cast<int>(gameObjects.size())) {
                 vc.emitterPos = glm::vec3(gameObjects[vc.attachedActorIdx].model[3]);
+                s_lastSyncedVfxActor = -1;
+            } else {
+                s_lastSyncedVfxActor = -1;
             }
         }
         // [PHASE 2] Process Drag-and-Drop files from OS Explorer & EditorUI Import Modal
@@ -4960,6 +5002,7 @@ void CogentEngine::recreateSwapchain() {
         gridPipeline.updateDepthDescriptor(graphicsDevice.getDevice(), gBuffer.getDepthImageView(), textureSampler);
         if (vfxSystem) {
             vfxSystem->recreateRenderPipeline(hdrPipeline->getHDRRenderPass());
+            vfxSystem->updateDepthDescriptor(gBuffer.getDepthImageView(), textureSampler);
         }
     }
     if (lightCulling) {

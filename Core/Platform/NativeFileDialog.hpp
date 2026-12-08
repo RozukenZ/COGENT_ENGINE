@@ -213,6 +213,90 @@ inline std::vector<std::string> PickAudioFilesNative(const wchar_t* title = L"Im
     return results;
 }
 
+// [FIX-35] Native Windows Explorer Image Picker for Custom VFX Particle Sprites / Flipbooks
+inline std::string PickImageFileNative(const wchar_t* title = L"Import Custom Particle Image (PNG/JPG/TGA)") {
+    std::string result;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    IFileOpenDialog* pDialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog));
+    if (SUCCEEDED(hr) && pDialog) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+            opts |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+            pDialog->SetOptions(opts);
+        }
+        if (title) pDialog->SetTitle(title);
+
+        const COMDLG_FILTERSPEC filters[] = {
+            { L"Particle Images (*.png;*.jpg;*.jpeg;*.tga;*.bmp)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp" },
+            { L"PNG with Alpha (*.png)", L"*.png" },
+            { L"TGA / JPG / BMP (*.tga;*.jpg;*.jpeg;*.bmp)", L"*.tga;*.jpg;*.jpeg;*.bmp" },
+            { L"All Files (*.*)", L"*.*" }
+        };
+        pDialog->SetFileTypes(4, filters);
+        pDialog->SetFileTypeIndex(1);
+
+        if (SUCCEEDED(pDialog->Show(nullptr))) {
+            IShellItem* pItem = nullptr;
+            if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                PWSTR pszPath = nullptr;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                    result = WideToUtf8(pszPath);
+                    CoTaskMemFree(pszPath);
+                }
+                pItem->Release();
+            }
+        }
+        pDialog->Release();
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return result;
+}
+
+// [FIX-35] Native Windows Explorer Picker for Custom VFX Presets (*.cvfx)
+inline std::string PickVFXPresetFileNative(const wchar_t* title = L"Load Custom VFX Preset (.cvfx)") {
+    std::string result;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    IFileOpenDialog* pDialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog));
+    if (SUCCEEDED(hr) && pDialog) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+            opts |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+            pDialog->SetOptions(opts);
+        }
+        if (title) pDialog->SetTitle(title);
+
+        const COMDLG_FILTERSPEC filters[] = {
+            { L"COGENT VFX Preset (*.cvfx)", L"*.cvfx" },
+            { L"All Files (*.*)", L"*.*" }
+        };
+        pDialog->SetFileTypes(2, filters);
+        pDialog->SetFileTypeIndex(1);
+
+        if (SUCCEEDED(pDialog->Show(nullptr))) {
+            IShellItem* pItem = nullptr;
+            if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                PWSTR pszPath = nullptr;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                    result = WideToUtf8(pszPath);
+                    CoTaskMemFree(pszPath);
+                }
+                pItem->Release();
+            }
+        }
+        pDialog->Release();
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return result;
+}
+
 // Native Windows Explorer Folder Picker (IFileOpenDialog with FOS_PICKFOLDERS)
 inline std::string PickFolderNative(const wchar_t* title = L"Select Asset Folder to Import") {
     std::string result;
@@ -249,6 +333,8 @@ inline std::string PickFolderNative(const wchar_t* title = L"Select Asset Folder
 #else
 inline std::vector<std::string> PickFilesNative(const wchar_t* = nullptr, bool = true, bool = false) { return {}; }
 inline std::vector<std::string> PickAudioFilesNative(const wchar_t* = nullptr, bool = true) { return {}; }
+inline std::string PickImageFileNative(const wchar_t* = nullptr) { return {}; }
+inline std::string PickVFXPresetFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickFolderNative(const wchar_t* = nullptr) { return {}; }
 #endif
 

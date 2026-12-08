@@ -11,6 +11,7 @@
 #include "VFXPanel.hpp"
 #include "CollabPanel.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 namespace Cogent::Editor::UI {
 
@@ -1082,11 +1084,11 @@ NAIPanelActions NAIPanel::RenderImGui(
 }
 
 // ============================================================================
-// 7. GPU VFX STUDIO (5-Layer Unified Anatomy — Ref #7)
+// 7. GPU VFX STUDIO (5-Layer Unified Anatomy + Fix-35 Custom Designer & Sprite Import)
 // ============================================================================
 void VFXPanel::RenderImGui(
     Cogent::Renderer::VFX::VFXSystem& vfxSystem,
-    const std::vector<GameObject>& gameObjects,
+    std::vector<GameObject>& gameObjects,
     int selectedIndex)
 {
     using namespace Cogent::Renderer::VFX;
@@ -1099,6 +1101,46 @@ void VFXPanel::RenderImGui(
     }
 
     auto& cfg = vfxSystem.getConfig();
+    bool studioEdited = false;
+
+    // [FIX-35] Mirror any VFX Studio edit directly back to attached Actor so Inspector & Studio stay 100% in sync!
+    auto syncToAttachedActor = [&]() {
+        if (cfg.attachedActorIdx >= 0 && cfg.attachedActorIdx < static_cast<int>(gameObjects.size())) {
+            auto& dst = gameObjects[cfg.attachedActorIdx].vfx;
+            if (dst.enabled) {
+                dst.presetId          = cfg.presetId;
+                dst.particleCount     = static_cast<int>(cfg.particleCount);
+                dst.emitterShape      = cfg.emitterShape;
+                dst.emitRadius        = cfg.emitRadius;
+                dst.coneAngleDeg      = cfg.coneAngleDeg;
+                dst.boxHeight         = cfg.boxHeight;
+                dst.baseVelocity      = cfg.baseVelocity;
+                dst.velocitySpread    = cfg.velocitySpread;
+                dst.gravityZ          = cfg.gravityZ;
+                dst.drag              = cfg.drag;
+                dst.swirlStrength     = cfg.swirlStrength;
+                dst.turbulence        = cfg.turbulence;
+                dst.floorBounce       = cfg.floorBounce;
+                dst.startSize         = cfg.startSize;
+                dst.endSize           = cfg.endSize;
+                dst.minLife           = cfg.minLife;
+                dst.maxLife           = cfg.maxLife;
+                dst.startColor        = cfg.colorStart;
+                dst.midColor          = cfg.colorMid;
+                dst.endColor          = cfg.colorEnd;
+                dst.hdrBloomBoost     = cfg.hdrBloomBoost;
+                dst.rotationSpeed     = cfg.rotationSpeed;
+                dst.blendMode         = cfg.blendMode;
+                dst.depthTest         = cfg.depthTest;
+                dst.softDepthFade     = cfg.softDepthFade;
+                dst.flipbookCols      = cfg.flipbookCols;
+                dst.flipbookRows      = cfg.flipbookRows;
+                dst.flipbookSpeed     = cfg.flipbookSpeed;
+                dst.customTexturePath = cfg.customTexturePath;
+                dst.dirty             = false;
+            }
+        }
+    };
 
     static float s_vfxSpark[32] = {};
     static float s_lastVfxSample = -1.0f;
@@ -1122,44 +1164,126 @@ void VFXPanel::RenderImGui(
         vfxSystem.applyPreset(presetIds[pClick], false);
         cfg.enabled = true;
         vfxSystem.requestBurst();
+        studioEdited = true;
         if (onNotify) onNotify("VFX Preset Applied", presets[pClick], 0);
     }
 
     // Layer 3: Live Telemetry Card
     char m1[32], m2[32], m3[32];
     snprintf(m1, sizeof(m1), "%.1fK", static_cast<float>(vfxSystem.getActiveParticleCount()) / 1000.0f);
-    snprintf(m2, sizeof(m2), "%.1fK", static_cast<float>(MAX_VFX_PARTICLES) / 1000.0f);
-    snprintf(m3, sizeof(m3), "x%.1f", cfg.hdrBloomBoost);
-    UI::StudioTelemetryCard("VfxTel", "LIVE:", m1, "MAX:", m2, "HDR:", m3, s_vfxSpark, 32, 0.0f, 65.0f);
+    snprintf(m2, sizeof(m2), "%s", cfg.blendMode == 1 ? "ALPHA" : "ADD-HDR");
+    snprintf(m3, sizeof(m3), "%s", vfxSystem.hasCustomTexture() ? "IMG" : "PROC");
+    UI::StudioTelemetryCard("VfxTel", "LIVE:", m1, "BLEND:", m2, "SPRITE:", m3, s_vfxSpark, 32, 0.0f, 65.0f);
 
     // Layer 4: Scrollable Collapsible Parameter Groups
     UI::BeginStickyScrollBody("##VfxScroll", 46.0f);
     {
+        // [FIX-35] Group A: Custom Image Sprite, Flipbook Atlas & Dual-Pipeline Blending
+        if (UI::StudioGroupBegin("VfxSprite", "Custom Sprite, Flipbook & Blending", true)) {
+            if (UI::BeginPropertyTable("##VfxSprTbl")) {
+                UI::PropertyRow("Sprite Image");
+                std::string texDisp = vfxSystem.hasCustomTexture()
+                    ? std::filesystem::path(vfxSystem.getLoadedTexturePath()).filename().string()
+                    : "(Procedural Glow)";
+                ImGui::TextColored(vfxSystem.hasCustomTexture() ? C::GoldHover : C::TextSecondary, "%s", texDisp.c_str());
+
+                UI::PropertyRow("Blend Mode");
+                const char* blendOpts[2] = { "Additive HDR (Fire/Sparks)", "Alpha Blend (Smoke/PNG)" };
+                int bMode = std::clamp(cfg.blendMode, 0, 1);
+                if (ImGui::Combo("##VfxBlend", &bMode, blendOpts, 2)) {
+                    cfg.blendMode = bMode;
+                    studioEdited = true;
+                }
+
+                UI::PropertyRow("Depth Occlude");
+                if (UI::ToggleSwitch("##VfxDepth", &cfg.depthTest)) studioEdited = true;
+
+                if (cfg.depthTest) {
+                    UI::PropertyRow("Soft Depth");
+                    if (UI::GoldSliderFloat("VfxSoftD", &cfg.softDepthFade, 0.0f, 2.0f, "%.2f m")) studioEdited = true;
+                }
+
+                UI::PropertyRow("Flipbook Cols");
+                if (UI::GoldSliderInt("VfxFbC", &cfg.flipbookCols, 1, 16, "%d")) studioEdited = true;
+
+                UI::PropertyRow("Flipbook Rows");
+                if (UI::GoldSliderInt("VfxFbR", &cfg.flipbookRows, 1, 16, "%d")) studioEdited = true;
+
+                if (cfg.flipbookCols > 1 || cfg.flipbookRows > 1) {
+                    UI::PropertyRow("Flipbook Speed");
+                    if (UI::GoldSliderFloat("VfxFbS", &cfg.flipbookSpeed, 0.1f, 6.0f, "%.2fx")) studioEdited = true;
+                }
+                UI::EndPropertyTable();
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+            if (UI::OutlineButton("Import PNG/TGA...", ImVec2(halfW, 24.0f), true)) {
+                std::string picked = Cogent::Platform::PickImageFileNative(L"Import Custom VFX Particle Sprite / Flipbook");
+                if (!picked.empty()) {
+                    if (vfxSystem.loadCustomTexture(picked)) {
+                        cfg.enabled = true;
+                        vfxSystem.requestBurst();
+                        studioEdited = true;
+                        if (onNotify) onNotify("VFX Sprite Imported", std::filesystem::path(picked).filename().string(), 0);
+                    } else if (onNotify) {
+                        onNotify("VFX Sprite Failed", "Could not decode image file", 2);
+                    }
+                }
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (UI::SecondaryButton("Use Procedural", ImVec2(halfW, 24.0f))) {
+                vfxSystem.clearCustomTexture();
+                studioEdited = true;
+                if (onNotify) onNotify("VFX Sprite Cleared", "Reverted to procedural glow", 0);
+            }
+        }
+        UI::StudioGroupEnd();
+
+        // Group B: Emission & Emitter Shape
         if (UI::StudioGroupBegin("VfxEmit", "Emission & Shape", true)) {
             if (UI::BeginPropertyTable("##VfxEmitTbl")) {
                 UI::PropertyRow("Enable VFX");
-                UI::ToggleSwitch("##VfxEn", &cfg.enabled);
+                if (UI::ToggleSwitch("##VfxEn", &cfg.enabled)) studioEdited = true;
+
+                UI::PropertyRow("Emitter Shape");
+                const char* shapeOpts[5] = { "Sphere Volume", "Point Origin", "Cone Jet", "3D Box", "Ring / Portal" };
+                int sMode = std::clamp(cfg.emitterShape, 0, 4);
+                if (ImGui::Combo("##VfxShape", &sMode, shapeOpts, 5)) {
+                    cfg.emitterShape = sMode;
+                    vfxSystem.requestBurst();
+                    studioEdited = true;
+                }
 
                 UI::PropertyRow("Particles");
                 int pCount = static_cast<int>(cfg.particleCount);
                 if (UI::GoldSliderInt("VfxCnt", &pCount, 256, static_cast<int>(MAX_VFX_PARTICLES), "%d")) {
                     cfg.particleCount = static_cast<uint32_t>(std::clamp(pCount, 256, static_cast<int>(MAX_VFX_PARTICLES)));
+                    studioEdited = true;
                 }
 
                 UI::PropertyRow("Emit Radius");
-                UI::GoldSliderFloat("EmitRad", &cfg.emitRadius, 0.05f, 8.0f, "%.2f m");
+                if (UI::GoldSliderFloat("EmitRad", &cfg.emitRadius, 0.05f, 8.0f, "%.2f m")) studioEdited = true;
+
+                if (cfg.emitterShape == static_cast<int>(VFXEmitterShape::Cone)) {
+                    UI::PropertyRow("Cone Angle");
+                    if (UI::GoldSliderFloat("ConeAng", &cfg.coneAngleDeg, 2.0f, 85.0f, "%.0f deg")) studioEdited = true;
+                } else if (cfg.emitterShape == static_cast<int>(VFXEmitterShape::Box)) {
+                    UI::PropertyRow("Box Height");
+                    if (UI::GoldSliderFloat("BoxH", &cfg.boxHeight, 0.1f, 8.0f, "%.2f m")) studioEdited = true;
+                }
 
                 UI::PropertyRow("Start Size");
-                UI::GoldSliderFloat("StartSz", &cfg.startSize, 0.01f, 0.80f, "%.3f");
+                if (UI::GoldSliderFloat("StartSz", &cfg.startSize, 0.01f, 1.20f, "%.3f")) studioEdited = true;
 
                 UI::PropertyRow("End Size");
-                UI::GoldSliderFloat("EndSz", &cfg.endSize, 0.005f, 1.00f, "%.3f");
+                if (UI::GoldSliderFloat("EndSz", &cfg.endSize, 0.005f, 1.50f, "%.3f")) studioEdited = true;
 
                 UI::PropertyRow("Origin");
                 if (cfg.attachedActorIdx >= 0 && cfg.attachedActorIdx < static_cast<int>(gameObjects.size())) {
                     ImGui::TextColored(C::GoldHover, "%s", gameObjects[cfg.attachedActorIdx].name.c_str());
                 } else {
-                    ImGui::DragFloat3("##VfxPos", glm::value_ptr(cfg.emitterPos), 0.1f, -50.0f, 50.0f, "%.1f");
+                    if (ImGui::DragFloat3("##VfxPos", glm::value_ptr(cfg.emitterPos), 0.1f, -50.0f, 50.0f, "%.1f")) studioEdited = true;
                 }
                 UI::EndPropertyTable();
             }
@@ -1173,6 +1297,7 @@ void VFXPanel::RenderImGui(
                     cfg.attachedActorIdx = selectedIndex;
                     cfg.emitterPos = glm::vec3(gameObjects[selectedIndex].model[3]);
                     cfg.enabled = true;
+                    studioEdited = true;
                     if (onNotify) onNotify("VFX Attached", gameObjects[selectedIndex].name, 0);
                 }
             }
@@ -1182,63 +1307,109 @@ void VFXPanel::RenderImGui(
                 cfg.particleCount = 50000;
                 cfg.enabled = true;
                 vfxSystem.requestBurst();
+                studioEdited = true;
                 if (onNotify) onNotify("GPU VFX 50K Stress", "50,000 Vulkan Compute particles active", 0);
             }
         }
         UI::StudioGroupEnd();
 
+        // Group C: GPU Forces & Motion
         if (UI::StudioGroupBegin("VfxForces", "GPU Forces & Motion", false)) {
             if (UI::BeginPropertyTable("##VfxFrcTbl")) {
                 UI::PropertyRow("Base Vel");
-                ImGui::DragFloat3("##VfxVel", glm::value_ptr(cfg.baseVelocity), 0.1f, -20.0f, 20.0f, "%.1f");
+                if (ImGui::DragFloat3("##VfxVel", glm::value_ptr(cfg.baseVelocity), 0.1f, -20.0f, 20.0f, "%.1f")) studioEdited = true;
 
                 UI::PropertyRow("Spread");
-                UI::GoldSliderFloat("VfxSpr", &cfg.velocitySpread, 0.0f, 12.0f, "%.2f");
+                if (UI::GoldSliderFloat("VfxSpr", &cfg.velocitySpread, 0.0f, 12.0f, "%.2f")) studioEdited = true;
 
                 UI::PropertyRow("Gravity Z");
-                UI::GoldSliderFloat("VfxGrv", &cfg.gravityZ, -20.0f, 10.0f, "%.2f");
+                if (UI::GoldSliderFloat("VfxGrv", &cfg.gravityZ, -20.0f, 10.0f, "%.2f")) studioEdited = true;
+
+                UI::PropertyRow("Air Drag");
+                if (UI::GoldSliderFloat("VfxDrg", &cfg.drag, 0.0f, 3.0f, "%.2f")) studioEdited = true;
 
                 UI::PropertyRow("Swirl");
-                UI::GoldSliderFloat("VfxSwr", &cfg.swirlStrength, -12.0f, 12.0f, "%.2f");
+                if (UI::GoldSliderFloat("VfxSwr", &cfg.swirlStrength, -12.0f, 12.0f, "%.2f")) studioEdited = true;
 
                 UI::PropertyRow("Turbulence");
-                UI::GoldSliderFloat("VfxTrb", &cfg.turbulence, 0.0f, 8.0f, "%.2f");
+                if (UI::GoldSliderFloat("VfxTrb", &cfg.turbulence, 0.0f, 8.0f, "%.2f")) studioEdited = true;
 
                 UI::PropertyRow("Bounce");
-                UI::GoldSliderFloat("VfxBnc", &cfg.floorBounce, 0.0f, 0.95f, "%.2f");
+                if (UI::GoldSliderFloat("VfxBnc", &cfg.floorBounce, 0.0f, 0.95f, "%.2f")) studioEdited = true;
+
+                UI::PropertyRow("Spin Speed");
+                if (UI::GoldSliderFloat("VfxRot", &cfg.rotationSpeed, -10.0f, 10.0f, "%.2f rad/s")) studioEdited = true;
                 UI::EndPropertyTable();
             }
         }
         UI::StudioGroupEnd();
 
-        if (UI::StudioGroupBegin("VfxColor", "HDR Bloom & Lifetime", false)) {
+        // Group D: 3-Stop Color, Lifetime & Custom .cvfx Presets
+        if (UI::StudioGroupBegin("VfxColor", "3-Stop Color, Lifetime & .cvfx", false)) {
             if (UI::BeginPropertyTable("##VfxColTbl")) {
                 UI::PropertyRow("Start Color");
-                ImGui::ColorEdit3("##VfxC0", glm::value_ptr(cfg.colorStart));
+                if (ImGui::ColorEdit3("##VfxC0", glm::value_ptr(cfg.colorStart))) studioEdited = true;
+
+                UI::PropertyRow("Mid Color");
+                if (ImGui::ColorEdit3("##VfxCM", glm::value_ptr(cfg.colorMid))) studioEdited = true;
 
                 UI::PropertyRow("End Color");
-                ImGui::ColorEdit3("##VfxC1", glm::value_ptr(cfg.colorEnd));
+                if (ImGui::ColorEdit3("##VfxC1", glm::value_ptr(cfg.colorEnd))) studioEdited = true;
 
                 UI::PropertyRow("HDR Boost");
-                UI::GoldSliderFloat("VfxHdr", &cfg.hdrBloomBoost, 0.2f, 10.0f, "x%.2f");
+                if (UI::GoldSliderFloat("VfxHdr", &cfg.hdrBloomBoost, 0.2f, 10.0f, "x%.2f")) studioEdited = true;
 
                 UI::PropertyRow("Min Life");
-                UI::GoldSliderFloat("VfxMinL", &cfg.minLife, 0.15f, 6.0f, "%.2f s");
+                if (UI::GoldSliderFloat("VfxMinL", &cfg.minLife, 0.15f, 6.0f, "%.2f s")) studioEdited = true;
 
                 UI::PropertyRow("Max Life");
-                UI::GoldSliderFloat("VfxMaxL", &cfg.maxLife, 0.25f, 8.0f, "%.2f s");
+                if (UI::GoldSliderFloat("VfxMaxL", &cfg.maxLife, 0.25f, 8.0f, "%.2f s")) studioEdited = true;
                 UI::EndPropertyTable();
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            static char s_presetName[64] = "Custom_Magic_Burst";
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##CvfxName", "Preset name (.cvfx)", s_presetName, sizeof(s_presetName));
+
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+            float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+            if (UI::OutlineButton("Save .cvfx", ImVec2(halfW, 24.0f), true)) {
+                std::string cleanName = s_presetName[0] ? std::string(s_presetName) : std::string("CustomVFX");
+                std::string savePath = "VFXPresets/" + cleanName + ".cvfx";
+                if (vfxSystem.savePresetToFile(savePath)) {
+                    if (onNotify) onNotify("VFX Preset Saved", savePath, 0);
+                } else if (onNotify) {
+                    onNotify("VFX Save Failed", savePath, 2);
+                }
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (UI::SecondaryButton("Load .cvfx...", ImVec2(halfW, 24.0f))) {
+                std::string picked = Cogent::Platform::PickVFXPresetFileNative(L"Load Custom VFX Preset (.cvfx)");
+                if (!picked.empty()) {
+                    if (vfxSystem.loadPresetFromFile(picked)) {
+                        studioEdited = true;
+                        if (onNotify) onNotify("VFX Preset Loaded", std::filesystem::path(picked).filename().string(), 0);
+                    } else if (onNotify) {
+                        onNotify("VFX Load Failed", picked, 2);
+                    }
+                }
             }
         }
         UI::StudioGroupEnd();
     }
     UI::EndStickyScrollBodyAndBeginFooter();
 
+    if (studioEdited) {
+        syncToAttachedActor();
+    }
+
     // Layer 5: Sticky CTA
     if (UI::StudioStickyFooterCTA("EMIT GPU VFX BURST")) {
         cfg.enabled = true;
         vfxSystem.requestBurst();
-        if (onNotify) onNotify("GPU VFX Burst", std::to_string(cfg.particleCount) + " HDR particles emitted", 0);
+        syncToAttachedActor();
+        if (onNotify) onNotify("GPU VFX Burst", std::to_string(cfg.particleCount) + " GPU particles emitted", 0);
     }
 
     ImGui::End();

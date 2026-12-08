@@ -9,6 +9,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 
 namespace Cogent::Renderer::VFX {
@@ -41,12 +45,13 @@ void VFXSystem::init(VkDescriptorSetLayout cameraSetLayout, VkRenderPass hdrRend
     if (initialized) return;
     cameraLayout = cameraSetLayout;
     createStorageBuffer();
+    createFallbackTexture();
     createDescriptors();
     createComputePipeline();
     createGraphicsPipeline(hdrRenderPass);
     initialized = true;
     needsGpuZeroInit = true;
-    LOG_INFO("GPU VFX System initialized (Vulkan Compute + HDR Additive Billboards, capacity: "
+    LOG_INFO("GPU VFX System initialized (Vulkan Compute + Dual Additive/AlphaBlend Depth-Tested Billboards, capacity: "
         + std::to_string(MAX_VFX_PARTICLES) + " particles, 5.24 MB VRAM).");
 }
 
@@ -64,29 +69,141 @@ void VFXSystem::createStorageBuffer() {
     }
 }
 
+void VFXSystem::createFallbackTexture() {
+    fallbackTexture = std::make_unique<Texture>();
+    fallbackTexture->createSolidColor(
+        device.getDevice(),
+        device.getPhysicalDevice(),
+        device.getCommandPool(),
+        device.getGraphicsQueue(),
+        255, 255, 255, 255
+    );
+}
+
+void VFXSystem::updateParticleTextureDescriptor(VkImageView view, VkSampler sampler) {
+    if (vfxDescriptorSet == VK_NULL_HANDLE || view == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE) return;
+    VkDescriptorImageInfo imgInfo{};
+    imgInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    imgInfo.imageView   = view;
+    imgInfo.sampler     = sampler;
+
+    VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    write.dstSet          = vfxDescriptorSet;
+    write.dstBinding      = 1;
+    write.descriptorCount = 1;
+    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo      = &imgInfo;
+    vkUpdateDescriptorSets(device.getDevice(), 1, &write, 0, nullptr);
+}
+
+void VFXSystem::updateDepthDescriptor(VkImageView depthView, VkSampler sampler) {
+    if (!initialized || vfxDescriptorSet == VK_NULL_HANDLE || depthView == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE) return;
+    VkDescriptorImageInfo depthInfo{};
+    depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    depthInfo.imageView   = depthView;
+    depthInfo.sampler     = sampler;
+
+    VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    write.dstSet          = vfxDescriptorSet;
+    write.dstBinding      = 2;
+    write.descriptorCount = 1;
+    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo      = &depthInfo;
+    vkUpdateDescriptorSets(device.getDevice(), 1, &write, 0, nullptr);
+}
+
+bool VFXSystem::loadCustomTexture(const std::string& filepath) {
+    if (!initialized || filepath.empty()) return false;
+    std::error_code ec;
+    if (!std::filesystem::exists(filepath, ec)) {
+        LOG_WARN("VFXSystem::loadCustomTexture: File not found: " + filepath);
+        return false;
+    }
+
+    auto newTex = std::make_unique<Texture>();
+    newTex->load(
+        device.getDevice(),
+        device.getPhysicalDevice(),
+        device.getCommandPool(),
+        device.getGraphicsQueue(),
+        filepath,
+        true // sRGB color sprite with preserved RGBA alpha
+    );
+    if (newTex->isLoadedFromFallback() || newTex->getImageView() == VK_NULL_HANDLE) {
+        newTex->cleanup(device.getDevice());
+        LOG_WARN("VFXSystem::loadCustomTexture: Failed to decode image: " + filepath);
+        return false;
+    }
+
+    vkDeviceWaitIdle(device.getDevice());
+    if (customTexture) {
+        customTexture->cleanup(device.getDevice());
+        customTexture.reset();
+    }
+    customTexture = std::move(newTex);
+    loadedTexturePath = filepath;
+    config.customTexturePath = filepath;
+    updateParticleTextureDescriptor(customTexture->getImageView(), customTexture->getSampler());
+    LOG_INFO("VFXSystem: Loaded custom particle image '" + filepath + "' ("
+        + std::to_string(customTexture->getWidth()) + "x" + std::to_string(customTexture->getHeight()) + ").");
+    return true;
+}
+
+void VFXSystem::clearCustomTexture() {
+    if (!initialized) {
+        loadedTexturePath.clear();
+        config.customTexturePath.clear();
+        return;
+    }
+    vkDeviceWaitIdle(device.getDevice());
+    if (customTexture) {
+        customTexture->cleanup(device.getDevice());
+        customTexture.reset();
+    }
+    loadedTexturePath.clear();
+    config.customTexturePath.clear();
+    if (fallbackTexture && fallbackTexture->getImageView() != VK_NULL_HANDLE) {
+        updateParticleTextureDescriptor(fallbackTexture->getImageView(), fallbackTexture->getSampler());
+    }
+}
+
 void VFXSystem::createDescriptors() {
     VkDevice dev = device.getDevice();
 
-    VkDescriptorSetLayoutBinding ssboBinding{};
-    ssboBinding.binding         = 0;
-    ssboBinding.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    ssboBinding.descriptorCount = 1;
-    ssboBinding.stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT;
+    // [OLD CODE] Single binding (binding=0 SSBO only)
+    // [FIX-35] 3 bindings: 0=ParticleBuffer SSBO, 1=uParticleTex, 2=uSceneDepth
+    std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+    bindings[0].binding         = 0;
+    bindings[0].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[0].descriptorCount = 1;
+    bindings[0].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT;
+
+    bindings[1].binding         = 1;
+    bindings[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[1].descriptorCount = 1;
+    bindings[1].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    bindings[2].binding         = 2;
+    bindings[2].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[2].descriptorCount = 1;
+    bindings[2].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings    = &ssboBinding;
+    layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+    layoutInfo.pBindings    = bindings.data();
     if (vkCreateDescriptorSetLayout(dev, &layoutInfo, nullptr, &vfxDescriptorLayout) != VK_SUCCESS) {
         throw std::runtime_error("VFXSystem: Failed to create descriptor set layout!");
     }
 
-    VkDescriptorPoolSize poolSize{};
-    poolSize.type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSize.descriptorCount = 1;
+    std::array<VkDescriptorPoolSize, 2> poolSizes{};
+    poolSizes[0].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    poolSizes[0].descriptorCount = 1;
+    poolSizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    poolSizes[1].descriptorCount = 2;
 
     VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes    = &poolSize;
+    poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+    poolInfo.pPoolSizes    = poolSizes.data();
     poolInfo.maxSets       = 1;
     if (vkCreateDescriptorPool(dev, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
         throw std::runtime_error("VFXSystem: Failed to create descriptor pool!");
@@ -105,13 +222,35 @@ void VFXSystem::createDescriptors() {
     bufInfo.offset = 0;
     bufInfo.range  = static_cast<VkDeviceSize>(MAX_VFX_PARTICLES) * sizeof(GPUParticle);
 
-    VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-    write.dstSet          = vfxDescriptorSet;
-    write.dstBinding      = 0;
-    write.descriptorCount = 1;
-    write.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    write.pBufferInfo     = &bufInfo;
-    vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+    VkDescriptorImageInfo fallbackImg{};
+    fallbackImg.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    fallbackImg.imageView   = fallbackTexture->getImageView();
+    fallbackImg.sampler     = fallbackTexture->getSampler();
+
+    std::array<VkWriteDescriptorSet, 3> writes{};
+    writes[0].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet          = vfxDescriptorSet;
+    writes[0].dstBinding      = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[0].pBufferInfo     = &bufInfo;
+
+    writes[1].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[1].dstSet          = vfxDescriptorSet;
+    writes[1].dstBinding      = 1;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pImageInfo      = &fallbackImg;
+
+    // Initialize binding=2 with fallback until updateDepthDescriptor() binds GBuffer_Depth
+    writes[2].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[2].dstSet          = vfxDescriptorSet;
+    writes[2].dstBinding      = 2;
+    writes[2].descriptorCount = 1;
+    writes[2].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[2].pImageInfo      = &fallbackImg;
+
+    vkUpdateDescriptorSets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 
 void VFXSystem::createComputePipeline() {
@@ -152,15 +291,26 @@ void VFXSystem::createComputePipeline() {
 void VFXSystem::createGraphicsPipeline(VkRenderPass hdrRenderPass) {
     VkDevice dev = device.getDevice();
 
-    if (graphicsPipeline != VK_NULL_HANDLE) {
-        vkDestroyPipeline(dev, graphicsPipeline, nullptr);
-        graphicsPipeline = VK_NULL_HANDLE;
+    if (additivePipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(dev, additivePipeline, nullptr);
+        additivePipeline = VK_NULL_HANDLE;
+    }
+    if (alphaBlendPipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(dev, alphaBlendPipeline, nullptr);
+        alphaBlendPipeline = VK_NULL_HANDLE;
     }
     if (graphicsPipelineLayout == VK_NULL_HANDLE) {
         std::array<VkDescriptorSetLayout, 2> setLayouts = { cameraLayout, vfxDescriptorLayout };
+        VkPushConstantRange gfxPush{};
+        gfxPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        gfxPush.offset     = 0;
+        gfxPush.size       = sizeof(VFXRenderPushConstants);
+
         VkPipelineLayoutCreateInfo plInfo{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-        plInfo.setLayoutCount = static_cast<uint32_t>(setLayouts.size());
-        plInfo.pSetLayouts    = setLayouts.data();
+        plInfo.setLayoutCount         = static_cast<uint32_t>(setLayouts.size());
+        plInfo.pSetLayouts            = setLayouts.data();
+        plInfo.pushConstantRangeCount = 1;
+        plInfo.pPushConstantRanges    = &gfxPush;
         if (vkCreatePipelineLayout(dev, &plInfo, nullptr, &graphicsPipelineLayout) != VK_SUCCESS) {
             throw std::runtime_error("VFXSystem: Failed to create graphics pipeline layout!");
         }
@@ -198,29 +348,45 @@ void VFXSystem::createGraphicsPipeline(VkRenderPass hdrRenderPass) {
     VkPipelineMultisampleStateCreateInfo ms{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+    // HDR render pass has no depth attachment; depth occlusion is performed per-pixel in vfx_render.frag vs GBuffer_Depth!
     VkPipelineDepthStencilStateCreateInfo ds{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
     ds.depthTestEnable  = VK_FALSE;
     ds.depthWriteEnable = VK_FALSE;
-
-    // Additive HDR Blending directly into HDR_Color (feeds ACES Bloom automatically!)
-    VkPipelineColorBlendAttachmentState cbAtt{};
-    cbAtt.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    cbAtt.blendEnable         = VK_TRUE;
-    cbAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    cbAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    cbAtt.colorBlendOp        = VK_BLEND_OP_ADD;
-    cbAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    cbAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    cbAtt.alphaBlendOp        = VK_BLEND_OP_ADD;
-
-    VkPipelineColorBlendStateCreateInfo cb{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-    cb.attachmentCount = 1;
-    cb.pAttachments    = &cbAtt;
 
     VkDynamicState dynStates[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineDynamicStateCreateInfo dyn{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
     dyn.dynamicStateCount = 2;
     dyn.pDynamicStates    = dynStates;
+
+    // 1. Additive HDR Blending Pipeline (Fire, Sparks, Magic, Energy -> feeds ACES Bloom automatically!)
+    VkPipelineColorBlendAttachmentState cbAdd{};
+    cbAdd.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    cbAdd.blendEnable         = VK_TRUE;
+    cbAdd.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    cbAdd.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    cbAdd.colorBlendOp        = VK_BLEND_OP_ADD;
+    cbAdd.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    cbAdd.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    cbAdd.alphaBlendOp        = VK_BLEND_OP_ADD;
+
+    VkPipelineColorBlendStateCreateInfo cbAddState{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+    cbAddState.attachmentCount = 1;
+    cbAddState.pAttachments    = &cbAdd;
+
+    // 2. [FIX-35] Alpha Blend Pipeline (Smoke, Dust, Leaves, Custom PNG Sprites!)
+    VkPipelineColorBlendAttachmentState cbAlpha{};
+    cbAlpha.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    cbAlpha.blendEnable         = VK_TRUE;
+    cbAlpha.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    cbAlpha.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    cbAlpha.colorBlendOp        = VK_BLEND_OP_ADD;
+    cbAlpha.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    cbAlpha.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    cbAlpha.alphaBlendOp        = VK_BLEND_OP_ADD;
+
+    VkPipelineColorBlendStateCreateInfo cbAlphaState{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+    cbAlphaState.attachmentCount = 1;
+    cbAlphaState.pAttachments    = &cbAlpha;
 
     VkGraphicsPipelineCreateInfo gpInfo{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
     gpInfo.stageCount          = 2;
@@ -231,16 +397,25 @@ void VFXSystem::createGraphicsPipeline(VkRenderPass hdrRenderPass) {
     gpInfo.pRasterizationState = &rs;
     gpInfo.pMultisampleState   = &ms;
     gpInfo.pDepthStencilState  = &ds;
-    gpInfo.pColorBlendState    = &cb;
+    gpInfo.pColorBlendState    = &cbAddState;
     gpInfo.pDynamicState       = &dyn;
     gpInfo.layout              = graphicsPipelineLayout;
     gpInfo.renderPass          = hdrRenderPass;
     gpInfo.subpass             = 0;
 
-    if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &graphicsPipeline) != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &additivePipeline) != VK_SUCCESS) {
         vkDestroyShaderModule(dev, vertMod, nullptr);
         vkDestroyShaderModule(dev, fragMod, nullptr);
-        throw std::runtime_error("VFXSystem: Failed to create HDR billboard graphics pipeline!");
+        throw std::runtime_error("VFXSystem: Failed to create HDR Additive billboard graphics pipeline!");
+    }
+
+    gpInfo.pColorBlendState = &cbAlphaState;
+    if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &alphaBlendPipeline) != VK_SUCCESS) {
+        vkDestroyPipeline(dev, additivePipeline, nullptr);
+        additivePipeline = VK_NULL_HANDLE;
+        vkDestroyShaderModule(dev, vertMod, nullptr);
+        vkDestroyShaderModule(dev, fragMod, nullptr);
+        throw std::runtime_error("VFXSystem: Failed to create HDR Alpha Blend billboard graphics pipeline!");
     }
 
     vkDestroyShaderModule(dev, vertMod, nullptr);
@@ -256,12 +431,16 @@ void VFXSystem::cleanup() {
     VkDevice dev = device.getDevice();
     if (dev == VK_NULL_HANDLE) return;
 
-    if (graphicsPipeline != VK_NULL_HANDLE)       { vkDestroyPipeline(dev, graphicsPipeline, nullptr); graphicsPipeline = VK_NULL_HANDLE; }
+    if (additivePipeline != VK_NULL_HANDLE)       { vkDestroyPipeline(dev, additivePipeline, nullptr); additivePipeline = VK_NULL_HANDLE; }
+    if (alphaBlendPipeline != VK_NULL_HANDLE)     { vkDestroyPipeline(dev, alphaBlendPipeline, nullptr); alphaBlendPipeline = VK_NULL_HANDLE; }
     if (graphicsPipelineLayout != VK_NULL_HANDLE) { vkDestroyPipelineLayout(dev, graphicsPipelineLayout, nullptr); graphicsPipelineLayout = VK_NULL_HANDLE; }
     if (computePipeline != VK_NULL_HANDLE)        { vkDestroyPipeline(dev, computePipeline, nullptr); computePipeline = VK_NULL_HANDLE; }
     if (computePipelineLayout != VK_NULL_HANDLE)  { vkDestroyPipelineLayout(dev, computePipelineLayout, nullptr); computePipelineLayout = VK_NULL_HANDLE; }
     if (descriptorPool != VK_NULL_HANDLE)         { vkDestroyDescriptorPool(dev, descriptorPool, nullptr); descriptorPool = VK_NULL_HANDLE; }
     if (vfxDescriptorLayout != VK_NULL_HANDLE)    { vkDestroyDescriptorSetLayout(dev, vfxDescriptorLayout, nullptr); vfxDescriptorLayout = VK_NULL_HANDLE; }
+    if (customTexture)                            { customTexture->cleanup(dev); customTexture.reset(); }
+    if (fallbackTexture)                          { fallbackTexture->cleanup(dev); fallbackTexture.reset(); }
+    loadedTexturePath.clear();
     if (particleBuffer != VK_NULL_HANDLE) {
         vmaDestroyBuffer(device.getAllocator(), particleBuffer, particleAllocation);
         particleBuffer     = VK_NULL_HANDLE;
@@ -280,7 +459,10 @@ void VFXSystem::applyPreset(VFXPresetId preset, bool preserveCount) {
     switch (preset) {
         case VFXPresetId::GoldSparks:
             config.particleCount  = 12000;
+            config.emitterShape   = static_cast<int>(VFXEmitterShape::Sphere);
             config.emitRadius     = 0.30f;
+            config.coneAngleDeg   = 28.0f;
+            config.boxHeight      = 0.8f;
             config.baseVelocity   = glm::vec3(0.0f, 0.0f, 4.2f);
             config.velocitySpread = 3.0f;
             config.gravityZ       = -6.5f;
@@ -292,14 +474,20 @@ void VFXSystem::applyPreset(VFXPresetId preset, bool preserveCount) {
             config.endSize        = 0.012f;
             config.minLife        = 0.8f;
             config.maxLife        = 2.4f;
-            config.colorStart     = glm::vec3(1.00f, 0.86f, 0.36f);
-            config.colorEnd       = glm::vec3(0.95f, 0.42f, 0.08f);
+            config.colorStart     = glm::vec3(1.00f, 0.90f, 0.44f);
+            config.colorMid       = glm::vec3(1.00f, 0.64f, 0.16f);
+            config.colorEnd       = glm::vec3(0.95f, 0.32f, 0.06f);
             config.hdrBloomBoost  = 3.4f;
+            config.rotationSpeed  = 2.2f;
+            config.blendMode      = static_cast<int>(VFXBlendMode::Additive);
             break;
 
         case VFXPresetId::EmberFire:
             config.particleCount  = 14000;
+            config.emitterShape   = static_cast<int>(VFXEmitterShape::Cone);
             config.emitRadius     = 0.55f;
+            config.coneAngleDeg   = 22.0f;
+            config.boxHeight      = 0.8f;
             config.baseVelocity   = glm::vec3(0.0f, 0.0f, 2.8f);
             config.velocitySpread = 1.1f;
             config.gravityZ       = 1.2f; // Buoyant upward flame
@@ -311,14 +499,20 @@ void VFXSystem::applyPreset(VFXPresetId preset, bool preserveCount) {
             config.endSize        = 0.02f;
             config.minLife        = 0.6f;
             config.maxLife        = 1.8f;
-            config.colorStart     = glm::vec3(1.00f, 0.52f, 0.12f);
-            config.colorEnd       = glm::vec3(0.65f, 0.06f, 0.02f);
+            config.colorStart     = glm::vec3(1.00f, 0.72f, 0.22f);
+            config.colorMid       = glm::vec3(1.00f, 0.34f, 0.06f);
+            config.colorEnd       = glm::vec3(0.55f, 0.05f, 0.02f);
             config.hdrBloomBoost  = 3.0f;
+            config.rotationSpeed  = 1.4f;
+            config.blendMode      = static_cast<int>(VFXBlendMode::Additive);
             break;
 
         case VFXPresetId::ArcanePortal:
             config.particleCount  = 16000;
+            config.emitterShape   = static_cast<int>(VFXEmitterShape::Ring);
             config.emitRadius     = 1.35f;
+            config.coneAngleDeg   = 25.0f;
+            config.boxHeight      = 0.4f;
             config.baseVelocity   = glm::vec3(0.0f, 0.0f, 0.6f);
             config.velocitySpread = 0.8f;
             config.gravityZ       = 0.0f;
@@ -330,14 +524,20 @@ void VFXSystem::applyPreset(VFXPresetId preset, bool preserveCount) {
             config.endSize        = 0.015f;
             config.minLife        = 1.2f;
             config.maxLife        = 3.0f;
-            config.colorStart     = glm::vec3(0.32f, 0.85f, 1.00f);
-            config.colorEnd       = glm::vec3(0.72f, 0.20f, 1.00f);
+            config.colorStart     = glm::vec3(0.32f, 0.88f, 1.00f);
+            config.colorMid       = glm::vec3(0.45f, 0.45f, 1.00f);
+            config.colorEnd       = glm::vec3(0.76f, 0.18f, 1.00f);
             config.hdrBloomBoost  = 3.6f;
+            config.rotationSpeed  = 3.0f;
+            config.blendMode      = static_cast<int>(VFXBlendMode::Additive);
             break;
 
         case VFXPresetId::HeavySmoke:
             config.particleCount  = 6000;
+            config.emitterShape   = static_cast<int>(VFXEmitterShape::Cone);
             config.emitRadius     = 0.65f;
+            config.coneAngleDeg   = 32.0f;
+            config.boxHeight      = 0.6f;
             config.baseVelocity   = glm::vec3(0.25f, 0.0f, 1.4f);
             config.velocitySpread = 0.65f;
             config.gravityZ       = 0.35f;
@@ -349,14 +549,20 @@ void VFXSystem::applyPreset(VFXPresetId preset, bool preserveCount) {
             config.endSize        = 0.55f;
             config.minLife        = 1.8f;
             config.maxLife        = 4.2f;
-            config.colorStart     = glm::vec3(0.28f, 0.30f, 0.34f);
+            config.colorStart     = glm::vec3(0.32f, 0.34f, 0.38f);
+            config.colorMid       = glm::vec3(0.20f, 0.21f, 0.24f);
             config.colorEnd       = glm::vec3(0.08f, 0.09f, 0.11f);
-            config.hdrBloomBoost  = 0.65f;
+            config.hdrBloomBoost  = 0.90f;
+            config.rotationSpeed  = 0.65f;
+            config.blendMode      = static_cast<int>(VFXBlendMode::AlphaBlend); // [FIX-35] True dark volumetric smoke!
             break;
 
         case VFXPresetId::CyberSnow:
             config.particleCount  = 20000;
+            config.emitterShape   = static_cast<int>(VFXEmitterShape::Box);
             config.emitRadius     = 5.5f;
+            config.coneAngleDeg   = 25.0f;
+            config.boxHeight      = 3.5f;
             config.baseVelocity   = glm::vec3(0.3f, 0.15f, -1.2f);
             config.velocitySpread = 0.45f;
             config.gravityZ       = -0.5f;
@@ -368,9 +574,12 @@ void VFXSystem::applyPreset(VFXPresetId preset, bool preserveCount) {
             config.endSize        = 0.030f;
             config.minLife        = 2.2f;
             config.maxLife        = 5.0f;
-            config.colorStart     = glm::vec3(0.72f, 0.90f, 1.00f);
+            config.colorStart     = glm::vec3(0.76f, 0.92f, 1.00f);
+            config.colorMid       = glm::vec3(0.48f, 0.75f, 1.00f);
             config.colorEnd       = glm::vec3(0.22f, 0.52f, 0.95f);
             config.hdrBloomBoost  = 1.8f;
+            config.rotationSpeed  = 1.1f;
+            config.blendMode      = static_cast<int>(VFXBlendMode::Additive);
             break;
     }
 
@@ -394,6 +603,103 @@ void VFXSystem::triggerBurst(const std::string& presetName, const glm::vec3& wor
     config.particleCount = std::clamp(count, 256u, MAX_VFX_PARTICLES);
     config.enabled       = true;
     pendingBurst         = true;
+}
+
+bool VFXSystem::savePresetToFile(const std::string& filepath) const {
+    std::error_code ec;
+    std::filesystem::path p(filepath);
+    if (p.has_parent_path()) {
+        std::filesystem::create_directories(p.parent_path(), ec);
+    }
+    std::ofstream out(filepath, std::ios::trunc);
+    if (!out.is_open()) return false;
+
+    out << "# COGENT Engine Custom VFX Preset (.cvfx v1)\n";
+    out << "particleCount=" << config.particleCount << "\n";
+    out << "emitterShape=" << config.emitterShape << "\n";
+    out << "emitRadius=" << config.emitRadius << "\n";
+    out << "coneAngleDeg=" << config.coneAngleDeg << "\n";
+    out << "boxHeight=" << config.boxHeight << "\n";
+    out << "baseVelocity=" << config.baseVelocity.x << " " << config.baseVelocity.y << " " << config.baseVelocity.z << "\n";
+    out << "velocitySpread=" << config.velocitySpread << "\n";
+    out << "gravityZ=" << config.gravityZ << "\n";
+    out << "drag=" << config.drag << "\n";
+    out << "swirlStrength=" << config.swirlStrength << "\n";
+    out << "turbulence=" << config.turbulence << "\n";
+    out << "floorBounce=" << config.floorBounce << "\n";
+    out << "floorZ=" << config.floorZ << "\n";
+    out << "startSize=" << config.startSize << "\n";
+    out << "endSize=" << config.endSize << "\n";
+    out << "minLife=" << config.minLife << "\n";
+    out << "maxLife=" << config.maxLife << "\n";
+    out << "colorStart=" << config.colorStart.r << " " << config.colorStart.g << " " << config.colorStart.b << "\n";
+    out << "colorMid=" << config.colorMid.r << " " << config.colorMid.g << " " << config.colorMid.b << "\n";
+    out << "colorEnd=" << config.colorEnd.r << " " << config.colorEnd.g << " " << config.colorEnd.b << "\n";
+    out << "hdrBloomBoost=" << config.hdrBloomBoost << "\n";
+    out << "rotationSpeed=" << config.rotationSpeed << "\n";
+    out << "blendMode=" << config.blendMode << "\n";
+    out << "depthTest=" << (config.depthTest ? 1 : 0) << "\n";
+    out << "softDepthFade=" << config.softDepthFade << "\n";
+    out << "flipbookCols=" << config.flipbookCols << "\n";
+    out << "flipbookRows=" << config.flipbookRows << "\n";
+    out << "flipbookSpeed=" << config.flipbookSpeed << "\n";
+    out << "customTexturePath=" << config.customTexturePath << "\n";
+    return out.good();
+}
+
+bool VFXSystem::loadPresetFromFile(const std::string& filepath) {
+    std::ifstream in(filepath);
+    if (!in.is_open()) return false;
+
+    std::string pendingTex;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        std::string val = line.substr(eq + 1);
+        std::istringstream ss(val);
+
+        if      (key == "particleCount")  { uint32_t v = 8192; ss >> v; config.particleCount = std::clamp(v, 256u, MAX_VFX_PARTICLES); }
+        else if (key == "emitterShape")   { int v = 0; ss >> v; config.emitterShape = std::clamp(v, 0, 4); }
+        else if (key == "emitRadius")     { ss >> config.emitRadius; }
+        else if (key == "coneAngleDeg")   { ss >> config.coneAngleDeg; }
+        else if (key == "boxHeight")      { ss >> config.boxHeight; }
+        else if (key == "baseVelocity")   { ss >> config.baseVelocity.x >> config.baseVelocity.y >> config.baseVelocity.z; }
+        else if (key == "velocitySpread") { ss >> config.velocitySpread; }
+        else if (key == "gravityZ")       { ss >> config.gravityZ; }
+        else if (key == "drag")           { ss >> config.drag; }
+        else if (key == "swirlStrength")  { ss >> config.swirlStrength; }
+        else if (key == "turbulence")     { ss >> config.turbulence; }
+        else if (key == "floorBounce")    { ss >> config.floorBounce; }
+        else if (key == "floorZ")         { ss >> config.floorZ; }
+        else if (key == "startSize")      { ss >> config.startSize; }
+        else if (key == "endSize")        { ss >> config.endSize; }
+        else if (key == "minLife")        { ss >> config.minLife; }
+        else if (key == "maxLife")        { ss >> config.maxLife; }
+        else if (key == "colorStart")     { ss >> config.colorStart.r >> config.colorStart.g >> config.colorStart.b; }
+        else if (key == "colorMid")       { ss >> config.colorMid.r >> config.colorMid.g >> config.colorMid.b; }
+        else if (key == "colorEnd")       { ss >> config.colorEnd.r >> config.colorEnd.g >> config.colorEnd.b; }
+        else if (key == "hdrBloomBoost")  { ss >> config.hdrBloomBoost; }
+        else if (key == "rotationSpeed")  { ss >> config.rotationSpeed; }
+        else if (key == "blendMode")      { int v = 0; ss >> v; config.blendMode = std::clamp(v, 0, 1); }
+        else if (key == "depthTest")      { int v = 1; ss >> v; config.depthTest = (v != 0); }
+        else if (key == "softDepthFade")  { ss >> config.softDepthFade; }
+        else if (key == "flipbookCols")   { int v = 1; ss >> v; config.flipbookCols = std::clamp(v, 1, 16); }
+        else if (key == "flipbookRows")   { int v = 1; ss >> v; config.flipbookRows = std::clamp(v, 1, 16); }
+        else if (key == "flipbookSpeed")  { ss >> config.flipbookSpeed; }
+        else if (key == "customTexturePath") { pendingTex = val; }
+    }
+
+    if (!pendingTex.empty()) {
+        loadCustomTexture(pendingTex);
+    } else {
+        clearCustomTexture();
+    }
+    config.enabled = true;
+    pendingBurst = true;
+    return true;
 }
 
 void VFXSystem::dispatchCompute(VkCommandBuffer cmd, float deltaTime, float elapsedTime) {
@@ -427,6 +733,12 @@ void VFXSystem::dispatchCompute(VkCommandBuffer cmd, float deltaTime, float elap
     pc.colorStart      = glm::vec4(config.colorStart * config.hdrBloomBoost, config.minLife);
     pc.colorEnd        = glm::vec4(config.colorEnd * config.hdrBloomBoost, config.maxLife);
     pc.extra           = glm::vec4(config.turbulence, pendingBurst ? 1.0f : 0.0f, config.floorBounce, config.floorZ);
+    pc.shapeExtra      = glm::vec4(
+        static_cast<float>(std::clamp(config.emitterShape, 0, 4)),
+        glm::radians(std::clamp(config.coneAngleDeg, 2.0f, 85.0f)),
+        std::max(0.05f, config.boxHeight),
+        0.0f
+    );
     pendingBurst       = false;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
@@ -453,14 +765,40 @@ void VFXSystem::dispatchCompute(VkCommandBuffer cmd, float deltaTime, float elap
 }
 
 void VFXSystem::render(VkCommandBuffer cmd, VkDescriptorSet cameraDescriptorSet) {
-    if (!initialized || !config.enabled || config.particleCount == 0 || graphicsPipeline == VK_NULL_HANDLE) return;
+    VkPipeline activePipe = (config.blendMode == static_cast<int>(VFXBlendMode::AlphaBlend))
+        ? alphaBlendPipeline
+        : additivePipeline;
+    if (!initialized || !config.enabled || config.particleCount == 0 || activePipe == VK_NULL_HANDLE) return;
 
     uint32_t activeCount = std::min(config.particleCount, MAX_VFX_PARTICLES);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipe);
     VkDescriptorSet sets[2] = { cameraDescriptorSet, vfxDescriptorSet };
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipelineLayout, 0, 2, sets, 0, nullptr);
 
-    // Single instanced draw call for up to 65,536 HDR billboards!
+    VFXRenderPushConstants rpc{};
+    rpc.flipbookAndFlags = glm::vec4(
+        static_cast<float>(std::clamp(config.flipbookCols, 1, 16)),
+        static_cast<float>(std::clamp(config.flipbookRows, 1, 16)),
+        hasCustomTexture() ? 1.0f : 0.0f,
+        static_cast<float>(std::clamp(config.blendMode, 0, 1))
+    );
+    rpc.midColorAndRot = glm::vec4(config.colorMid * config.hdrBloomBoost, config.rotationSpeed);
+    rpc.depthSoftness  = glm::vec4(
+        config.depthTest ? 1.0f : 0.0f,
+        std::max(0.0f, config.softDepthFade),
+        std::max(0.05f, config.flipbookSpeed),
+        1.0f
+    );
+    vkCmdPushConstants(
+        cmd,
+        graphicsPipelineLayout,
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        0,
+        sizeof(VFXRenderPushConstants),
+        &rpc
+    );
+
+    // Single instanced draw call for up to 65,536 depth-tested HDR/Alpha-Blended billboards!
     vkCmdDraw(cmd, 6, activeCount, 0, 0);
 }
 

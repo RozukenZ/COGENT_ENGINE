@@ -22,6 +22,8 @@ layout(push_constant) uniform VFXPush {
     vec4 colorStart;      // rgb = HDR start color, a = minLife
     vec4 colorEnd;        // rgb = HDR end color, a = maxLife
     vec4 extra;           // x = turbulence, y = burstFlag, z = floorBounce, w = floorZ
+    // [FIX-35] 128-byte aligned shape parameters: x=shape(0=Sphere,1=Point,2=Cone,3=Box,4=Ring), y=coneAngleRad, z=boxHeight, w=unused
+    vec4 shapeExtra;
 } pc;
 
 // Fast GPU PCG hash -> [0, 1)
@@ -62,8 +64,49 @@ void main() {
 
     bool shouldRespawn = (p.posLife.w <= 0.0) || (p.params.w < 0.5) || (pc.extra.y > 0.5);
     if (shouldRespawn) {
-        vec3 offset = randSphere(seed) * max(0.02, pc.shapeSize.x);
-        vec3 jitter = randSphere(seed) * pc.spawnVelocity.w;
+        // [OLD CODE] vec3 offset = randSphere(seed) * max(0.02, pc.shapeSize.x);
+        // [OLD CODE] vec3 jitter = randSphere(seed) * pc.spawnVelocity.w;
+        int shapeMode = int(pc.shapeExtra.x + 0.5);
+        float radius  = max(0.02, pc.shapeSize.x);
+        vec3 offset   = vec3(0.0);
+        vec3 velSpawn = pc.spawnVelocity.xyz;
+
+        if (shapeMode == 1) {
+            // Point emitter
+            offset = vec3(0.0);
+            velSpawn += randSphere(seed) * pc.spawnVelocity.w;
+        } else if (shapeMode == 2) {
+            // Cone emitter around +Z with half-angle = shapeExtra.y
+            float theta   = rand01(seed) * 6.2831853;
+            float diskR   = sqrt(rand01(seed)) * radius * 0.25;
+            offset        = vec3(cos(theta) * diskR, sin(theta) * diskR, 0.0);
+            float coneRad = clamp(pc.shapeExtra.y, 0.02, 1.50);
+            float cosA    = mix(cos(coneRad), 1.0, rand01(seed));
+            float sinA    = sqrt(max(0.0, 1.0 - cosA * cosA));
+            float phi     = rand01(seed) * 6.2831853;
+            vec3 coneDir  = vec3(sinA * cos(phi), sinA * sin(phi), cosA);
+            float spd     = max(0.25, length(pc.spawnVelocity.xyz)) + rand01(seed) * pc.spawnVelocity.w;
+            velSpawn      = coneDir * spd;
+        } else if (shapeMode == 3) {
+            // Box emitter (XY = +-radius, Z = +-0.5*boxHeight)
+            float boxH = max(0.05, pc.shapeExtra.z);
+            offset = vec3(
+                (rand01(seed) * 2.0 - 1.0) * radius,
+                (rand01(seed) * 2.0 - 1.0) * radius,
+                (rand01(seed) * 2.0 - 1.0) * (boxH * 0.5)
+            );
+            velSpawn += randSphere(seed) * pc.spawnVelocity.w;
+        } else if (shapeMode == 4) {
+            // Ring / Portal perimeter emitter
+            float theta = rand01(seed) * 6.2831853;
+            float rJitter = radius * (0.92 + 0.16 * rand01(seed));
+            offset = vec3(cos(theta) * rJitter, sin(theta) * rJitter, (rand01(seed) - 0.5) * 0.14);
+            velSpawn += randSphere(seed) * pc.spawnVelocity.w;
+        } else {
+            // 0 = Sphere volume emitter (default)
+            offset = randSphere(seed) * radius;
+            velSpawn += randSphere(seed) * pc.spawnVelocity.w;
+        }
 
         float minL = max(0.15, pc.colorStart.a);
         float maxL = max(minL + 0.05, pc.colorEnd.a);
@@ -72,7 +115,7 @@ void main() {
         float initialPhase = (pc.extra.y > 0.5) ? (0.85 + 0.15 * rand01(seed)) : rand01(seed);
 
         p.posLife    = vec4(pc.emitterPosCount.xyz + offset, maxLife * initialPhase);
-        p.velMaxLife = vec4(pc.spawnVelocity.xyz + jitter, maxLife);
+        p.velMaxLife = vec4(velSpawn, maxLife);
         p.colorStart = vec4(pc.colorStart.rgb, pc.shapeSize.y);
         p.colorEnd   = vec4(pc.colorEnd.rgb, pc.shapeSize.z);
         p.params     = vec4(rand01(seed) * 6.2831853, pc.emitterParams.w, 1.0 - initialPhase, 1.0);

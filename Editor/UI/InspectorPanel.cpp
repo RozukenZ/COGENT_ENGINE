@@ -4,6 +4,7 @@
 
 #include "../EditorUI.hpp"
 #include "../../Animation/AnimatorController.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -837,54 +838,101 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             Cogent::UI::ComponentCardEnd();
         }
 
-        // --- 12. VFX PARTICLE EMITTER CARD (Fix-12: Per-Actor GPU Compute VFX!) ---
+        // --- 12. VFX PARTICLE EMITTER CARD (Fix-12 / Fix-35: Per-Actor Custom Sprite + Dual Blend GPU VFX!) ---
         if (curObj.vfx.enabled) {
             if (Cogent::UI::ComponentCardBegin("CompVFX", Icons::Sparkle, "VFX Particle Emitter", &curObj.vfx.enabled, nullptr, true)) {
+                auto markVfxDirty = [&]() {
+                    curObj.vfx.dirty = true;
+                    sceneDirty = true;
+                };
                 if (Cogent::UI::BeginPropertyTable("##VfxCompTbl")) {
                     const char* presets[5] = { "Gold Sparks", "Ember Fire", "Arcane Portal", "Heavy Smoke", "Cyber Snow" };
                     Cogent::UI::PropertyRow("Preset");
                     if (ImGui::Combo("##VfxPre", &curObj.vfx.presetId, presets, 5)) {
                         if (curObj.vfx.presetId == 0) {
-                            curObj.vfx.startColor = {1.00f, 0.84f, 0.32f}; curObj.vfx.endColor = {0.92f, 0.36f, 0.08f};
+                            curObj.vfx.emitterShape = 0; curObj.vfx.blendMode = 0;
+                            curObj.vfx.startColor = {1.00f, 0.90f, 0.44f}; curObj.vfx.midColor = {1.00f, 0.64f, 0.16f}; curObj.vfx.endColor = {0.95f, 0.32f, 0.06f};
                             curObj.vfx.gravityZ = -6.2f; curObj.vfx.swirlStrength = 2.6f; curObj.vfx.startSize = 0.065f;
                         } else if (curObj.vfx.presetId == 1) {
-                            curObj.vfx.startColor = {1.00f, 0.45f, 0.08f}; curObj.vfx.endColor = {0.55f, 0.06f, 0.02f};
+                            curObj.vfx.emitterShape = 2; curObj.vfx.blendMode = 0;
+                            curObj.vfx.startColor = {1.00f, 0.72f, 0.22f}; curObj.vfx.midColor = {1.00f, 0.34f, 0.06f}; curObj.vfx.endColor = {0.55f, 0.05f, 0.02f};
                             curObj.vfx.gravityZ = 2.8f; curObj.vfx.swirlStrength = 1.4f; curObj.vfx.startSize = 0.095f;
                         } else if (curObj.vfx.presetId == 2) {
-                            curObj.vfx.startColor = {0.35f, 0.82f, 1.00f}; curObj.vfx.endColor = {0.58f, 0.16f, 0.96f};
+                            curObj.vfx.emitterShape = 4; curObj.vfx.blendMode = 0;
+                            curObj.vfx.startColor = {0.32f, 0.88f, 1.00f}; curObj.vfx.midColor = {0.45f, 0.45f, 1.00f}; curObj.vfx.endColor = {0.76f, 0.18f, 1.00f};
                             curObj.vfx.gravityZ = 0.0f; curObj.vfx.swirlStrength = 5.5f; curObj.vfx.startSize = 0.075f;
                         } else if (curObj.vfx.presetId == 3) {
-                            curObj.vfx.startColor = {0.42f, 0.44f, 0.48f}; curObj.vfx.endColor = {0.12f, 0.13f, 0.15f};
-                            curObj.vfx.gravityZ = 1.4f; curObj.vfx.swirlStrength = 0.9f; curObj.vfx.startSize = 0.16f;
+                            curObj.vfx.emitterShape = 2; curObj.vfx.blendMode = 1;
+                            curObj.vfx.startColor = {0.32f, 0.34f, 0.38f}; curObj.vfx.midColor = {0.20f, 0.21f, 0.24f}; curObj.vfx.endColor = {0.08f, 0.09f, 0.11f};
+                            curObj.vfx.gravityZ = 1.4f; curObj.vfx.swirlStrength = 0.9f; curObj.vfx.startSize = 0.18f;
                         } else {
-                            curObj.vfx.startColor = {0.82f, 0.94f, 1.00f}; curObj.vfx.endColor = {0.45f, 0.72f, 0.98f};
+                            curObj.vfx.emitterShape = 3; curObj.vfx.blendMode = 0;
+                            curObj.vfx.startColor = {0.76f, 0.92f, 1.00f}; curObj.vfx.midColor = {0.48f, 0.75f, 1.00f}; curObj.vfx.endColor = {0.22f, 0.52f, 0.95f};
                             curObj.vfx.gravityZ = -1.6f; curObj.vfx.swirlStrength = 1.1f; curObj.vfx.startSize = 0.055f;
                         }
                         curObj.vfx.burstRequested = true;
-                        sceneDirty = true;
+                        markVfxDirty();
+                    }
+                    Cogent::UI::PropertyRow("Blend Mode");
+                    const char* blendOpts[2] = { "Additive HDR", "Alpha Blend" };
+                    if (ImGui::Combo("##VfxBld", &curObj.vfx.blendMode, blendOpts, 2)) markVfxDirty();
+                    Cogent::UI::PropertyRow("Shape");
+                    const char* shapeOpts[5] = { "Sphere", "Point", "Cone", "Box", "Ring" };
+                    if (ImGui::Combo("##VfxShp", &curObj.vfx.emitterShape, shapeOpts, 5)) markVfxDirty();
+                    Cogent::UI::PropertyRow("Sprite Image");
+                    std::string spLbl = curObj.vfx.customTexturePath.empty()
+                        ? "(Procedural Glow)"
+                        : std::filesystem::path(curObj.vfx.customTexturePath).filename().string();
+                    ImGui::TextColored(curObj.vfx.customTexturePath.empty() ? C::TextSecondary : C::GoldHover, "%s", spLbl.c_str());
+                    Cogent::UI::PropertyRow("Depth Test");
+                    if (Cogent::UI::ToggleSwitch("##VfxDep", &curObj.vfx.depthTest)) markVfxDirty();
+                    Cogent::UI::PropertyRow("Flipbook C/R");
+                    if (ImGui::DragInt2("##VfxFb", &curObj.vfx.flipbookCols, 0.2f, 1, 16)) {
+                        curObj.vfx.flipbookCols = std::clamp(curObj.vfx.flipbookCols, 1, 16);
+                        curObj.vfx.flipbookRows = std::clamp(curObj.vfx.flipbookRows, 1, 16);
+                        markVfxDirty();
                     }
                     Cogent::UI::PropertyRow("Preview Edit");
-                    if (Cogent::UI::ToggleSwitch("##VfxPrev", &curObj.vfx.previewInEditor)) sceneDirty = true;
+                    if (Cogent::UI::ToggleSwitch("##VfxPrev", &curObj.vfx.previewInEditor)) markVfxDirty();
                     Cogent::UI::PropertyRow("Particles");
-                    if (Cogent::UI::GoldSliderInt("##VfxCnt", &curObj.vfx.particleCount, 256, 32768)) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderInt("##VfxCnt", &curObj.vfx.particleCount, 256, 65536)) markVfxDirty();
                     Cogent::UI::PropertyRow("Emit Radius");
-                    if (Cogent::UI::GoldSliderFloat("##VfxRad", &curObj.vfx.emitRadius, 0.05f, 4.0f, "%.2f m")) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderFloat("##VfxRad", &curObj.vfx.emitRadius, 0.05f, 4.0f, "%.2f m")) markVfxDirty();
                     Cogent::UI::PropertyRow("Spread");
-                    if (Cogent::UI::GoldSliderFloat("##VfxSpr", &curObj.vfx.velocitySpread, 0.1f, 10.0f, "%.1f")) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderFloat("##VfxSpr", &curObj.vfx.velocitySpread, 0.1f, 10.0f, "%.1f")) markVfxDirty();
                     Cogent::UI::PropertyRow("Gravity Z");
-                    if (Cogent::UI::GoldSliderFloat("##VfxGrv", &curObj.vfx.gravityZ, -15.0f, 10.0f, "%.1f")) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderFloat("##VfxGrv", &curObj.vfx.gravityZ, -15.0f, 10.0f, "%.1f")) markVfxDirty();
                     Cogent::UI::PropertyRow("Swirl");
-                    if (Cogent::UI::GoldSliderFloat("##VfxSwl", &curObj.vfx.swirlStrength, 0.0f, 8.0f, "%.1f")) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderFloat("##VfxSwl", &curObj.vfx.swirlStrength, 0.0f, 8.0f, "%.1f")) markVfxDirty();
                     Cogent::UI::PropertyRow("Start Size");
-                    if (Cogent::UI::GoldSliderFloat("##VfxSSz", &curObj.vfx.startSize, 0.01f, 0.35f, "%.3f")) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderFloat("##VfxSSz", &curObj.vfx.startSize, 0.01f, 0.65f, "%.3f")) markVfxDirty();
+                    Cogent::UI::PropertyRow("Spin Speed");
+                    if (Cogent::UI::GoldSliderFloat("##VfxRot", &curObj.vfx.rotationSpeed, -8.0f, 8.0f, "%.1f")) markVfxDirty();
                     Cogent::UI::PropertyRow("Start Color");
-                    if (ImGui::ColorEdit3("##VfxSC", glm::value_ptr(curObj.vfx.startColor), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    if (ImGui::ColorEdit3("##VfxSC", glm::value_ptr(curObj.vfx.startColor), ImGuiColorEditFlags_NoInputs)) markVfxDirty();
+                    Cogent::UI::PropertyRow("Mid Color");
+                    if (ImGui::ColorEdit3("##VfxMC", glm::value_ptr(curObj.vfx.midColor), ImGuiColorEditFlags_NoInputs)) markVfxDirty();
                     Cogent::UI::PropertyRow("End Color");
-                    if (ImGui::ColorEdit3("##VfxEC", glm::value_ptr(curObj.vfx.endColor), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    if (ImGui::ColorEdit3("##VfxEC", glm::value_ptr(curObj.vfx.endColor), ImGuiColorEditFlags_NoInputs)) markVfxDirty();
                     Cogent::UI::PropertyRow("HDR Bloom");
-                    if (Cogent::UI::GoldSliderFloat("##VfxBlm", &curObj.vfx.hdrBloomBoost, 0.5f, 6.0f, "%.1fx")) sceneDirty = true;
+                    if (Cogent::UI::GoldSliderFloat("##VfxBlm", &curObj.vfx.hdrBloomBoost, 0.5f, 6.0f, "%.1fx")) markVfxDirty();
                     Cogent::UI::EndPropertyTable();
                 }
+                float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                if (Cogent::UI::SecondaryButton("Import PNG...", ImVec2(halfW, 22.0f))) {
+                    std::string picked = Cogent::Platform::PickImageFileNative(L"Import Particle Sprite Image");
+                    if (!picked.empty()) {
+                        curObj.vfx.customTexturePath = picked;
+                        curObj.vfx.burstRequested = true;
+                        markVfxDirty();
+                    }
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::SecondaryButton("Clear Image", ImVec2(halfW, 22.0f))) {
+                    curObj.vfx.customTexturePath.clear();
+                    markVfxDirty();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
                 if (Cogent::UI::OutlineButton("Trigger Particle Burst", ImVec2(-FLT_MIN, 24.0f), true)) {
                     curObj.vfx.burstRequested = true;
                 }
