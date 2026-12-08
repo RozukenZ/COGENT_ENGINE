@@ -126,7 +126,12 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     Cogent::Resources::AssetRegistry* assetRegistry,
     const std::function<void(const std::string&, const std::string&, int)>& onToast,
     int* skeletonViewMode,
-    bool embedded)
+    bool embedded,
+    VkDescriptorSet sceneTexture,
+    Camera* camera,
+    ImVec2 sceneViewportSize,
+    bool* showGrid,
+    int* viewportShadingMode)
 {
     SkeletonPanelActions actions{};
     if (!embedded && (!pOpen || !*pOpen)) return actions;
@@ -296,7 +301,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     }
 
     // =========================================================================
-    // 2. CENTER PANE: 3D GOLD SKELETON PREVIEW VIEWPORT (Ref #9)
+    // 2. CENTER PANE: LIVE 3D VULKAN MODEL + SKELETON PREVIEW VIEWPORT (Fix-39!)
     // =========================================================================
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
     ImGui::BeginChild("##SkelImpViewport", ImVec2(midW, totalH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -313,144 +318,228 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
             C::ToU32(C::Hex(0x111318)), C::ToU32(C::Hex(0x111318)),
             C::ToU32(C::BgCanvas), C::ToU32(C::BgCanvas));
 
-        // Orbit & Zoom Interaction
-        bool vpHov = ImGui::IsWindowHovered();
+        const bool useLiveVulkan3D = (sceneTexture != VK_NULL_HANDLE && camera != nullptr);
+        const float toolbarW = 226.0f;
+        ImVec2 tbMin(vMax.x - toolbarW - 8.0f, vMin.y + 8.0f);
+        ImVec2 tbMax(vMax.x - 8.0f, vMin.y + 34.0f);
         ImGuiIO& io = ImGui::GetIO();
-        if (vpHov) {
-            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
-                m_camYawDeg   += io.MouseDelta.x * 0.45f;
-                m_camPitchDeg  = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.35f, -55.0f, 65.0f);
-            }
-            if (std::abs(io.MouseWheel) > 0.001f) {
-                m_camDistance = std::clamp(m_camDistance - io.MouseWheel * 0.25f, 1.4f, 8.0f);
-            }
-        }
+        bool overToolbar = (io.MousePos.x >= tbMin.x && io.MousePos.x <= tbMax.x &&
+                            io.MousePos.y >= tbMin.y && io.MousePos.y <= tbMax.y);
+        bool vpHov = ImGui::IsWindowHovered() && !overToolbar;
 
-        // Camera Matrices (Z-Up)
-        float yawRad   = glm::radians(m_camYawDeg);
-        float pitchRad = glm::radians(m_camPitchDeg);
-        glm::vec3 target(0.0f, 0.0f, 0.92f);
-        glm::vec3 camPos = target + glm::vec3(
-            std::cos(pitchRad) * std::sin(yawRad) * m_camDistance,
-            -std::cos(pitchRad) * std::cos(yawRad) * m_camDistance,
-            std::sin(pitchRad) * m_camDistance
-        );
-        glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0.0f, 0.0f, 1.0f));
-        glm::mat4 proj = glm::perspective(glm::radians(42.0f), vSz.x / std::max(1.0f, vSz.y), 0.1f, 50.0f);
-        glm::mat4 vpMat = proj * view;
-
-        // 3D Floor Grid
-        if (m_showFloorGrid) {
-            for (int g = -5; g <= 5; ++g) {
-                float fg = static_cast<float>(g) * 0.45f;
-                ImVec2 a, b, c, d;
-                ImU32 col = (g == 0) ? C::ToU32(C::BorderDefault) : C::ToU32(C::BorderSubtle);
-                if (ProjectPoint3D({ fg, -2.25f, 0.0f }, vpMat, vMin, vSz, a) &&
-                    ProjectPoint3D({ fg,  2.25f, 0.0f }, vpMat, vMin, vSz, b)) {
-                    dl->AddLine(a, b, col, 1.0f);
-                }
-                if (ProjectPoint3D({ -2.25f, fg, 0.0f }, vpMat, vMin, vSz, c) &&
-                    ProjectPoint3D({  2.25f, fg, 0.0f }, vpMat, vMin, vSz, d)) {
-                    dl->AddLine(c, d, col, 1.0f);
-                }
+        // Resolve focus target for live 3D camera orbiting around the active character / model
+        glm::vec3 actorFocus(0.0f, 0.0f, 0.95f);
+        int focusActorIdx = (activeRootIdx >= 0) ? activeRootIdx
+                          : ((selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) ? selectedObjectIndex : -1);
+        if (focusActorIdx >= 0) {
+            const auto& fo = gameObjects[focusActorIdx];
+            actorFocus = glm::vec3(fo.model[3]) + glm::vec3(0.0f, 0.0f, 0.92f);
+            if (!fo.name.empty()) {
+                m_inspectedAssetName = fo.name;
             }
         }
 
-        // Apply selected bone rotation offset visually for preview
-        std::vector<glm::vec3> posedPos(bones.size());
-        float pulse = 0.012f * std::sin(static_cast<float>(ImGui::GetTime()) * 2.2f);
-        for (size_t i = 0; i < bones.size(); ++i) {
-            glm::vec3 p = bones[i].pos * m_importScale;
-            if (static_cast<int>(i) == m_selectedBoneIdx) {
-                p += glm::vec3(m_boneRotOffset[0], m_boneRotOffset[1], m_boneRotOffset[2]) * 0.002f;
-            }
-            if (bones[i].springBone) p.x += pulse * 2.2f;
-            posedPos[i] = p;
-        }
+        glm::mat4 view(1.0f);
+        glm::mat4 proj(1.0f);
+        ImVec2 uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
 
-        // Translucent Charcoal Silhouette Mesh Overlay (Ref #9!)
-        if (m_showMeshOverlay && bones.size() >= 6) {
-            for (size_t i = 1; i < std::min<size_t>(bones.size(), 23); ++i) {
-                int par = bones[i].parentIdx;
-                if (par < 0 || par >= static_cast<int>(posedPos.size())) continue;
-                ImVec2 pa, pb;
-                if (ProjectPoint3D(posedPos[par], vpMat, vMin, vSz, pa) &&
-                    ProjectPoint3D(posedPos[i],   vpMat, vMin, vSz, pb)) {
-                    dl->AddLine(pa, pb, C::ToU32(C::Hex(0x2A2E35, 0.50f)), 18.0f);
+        if (useLiveVulkan3D) {
+            // [FIX-39] Live 3D Vulkan Model Viewport (aspect-preserving centered crop -> zero distortion!)
+            float sceneW = std::max(1.0f, sceneViewportSize.x);
+            float sceneH = std::max(1.0f, sceneViewportSize.y);
+            float sceneAspect = sceneW / sceneH;
+            float vpAspect    = vSz.x / std::max(1.0f, vSz.y);
+
+            if (sceneAspect > vpAspect && sceneAspect > 0.01f) {
+                float keep = vpAspect / sceneAspect;
+                uv0.x = 0.5f - keep * 0.5f;
+                uv1.x = 0.5f + keep * 0.5f;
+            } else if (vpAspect > sceneAspect && vpAspect > 0.01f) {
+                float keep = sceneAspect / vpAspect;
+                uv0.y = 0.5f - keep * 0.5f;
+                uv1.y = 0.5f + keep * 0.5f;
+            }
+
+            dl->AddImage((ImTextureID)sceneTexture, vMin, vMax, uv0, uv1);
+
+            // Live 3D Orbit (LMB/RMB drag), Pan (MMB drag), Zoom (Wheel)
+            if (vpHov) {
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
+                    float dist = std::clamp(glm::length(camera->position - actorFocus), 0.7f, 18.0f);
+                    camera->processMouseMovement(io.MouseDelta.x * 1.4f, -io.MouseDelta.y * 1.4f);
+                    camera->Focus(actorFocus, dist);
+                }
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+                    camera->processPan(io.MouseDelta.x, io.MouseDelta.y);
+                }
+                if (std::abs(io.MouseWheel) > 0.001f) {
+                    camera->processScroll(io.MouseWheel * 0.65f);
                 }
             }
-            // Head silhouette sphere
-            if (bones.size() > 5) {
-                ImVec2 hp;
-                if (ProjectPoint3D(posedPos[5], vpMat, vMin, vSz, hp)) {
-                    dl->AddCircleFilled(hp, 20.0f * (3.4f / m_camDistance), C::ToU32(C::Hex(0x1C1F24, 0.85f)), 24);
-                    dl->AddCircle(hp, 20.0f * (3.4f / m_camDistance), C::ToU32(C::BorderDefault), 24, 1.2f);
-                }
-            }
-        }
 
-        // Luminous Metallic Gold 3D Bone Hierarchy + Clickable Joints (Ref #9!)
-        if (m_showBonesOverlay) {
-            for (int i = 0; i < static_cast<int>(bones.size()); ++i) {
-                if (m_boneHidden[i % 256]) continue;
-                int par = bones[i].parentIdx;
-                ImVec2 pb;
-                if (!ProjectPoint3D(posedPos[i], vpMat, vMin, vSz, pb)) continue;
+            view = camera->getViewMatrix();
+            proj = camera->getProjectionMatrix(sceneAspect);
+            glm::mat4 vpMat = proj * view;
 
-                if (par >= 0 && par < static_cast<int>(bones.size()) && !m_boneHidden[par % 256]) {
-                    ImVec2 pa;
-                    if (ProjectPoint3D(posedPos[par], vpMat, vMin, vSz, pa)) {
-                        bool isSelBone = (i == m_selectedBoneIdx || par == m_selectedBoneIdx);
-                        ImVec2 dir(pb.x - pa.x, pb.y - pa.y);
-                        float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-                        if (len > 4.0f) {
-                            ImVec2 n(-dir.y / len, dir.x / len);
-                            float w = isSelBone ? 6.0f : 4.2f;
-                            ImVec2 mid(pa.x + dir.x * 0.22f, pa.y + dir.y * 0.22f);
-                            ImVec2 q[4] = {
-                                pa,
-                                ImVec2(mid.x + n.x * w, mid.y + n.y * w),
-                                pb,
-                                ImVec2(mid.x - n.x * w, mid.y - n.y * w)
-                            };
-                            dl->AddConvexPolyFilled(q, 4, C::ToU32(isSelBone ? C::GoldHover : C::Hex(0xD4AF37, 0.72f)));
-                            dl->AddPolyline(q, 4, C::ToU32(isSelBone ? C::TextPrimary : C::GoldPrimary), ImDrawFlags_Closed, 1.1f);
+            auto projectLiveWorld = [&](const glm::vec3& wp, ImVec2& outScreen) -> bool {
+                glm::vec4 clip = vpMat * glm::vec4(wp, 1.0f);
+                if (clip.w <= 0.05f) return false;
+                glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                float tx = ndc.x * 0.5f + 0.5f;
+                float ty = ndc.y * 0.5f + 0.5f; // Vulkan proj already has proj[1][1] *= -1
+                float du = std::max(0.001f, uv1.x - uv0.x);
+                float dv = std::max(0.001f, uv1.y - uv0.y);
+                outScreen.x = vMin.x + ((tx - uv0.x) / du) * vSz.x;
+                outScreen.y = vMin.y + ((ty - uv0.y) / dv) * vSz.y;
+                return (outScreen.x >= vMin.x - 40.0f && outScreen.x <= vMax.x + 40.0f &&
+                        outScreen.y >= vMin.y - 40.0f && outScreen.y <= vMax.y + 40.0f);
+            };
+
+            // Draw real 3D world-space skeleton bones directly locked onto the live 3D Vulkan character!
+            if (m_showBonesOverlay && activeRootIdx >= 0) {
+                const auto& liveBones = gameObjects[activeRootIdx].skeleton.bones;
+                for (int i = 0; i < static_cast<int>(liveBones.size()); ++i) {
+                    if (m_boneHidden[i % 256]) continue;
+                    ImVec2 pb;
+                    if (!projectLiveWorld(liveBones[i].worldPos, pb)) continue;
+
+                    int par = liveBones[i].parentBoneIndex;
+                    if (par >= 0 && par < static_cast<int>(liveBones.size()) && !m_boneHidden[par % 256]) {
+                        ImVec2 pa;
+                        if (projectLiveWorld(liveBones[par].worldPos, pa)) {
+                            bool isSelBone = (i == m_selectedBoneIdx || par == m_selectedBoneIdx);
+                            ImVec2 dir(pb.x - pa.x, pb.y - pa.y);
+                            float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+                            if (len > 3.0f) {
+                                ImVec2 n(-dir.y / len, dir.x / len);
+                                float w = isSelBone ? 5.2f : 3.2f;
+                                ImVec2 mid(pa.x + dir.x * 0.22f, pa.y + dir.y * 0.22f);
+                                ImVec2 q[4] = {
+                                    pa,
+                                    ImVec2(mid.x + n.x * w, mid.y + n.y * w),
+                                    pb,
+                                    ImVec2(mid.x - n.x * w, mid.y - n.y * w)
+                                };
+                                dl->AddConvexPolyFilled(q, 4, C::ToU32(isSelBone ? C::GoldHover : C::Hex(0xD4AF37, 0.72f)));
+                                dl->AddPolyline(q, 4, C::ToU32(isSelBone ? C::TextPrimary : C::GoldPrimary), ImDrawFlags_Closed, 1.0f);
+                            }
                         }
                     }
-                }
 
-                bool sel = (i == m_selectedBoneIdx);
-                ImVec4 jCol = sel ? C::GoldHover
-                            : (bones[i].footContact ? C::Success
-                            : (bones[i].springBone  ? C::InfoCyan : C::GoldPrimary));
-                float r = sel ? 6.0f : 4.0f;
-                if (sel && m_showGizmoRing) {
-                    dl->AddCircle(pb, 13.0f, C::ToU32(C::GoldPrimary), 20, 1.5f);
-                }
-                dl->AddCircleFilled(pb, r, C::ToU32(jCol), 14);
-                dl->AddCircle(pb, r, C::ToU32(C::BgCanvas), 14, 1.0f);
+                    bool sel = (i == m_selectedBoneIdx);
+                    ImVec4 jCol = sel ? C::GoldHover
+                                : (liveBones[i].hasFootContact ? C::Success
+                                : (liveBones[i].hasSpringBone  ? C::InfoCyan : C::GoldPrimary));
+                    float r = sel ? 5.5f : 3.4f;
+                    if (sel && m_showGizmoRing) {
+                        dl->AddCircle(pb, 12.0f, C::ToU32(C::GoldPrimary), 20, 1.5f);
+                    }
+                    dl->AddCircleFilled(pb, r, C::ToU32(jCol), 12);
+                    dl->AddCircle(pb, r, C::ToU32(C::BgCanvas), 12, 1.0f);
 
-                if (vpHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    float dx = io.MousePos.x - pb.x;
-                    float dy = io.MousePos.y - pb.y;
-                    if (dx * dx + dy * dy <= 100.0f) {
-                        m_selectedBoneIdx = i;
-                        if (activeRootIdx >= 0 && i < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
+                    if (vpHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                        float dx = io.MousePos.x - pb.x;
+                        float dy = io.MousePos.y - pb.y;
+                        if (dx * dx + dy * dy <= 100.0f) {
+                            m_selectedBoneIdx = i;
                             gameObjects[activeRootIdx].skeleton.selectedBoneIdx = i;
                         }
                     }
                 }
             }
+        } else {
+            // Software Fallback Canvas (only when Vulkan sceneTexture is unavailable)
+            if (vpHov) {
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
+                    m_camYawDeg   += io.MouseDelta.x * 0.45f;
+                    m_camPitchDeg  = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.35f, -55.0f, 65.0f);
+                }
+                if (std::abs(io.MouseWheel) > 0.001f) {
+                    m_camDistance = std::clamp(m_camDistance - io.MouseWheel * 0.25f, 1.4f, 8.0f);
+                }
+            }
+
+            float yawRad   = glm::radians(m_camYawDeg);
+            float pitchRad = glm::radians(m_camPitchDeg);
+            glm::vec3 target(0.0f, 0.0f, 0.92f);
+            glm::vec3 camPos = target + glm::vec3(
+                std::cos(pitchRad) * std::sin(yawRad) * m_camDistance,
+                -std::cos(pitchRad) * std::cos(yawRad) * m_camDistance,
+                std::sin(pitchRad) * m_camDistance
+            );
+            view = glm::lookAt(camPos, target, glm::vec3(0.0f, 0.0f, 1.0f));
+            proj = glm::perspective(glm::radians(42.0f), vSz.x / std::max(1.0f, vSz.y), 0.1f, 50.0f);
+            glm::mat4 vpMat = proj * view;
+
+            if (m_showFloorGrid) {
+                for (int g = -5; g <= 5; ++g) {
+                    float fg = static_cast<float>(g) * 0.45f;
+                    ImVec2 a, b, c, d;
+                    ImU32 col = (g == 0) ? C::ToU32(C::BorderDefault) : C::ToU32(C::BorderSubtle);
+                    if (ProjectPoint3D({ fg, -2.25f, 0.0f }, vpMat, vMin, vSz, a) &&
+                        ProjectPoint3D({ fg,  2.25f, 0.0f }, vpMat, vMin, vSz, b)) {
+                        dl->AddLine(a, b, col, 1.0f);
+                    }
+                    if (ProjectPoint3D({ -2.25f, fg, 0.0f }, vpMat, vMin, vSz, c) &&
+                        ProjectPoint3D({  2.25f, fg, 0.0f }, vpMat, vMin, vSz, d)) {
+                        dl->AddLine(c, d, col, 1.0f);
+                    }
+                }
+            }
+
+            if (m_showBonesOverlay) {
+                for (int i = 0; i < static_cast<int>(bones.size()); ++i) {
+                    if (m_boneHidden[i % 256]) continue;
+                    ImVec2 pb;
+                    if (!ProjectPoint3D(bones[i].pos * m_importScale, vpMat, vMin, vSz, pb)) continue;
+                    dl->AddCircleFilled(pb, 4.0f, C::ToU32(C::GoldPrimary), 12);
+                }
+            }
         }
 
-        // Top-Left Label
-        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 10.0f), C::ToU32(C::TextMuted), "3D VIEWPORT");
-        dl->AddText(ImVec2(vMin.x + 12.0f, vMin.y + 26.0f), C::ToU32(C::GoldHover), m_inspectedAssetName.c_str());
+        // Top-Left Label Pill (subtle translucent backdrop for legibility over real 3D model)
+        dl->AddRectFilled(ImVec2(vMin.x + 8.0f, vMin.y + 8.0f), ImVec2(vMin.x + 178.0f, vMin.y + 44.0f), C::ToU32(C::Hex(0x0B0C0E, 0.72f)), 4.0f);
+        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 11.0f), C::ToU32(C::TextMuted), useLiveVulkan3D ? "LIVE 3D MODEL VIEWPORT" : "3D VIEWPORT");
+        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 26.0f), C::ToU32(C::GoldHover), m_inspectedAssetName.c_str());
 
-        // Top-Right Quick Viewport Controls (Ref #9 + Fix-32 Unified 3-Mode Toggle!)
-        ImGui::SetCursorScreenPos(ImVec2(vMax.x - 166.0f, vMin.y + 8.0f));
+        // Top-Right Quick Viewport Controls (Grid | Clay/Lit/Tex Shading Toggle | Bones | Mesh | Gizmo | Frame)
+        dl->AddRectFilled(ImVec2(tbMin.x - 4.0f, tbMin.y - 3.0f), ImVec2(tbMax.x + 4.0f, tbMax.y + 3.0f), C::ToU32(C::Hex(0x0E1014, 0.80f)), 5.0f);
+        dl->AddRect(ImVec2(tbMin.x - 4.0f, tbMin.y - 3.0f), ImVec2(tbMax.x + 4.0f, tbMax.y + 3.0f), C::ToU32(C::BorderDefault), 5.0f);
+        ImGui::SetCursorScreenPos(tbMin);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(3.0f, 0.0f));
-        if (UI::OutlineButton(UI::Icons::Magnet, ImVec2(26.0f, 24.0f), m_showFloorGrid))  m_showFloorGrid  = !m_showFloorGrid;
+        bool gridOn = showGrid ? *showGrid : m_showFloorGrid;
+        if (UI::OutlineButton(UI::Icons::Magnet, ImVec2(26.0f, 24.0f), gridOn)) {
+            if (showGrid) *showGrid = !*showGrid;
+            m_showFloorGrid = !m_showFloorGrid;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle 3D Floor Grid");
+        ImGui::SameLine();
+
+        // [FIX-39] Viewport Shading Mode Toggle right beside Grid: Clay (Unlit Grey) | Lit (Grey + Lights) | Tex (Full PBR)
+        {
+            int curShade = viewportShadingMode ? std::clamp(*viewportShadingMode, 0, 2) : 2;
+            const char* shadeLbls[3] = { "Clay", "Lit", "Tex" };
+            const bool isClayOverride = (curShade != 2);
+            if (isClayOverride
+                ? UI::OutlineButton(shadeLbls[curShade], ImVec2(48.0f, 24.0f), true)
+                : UI::SecondaryButton(shadeLbls[curShade], ImVec2(48.0f, 24.0f))) {
+                if (viewportShadingMode) *viewportShadingMode = (curShade + 1) % 3;
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                ImGui::OpenPopup("##SkelShadePop");
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Model Shading Preview (Left-Click cycle / Right-Click choose):\n  Clay : Solid Grey Only (Unlit)\n  Lit  : Grey Clay + Scene Lights & Shadows\n  Tex  : Full Imported Textures & PBR");
+            }
+            if (ImGui::BeginPopup("##SkelShadePop")) {
+                ImGui::TextColored(C::GoldPrimary, "Viewport Model Shading");
+                ImGui::Separator();
+                if (ImGui::Selectable("Clay (Grey Only - Unlit)", curShade == 0) && viewportShadingMode) *viewportShadingMode = 0;
+                if (ImGui::Selectable("Lit Clay (Grey + Lights & Shadows)", curShade == 1) && viewportShadingMode) *viewportShadingMode = 1;
+                if (ImGui::Selectable("Textured PBR (Full Textures)", curShade == 2) && viewportShadingMode) *viewportShadingMode = 2;
+                ImGui::EndPopup();
+            }
+        }
         ImGui::SameLine();
         if (UI::OutlineButton(UI::Icons::Pin,    ImVec2(26.0f, 24.0f), m_showBonesOverlay)) {
             m_showBonesOverlay = !m_showBonesOverlay;
@@ -465,10 +554,18 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Mesh Visibility (Bones Only Mode)");
         ImGui::SameLine();
         if (UI::OutlineButton(UI::Icons::Rotate, ImVec2(26.0f, 24.0f), m_showGizmoRing))    m_showGizmoRing    = !m_showGizmoRing;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Selected Bone Gizmo Ring");
         ImGui::SameLine();
         if (UI::SecondaryButton(UI::Icons::Refresh, ImVec2(26.0f, 24.0f))) {
+            if (camera) {
+                camera->yaw = 90.0f;
+                camera->pitch = -8.0f;
+                camera->processMouseMovement(0.0f, 0.0f);
+                camera->Focus(actorFocus, 2.8f);
+            }
             m_camYawDeg = 24.0f; m_camPitchDeg = 12.0f; m_camDistance = 3.4f;
         }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frame Character Front-Center");
         ImGui::PopStyleVar();
 
         // Bottom-Left 3D XYZ Axis Compass

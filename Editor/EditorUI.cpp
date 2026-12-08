@@ -4406,12 +4406,14 @@ void EditorUI::RenderFolderBrowserModal() {
         if (naiAct.savePolicyCML)      pendingNAIActions.savePolicyCML      = true;
         if (naiAct.reloadPolicyCML)    pendingNAIActions.reloadPolicyCML    = true;
     }
-    // [FASE UI-5] Advanced Inspection Docks (Ref #9 & #10)
+    // [FASE UI-5 / FIX-39] Advanced Inspection Docks (Ref #9 & #10 — Live 3D Vulkan Model Viewport + Shading Mode!)
     if (settings.panelSkeletonImport && skeletonSystem) {
+        ImVec2 liveSz = outSceneSize ? ImVec2(outSceneSize->x, outSceneSize->y) : ImVec2(1280.0f, 720.0f);
         auto skImp = skeletonImportDock.RenderImGui(
             &settings.panelSkeletonImport, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
-            &settings.skeletonViewMode);
+            &settings.skeletonViewMode, false, sceneTexture, &camera, liveSz,
+            &settings.showInfiniteGrid, &settings.viewportShadingMode);
         settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
         if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
         if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
@@ -4560,10 +4562,12 @@ void EditorUI::RenderFolderBrowserModal() {
             {
                 bool dummyOpen = true;
                 if (characterStudioTab == 0 && skeletonSystem) {
+                    ImVec2 liveSz = outSceneSize ? ImVec2(outSceneSize->x, outSceneSize->y) : ImVec2(1280.0f, 720.0f);
                     auto skImp = skeletonImportDock.RenderImGui(
                         &dummyOpen, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
                         [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
-                        &settings.skeletonViewMode, true);
+                        &settings.skeletonViewMode, true, sceneTexture, &camera, liveSz,
+                        &settings.showInfiniteGrid, &settings.viewportShadingMode);
                     settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
                     if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
                     if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;

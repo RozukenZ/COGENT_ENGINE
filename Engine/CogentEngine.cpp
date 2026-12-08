@@ -5310,7 +5310,8 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     ubo.deltaTime = deltaTime;
     ubo.jitterX = jitter.x;
     ubo.jitterY = jitter.y;
-    ubo._pad3 = 0.0f;
+    // [OLD CODE] ubo._pad3 = 0.0f;
+    ubo.viewportShadingMode = static_cast<float>(std::clamp(editorUI.settings.viewportShadingMode, 0, 2));
 
     // [OLD CODE] Hardcoded Sun Direction & Point-Only Lights:
     // ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));

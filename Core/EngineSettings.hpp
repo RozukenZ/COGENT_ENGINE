@@ -78,6 +78,7 @@ struct EngineSettings {
     bool  showViewportHud   = true;  // LIVE: toggles top-left FPS/MS HUD
     bool  showAxisCompass   = true;  // LIVE: toggles top-right XYZ compass
     bool  showInfiniteGrid  = true;  // LIVE: toggles gridPipeline draw in GBuffer pass
+    int   viewportShadingMode = 2;   // [FIX-39] 0=Flat Clay (Unlit Grey), 1=Lit Clay (Grey + Lights), 2=Textured PBR
     bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
     float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size
     bool  smartGuidesEnabled   = true;  // LIVE: Canva-style magnetic guides & distance ruler

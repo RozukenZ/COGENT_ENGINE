@@ -150,7 +150,8 @@ struct CameraUBO {
     // float padding[3];                               // 276
     float jitterX;                                     // 276
     float jitterY;                                     // 280
-    float _pad3;                                       // 284
+    // [OLD CODE] float _pad3;                         // 284
+    float viewportShadingMode;                         // 284 [FIX-39] 0=Flat Clay, 1=Lit Clay, 2=Textured PBR
 
     // 5. Global Light Data (Sun)
     glm::vec3 lightDirection;                          // 288 (direction the light travels)

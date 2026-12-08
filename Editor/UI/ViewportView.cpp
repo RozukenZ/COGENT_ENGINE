@@ -160,9 +160,10 @@ void EditorUI::RenderViewportPanel(
             }
         }
 
-        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | RT | Rig | AI | Layers | Cam)
+        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | Clay/Lit/Tex | RT | Rig | AI | Layers | Cam)
         if (imgSize.x > 460.0f) {
-            float pillW = 282.0f;
+            // [OLD CODE] float pillW = 282.0f;
+            float pillW = 338.0f;
             float pillH = 28.0f;
             ImVec2 q0(imgMin.x + imgSize.x - pillW - 76.0f, imgMin.y + 12.0f);
             ImVec2 q1(q0.x + pillW, q0.y + pillH);
@@ -182,6 +183,32 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
             };
             qTog("Grid", &settings.showInfiniteGrid, "Toggle Infinite Grid");
+            ImGui::SameLine();
+            // [FIX-39] Viewport Model Shading Toggle right next to Grid (Flat Clay / Lit Clay / Textured PBR)
+            {
+                const char* shadeLbls[3] = { "Clay", "Lit", "Tex" };
+                const int sm = std::clamp(settings.viewportShadingMode, 0, 2);
+                const bool isClay = (sm != 2);
+                if (isClay
+                    ? Cogent::UI::OutlineButton(shadeLbls[sm], ImVec2(46.0f, 22.0f), true)
+                    : Cogent::UI::SecondaryButton(shadeLbls[sm], ImVec2(46.0f, 22.0f))) {
+                    settings.viewportShadingMode = (sm + 1) % 3;
+                }
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    ImGui::OpenPopup("##VPShadeModePop");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Viewport Shading Mode (Left-Click cycle / Right-Click select):\n  Clay : Solid Grey Only (Unlit)\n  Lit  : Grey Clay + Lights & Shadows\n  Tex  : Full Imported Textures & PBR");
+                }
+                if (ImGui::BeginPopup("##VPShadeModePop")) {
+                    ImGui::TextColored(C::GoldPrimary, "Viewport Model Shading");
+                    ImGui::Separator();
+                    if (ImGui::Selectable("Clay (Grey Only - Unlit)", sm == 0))            settings.viewportShadingMode = 0;
+                    if (ImGui::Selectable("Lit Clay (Grey + Lights & Shadows)", sm == 1))  settings.viewportShadingMode = 1;
+                    if (ImGui::Selectable("Textured PBR (Full Textures)", sm == 2))        settings.viewportShadingMode = 2;
+                    ImGui::EndPopup();
+                }
+            }
             ImGui::SameLine();
             qTog("RT", &settings.rayTracing, "Toggle Universal Low-Spec RT");
             ImGui::SameLine();

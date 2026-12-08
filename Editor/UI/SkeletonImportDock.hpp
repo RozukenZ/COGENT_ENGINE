@@ -6,7 +6,10 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <vulkan/vulkan.h>
+#include <imgui.h>
 #include "../../Animation/SkeletonSystem.hpp"
+#include "../../Core/Camera.hpp"
 #include "../../Core/Types.hpp"
 #include "../../Resources/AssetRegistry.hpp"
 #include "SkeletonPanel.hpp"
@@ -15,7 +18,7 @@ namespace Cogent::Editor::UI {
 
 // ============================================================================
 // Dock #9 — Model Import & Skeleton Inspector (Mode: Rig & Anim — Ref #9)
-// 3-Pane Responsive Dock: Skeleton Hierarchy | 3D Gold Bone Viewport | 5-Layer Import Studio
+// 3-Pane Responsive Dock: Skeleton Hierarchy | Live 3D Vulkan Model Viewport | 5-Layer Import Studio
 // ============================================================================
 class SkeletonImportDock {
 public:
@@ -27,7 +30,12 @@ public:
         Cogent::Resources::AssetRegistry* assetRegistry,
         const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr,
         int* skeletonViewMode = nullptr,
-        bool embedded = false
+        bool embedded = false,
+        VkDescriptorSet sceneTexture = VK_NULL_HANDLE,
+        Camera* camera = nullptr,
+        ImVec2 sceneViewportSize = ImVec2(1280.0f, 720.0f),
+        bool* showGrid = nullptr,
+        int* viewportShadingMode = nullptr
     );
 
     // Triggered by Content Browser / Asset Importer when inspecting a model

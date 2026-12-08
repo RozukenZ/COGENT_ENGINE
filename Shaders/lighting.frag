@@ -75,7 +75,8 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     float deltaTime;
     float _pad1;
     float _pad2;
-    float _pad3;
+    // [OLD CODE] float _pad3;
+    float viewportShadingMode; // [FIX-39] 0=Flat Clay, 1=Lit Clay, 2=Textured PBR
     vec3 lightDirection;
     float _pad4;
     vec3 lightColor;
@@ -339,6 +340,24 @@ void main() {
 
     vec3 N = normalize(Normal);
     vec3 V = normalize(ubo.viewPos - WorldPos);
+
+    // [FIX-39] Viewport Shading Modes (0=Flat Clay, 1=Lit Clay, 2=Textured PBR)
+    int shadeMode = int(ubo.viewportShadingMode + 0.5);
+    if (shadeMode == 0) {
+        // Flat Clay: neutral unlit grey with crisp studio hemisphere + view-facing contour & subtle SSAO
+        float ndv   = clamp(dot(N, V), 0.0, 1.0);
+        float hemi  = 0.58 + 0.42 * clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
+        float ssao0 = texture(samplerSSAO, inUV).r;
+        vec3 flatClay = vec3(0.48, 0.50, 0.54) * (0.44 + 0.56 * ndv) * hemi * mix(0.68, 1.0, ssao0);
+        outColor = vec4(flatClay, 1.0);
+        return;
+    } else if (shadeMode == 1) {
+        // Lit Clay: neutral sculpt grey albedo with full PBR directional/local lights, shadows & SSAO!
+        Albedo = vec3(0.56, 0.58, 0.62);
+        metallic = 0.0;
+        roughness = 0.62;
+        emissiveStrength = 0.0;
+    }
     
     // F0 is the base reflectivity
     vec3 F0 = vec3(0.04); 
