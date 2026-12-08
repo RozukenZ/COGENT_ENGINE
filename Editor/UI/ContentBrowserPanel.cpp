@@ -248,7 +248,9 @@ void EditorUI::RenderContentBrowser(std::vector<GameObject>& gameObjects, int& s
             std::string p = MakeUniqueFilePath("Animations", "NewAnimClip", ".canim");
             std::string stem = fs::path(p).stem().string();
             if (CreateAnimClipFile(p, stem)) {
-                settings.panelAnimation = true;
+                // [OLD CODE] settings.panelAnimation = true;
+                settings.panelCharacterStudio = true;
+                characterStudioShowTimeline = true;
                 forceRescan = true;
                 PushToast("Created Animation Clip", p, 0);
             }
@@ -302,8 +304,11 @@ void EditorUI::RenderContentBrowser(std::vector<GameObject>& gameObjects, int& s
             settings.panelBlueprint = true;
             ImGui::SetWindowFocus("PlayerController.bp");
         } else if (t.folderIdx == 6) {
-            settings.panelAnimation = true;
-            ImGui::SetWindowFocus("Animation Timeline");
+            // [OLD CODE] settings.panelAnimation = true;
+            // [OLD CODE] ImGui::SetWindowFocus("Animation Timeline");
+            settings.panelCharacterStudio = true;
+            characterStudioShowTimeline = true;
+            ImGui::SetWindowFocus("Character & Animation Studio");
         } else if (t.folderIdx == 7) {
             settings.panelNAI = true;
             ImGui::SetWindowFocus("NAI Pure ML & Behavior Tree Studio");

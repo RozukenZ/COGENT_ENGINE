@@ -74,7 +74,8 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     ImGui::DockBuilderDockWindow("NAI Pure ML & Behavior Tree Studio",   dockRight);
     ImGui::DockBuilderDockWindow("VFX Studio",                           dockRight);
     ImGui::DockBuilderDockWindow("Collab Studio",                        dockRight);
-    ImGui::DockBuilderDockWindow("Animation Timeline",                   dockDown);
+    // [OLD CODE - Fix-38 removed redundant standalone Animation Timeline beside Console]
+    // ImGui::DockBuilderDockWindow("Animation Timeline",                   dockDown);
     // [OLD CODE] ImGui::DockBuilderDockWindow("Audio Mixer",                          dockDown);
     // [FIX-29] Dock Audio Asset & Event Bank into right panel (freely dockable/detachable, never cramped in 25% bottom bar!)
     ImGui::DockBuilderDockWindow("Audio Asset & Event Bank",             dockRight);
@@ -91,7 +92,8 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     settings.panelWater          = (mode == WorkspaceMode::World);
     settings.panelCharacterStudio = (mode == WorkspaceMode::RigAnim); // [FIX-34] Unified Character Hub default in Rig & Anim!
     settings.panelSkeleton       = false;
-    settings.panelAnimation      = (mode == WorkspaceMode::AudioVfx);
+    // [OLD CODE] settings.panelAnimation = (mode == WorkspaceMode::AudioVfx);
+    settings.panelAnimation      = false; // [FIX-38] Standalone Timeline removed; integrated in Character & Animation Studio
     settings.panelBlueprint      = (mode == WorkspaceMode::BlueprintCode);
     settings.panelScriptEditor   = (mode == WorkspaceMode::BlueprintCode);
     settings.panelAI             = (mode == WorkspaceMode::AiMl);
@@ -166,7 +168,8 @@ void EditorUI::ApplyWorkspaceFocus(WorkspaceMode mode) {
         case WorkspaceMode::AudioVfx:
             settings.panelAudio     = true;
             settings.panelVFX       = true;
-            settings.panelAnimation = true;
+            // [OLD CODE] settings.panelAnimation = true;
+            settings.panelAnimation = false; // [FIX-38] Keep Console dock clean without duplicate Timeline
             activeCenterTab = 0;
             // [OLD CODE] ImGui::SetWindowFocus("Audio Mixer");
             // [FIX-29] Keep 3D Viewport always visible & focus Audio Asset & Event Bank in side dock!
@@ -325,7 +328,12 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("Skeleton & Smart Root Studio", nullptr, &settings.panelSkeleton);
         ImGui::MenuItem("AI Navigation & Perception Studio", nullptr, &settings.panelAI);
         ImGui::MenuItem("NAI Pure ML & Behavior Tree Studio", nullptr, &settings.panelNAI);
-        ImGui::MenuItem("Animation Timeline", nullptr, &settings.panelAnimation);
+        // [OLD CODE] ImGui::MenuItem("Animation Timeline", nullptr, &settings.panelAnimation);
+        if (ImGui::MenuItem("Animation Timeline (Character Studio)", nullptr, settings.panelCharacterStudio && characterStudioShowTimeline)) {
+            settings.panelCharacterStudio = true;
+            characterStudioShowTimeline = true;
+            ImGui::SetWindowFocus("Character & Animation Studio");
+        }
         // [OLD CODE] ImGui::MenuItem("Audio Mixer", nullptr, &settings.panelAudio);
         ImGui::MenuItem("Audio Asset & Event Bank", nullptr, &settings.panelAudio);
         ImGui::MenuItem("VFX Studio", nullptr, &settings.panelVFX);

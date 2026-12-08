@@ -255,13 +255,17 @@ void AnimBehaviorSyncScene::RenderImGui(
     auto* liveNAIBT = nai.FindAgentTree(actor.id);
 
     const float topBarH   = 34.0f;
-    const float bodyH     = std::max(160.0f, totalH - topBarH);
-    const float botH      = std::clamp(bodyH * 0.24f, 96.0f, 138.0f);
-    const float topH      = std::max(140.0f, bodyH - botH);
+    // [OLD CODE] const float bodyH = std::max(160.0f, totalH - topBarH);
+    // [OLD CODE] const float botH  = std::clamp(bodyH * 0.24f, 96.0f, 138.0f);
+    // [OLD CODE] const float topH  = std::max(140.0f, bodyH - botH);
+    // [FIX-38] Exact non-overlapping pixel budget for Behavior Tree & Sync (zero bottom clipping!)
+    const float bodyH     = std::max(80.0f, totalH - topBarH);
+    const float botH      = std::min(std::clamp(bodyH * 0.28f, 88.0f, 132.0f), bodyH * 0.45f);
+    const float topH      = std::max(40.0f, bodyH - botH);
     const float topLeftW  = std::clamp(totalW * 0.34f, 220.0f, 360.0f);
     const float topRightW = std::max(220.0f, totalW - topLeftW);
-    const float previewH  = std::max(110.0f, topH * 0.48f);
-    const float bbH       = std::max(100.0f, topH - previewH);
+    const float previewH  = std::max(40.0f, topH * 0.48f);
+    const float bbH       = std::max(40.0f, topH - previewH);
 
     // =========================================================================
     // 0. TOP BAR: REAL TAGGED CHARACTER PICKER + LIVE SIGNAL TOGGLE
@@ -336,6 +340,7 @@ void AnimBehaviorSyncScene::RenderImGui(
     // =========================================================================
     // 1. LEFT COLUMN: 3D CHARACTER PREVIEW (TOP) + SHARED TYPED BLACKBOARD (BOTTOM)
     // =========================================================================
+    ImGui::SetCursorPos(ImVec2(0.0f, topBarH));
     ImGui::BeginGroup();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
     ImGui::BeginChild("##SyncVP3D", ImVec2(topLeftW, previewH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -501,6 +506,7 @@ void AnimBehaviorSyncScene::RenderImGui(
     // =========================================================================
     // 1B. [FIX-33] SHARED TYPED BLACKBOARD PARAMETERS (BT <-> Animator <-> Luau <-> Blueprint!)
     // =========================================================================
+    ImGui::SetCursorPos(ImVec2(0.0f, topBarH + previewH));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
     ImGui::BeginChild("##SyncBlackboard", ImVec2(topLeftW, bbH), true);
@@ -583,7 +589,8 @@ void AnimBehaviorSyncScene::RenderImGui(
     ImGui::PopStyleColor();
     ImGui::EndGroup();
 
-    ImGui::SameLine(0.0f, 0.0f);
+    // [OLD CODE] ImGui::SameLine(0.0f, 0.0f);
+    ImGui::SetCursorPos(ImVec2(topLeftW, topBarH));
 
     // =========================================================================
     // 2. RIGHT PANE: FULL INTERACTIVE BEHAVIOR TREE GRAPH EDITOR (Fix-33!)
@@ -971,6 +978,7 @@ void AnimBehaviorSyncScene::RenderImGui(
     // =========================================================================
     // 3. BOTTOM BAR: REAL SHARED CLIP SYNC & RICH SELECTED BT NODE INSPECTOR (Fix-33!)
     // =========================================================================
+    ImGui::SetCursorPos(ImVec2(0.0f, topBarH + topH));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
     ImGui::BeginChild("##SyncBottomBar", ImVec2(totalW, botH), true);

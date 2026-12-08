@@ -1919,7 +1919,8 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::DockBuilderDockWindow("Scene Hierarchy", dock_left);
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
         ImGui::DockBuilderDockWindow("Content Browser", dock_down);
-        ImGui::DockBuilderDockWindow("Animation Timeline", dock_down);
+        // [OLD CODE - Fix-38 removed redundant standalone Animation Timeline next to Console]
+        // ImGui::DockBuilderDockWindow("Animation Timeline", dock_down);
         // [OLD CODE] ImGui::DockBuilderDockWindow("Audio Mixer", dock_down);
         ImGui::DockBuilderDockWindow("Audio Asset & Event Bank", dock_right);
         ImGui::DockBuilderDockWindow("VFX Studio", dock_down);
@@ -4329,9 +4330,11 @@ void EditorUI::RenderFolderBrowserModal() {
     if (settings.panelConsole) {
         RenderConsole();
     }
+    /* [OLD CODE - Fix-38 removed redundant standalone Animation Timeline next to Console; Timeline is integrated in Character & Animation Studio]
     if (settings.panelAnimation && animationController) {
         animationPanel.RenderImGui(*animationController, gameObjects, selectedIndex, selectedObject, camera, isPlaying);
     }
+    */
     if (settings.panelAudio && audioEngine) {
         audioPanel.RenderImGui(*audioEngine, settings, gameObjects, selectedIndex);
     }
@@ -4535,14 +4538,24 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::EndChild();
             ImGui::PopStyleColor();
 
-            const float bodyH      = std::max(120.0f, totalH - topBarH);
+            // [OLD CODE - Missing exact cursor Y placement + min-height clamps caused 12-18px overflow clipping bottom bars behind Timeline]
+            // const float bodyH      = std::max(120.0f, totalH - topBarH);
+            // const float drawerHdrH = 24.0f;
+            // const float timelineH  = (animationController && characterStudioShowTimeline)
+            //     ? std::clamp(bodyH * 0.33f, 128.0f, 260.0f)
+            //     : 0.0f;
+            // const float mainTabH   = std::max(90.0f, bodyH - drawerHdrH - timelineH);
+            // [FIX-38] Exact pixel-budgeted vertical bands with explicit SetCursorPos (zero ItemSpacing drift, zero clipping!)
+            const float bodyH      = std::max(80.0f, totalH - topBarH);
             const float drawerHdrH = 24.0f;
-            const float timelineH  = (animationController && characterStudioShowTimeline)
-                ? std::clamp(bodyH * 0.33f, 128.0f, 260.0f)
+            const float maxTlH     = std::max(0.0f, bodyH - drawerHdrH - 160.0f);
+            const float timelineH  = (animationController && characterStudioShowTimeline && maxTlH >= 84.0f)
+                ? std::min(std::clamp(bodyH * 0.32f, 110.0f, 240.0f), maxTlH)
                 : 0.0f;
-            const float mainTabH   = std::max(90.0f, bodyH - drawerHdrH - timelineH);
+            const float mainTabH   = std::max(60.0f, bodyH - drawerHdrH - timelineH);
 
             // 2. EMBEDDED ACTIVE CHARACTER SUB-STUDIO
+            ImGui::SetCursorPos(ImVec2(0.0f, topBarH));
             ImGui::BeginChild("##CharStudioMainTab", ImVec2(totalW, mainTabH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
                 bool dummyOpen = true;
@@ -4575,6 +4588,7 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::EndChild();
 
             // 3. INTEGRATED COLLAPSIBLE BOTTOM TIMELINE DRAWER (Fix-16 Trim/Curves/Sub-Clip live!)
+            ImGui::SetCursorPos(ImVec2(0.0f, topBarH + mainTabH));
             ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
             ImGui::BeginChild("##CharStudioTlHdr", ImVec2(totalW, drawerHdrH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
@@ -4600,6 +4614,7 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::PopStyleColor();
 
             if (animationController && characterStudioShowTimeline && timelineH > 40.0f) {
+                ImGui::SetCursorPos(ImVec2(0.0f, topBarH + mainTabH + drawerHdrH));
                 ImGui::BeginChild("##CharStudioTlBody", ImVec2(totalW, timelineH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
                 animationPanel.RenderImGui(*animationController, gameObjects, selectedIndex, selectedObject, camera, isPlaying, true);
                 ImGui::EndChild();

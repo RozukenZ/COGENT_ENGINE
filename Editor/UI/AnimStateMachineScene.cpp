@@ -194,7 +194,9 @@ void AnimStateMachineScene::RenderImGui(
 
     const float topBarH    = 36.0f;
     const float bottomBarH = 32.0f;
-    const float bodyH      = std::max(120.0f, totalH - topBarH - bottomBarH);
+    // [OLD CODE] const float bodyH = std::max(120.0f, totalH - topBarH - bottomBarH);
+    // [FIX-38] Exact pixel height so ##ASMBottom is NEVER pushed out & clipped behind Timeline drawer!
+    const float bodyH      = std::max(40.0f, totalH - topBarH - bottomBarH);
     const float leftW      = (totalW > 740.0f) ? std::clamp(totalW * 0.22f, 204.0f, 260.0f) : 0.0f;
     const float rightW     = (totalW > 540.0f) ? std::clamp(totalW * 0.27f, 246.0f, 316.0f) : std::max(196.0f, totalW * 0.44f);
     const float midW       = std::max(140.0f, totalW - leftW - rightW);
@@ -284,6 +286,7 @@ void AnimStateMachineScene::RenderImGui(
     // =========================================================================
     // 1. LEFT PANE: CUSTOM PARAMETERS (+ Float/Int/Bool/Trigger) + SHARED CLIPS
     // =========================================================================
+    ImGui::SetCursorPos(ImVec2(0.0f, topBarH));
     if (leftW > 0.0f) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
@@ -954,6 +957,7 @@ void AnimStateMachineScene::RenderImGui(
     // =========================================================================
     // 4. BOTTOM TRANSPORT BAR
     // =========================================================================
+    ImGui::SetCursorPos(ImVec2(0.0f, topBarH + bodyH));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::HeaderBg);
     ImGui::BeginChild("##ASMBottom", ImVec2(totalW, bottomBarH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {

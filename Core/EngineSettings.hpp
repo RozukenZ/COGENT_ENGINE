@@ -97,7 +97,8 @@ struct EngineSettings {
     bool  panelConsole            = true;
     bool  panelBlueprint          = true;
     bool  panelScriptEditor       = true;
-    bool  panelAnimation          = true;
+    // [OLD CODE] bool  panelAnimation          = true;
+    bool  panelAnimation          = false; // [FIX-38] Standalone Timeline next to Console removed; Timeline lives inside Character & Animation Studio!
     bool  panelAudio              = true;
     bool  panelVFX                = true;
     bool  panelCollab             = true;
