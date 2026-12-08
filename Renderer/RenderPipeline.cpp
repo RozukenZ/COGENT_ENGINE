@@ -442,7 +442,20 @@ void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D e
     pipelineInfo.pDynamicState = &dynamicState;
 
     if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline) != VK_SUCCESS) {
+        vkDestroyShaderModule(device, fragShaderModule, nullptr);
+        vkDestroyShaderModule(device, vertShaderModule, nullptr);
         throw std::runtime_error("Gagal membuat graphics pipeline!");
+    }
+
+    // [FIX-36] Create second G-Buffer PSO with VK_CULL_MODE_NONE for Double-Sided Cloth, Dresses, Capes & Hair!
+    // Works seamlessly with `if (!gl_FrontFacing) N = -N;` in gbuffer.frag so inner cloth surfaces shade naturally!
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &doubleSidedPipeline) != VK_SUCCESS) {
+        vkDestroyPipeline(device, pipeline, nullptr);
+        pipeline = VK_NULL_HANDLE;
+        vkDestroyShaderModule(device, fragShaderModule, nullptr);
+        vkDestroyShaderModule(device, vertShaderModule, nullptr);
+        throw std::runtime_error("Gagal membuat double-sided G-Buffer graphics pipeline!");
     }
 
     // Bersihkan module shader setelah pipeline jadi (sudah tidak butuh)
@@ -454,6 +467,10 @@ void RenderPipeline::cleanup(VkDevice device) {
     // [OLD BUG] Destroyed handles unconditionally without nulling them:
     // vkDestroyPipeline(device, pipeline, nullptr);
     // vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+    if (doubleSidedPipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, doubleSidedPipeline, nullptr);
+        doubleSidedPipeline = VK_NULL_HANDLE;
+    }
     if (pipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline, nullptr);
         pipeline = VK_NULL_HANDLE;

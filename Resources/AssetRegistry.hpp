@@ -28,6 +28,10 @@ struct MaterialAsset {
     glm::vec4   baseColorTint            = glm::vec4(1.0f);
     glm::vec2   uvScale                  = glm::vec2(1.0f);
     uint32_t    flags                    = 0; // Bit 0 = hasNormalMap, Bit 1 = hasMRMap
+    // [FIX-36] Per-Material Surface Render Mode (protects HSR Face_Color alpha masks & enables Double-Sided cloth/skirts!)
+    uint8_t     alphaMode                = 0;    // 0 = Opaque (never discard alpha), 1 = AlphaCutout (clip < alphaCutoff), 2 = AlphaBlend
+    float       alphaCutoff              = 0.5f; // Cutoff threshold when alphaMode == 1
+    bool        doubleSided              = false; // true -> VK_CULL_MODE_NONE + gl_FrontFacing normal flip
 };
 
 struct MeshAssetEntry {

@@ -50,9 +50,20 @@ void main() {
     // 3. ALBEDO: editor colors are authored in sRGB -> convert to linear & multiply by per-material texture
     uint texIdx = min(fragAlbedoTexIdx, 63u);
     vec4 texColor = texture(texSamplers[nonuniformEXT(texIdx)], fragTexCoord);
-    // [FIX-25] Alpha-cutout for anime hair tips, eyelashes, lace, and foliage cards
+    /* [OLD CODE - Fix-25 unconditional discard wiped out HSR/Genshin Face_Color textures whose Alpha stores blush/shadow masks!]
     if (texIdx > 0u && texColor.a < 0.5) {
         discard;
+    }
+    */
+    // [FIX-36] Per-Material Alpha-Cutout (Bit 8 = MAT_FLAG_ALPHA_CUTOUT, Bits 16..23 = alphaCutoff 0..255)
+    // Opaque materials (including HSR Face/Body/Skin) NEVER discard based on texture alpha!
+    bool alphaCutoutEnabled = ((fragReflFlags & 0x100u) != 0u);
+    if (alphaCutoutEnabled && texIdx > 0u) {
+        uint cutoffByte = (fragReflFlags >> 16u) & 0xFFu;
+        float cutoff = (cutoffByte > 0u) ? (float(cutoffByte) / 255.0) : 0.5;
+        if (texColor.a < cutoff) {
+            discard;
+        }
     }
     vec3 albedo = pow(max(fragColor, vec3(0.0)), vec3(2.2)) * texColor.rgb;
     outAlbedo = vec4(clamp(albedo, 0.0, 1.0), 1.0);

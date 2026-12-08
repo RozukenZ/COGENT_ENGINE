@@ -10,10 +10,12 @@ public:
     void cleanup(VkDevice device);
 
     VkPipeline getPipeline() { return pipeline; }
+    VkPipeline getDoubleSidedPipeline() { return doubleSidedPipeline; } // [FIX-36] VK_CULL_MODE_NONE + gl_FrontFacing normal flip
     VkPipelineLayout getPipelineLayout() { return pipelineLayout; }
 
 private:
     VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipeline doubleSidedPipeline = VK_NULL_HANDLE; // [FIX-36] Double-sided cloth/dress/hair G-Buffer PSO
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 
     VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code);
@@ -29,10 +31,12 @@ public:
     void cleanup(VkDevice device);
 
     VkPipeline getPipeline() { return pipeline; }
+    VkPipeline getDoubleSidedPipeline() { return doubleSidedPipeline; } // [FIX-36] VK_CULL_MODE_NONE + gl_FrontFacing normal flip
     VkPipelineLayout getPipelineLayout() { return pipelineLayout; }
 
 private:
     VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipeline doubleSidedPipeline = VK_NULL_HANDLE; // [FIX-36] Double-sided cloth/dress/hair G-Buffer PSO
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout depthSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool depthDescPool = VK_NULL_HANDLE;

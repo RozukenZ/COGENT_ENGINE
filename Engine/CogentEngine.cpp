@@ -3120,11 +3120,24 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
 
     frameInstanceScratch.reserve(visibleObjects.size() + gameObjects.size());
 
+    auto packMaterialFlags = [&](const GameObject* o, const Cogent::Resources::MaterialAsset& mat) -> uint32_t {
+        uint32_t f = o->packReflectionFlags() & 0xFFu;
+        if (mat.alphaMode == 1) {
+            f |= MAT_FLAG_ALPHA_CUTOUT;
+            uint32_t cutoffByte = static_cast<uint32_t>(std::clamp(mat.alphaCutoff, 0.01f, 0.99f) * 255.0f);
+            f |= (cutoffByte << 16u);
+        }
+        if (mat.doubleSided) {
+            f |= MAT_FLAG_DOUBLE_SIDED;
+        }
+        return f;
+    };
+
     auto appendBuckets = [&](const std::vector<std::vector<const GameObject*>>& buckets, std::vector<DrawBatch>& outBatches, bool splitSubMeshes) {
         for (size_t m = 0; m < meshCount; ++m) {
             if (buckets[m].empty()) continue;
 
-            // [FIX-25] Multi-Material SubMesh Batching (Face / Hair / Body / Cloth each draw with their own MaterialID & Texture!)
+            // [FIX-25 / FIX-36] Multi-Material SubMesh Batching (Face / Hair / Body / Cloth each bind their own MaterialID, AlphaMode & Double-Sided PSO!)
             if (splitSubMeshes && meshes[m].hasMultiSubMeshes()) {
                 const auto& subs = meshes[m].getSubMeshes();
                 const uint32_t defaultFirstMat = subs[0].materialID;
@@ -3134,47 +3147,55 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                     if (firstIdx >= MAX_GPU_INSTANCES) break;
 
                     uint32_t added = 0;
+                    bool batchDoubleSided = sub.doubleSided;
                     for (const GameObject* o : buckets[m]) {
                         if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
                         // Respect explicit single-texture override if user dragged a custom texture onto the actor
                         const bool userOverrodeMat = (o->materialID != 0 && o->materialID != defaultFirstMat && !o->albedoTexPath.empty() && o->albedoTexPath != subs[0].albedoTexPath);
                         const uint32_t useMatId = userOverrodeMat ? o->materialID : sub.materialID;
                         const auto& mat = assetRegistry.getMaterial(useMatId);
+                        if (added == 0) batchDoubleSided = mat.doubleSided;
                         GPUInstanceData inst{};
                         inst.model        = o->model;
                         inst.prevModel    = o->prevModel;
                         inst.color        = o->color * mat.baseColorTint;
                         inst.pbrParams    = glm::vec4(sub.metallic, sub.roughness, o->emissive, static_cast<float>(o->id));
-                        inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
+                        // [OLD CODE] inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
+                        inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
                         frameInstanceScratch.push_back(inst);
                         ++added;
                     }
                     if (added > 0) {
-                        outBatches.push_back({ static_cast<int>(m), firstIdx, added, sub.firstIndex, sub.indexCount });
+                        outBatches.push_back({ static_cast<int>(m), firstIdx, added, sub.firstIndex, sub.indexCount, batchDoubleSided });
                     }
                 }
                 continue;
             }
 
-            uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
-            if (firstIdx >= MAX_GPU_INSTANCES) break;
+            // [FIX-36] Split single-material batches by doubleSided so back-face culled and double-sided meshes use their exact PSO!
+            for (int dsPass = 0; dsPass < (splitSubMeshes ? 2 : 1); ++dsPass) {
+                const bool wantDoubleSided = (dsPass == 1);
+                uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
+                if (firstIdx >= MAX_GPU_INSTANCES) break;
 
-            uint32_t added = 0;
-            for (const GameObject* o : buckets[m]) {
-                if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
-                const auto& mat = assetRegistry.getMaterial(o->materialID);
-                GPUInstanceData inst{};
-                inst.model        = o->model;
-                inst.prevModel    = o->prevModel;
-                inst.color        = o->color * mat.baseColorTint;
-                inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
-                // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, mat.flags);
-                inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
-                frameInstanceScratch.push_back(inst);
-                ++added;
-            }
-            if (added > 0) {
-                outBatches.push_back({ static_cast<int>(m), firstIdx, added, 0u, 0u });
+                uint32_t added = 0;
+                for (const GameObject* o : buckets[m]) {
+                    if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
+                    const auto& mat = assetRegistry.getMaterial(o->materialID);
+                    if (splitSubMeshes && mat.doubleSided != wantDoubleSided) continue;
+                    GPUInstanceData inst{};
+                    inst.model        = o->model;
+                    inst.prevModel    = o->prevModel;
+                    inst.color        = o->color * mat.baseColorTint;
+                    inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
+                    // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
+                    inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
+                    frameInstanceScratch.push_back(inst);
+                    ++added;
+                }
+                if (added > 0) {
+                    outBatches.push_back({ static_cast<int>(m), firstIdx, added, 0u, 0u, splitSubMeshes && wantDoubleSided });
+                }
             }
         }
     };
@@ -5697,9 +5718,15 @@ void CogentEngine::buildRenderGraph() {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
             gBufferPipeline.getPipelineLayout(), 1, 1, &textureDescriptorSets[currentFrame], 0, nullptr);
 
-        // [PHASE 1 + FIX-25] GPU Instanced Batched Draw Calls (supports Multi-Material SubMeshes!)
+        // [PHASE 1 + FIX-25 + FIX-36] GPU Instanced Batched Draw Calls (Multi-Material + Double-Sided Cloth PSO!)
+        VkPipeline boundGBufPipe = gBufferPipeline.getPipeline();
         for (const auto& batch : gbufferBatches) {
             if (batch.meshID >= 0 && batch.meshID < static_cast<int>(meshes.size()) && batch.instanceCount > 0) {
+                VkPipeline wantPipe = batch.doubleSided ? gBufferPipeline.getDoubleSidedPipeline() : gBufferPipeline.getPipeline();
+                if (wantPipe != VK_NULL_HANDLE && wantPipe != boundGBufPipe) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wantPipe);
+                    boundGBufPipe = wantPipe;
+                }
                 meshes[batch.meshID].drawSubMeshInstanced(cmd, batch.firstIndex, batch.indexCount, batch.instanceCount, batch.firstInstance);
             }
         }

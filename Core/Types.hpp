@@ -57,12 +57,17 @@ struct alignas(16) GPUInstanceData {
 };
 static_assert(sizeof(GPUInstanceData) == 176, "GPUInstanceData must match GLSL std430 layout (176 bytes)");
 
+// [FIX-36] Material Render Mode bitflags packed into GPUInstanceData::materialData.w (Bits 0..7 = reflectionStrength)
+static constexpr uint32_t MAT_FLAG_ALPHA_CUTOUT = (1u << 8); // Bit 8: Explicit alpha-clip (eyelash/lace/foliage); 0 = Opaque (protects HSR Face_D!)
+static constexpr uint32_t MAT_FLAG_DOUBLE_SIDED = (1u << 9); // Bit 9: Double-sided thin cloth/skirt/hair (VK_CULL_MODE_NONE + gl_FrontFacing normal flip)
+
 struct DrawBatch {
     int      meshID        = 0;
     uint32_t firstInstance = 0;
     uint32_t instanceCount = 0;
     uint32_t firstIndex    = 0; // [FIX-25] SubMesh index offset (0 = full mesh)
     uint32_t indexCount    = 0; // [FIX-25] SubMesh index count  (0 = full mesh)
+    bool     doubleSided   = false; // [FIX-36] Bind doubleSidedPipeline (VK_CULL_MODE_NONE) when true
 };
 
 // ==========================================

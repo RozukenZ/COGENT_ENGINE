@@ -11,7 +11,7 @@ struct PrimitiveMesh;
 
 class Model {
 public:
-    // [FIX-25] Multi-Material SubMesh Range (Face / Hair / Body / Cloth / Weapon each bind their own MaterialID & Texture!)
+    // [FIX-25 / FIX-36] Multi-Material SubMesh Range (Face / Hair / Body / Cloth / Weapon each bind their own MaterialID, AlphaMode & CullMode!)
     struct SubMesh {
         uint32_t    firstIndex    = 0;
         uint32_t    indexCount    = 0;
@@ -19,6 +19,9 @@ public:
         glm::vec4   baseColor     = glm::vec4(1.0f);
         float       metallic      = 0.05f;
         float       roughness     = 0.55f;
+        uint8_t     alphaMode     = 0;     // [FIX-36] 0=Opaque, 1=AlphaCutout, 2=AlphaBlend
+        float       alphaCutoff   = 0.5f;  // [FIX-36]
+        bool        doubleSided   = false; // [FIX-36]
         std::string name;
         std::string albedoTexPath;
     };

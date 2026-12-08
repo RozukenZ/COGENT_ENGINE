@@ -430,7 +430,61 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     }
                     Cogent::UI::PropertyRow("Cast Shadows");
                     if (Cogent::UI::ToggleSwitch("##MatShd", &curObj.castShadows)) sceneDirty = true;
+
+                    // [FIX-36] Surface Render Mode (Single-material actor)
+                    if (assetRegistry && curObj.materialID < assetRegistry->getMaterialCount()) {
+                        bool isMulti = (sceneMeshes && curObj.meshID >= 0 && curObj.meshID < static_cast<int>(sceneMeshes->size())
+                            && (*sceneMeshes)[curObj.meshID].hasMultiSubMeshes());
+                        if (!isMulti) {
+                            auto& mat = assetRegistry->getMaterialMutable(curObj.materialID);
+                            Cogent::UI::PropertyRow("Alpha Mode");
+                            const char* alphaOpts[2] = { "Opaque (No Discard)", "Alpha Cutout" };
+                            int am = (mat.alphaMode == 1) ? 1 : 0;
+                            if (ImGui::Combo("##MatAlphaM", &am, alphaOpts, 2)) {
+                                mat.alphaMode = static_cast<uint8_t>(am);
+                                sceneDirty = true;
+                            }
+                            if (mat.alphaMode == 1) {
+                                Cogent::UI::PropertyRow("Alpha Cutoff");
+                                if (Cogent::UI::GoldSliderFloat("##MatCut", &mat.alphaCutoff, 0.05f, 0.95f, "%.2f")) sceneDirty = true;
+                            }
+                            Cogent::UI::PropertyRow("Double-Sided");
+                            if (Cogent::UI::ToggleSwitch("##MatDS", &mat.doubleSided)) sceneDirty = true;
+                        }
+                    }
                     Cogent::UI::EndPropertyTable();
+                }
+
+                // [FIX-36] Multi-SubMesh Surface Overrides (Face / Hair / Body / Dress individual Alpha & Double-Sided!)
+                if (assetRegistry && sceneMeshes && curObj.meshID >= 0 && curObj.meshID < static_cast<int>(sceneMeshes->size())) {
+                    const auto& subs = (*sceneMeshes)[curObj.meshID].getSubMeshes();
+                    if (subs.size() > 1) {
+                        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                        char smHdr[64];
+                        snprintf(smHdr, sizeof(smHdr), "SubMesh Materials (%zu)##Fix36SM", subs.size());
+                        if (ImGui::CollapsingHeader(smHdr, ImGuiTreeNodeFlags_DefaultOpen)) {
+                            const char* alphaOpts[2] = { "Opaque", "Cutout" };
+                            for (size_t si = 0; si < subs.size(); ++si) {
+                                uint32_t mid = subs[si].materialID;
+                                if (mid >= assetRegistry->getMaterialCount()) continue;
+                                auto& mat = assetRegistry->getMaterialMutable(mid);
+                                ImGui::PushID(static_cast<int>(9000 + si));
+                                std::string label = subs[si].name.empty() ? mat.name : subs[si].name;
+                                ImGui::TextColored(C::GoldHover, "%s", label.c_str());
+                                ImGui::SetNextItemWidth(84.0f);
+                                int am = (mat.alphaMode == 1) ? 1 : 0;
+                                if (ImGui::Combo("##smAlpha", &am, alphaOpts, 2)) {
+                                    mat.alphaMode = static_cast<uint8_t>(am);
+                                    sceneDirty = true;
+                                }
+                                ImGui::SameLine(0.0f, 6.0f);
+                                if (ImGui::Checkbox("2-Sided", &mat.doubleSided)) {
+                                    sceneDirty = true;
+                                }
+                                ImGui::PopID();
+                            }
+                        }
+                    }
                 }
             }
             Cogent::UI::ComponentCardEnd();

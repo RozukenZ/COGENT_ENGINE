@@ -369,9 +369,54 @@ namespace {
         float       roughness = 0.50f;
         uint32_t    texSlot   = 0;
         uint32_t    materialID = 0;
+        uint8_t     alphaMode   = 0;     // [FIX-36] 0=Opaque, 1=AlphaCutout, 2=AlphaBlend
+        float       alphaCutoff = 0.5f;  // [FIX-36]
+        bool        doubleSided = false; // [FIX-36]
         std::string diskTexPath;
         bool        usedEmbeddedTexture = false;
     };
+
+    // [FIX-36] Smart Per-Material AlphaMode & DoubleSided Classification (HoYoverse/HSR/Genshin & Standard PBR Safe!)
+    // CRITICAL: In HSR/Genshin FBX models, Face_Color / Body_Color / Hair_Color pack blush/shadow/emission masks into Alpha (often 0.0!).
+    // Therefore Face/Body/Skin/Eye/Hair-solid MUST stay Opaque (alphaMode=0) unless explicitly an eyelash/lace/foliage cutout card!
+    // Meanwhile anime dresses/skirts/capes/ribbons/cloth (often packed inside Mat_Body / Mat_Cloth / Mat_Hair) need doubleSided=true!
+    void ClassifyMaterialRenderMode(
+        const std::string& matName,
+        const std::string& texPath,
+        bool isSkinnedOrMultiMatCharacter,
+        bool hasExplicitSeparateOpacityMap,
+        uint8_t& outAlphaMode,
+        bool& outDoubleSided)
+    {
+        std::string s = matName + " " + fs::path(texPath).filename().string();
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+        auto hasAny = [&](std::initializer_list<const char*> keys) {
+            for (const char* k : keys) {
+                if (s.find(k) != std::string::npos) return true;
+            }
+            return false;
+        };
+
+        // 1. Face / Skin / Eye / Mouth / Brow are ALWAYS Opaque (never alpha-discard HSR Face_D!)
+        bool isFaceOrSkin = hasAny({ "face", "skin", "head", "eye_", "_eye", "eyeball", "iris", "pupil", "mouth", "teeth", "tongue", "brow" });
+        bool isCutoutCard = hasAny({ "eyelash", "lash", "lace", "foliage", "leaf", "leaves", "grass", "bush", "tree_branch", "alpha_cut", "cutout", "feather", "veil" });
+
+        if (!isFaceOrSkin && (hasExplicitSeparateOpacityMap || isCutoutCard)) {
+            outAlphaMode = 1; // Explicit AlphaCutout
+        } else {
+            outAlphaMode = 0; // Opaque (protects HSR Face_Color & Body_Color alpha mask channels!)
+        }
+
+        // 2. Thin cloth, skirts, dresses, capes, hair strands, foliage, and skinned anime character parts -> Double-Sided!
+        bool isThinSurface = hasAny({
+            "skirt", "dress", "cloth", "cape", "cloak", "ribbon", "sleeve", "coat", "collar",
+            "scarf", "shawl", "apron", "sash", "hair", "ponytail", "bang", "braid", "lash",
+            "lace", "veil", "wing", "feather", "leaf", "leaves", "foliage", "fabric", "tassel",
+            "petal", "body", "avatar", "outfit", "garment", "frill", "mantle", "tunic"
+        });
+        outDoubleSided = isThinSurface || isSkinnedOrMultiMatCharacter;
+    }
 
     struct GeometryBucket {
         std::vector<Vertex>   verts;
@@ -415,6 +460,9 @@ namespace {
                 sm.baseColor     = matSlots[bi].baseColor;
                 sm.metallic      = matSlots[bi].metallic;
                 sm.roughness     = matSlots[bi].roughness;
+                sm.alphaMode     = matSlots[bi].alphaMode;
+                sm.alphaCutoff   = matSlots[bi].alphaCutoff;
+                sm.doubleSided   = matSlots[bi].doubleSided;
                 sm.name          = matSlots[bi].name;
                 sm.albedoTexPath = matSlots[bi].diskTexPath;
             }
@@ -786,6 +834,13 @@ ImportResult AssetImporter::ImportMesh(
 
             slot.diskTexPath = diskPath;
             slot.texSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embData, embSize, diskPath, label, true);
+
+            // [FIX-36] Classify AlphaMode & DoubleSided safely for HSR/Genshin & standard FBX assets
+            const bool isCharacterModel = (scene->skin_deformers.count > 0 || scene->materials.count > 1);
+            const ufbx_texture* opTex = m->pbr.opacity.texture ? m->pbr.opacity.texture : m->fbx.transparency_color.texture;
+            const bool hasSeparateOpacity = (opTex != nullptr && opTex != tex);
+            ClassifyMaterialRenderMode(slot.name, diskPath, isCharacterModel, hasSeparateOpacity, slot.alphaMode, slot.doubleSided);
+
             if (slot.texSlot != 0) {
                 slot.usedEmbeddedTexture = (embData != nullptr && embSize > 0);
                 if (slot.usedEmbeddedTexture) usedEmbeddedTextures = true;
@@ -795,10 +850,13 @@ ImportResult AssetImporter::ImportMesh(
                     slot.baseColor = glm::vec4(1.0f);
                 }
                 MaterialAsset ma{};
-                ma.name = "M_" + slot.name;
+                ma.name           = "M_" + slot.name;
                 ma.albedoTexIndex = slot.texSlot;
-                ma.baseColorTint = slot.baseColor;
-                slot.materialID = registry.registerMaterial(ma);
+                ma.baseColorTint  = slot.baseColor;
+                ma.alphaMode      = slot.alphaMode;
+                ma.alphaCutoff    = slot.alphaCutoff;
+                ma.doubleSided    = slot.doubleSided;
+                slot.materialID   = registry.registerMaterial(ma);
                 loadedTexCount++;
                 if (albedoTexSlot == 0) {
                     albedoTexSlot = slot.texSlot;
@@ -806,10 +864,13 @@ ImportResult AssetImporter::ImportMesh(
                 }
             } else {
                 MaterialAsset ma{};
-                ma.name = "M_" + slot.name;
+                ma.name           = "M_" + slot.name;
                 ma.albedoTexIndex = 0;
-                ma.baseColorTint = slot.baseColor;
-                slot.materialID = registry.registerMaterial(ma);
+                ma.baseColorTint  = slot.baseColor;
+                ma.alphaMode      = slot.alphaMode;
+                ma.alphaCutoff    = slot.alphaCutoff;
+                ma.doubleSided    = slot.doubleSided;
+                slot.materialID   = registry.registerMaterial(ma);
             }
 
             size_t slotIdx = matSlots.size();
@@ -1018,14 +1079,31 @@ ImportResult AssetImporter::ImportMesh(
             std::string label = res.assetName + "_" + slot.name;
             slot.diskTexPath = diskTex;
             slot.texSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embPtr, embSize, diskTex, label, true);
+
+            // [FIX-36] Respect glTF 2.0 alpha_mode, alpha_cutoff, and double_sided directly (with HSR/cloth protection!)
+            const bool isGltfChar = (data->skins_count > 0 || data->materials_count > 1);
+            ClassifyMaterialRenderMode(slot.name, diskTex, isGltfChar, false, slot.alphaMode, slot.doubleSided);
+            if (mat.alpha_mode == cgltf_alpha_mode_mask) {
+                slot.alphaMode   = 1;
+                slot.alphaCutoff = std::clamp(mat.alpha_cutoff, 0.01f, 0.99f);
+            } else if (mat.alpha_mode == cgltf_alpha_mode_opaque) {
+                slot.alphaMode   = 0;
+            }
+            if (mat.double_sided) {
+                slot.doubleSided = true;
+            }
+
             if (slot.texSlot != 0) {
                 slot.usedEmbeddedTexture = (embPtr != nullptr && embSize > 0);
                 if (slot.usedEmbeddedTexture) usedEmbeddedTextures = true;
                 MaterialAsset ma{};
-                ma.name = "M_" + slot.name;
+                ma.name           = "M_" + slot.name;
                 ma.albedoTexIndex = slot.texSlot;
-                ma.baseColorTint = slot.baseColor;
-                slot.materialID = registry.registerMaterial(ma);
+                ma.baseColorTint  = slot.baseColor;
+                ma.alphaMode      = slot.alphaMode;
+                ma.alphaCutoff    = slot.alphaCutoff;
+                ma.doubleSided    = slot.doubleSided;
+                slot.materialID   = registry.registerMaterial(ma);
                 loadedTexCount++;
                 if (albedoTexSlot == 0) {
                     albedoTexSlot = slot.texSlot;
@@ -1033,10 +1111,13 @@ ImportResult AssetImporter::ImportMesh(
                 }
             } else {
                 MaterialAsset ma{};
-                ma.name = "M_" + slot.name;
+                ma.name           = "M_" + slot.name;
                 ma.albedoTexIndex = 0;
-                ma.baseColorTint = slot.baseColor;
-                slot.materialID = registry.registerMaterial(ma);
+                ma.baseColorTint  = slot.baseColor;
+                ma.alphaMode      = slot.alphaMode;
+                ma.alphaCutoff    = slot.alphaCutoff;
+                ma.doubleSided    = slot.doubleSided;
+                slot.materialID   = registry.registerMaterial(ma);
             }
 
             size_t slotIdx = matSlots.size();
