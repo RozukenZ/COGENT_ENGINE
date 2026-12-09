@@ -107,6 +107,7 @@ struct AnimationClip {
     float                       trimStart     = 0.0f;
     float                       trimEnd       = -1.0f; // < 0 means full clip duration
     float                       playbackSpeed = 1.0f;  // 0.1x .. 3.0x
+    std::string                 sourceFilePath;        // [FIX-40] Original imported .fbx/.gltf/.glb/.canim file path
     std::vector<AnimationTrack> tracks;
 
     float getEffectiveStart() const;
@@ -138,6 +139,9 @@ public:
     bool playClipByName(const std::string& clipName, float crossFadeSec = 0.25f);
     void stopPlayback();
     void setTime(float t);
+
+    // [FIX-40] Import downloaded animation clip (.fbx / .gltf / .glb / .canim) directly into library
+    int importClipFromFile(const std::string& filepath, std::string* outClipName = nullptr);
 
     // Advances playhead (when playing) and applies evaluated tracks to GameObjects + Camera
     void update(float deltaTime, std::vector<GameObject>& objects, Camera& camera);

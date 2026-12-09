@@ -11,6 +11,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "AnimationClip.hpp"
@@ -141,6 +142,8 @@ struct BTGraphEdge {
     bool     activeSignal = false;
 };
 
+struct CustomBTGraph;
+
 struct CustomBTGraph {
     uint32_t                 nextNodeId = 1;
     uint32_t                 nextEdgeId = 1;
@@ -173,6 +176,16 @@ struct CustomBTGraph {
         nodes.push_back(std::move(n));
         if (rootNodeId == 0) rootNodeId = nodes.back().id;
         return nodes.back();
+    }
+
+    // [FIX-40] Wipe back to an empty graph (used by Reset-to-Default: Entry -> Idle)
+    void clearAll() {
+        nodes.clear();
+        edges.clear();
+        nextNodeId = 1;
+        nextEdgeId = 1;
+        rootNodeId = 0;
+        lastPlayedClip.clear();
     }
 
     bool wouldCreateCycle(uint32_t fromId, uint32_t toId) const {
@@ -285,6 +298,51 @@ struct CustomBTGraph {
 };
 
 // ============================================================================
+// [FIX-40] EVENT-DRIVEN BT SIGNAL TRACKER
+// A signal bead only travels along a wire when that wire's branch BECOMES active
+// (rising edge: a Condition flipped to PASS, a Trigger fired, the user pressed Test Run,
+// or Play Mode started). A branch that stays active shows a steady glow but NO endless
+// looping beads (no more decorative animation!).
+// ============================================================================
+struct BTSignalTracker {
+    std::unordered_map<uint32_t, bool>  prevActive;
+    std::unordered_map<uint32_t, float> pulse;   // 0 = idle, (0..1) = bead progress
+    float pulseDuration = 0.75f;
+
+    // Returns the number of wires that fired a NEW signal this frame.
+    int update(const CustomBTGraph& g, float dt, bool enabled) {
+        if (!enabled) {
+            prevActive.clear();
+            pulse.clear();
+            return 0;
+        }
+        int rising = 0;
+        for (const auto& e : g.edges) {
+            bool& prev = prevActive[e.id];
+            if (e.activeSignal && !prev) {
+                pulse[e.id] = 0.0001f;
+                ++rising;
+            }
+            prev = e.activeSignal;
+            auto it = pulse.find(e.id);
+            if (it != pulse.end() && it->second > 0.0f) {
+                it->second += std::max(0.0f, dt) / std::max(0.05f, pulseDuration);
+                if (it->second >= 1.0f) it->second = 0.0f;
+            }
+        }
+        return rising;
+    }
+    float get(uint32_t edgeId) const {
+        auto it = pulse.find(edgeId);
+        return (it != pulse.end()) ? it->second : 0.0f;
+    }
+    bool anyPulsing() const {
+        for (const auto& kv : pulse) if (kv.second > 0.0f) return true;
+        return false;
+    }
+};
+
+// ============================================================================
 // [FIX-17] Unity-Style Fully Custom Animation Controller Runtime & Serializer
 // Zero per-frame heap allocations during evaluate()!
 // ============================================================================
@@ -363,27 +421,25 @@ struct AnimatorControllerAsset {
         if (!btGraph.nodes.empty()) return;
 
         std::string firstClip = (animCtrl && !animCtrl->getClips().empty()) ? animCtrl->getClips()[0].name : "Idle";
-        std::string runClip   = (animCtrl && animCtrl->getClips().size() > 1) ? animCtrl->getClips()[1].name : firstClip;
 
+        /* [OLD CODE - Fix-33 pre-filled 5 demo nodes: Root Selector / Move Sequence / Speed > 1.5 / Play: Run / Play: Idle]
         uint32_t rootId = btGraph.addNode("Selector",  "Root Selector", 310.0f, 38.0f).id;
         uint32_t seqId  = btGraph.addNode("Sequence",  "Move Sequence", 180.0f, 136.0f).id;
-        uint32_t condId = btGraph.addNode("Condition", "Speed > 1.5",   100.0f, 238.0f).id;
-        uint32_t runId  = btGraph.addNode("PlayAnim",  "Play: Run",     255.0f, 238.0f).id;
-        uint32_t idleId = btGraph.addNode("PlayAnim",  "Play: Idle",    450.0f, 136.0f).id;
-
-        if (auto* c = btGraph.findNode(condId)) {
-            c->condition.paramName = "Speed";
-            c->condition.op        = AnimatorCompareOp::Greater;
-            c->condition.threshold = 1.5f;
-        }
-        if (auto* r = btGraph.findNode(runId))  { r->clipName = runClip;   r->stateName = "Run";  }
+        ...
+        */
+        // [FIX-40] Clean start identical to the Animator State Machine: just `Entry` -> `Idle`
+        uint32_t entryId = btGraph.addNode("Entry",    "Entry", 240.0f, 56.0f).id;
+        uint32_t idleId  = btGraph.addNode("PlayAnim", "Idle",  240.0f, 168.0f).id;
         if (auto* i = btGraph.findNode(idleId)) { i->clipName = firstClip; i->stateName = "Idle"; }
 
-        btGraph.rootNodeId = rootId;
-        btGraph.addEdge(rootId, seqId);
-        btGraph.addEdge(rootId, idleId);
-        btGraph.addEdge(seqId, condId);
-        btGraph.addEdge(seqId, runId);
+        btGraph.rootNodeId = entryId;
+        btGraph.addEdge(entryId, idleId);
+    }
+
+    // [FIX-40] Discard the current tree and rebuild the clean default (Entry -> Idle). Parameters are kept.
+    void resetBTGraphToDefault(const AnimationController* animCtrl = nullptr) {
+        btGraph.clearAll();
+        ensureDefaultBTGraph(animCtrl);
     }
 
     // [FIX-33] Recursive Custom Behavior Tree Evaluator driving AnimationController + Skeleton + Live Signal Pulses!
@@ -399,6 +455,26 @@ struct AnimatorControllerAsset {
                 if (e.fromNodeId == fromId && e.toNodeId == toId) { e.activeSignal = true; break; }
             }
         };
+
+        // [FIX-40] Entry: start node (like the Animator State Machine's Entry). Runs its children like a Selector;
+        // with no child wired it simply reports success.
+        if (node->kind == "Entry") {
+            auto children = btGraph.getOrderedChildren(nodeId);
+            if (children.empty()) {
+                node->runtimeStatus = 2;
+                return 2;
+            }
+            for (uint32_t cid : children) {
+                markEdgeActive(nodeId, cid);
+                int st = evaluateBTNode(cid, dt, animCtrl, targetObj, depth + 1);
+                if (st == 1 || st == 2) {
+                    node->runtimeStatus = st;
+                    return st;
+                }
+            }
+            node->runtimeStatus = 3;
+            return 3;
+        }
 
         if (node->kind == "Selector") {
             auto children = btGraph.getOrderedChildren(nodeId);

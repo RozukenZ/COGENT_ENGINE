@@ -1338,6 +1338,52 @@ void CogentEngine::runAnimationPhase7SelfTest() {
             + " posMid=" + std::to_string(evalPosMid) + " rotHalf=" + std::to_string(evalRotHalf));
     }
 
+    // [FIX-40] Targeted Behavior Tree Self-Test: Clean Entry -> Idle default + Event-Driven Finite Signal Pulses
+    {
+        AnimatorControllerAsset btTest{};
+        btTest.ensureDefaultBTGraph(&animationController);
+        bool defCleanOk = (btTest.btGraph.nodes.size() == 2)
+                       && (btTest.btGraph.edges.size() == 1)
+                       && (btTest.btGraph.nodes[0].kind == "Entry")
+                       && (btTest.btGraph.nodes[1].kind == "PlayAnim")
+                       && (btTest.btGraph.nodes[1].title == "Idle");
+
+        // Add Condition branch (Speed > 1.5 -> Run) to verify event-driven rising-edge pulse
+        uint32_t entryId = btTest.btGraph.rootNodeId;
+        uint32_t condId  = btTest.btGraph.addNode("Condition", "Speed > 1.5", 100.0f, 140.0f).id;
+        uint32_t runId   = btTest.btGraph.addNode("PlayAnim",  "Run",         100.0f, 240.0f).id;
+        auto* condEdge   = btTest.btGraph.addEdge(entryId, condId);
+        auto* runEdge    = btTest.btGraph.addEdge(condId, runId);
+
+        BTSignalTracker tracker{};
+        // 1. Idle (enabled = false) -> 0 pulses!
+        tracker.update(btTest.btGraph, 0.016f, false);
+        bool idleZeroPulseOk = !tracker.anyPulsing();
+
+        // 2. Active Run with Speed = 0.0 (Condition FAILS) -> runEdge must NOT pulse
+        btTest.setFloat("Speed", 0.0f);
+        btTest.evaluateBT(0.016f, &animationController, nullptr);
+        tracker.update(btTest.btGraph, 0.016f, true);
+        bool failNoPulseOk = (runEdge && tracker.get(runEdge->id) == 0.0f);
+
+        // 3. Trigger Speed = 3.0 (Condition PASSES) -> runEdge fires rising-edge pulse, then finishes after 1.0s!
+        btTest.setFloat("Speed", 3.0f);
+        btTest.evaluateBT(0.016f, &animationController, nullptr);
+        int rising = tracker.update(btTest.btGraph, 0.016f, true);
+        bool passPulseStarted = (rising >= 1 && runEdge && tracker.get(runEdge->id) > 0.0f);
+        tracker.update(btTest.btGraph, 1.0f, true);
+        bool pulseFiniteOk = (runEdge && tracker.get(runEdge->id) == 0.0f && !tracker.anyPulsing());
+        (void)condEdge;
+
+        bool btPass = defCleanOk && idleZeroPulseOk && failNoPulseOk && passPulseStarted && pulseFiniteOk;
+        LOG_INFO(std::string("[TEST-ANIM] BT FIX-40 ") + (btPass ? "PASS" : "FAIL")
+            + ": DefaultEntryIdle=" + (defCleanOk ? "OK" : "FAIL")
+            + " | IdleZeroPulse=" + (idleZeroPulseOk ? "OK" : "FAIL")
+            + " | CondFailNoPulse=" + (failNoPulseOk ? "OK" : "FAIL")
+            + " | CondPassPulse=" + (passPulseStarted ? "OK" : "FAIL")
+            + " | FiniteStop=" + (pulseFiniteOk ? "OK" : "FAIL"));
+    }
+
     animationController.getActiveClip() = std::move(reloaded);
     animationController.setTime(0.0f);
     animationController.isPlaying = true;

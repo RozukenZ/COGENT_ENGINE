@@ -55,8 +55,10 @@ private:
     int                        m_boundActorId    = -1;
     int                        m_activeLeafIdx   = 2;
     int                        m_selectedNodeIdx = 2;
-    bool                       m_livePreviewRun  = true; // [FIX-33] Live signal evaluation ON by default for immediate feedback!
+    // [OLD CODE] bool m_livePreviewRun = true; // Decorative constant pulsing even when idle!
+    bool                       m_livePreviewRun  = false; // [FIX-40] Off by default: signals ONLY fire when Play Mode / Test Run / Condition triggers!
     float                      m_pulseClock      = 0.0f;
+    Cogent::Animation::BTSignalTracker m_signalTracker; // [FIX-40] Event-driven rising-edge finite signal pulses!
     int                        m_shadingMode     = 0; // 0=Shaded, 1=Gold Wire, 2=Skeleton
     float                      m_camYawDeg       = 28.0f;
     float                      m_camPitchDeg     = 18.0f;

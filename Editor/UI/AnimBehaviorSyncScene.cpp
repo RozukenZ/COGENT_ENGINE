@@ -4,6 +4,7 @@
 
 #include "AnimBehaviorSyncScene.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 
 namespace Cogent::Editor::UI {
 
@@ -47,20 +49,21 @@ ImVec2 EvalCubicBez(const ImVec2& p0, const ImVec2& p1, const ImVec2& p2, const 
     );
 }
 
-// [FIX-18] Draws Bezier Parent -> Child edge + Animated Directional Signal Pulses ONLY on active executing branches!
+// [FIX-18 / FIX-40] Draws Bezier Parent -> Child edge + Event-Driven Finite Signal Pulse
+// Pulse ONLY travels along a wire when `pulseT` is in (0, 1) (triggered on condition PASS / branch activation — NEVER loops forever!)
 void DrawBTSignalWire(ImDrawList* dl, const ImVec2& a, const ImVec2& b, const ImVec4& col,
-                      bool isActiveBranch, bool animatePulse, float pulseClock, float phaseOffset) {
+                      bool isActiveBranch, bool animatePulse, float pulseT, float /*phaseOffset*/) {
     float midY = (a.y + b.y) * 0.5f;
     ImVec2 cp1(a.x, midY), cp2(b.x, midY);
 
-    if (isActiveBranch) {
-        ImVec4 glow(col.x, col.y, col.z, 0.30f);
-        dl->AddBezierCubic(a, cp1, cp2, b, C::ToU32(glow), 5.6f);
+    if (isActiveBranch && animatePulse) {
+        ImVec4 glow(col.x, col.y, col.z, 0.28f);
+        dl->AddBezierCubic(a, cp1, cp2, b, C::ToU32(glow), 5.2f);
     }
-    dl->AddBezierCubic(a, cp1, cp2, b, C::ToU32(col), isActiveBranch ? 2.4f : 1.5f);
+    dl->AddBezierCubic(a, cp1, cp2, b, C::ToU32(col), (isActiveBranch && animatePulse) ? 2.4f : 1.5f);
     dl->AddTriangleFilled(b, ImVec2(b.x - 4.5f, b.y - 7.5f), ImVec2(b.x + 4.5f, b.y - 7.5f), C::ToU32(col));
 
-    // Directional glowing pulse beads flowing from Parent -> Child when executing!
+    /* [OLD CODE - Looped glowing beads continuously every frame even when nothing triggered!]
     if (isActiveBranch && animatePulse) {
         for (int k = 0; k < 2; ++k) {
             float t = fmodf(pulseClock * 0.85f + phaseOffset + static_cast<float>(k) * 0.50f, 1.0f);
@@ -68,6 +71,13 @@ void DrawBTSignalWire(ImDrawList* dl, const ImVec2& a, const ImVec2& b, const Im
             dl->AddCircleFilled(pt, 6.5f, C::ToU32(ImVec4(col.x, col.y, col.z, 0.28f)), 12);
             dl->AddCircleFilled(pt, 3.3f, C::ToU32(C::GoldHover), 12);
         }
+    }
+    */
+    // [FIX-40] Single finite directional signal pulse traveling Parent -> Child ONLY when condition/branch actually fires!
+    if (animatePulse && pulseT > 0.0f && pulseT < 1.0f) {
+        ImVec2 pt = EvalCubicBez(a, cp1, cp2, b, pulseT);
+        dl->AddCircleFilled(pt, 7.0f, C::ToU32(ImVec4(col.x, col.y, col.z, 0.34f)), 12);
+        dl->AddCircleFilled(pt, 3.6f, C::ToU32(C::GoldHover), 12);
     }
 }
 
@@ -245,10 +255,35 @@ void AnimBehaviorSyncScene::RenderImGui(
     ctrl.ensureDefaultBTGraph(animController);
     auto& btGraph = ctrl.btGraph;
 
-    // Evaluate BT live in Edit Preview Mode (in Play Mode CogentEngine evaluates it every frame!)
+    // Evaluate BT ONLY when actively executing (Play Mode or explicit Test Run ON)!
+    // When idle in Edit Mode, clear stale active flags so wires stay calm & un-pulsed.
     if (!isGamePlaying && m_livePreviewRun) {
         ctrl.evaluateBT(dt, animController, &actor);
+    } else if (!isGamePlaying && !m_livePreviewRun) {
+        for (auto& n : btGraph.nodes) { n.runtimeStatus = 0; n.onActivePath = false; }
+        for (auto& e : btGraph.edges) { e.activeSignal = false; }
     }
+    m_signalTracker.update(btGraph, dt, animateSignals);
+
+    // [FIX-40] Shared helper to import an animation file directly into AnimationController and bind to any PlayAnim node
+    auto importAndBindAnimToNode = [&](Cogent::Animation::BTGraphNode& targetNode) {
+        std::string picked = Cogent::Platform::PickAnimationFileNative(
+            L"Import Animation Clip for PlayAnim Node (.fbx / .gltf / .glb / .canim)");
+        if (picked.empty() || !animController) return;
+        std::string importedName;
+        int idx = animController->importClipFromFile(picked, &importedName);
+        if (idx >= 0 && !importedName.empty()) {
+            targetNode.clipName = importedName;
+            if (targetNode.title == "Play Anim" || targetNode.title == "Node") {
+                targetNode.title = "Play: " + importedName;
+            }
+            btGraph.lastPlayedClip.clear();
+            animController->playClipByName(importedName, targetNode.blendDuration);
+            if (onToast) onToast("Animation Imported", importedName + " bound to " + targetNode.title, 0);
+        } else if (onToast) {
+            onToast("Animation Import Failed", std::filesystem::path(picked).filename().string(), 2);
+        }
+    };
 
     // Check if NAIManager has a live runtime BT for this exact actor
     auto& nai = Cogent::AI::NAIManager::Get();
@@ -297,11 +332,16 @@ void AnimBehaviorSyncScene::RenderImGui(
         ImGui::PopItemWidth();
 
         ImGui::SameLine(0.0f, 10.0f);
-        if (UI::OutlineButton(animateSignals ? "* Live Signal ON" : "o Signal Preview", ImVec2(124.0f, 22.0f), animateSignals)) {
-            if (!isGamePlaying) m_livePreviewRun = !m_livePreviewRun;
+        if (UI::OutlineButton(animateSignals ? "* Test Run ON" : "> Test Run", ImVec2(110.0f, 22.0f), animateSignals)) {
+            if (!isGamePlaying) {
+                m_livePreviewRun = !m_livePreviewRun;
+                if (!m_livePreviewRun) m_signalTracker.update(btGraph, 0.0f, false);
+            }
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(isGamePlaying ? "Live Play Mode BT execution active" : "Toggle live BT signal preview in Edit Mode");
+            ImGui::SetTooltip(isGamePlaying
+                ? "Play Mode BT execution active (signals fire only when conditions trigger)"
+                : "Run/Stop BT condition test in Edit Mode (signals fire ONLY when a branch activates)");
         }
 
         if (!liveNAIBT) {
@@ -311,25 +351,39 @@ void AnimBehaviorSyncScene::RenderImGui(
                 ImGui::OpenPopup("##BTAddNodeMenuTop");
             }
             if (ImGui::BeginPopup("##BTAddNodeMenuTop")) {
-                auto spawnHere = [&](const char* kind, const char* title) {
+                auto spawnHere = [&](const char* kind, const char* title) -> Cogent::Animation::BTGraphNode& {
                     auto& nn = btGraph.addNode(kind, title, m_ctxMenuCanvasPos.x, m_ctxMenuCanvasPos.y);
                     m_selectedBtNodeId = nn.id;
                     if (std::string(kind) == "PlayAnim" && animController && !animController->getClips().empty()) {
                         nn.clipName = animController->getClips()[0].name;
                     }
+                    return nn;
                 };
                 if (ImGui::MenuItem("+ Selector"))  spawnHere("Selector",  "Selector");
                 if (ImGui::MenuItem("+ Sequence"))  spawnHere("Sequence",  "Sequence");
                 if (ImGui::MenuItem("+ Condition")) spawnHere("Condition", "Condition");
+                ImGui::Separator();
                 if (ImGui::MenuItem("+ Play Animation")) spawnHere("PlayAnim", "Play Anim");
+                if (ImGui::MenuItem("+ Play Animation (Import File...)")) {
+                    auto& nn = spawnHere("PlayAnim", "Play Anim");
+                    importAndBindAnimToNode(nn);
+                }
                 if (ImGui::MenuItem("+ Move To Target")) spawnHere("MoveTo",   "Move To");
                 if (ImGui::MenuItem("+ Wait"))      spawnHere("Wait",      "Wait 1.0s");
                 ImGui::EndPopup();
             }
             ImGui::SameLine();
-            if (UI::SecondaryButton("Auto-Layout", ImVec2(88.0f, 22.0f))) {
+            if (UI::SecondaryButton("Auto-Layout", ImVec2(84.0f, 22.0f))) {
                 btGraph.autoLayout(std::max(420.0f, topRightW - 24.0f));
                 m_panOffset = ImVec2(0.0f, 0.0f);
+            }
+            ImGui::SameLine();
+            if (UI::SecondaryButton("Reset Entry->Idle", ImVec2(114.0f, 22.0f))) {
+                ctrl.resetBTGraphToDefault(animController);
+                m_selectedBtNodeId = btGraph.rootNodeId;
+                m_selectedBtEdgeId = 0;
+                m_signalTracker.update(btGraph, 0.0f, false);
+                if (onToast) onToast("Behavior Tree Reset", "Clean Entry -> Idle graph restored", 0);
             }
         }
         ImGui::PopStyleVar();
@@ -674,7 +728,7 @@ void AnimBehaviorSyncScene::RenderImGui(
                 DrawBTSignalWire(dl, ImVec2(par.center.x, par.center.y + nodeH * 0.5f),
                                  ImVec2(n.center.x, n.center.y - nodeH * 0.5f),
                                  activeEdge ? C::Success : C::BorderDefault,
-                                 activeEdge, animateSignals, m_pulseClock, static_cast<float>(i) * 0.17f);
+                                 activeEdge, animateSignals, 0.0f, 0.0f);
             }
             for (const auto& n : layoutNodes) {
                 ImVec2 p0(n.center.x - nodeW * 0.5f, n.center.y - nodeH * 0.5f);
@@ -703,7 +757,7 @@ void AnimBehaviorSyncScene::RenderImGui(
                 return ImVec2(c.x, c.y - nodeH * 0.5f);
             };
             auto nodeCanHaveOutput = [](const std::string& kind) -> bool {
-                return (kind == "Selector" || kind == "Sequence" || kind == "Condition");
+                return (kind == "Entry" || kind == "Selector" || kind == "Sequence" || kind == "Condition");
             };
 
             // Point-to-Bezier distance for clicking/deleting wires
@@ -735,8 +789,10 @@ void AnimBehaviorSyncScene::RenderImGui(
                 ImVec2 pB = nodeInPin(*tn);
                 bool selEdge = (e.id == m_selectedBtEdgeId);
                 if (canvasHovered && distToEdge(e, io.MousePos) < 9.0f) hoveredEdgeId = e.id;
-                ImVec4 col = selEdge ? C::Danger : (e.activeSignal ? C::Success : ((hoveredEdgeId == e.id) ? C::GoldHover : C::BorderDefault));
-                DrawBTSignalWire(dl, pA, pB, col, e.activeSignal, animateSignals, m_pulseClock, static_cast<float>(ei) * 0.19f);
+                ImVec4 col = selEdge ? C::Danger : ((e.activeSignal && animateSignals) ? C::Success : ((hoveredEdgeId == e.id) ? C::GoldHover : C::BorderDefault));
+                // [OLD CODE] DrawBTSignalWire(dl, pA, pB, col, e.activeSignal, animateSignals, m_pulseClock, static_cast<float>(ei) * 0.19f);
+                // [FIX-40] Pass event-driven finite pulse progress (0 when idle -> zero decorative looping!)
+                DrawBTSignalWire(dl, pA, pB, col, e.activeSignal, animateSignals, m_signalTracker.get(e.id), 0.0f);
             }
 
             // Live rubber-band wire while dragging from an Output Pin
@@ -779,7 +835,8 @@ void AnimBehaviorSyncScene::RenderImGui(
 
                 // Header accent color by BT Node Kind
                 ImVec4 hdrCol = C::Hex(0x3B82F6); // Selector = Blue
-                if (n.kind == "Sequence")       hdrCol = C::Hex(0x8B5CF6); // Purple
+                if (n.kind == "Entry")          hdrCol = C::Hex(0x22C55E); // Entry = Vivid Green (matches Animator State Machine!)
+                else if (n.kind == "Sequence")  hdrCol = C::Hex(0x8B5CF6); // Purple
                 else if (n.kind == "Condition") hdrCol = C::Hex(0xF59E0B); // Amber
                 else if (n.kind == "PlayAnim")  hdrCol = C::Hex(0x10B981); // Emerald
                 else if (n.kind == "MoveTo")    hdrCol = C::Hex(0x06B6D4); // Cyan
@@ -941,18 +998,23 @@ void AnimBehaviorSyncScene::RenderImGui(
                 } else {
                     ImGui::TextColored(C::GoldPrimary, "Add Behavior Tree Node");
                     ImGui::Separator();
-                    auto spawnCtx = [&](const char* kind, const char* title) {
+                    auto spawnCtx = [&](const char* kind, const char* title) -> Cogent::Animation::BTGraphNode& {
                         auto& nn = btGraph.addNode(kind, title, m_ctxMenuCanvasPos.x, m_ctxMenuCanvasPos.y);
                         m_selectedBtNodeId = nn.id;
                         if (std::string(kind) == "PlayAnim" && animController && !animController->getClips().empty()) {
                             nn.clipName = animController->getClips()[0].name;
                         }
+                        return nn;
                     };
                     if (ImGui::MenuItem("+ Selector (Fallback)"))          spawnCtx("Selector",  "Selector");
                     if (ImGui::MenuItem("+ Sequence (All Must Pass)"))     spawnCtx("Sequence",  "Sequence");
                     if (ImGui::MenuItem("+ Condition (Float/Int/Bool/Tr)"))spawnCtx("Condition", "Condition");
                     ImGui::Separator();
                     if (ImGui::MenuItem("+ Play Animation (Clip/State)"))  spawnCtx("PlayAnim",  "Play Anim");
+                    if (ImGui::MenuItem("+ Play Animation (Import File...)")) {
+                        auto& nn = spawnCtx("PlayAnim", "Play Anim");
+                        importAndBindAnimToNode(nn);
+                    }
                     if (ImGui::MenuItem("+ Move To Target"))               spawnCtx("MoveTo",    "Move To");
                     if (ImGui::MenuItem("+ Wait (Timer)"))                 spawnCtx("Wait",      "Wait 1.0s");
                     ImGui::Separator();
@@ -1034,6 +1096,15 @@ void AnimBehaviorSyncScene::RenderImGui(
                         ImGui::EndCombo();
                     }
                     ImGui::PopItemWidth();
+
+                    // [FIX-40] Direct Import Animation (.fbx/.gltf/.glb/.canim) right on the PlayAnim node!
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::OutlineButton("Import Anim...", ImVec2(98.0f, 22.0f), true)) {
+                        importAndBindAnimToNode(*selNode);
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Import downloaded animation (.fbx, .gltf, .glb, .canim) and assign directly to this node");
+                    }
 
                     // Optional Animator State Dropdown
                     ImGui::SameLine(0.0f, 8.0f);

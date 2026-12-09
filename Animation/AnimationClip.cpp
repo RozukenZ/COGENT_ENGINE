@@ -3,10 +3,13 @@
 #endif
 #include "AnimationClip.hpp"
 #include "../Core/Logger.hpp"
+#include "../Vendor/ufbx/ufbx.h"
+#include "../Vendor/cgltf/cgltf.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -707,6 +710,142 @@ void AnimationController::buildDemoShowcaseClip(const std::vector<GameObject>& o
         activeClipIndex = static_cast<int>(clips.size()) - 1;
     }
     currentTime = 0.0f;
+}
+
+int AnimationController::importClipFromFile(const std::string& filepath, std::string* outClipName) {
+    if (filepath.empty()) return -1;
+    std::error_code ec;
+    if (!fs::exists(filepath, ec)) return -1;
+
+    std::string ext = fs::path(filepath).extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::string stem = fs::path(filepath).stem().string();
+    if (stem.empty()) stem = "ImportedAnim";
+
+    auto makeUniqueClipName = [&](const std::string& base) -> std::string {
+        std::string cand = base.empty() ? stem : base;
+        auto exists = [&](const std::string& nm) {
+            for (const auto& c : clips) if (c.name == nm) return true;
+            return false;
+        };
+        if (!exists(cand)) return cand;
+        for (int s = 2; s < 999; ++s) {
+            std::string alt = cand + "_" + std::to_string(s);
+            if (!exists(alt)) return alt;
+        }
+        return cand;
+    };
+
+    if (ext == ".canim") {
+        AnimationClip loaded{};
+        if (!loaded.loadFromFile(filepath)) return -1;
+        loaded.name = makeUniqueClipName(loaded.name.empty() ? stem : loaded.name);
+        loaded.sourceFilePath = filepath;
+        clips.push_back(std::move(loaded));
+        int idx = static_cast<int>(clips.size()) - 1;
+        if (outClipName) *outClipName = clips[idx].name;
+        LOG_INFO("AnimationController: Imported .canim clip '" + clips[idx].name + "' from " + filepath);
+        return idx;
+    }
+
+    if (ext == ".fbx") {
+        ufbx_load_opts opts{};
+        opts.ignore_geometry = true; // Fast animation-only load!
+        opts.ignore_embedded = true;
+        ufbx_error err{};
+        ufbx_scene* scene = ufbx_load_file(filepath.c_str(), &opts, &err);
+        if (!scene) {
+            LOG_WARN("AnimationController: ufbx failed to read animation from " + filepath);
+            return -1;
+        }
+        int firstAdded = -1;
+        if (scene->anim_stacks.count > 0) {
+            for (size_t i = 0; i < scene->anim_stacks.count; ++i) {
+                const ufbx_anim_stack* st = scene->anim_stacks.data[i];
+                if (!st) continue;
+                std::string rawName = (st->name.length > 0) ? std::string(st->name.data, st->name.length) : stem;
+                // Prefer filename stem when Mixamo/Blender exports generic "mixamo.com" or "Take 001"
+                std::string lowRaw = rawName;
+                for (char& c : lowRaw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (lowRaw.find("mixamo") != std::string::npos || lowRaw == "take 001" || lowRaw == "animstack") {
+                    rawName = (scene->anim_stacks.count == 1) ? stem : (stem + "_" + std::to_string(i + 1));
+                }
+                double dur = st->time_end - st->time_begin;
+                AnimationClip c{};
+                c.name           = makeUniqueClipName(rawName);
+                c.duration       = (dur > 0.05) ? static_cast<float>(dur) : 2.0f;
+                c.fps            = (scene->settings.frames_per_second > 1.0) ? static_cast<float>(scene->settings.frames_per_second) : 30.0f;
+                c.loop           = true;
+                c.sourceFilePath = filepath;
+                clips.push_back(std::move(c));
+                if (firstAdded < 0) firstAdded = static_cast<int>(clips.size()) - 1;
+            }
+        } else {
+            AnimationClip c{};
+            c.name           = makeUniqueClipName(stem);
+            c.duration       = 2.0f;
+            c.fps            = 30.0f;
+            c.loop           = true;
+            c.sourceFilePath = filepath;
+            clips.push_back(std::move(c));
+            firstAdded = static_cast<int>(clips.size()) - 1;
+        }
+        ufbx_free_scene(scene);
+        if (firstAdded >= 0) {
+            if (outClipName) *outClipName = clips[firstAdded].name;
+            LOG_INFO("AnimationController: Imported FBX animation clip '" + clips[firstAdded].name
+                + "' (dur=" + std::to_string(clips[firstAdded].duration) + "s) from " + filepath);
+        }
+        return firstAdded;
+    }
+
+    if (ext == ".gltf" || ext == ".glb") {
+        cgltf_options opts{};
+        cgltf_data* data = nullptr;
+        if (cgltf_parse_file(&opts, filepath.c_str(), &data) != cgltf_result_success || !data) {
+            LOG_WARN("AnimationController: cgltf failed to read animation from " + filepath);
+            return -1;
+        }
+        int firstAdded = -1;
+        if (data->animations_count > 0) {
+            for (cgltf_size i = 0; i < data->animations_count; ++i) {
+                const cgltf_animation& anim = data->animations[i];
+                std::string rawName = (anim.name && anim.name[0]) ? std::string(anim.name)
+                    : ((data->animations_count == 1) ? stem : (stem + "_" + std::to_string(i + 1)));
+                float maxDur = 0.0f;
+                for (cgltf_size s = 0; s < anim.samplers_count; ++s) {
+                    const cgltf_accessor* inp = anim.samplers[s].input;
+                    if (inp && inp->has_max && inp->max[0] > maxDur) maxDur = inp->max[0];
+                }
+                AnimationClip c{};
+                c.name           = makeUniqueClipName(rawName);
+                c.duration       = (maxDur > 0.05f) ? maxDur : 2.0f;
+                c.fps            = 30.0f;
+                c.loop           = true;
+                c.sourceFilePath = filepath;
+                clips.push_back(std::move(c));
+                if (firstAdded < 0) firstAdded = static_cast<int>(clips.size()) - 1;
+            }
+        } else {
+            AnimationClip c{};
+            c.name           = makeUniqueClipName(stem);
+            c.duration       = 2.0f;
+            c.fps            = 30.0f;
+            c.loop           = true;
+            c.sourceFilePath = filepath;
+            clips.push_back(std::move(c));
+            firstAdded = static_cast<int>(clips.size()) - 1;
+        }
+        cgltf_free(data);
+        if (firstAdded >= 0) {
+            if (outClipName) *outClipName = clips[firstAdded].name;
+            LOG_INFO("AnimationController: Imported glTF animation clip '" + clips[firstAdded].name
+                + "' (dur=" + std::to_string(clips[firstAdded].duration) + "s) from " + filepath);
+        }
+        return firstAdded;
+    }
+
+    return -1;
 }
 
 } // namespace Cogent::Animation
