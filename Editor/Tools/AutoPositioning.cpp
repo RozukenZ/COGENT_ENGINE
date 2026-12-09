@@ -1116,6 +1116,30 @@ void AutoPositioning::DrawSkeletonVisuals(
 
         const auto& bones = obj.skeleton.bones;
 
+        // [FIX-44] Per-bone Physics Tag color helper (Cyan=Hair, Magenta=Cloth/Skirt, Gold=Ribbon, Orange=SoftBody, Green=Collider)
+        auto tagGizmoCol = [](BonePhysicsTag tag, ImU32 fallback) -> ImU32 {
+            switch (tag) {
+                case BonePhysicsTag::Hair:     return IM_COL32(56,  189, 248, 245); // Cyan
+                case BonePhysicsTag::Cloth:    return IM_COL32(232, 121, 249, 245); // Magenta
+                case BonePhysicsTag::Skirt:    return IM_COL32(236, 72,  153, 245); // Pink-Magenta
+                case BonePhysicsTag::Ribbon:   return IM_COL32(250, 204, 21,  245); // Bright Gold
+                case BonePhysicsTag::SoftBody: return IM_COL32(251, 146, 60,  245); // Orange
+                case BonePhysicsTag::Collider: return IM_COL32(34,  197, 94,  245); // Green
+                default:                       return fallback;
+            }
+        };
+        auto tagShortLabel = [](BonePhysicsTag tag) -> const char* {
+            switch (tag) {
+                case BonePhysicsTag::Hair:     return " [Hair]";
+                case BonePhysicsTag::Cloth:    return " [Cloth]";
+                case BonePhysicsTag::Skirt:    return " [Skirt]";
+                case BonePhysicsTag::Ribbon:   return " [Ribbon]";
+                case BonePhysicsTag::SoftBody: return " [SoftBody]";
+                case BonePhysicsTag::Collider: return " [Collider]";
+                default:                       return "";
+            }
+        };
+
         // 1. Draw parent -> child bone links
         for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
             const auto& b = bones[bi];
@@ -1126,28 +1150,33 @@ void AutoPositioning::DrawSkeletonVisuals(
             if (!ProjectWorldToViewport(b.worldPos, viewProj, vpOrigin, vpSize, pB)) continue;
 
             ImU32 boneCol = isSelectedRig ? IM_COL32(240, 180, 41, 235) : IM_COL32(215, 165, 55, 165);
-            if (b.hasFootContact) boneCol = IM_COL32(34, 197, 94, 240);
-            else if (b.hasSpringBone) boneCol = IM_COL32(56, 189, 248, 240);
+            if (b.physicsTag != BonePhysicsTag::None) boneCol = tagGizmoCol(b.physicsTag, boneCol);
+            else if (b.hasFootContact) boneCol = IM_COL32(34, 197, 94, 240);
+            else if (b.hasSpringBone)  boneCol = IM_COL32(56, 189, 248, 240);
 
             // Tapered octahedral bone feel: thicker shadow + bright core link
             dl->AddLine(pA, pB, IM_COL32(10, 12, 16, 175), isSelectedRig ? 4.4f : 3.0f);
             dl->AddLine(pA, pB, boneCol, isSelectedRig ? 2.4f : 1.7f);
         }
 
-        // 2. Draw clickable joint spheres, FootContact sound ripple rings, and selected bone tag
+        // 2. Draw clickable joint spheres, FootContact sound ripple rings, Collider rings, and selected bone tag
         for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
             const auto& b = bones[bi];
             ImVec2 sp;
             if (!ProjectWorldToViewport(b.worldPos, viewProj, vpOrigin, vpSize, sp)) continue;
 
             bool isSelectedBone = (isSelectedRig && obj.skeleton.selectedBoneIdx == bi);
-            float rad = isSelectedBone ? 6.0f : (b.hasFootContact || b.hasSpringBone ? 4.6f : 3.5f);
+            float rad = isSelectedBone ? 6.0f : (b.hasFootContact || b.hasSpringBone || b.physicsTag != BonePhysicsTag::None ? 4.6f : 3.5f);
 
             ImU32 fillCol = IM_COL32(245, 200, 80, 230);
-            if (b.hasFootContact) fillCol = IM_COL32(52, 211, 153, 245);
-            else if (b.hasSpringBone) fillCol = IM_COL32(56, 189, 248, 245);
+            if (b.physicsTag != BonePhysicsTag::None) fillCol = tagGizmoCol(b.physicsTag, fillCol);
+            else if (b.hasFootContact) fillCol = IM_COL32(52, 211, 153, 245);
+            else if (b.hasSpringBone)  fillCol = IM_COL32(56, 189, 248, 245);
             if (isSelectedBone) fillCol = IM_COL32(255, 255, 255, 255);
 
+            if (b.physicsTag == BonePhysicsTag::Collider) {
+                dl->AddCircle(sp, 10.5f, IM_COL32(34, 197, 94, 145), 18, 1.3f);
+            }
             dl->AddCircleFilled(sp, rad + 1.4f, IM_COL32(12, 14, 18, 200), 12);
             dl->AddCircleFilled(sp, rad, fillCol, 12);
 
@@ -1170,11 +1199,12 @@ void AutoPositioning::DrawSkeletonVisuals(
             }
 
             if (isSelectedBone || (mouseInVP && dist < 11.0f)) {
-                char tag[96];
+                char tag[112];
                 snprintf(tag, sizeof(tag), "%s%s%s",
                          b.name.c_str(),
                          b.hasFootContact ? " [FootSFX]" : "",
-                         b.hasSpringBone  ? " [SpringWind]" : "");
+                         (b.physicsTag != BonePhysicsTag::None) ? tagShortLabel(b.physicsTag)
+                                                                : (b.hasSpringBone ? " [SpringWind]" : ""));
                 ImVec2 ts = ImGui::CalcTextSize(tag);
                 ImVec2 p0(sp.x + 8.0f, sp.y - 10.0f);
                 dl->AddRectFilled(ImVec2(p0.x - 4.0f, p0.y - 2.0f), ImVec2(p0.x + ts.x + 5.0f, p0.y + ts.y + 2.0f), IM_COL32(16, 18, 24, 220), 4.0f);

@@ -61,7 +61,21 @@ public:
     static const char* BodyPartRoleName(BodyPartRole r);
     static const char* AnimStateName(SkeletonAnimState s);
     static const char* SurfaceKindName(FootSurfaceKind k);
+    static const char* BonePhysicsTagName(BonePhysicsTag tag); // [FIX-44]
     static std::string FootstepWavForSurface(FootSurfaceKind k);
+
+    // [FIX-44] Per-Bone Physics Tagging, Preset Assignment & 120 Hz VRM SpringBone/XPBD Solver
+    static void ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysicsTag tag);
+    static int  ApplyPhysicsTagToChain(SkeletonRootComponent& skel, int rootBoneIdx, BonePhysicsTag tag);
+    static int  AutoTagPhysicsBones(SkeletonRootComponent& skel);
+    static void ResetBonePhysicsState(GameObject& actor);
+    static int  StepSpringBoneXPBD(
+        GameObject& actor,
+        float deltaTime,
+        const Cogent::Physics::WindSystem* windSystem,
+        float simTime,
+        float* outMaxDeflectDeg = nullptr
+    );
 
     // Synthesizes 4 crisp studio procedural footstep WAV files in AudioAssets/ if missing
     static void EnsureFootstepAudioAssets();

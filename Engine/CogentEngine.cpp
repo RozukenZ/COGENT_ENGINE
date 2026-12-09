@@ -3024,6 +3024,106 @@ void CogentEngine::spawnStressTestSkeleton() {
         LOG_INFO(std::string(sBuf));
     }
 
+    // [FIX-44] Targeted Per-Bone Physics Tagging & 120 Hz VRM SpringBone/XPBD Self-Test
+    {
+        using namespace Cogent::Animation;
+        GameObject physRig{};
+        physRig.name = "Fix44_XPBD_TestRig";
+        physRig.skeleton.enabled = true;
+        physRig.skeleton.enableBonePhysics = true;
+
+        auto addTestBone = [&](const char* nm, int parent, const glm::vec3& wp) {
+            SkeletonBoneRuntime b{};
+            b.name                = nm;
+            b.parentBoneIndex     = parent;
+            b.localRestPos        = wp;
+            b.worldPos            = wp;
+            b.bindWorldMatrix     = glm::translate(glm::mat4(1.0f), wp);
+            b.inverseBindMatrix   = glm::translate(glm::mat4(1.0f), -wp);
+            b.basePoseLocalMatrix = b.bindWorldMatrix;
+            b.currentLocalMatrix  = b.bindWorldMatrix;
+            physRig.skeleton.bones.push_back(std::move(b));
+        };
+
+        // Chain: Head_M (Collider) -> Hair_01 -> Hair_02 -> Hair_03 (0.20m each hanging down -Z)
+        // Plus:  Hip_L (Collider @ X=0.14) and skirtF_01 hanging at X=0.05 right into wind pushing toward Hip_L!
+        addTestBone("Head_M",    -1, { 0.00f,  0.00f, 1.65f }); // 0
+        addTestBone("Hair_01",    0, { 0.00f, -0.14f, 1.55f }); // 1
+        addTestBone("Hair_02",    1, { 0.00f, -0.14f, 1.35f }); // 2
+        addTestBone("Hair_03",    2, { 0.00f, -0.14f, 1.15f }); // 3
+        addTestBone("Hip_L",     -1, { 0.14f,  0.00f, 0.85f }); // 4
+        addTestBone("skirtF_01", -1, { 0.00f,  0.00f, 1.05f }); // 5
+        addTestBone("skirtF_02",  5, { 0.00f,  0.00f, 0.85f }); // 6
+
+        int autoTagged = SkeletonSystem::AutoTagPhysicsBones(physRig.skeleton);
+        bool autoTagOk = (autoTagged == 7 &&
+            physRig.skeleton.bones[0].physicsTag == BonePhysicsTag::Collider &&
+            physRig.skeleton.bones[1].physicsTag == BonePhysicsTag::Hair &&
+            physRig.skeleton.bones[2].physicsTag == BonePhysicsTag::Hair &&
+            physRig.skeleton.bones[4].physicsTag == BonePhysicsTag::Collider &&
+            physRig.skeleton.bones[5].physicsTag == BonePhysicsTag::Skirt);
+
+        // Verify ApplyPhysicsTagToChain updates entire Hair subtree cleanly, then restore Hair
+        int chainCnt = SkeletonSystem::ApplyPhysicsTagToChain(physRig.skeleton, 1, BonePhysicsTag::Ribbon);
+        bool chainOk = (chainCnt == 3 && physRig.skeleton.bones[3].physicsTag == BonePhysicsTag::Ribbon);
+        SkeletonSystem::ApplyPhysicsTagToChain(physRig.skeleton, 1, BonePhysicsTag::Hair);
+
+        // Configure deterministic strong +X WindSystem gust
+        Cogent::Physics::WindSystem testWind;
+        testWind.GetConfig().enabled      = true;
+        testWind.GetConfig().azimuthDeg   = 0.0f;  // Blowing toward +X
+        testWind.GetConfig().baseSpeed    = 24.0f;
+        testWind.GetConfig().gustStrength = 0.25f;
+
+        float maxDeflDeg = 0.0f;
+        for (int f = 0; f < 60; ++f) {
+            float d = 0.0f;
+            SkeletonSystem::StepSpringBoneXPBD(physRig, 1.0f / 60.0f, &testWind, static_cast<float>(f) / 60.0f, &d);
+            if (d > maxDeflDeg) maxDeflDeg = d;
+        }
+        // Inject extreme dt = 3.5s lag spike to prove 0 NaN / 0 explosion!
+        SkeletonSystem::StepSpringBoneXPBD(physRig, 3.5f, &testWind, 4.5f, nullptr);
+
+        // Measure XPBD exact bone length error on Hair_01->Hair_02 and Hair_02->Hair_03 (rest = 0.20m)
+        float len12 = glm::length(physRig.skeleton.bones[2].worldPos - physRig.skeleton.bones[1].worldPos);
+        float len23 = glm::length(physRig.skeleton.bones[3].worldPos - physRig.skeleton.bones[2].worldPos);
+        float maxLenErr = (std::max)(std::abs(len12 - 0.20f), std::abs(len23 - 0.20f));
+
+        // Measure +X wind deflection on Hair_03
+        float windDeflectX = physRig.skeleton.bones[3].worldPos.x - 0.0f;
+
+        // Verify skirtF_01 tip stayed outside Hip_L collider radius (minus tiny floating tolerance)
+        glm::vec3 hipColPos = physRig.skeleton.bones[4].worldPos;
+        float minColDist    = physRig.skeleton.bones[4].physColliderRad + physRig.skeleton.bones[5].physColliderRad;
+        float skirtTipDist  = glm::length(physRig.skeleton.bones[5].currTipWorld - hipColPos);
+        bool colliderOk     = (skirtTipDist >= minColDist - 0.005f);
+
+        // Verify 0 NaN/Inf across all solved bones & skin matrices
+        int nanCount = 0;
+        for (const auto& b : physRig.skeleton.bones) {
+            if (!std::isfinite(b.worldPos.x) || !std::isfinite(b.worldPos.y) || !std::isfinite(b.worldPos.z) ||
+                !std::isfinite(b.currTipWorld.x) || !std::isfinite(b.currTipWorld.y) || !std::isfinite(b.currTipWorld.z)) {
+                ++nanCount;
+            }
+        }
+        for (const auto& sm : physRig.skeleton.skinMatrices) {
+            for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+                if (!std::isfinite(sm[c][r])) ++nanCount;
+            }
+        }
+
+        bool f44Pass = autoTagOk && chainOk && (maxLenErr < 1e-4f) && (windDeflectX > 0.03f) && colliderOk && (nanCount == 0);
+        char pBuf[280];
+        snprintf(pBuf, sizeof(pBuf),
+            "[TEST-SKEL] FIX-44 SPRINGBONE-XPBD %s: AutoTag=%s | Chain=%s | MaxLenErr=%.5f | WindDeflect=%.3fm (%.1fdeg) | ColliderClear=%s | DtSpikeNaN=%d",
+            f44Pass ? "PASS" : "FAIL",
+            autoTagOk ? "OK" : "FAIL",
+            chainOk ? "OK" : "FAIL",
+            maxLenErr, windDeflectX, maxDeflDeg,
+            colliderOk ? "OK" : "FAIL", nanCount);
+        LOG_INFO(std::string(pBuf));
+    }
+
     LOG_INFO("Phase H Skeleton & Smart Root Lab Ready: 6 Humanoids + 2 Lifeforms across Stone/Grass/Wood/Water with FootContact SFX & SpringBone Wind.");
 }
 

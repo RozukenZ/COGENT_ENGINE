@@ -373,20 +373,43 @@ enum class FootSurfaceKind : int {
     Wood  = 3
 };
 
+// [FIX-44] Per-Bone Physics Tagging (VRM SpringBone / XPBD Cloth, Hair, Skirt, Ribbon & Body Colliders)
+enum class BonePhysicsTag : uint8_t {
+    None     = 0,
+    Hair     = 1,
+    Cloth    = 2,
+    Skirt    = 3,
+    Ribbon   = 4,
+    SoftBody = 5,
+    Collider = 6
+};
+
 struct SkeletonBoneRuntime {
-    std::string  name;
-    int          parentBoneIndex = -1;
-    BodyPartRole role            = BodyPartRole::None;
-    glm::vec3    localRestPos    = glm::vec3(0.0f);
-    glm::vec3    worldPos        = glm::vec3(0.0f);
-    glm::vec3    worldDir        = glm::vec3(0.0f, 0.0f, 1.0f);
-    glm::mat4    bindWorldMatrix    = glm::mat4(1.0f); // [FIX-41] Model-local bind-pose bone matrix
-    glm::mat4    inverseBindMatrix  = glm::mat4(1.0f); // [FIX-41] inverse(bindWorldMatrix) for GPU LBS
-    glm::mat4    currentLocalMatrix = glm::mat4(1.0f); // [FIX-41] Animated / physics-driven model-local bone matrix
-    int          boundActorId    = -1; // Child GameObject::id partitioned & driven by this bone
-    bool         hasFootContact  = false;
-    bool         hasSpringBone   = false;
-    float        contactFlash    = 0.0f; // Brief 0..1 highlight flash when foot hits ground/water
+    std::string    name;
+    int            parentBoneIndex = -1;
+    BodyPartRole   role            = BodyPartRole::None;
+    glm::vec3      localRestPos    = glm::vec3(0.0f);
+    glm::vec3      worldPos        = glm::vec3(0.0f);
+    glm::vec3      worldDir        = glm::vec3(0.0f, 0.0f, 1.0f);
+    glm::mat4      bindWorldMatrix     = glm::mat4(1.0f); // [FIX-41] Model-local bind-pose bone matrix
+    glm::mat4      inverseBindMatrix   = glm::mat4(1.0f); // [FIX-41] inverse(bindWorldMatrix) for GPU LBS
+    glm::mat4      basePoseLocalMatrix = glm::mat4(1.0f); // [FIX-44] Clean animated/bind base pose before physics
+    glm::mat4      currentLocalMatrix  = glm::mat4(1.0f); // [FIX-41] Final animated + physics model-local bone matrix
+    int            boundActorId    = -1; // Child GameObject::id partitioned & driven by this bone
+    bool           hasFootContact  = false;
+    bool           hasSpringBone   = false;
+    float          contactFlash    = 0.0f; // Brief 0..1 highlight flash when foot hits ground/water
+
+    // [FIX-44] Per-Bone Physics Material & 120 Hz Verlet/XPBD Simulation State
+    BonePhysicsTag physicsTag        = BonePhysicsTag::None;
+    float          physStiffness     = 0.32f;
+    float          physDamping       = 0.28f;
+    float          physWindDrag      = 1.00f;
+    float          physGravityWeight = 0.50f;
+    float          physColliderRad   = 0.045f; // Sphere/capsule radius (m)
+    glm::vec3      prevTipWorld      = glm::vec3(0.0f);
+    glm::vec3      currTipWorld      = glm::vec3(0.0f);
+    bool           physInitialized   = false;
 };
 
 struct SkeletonRootComponent {
@@ -404,6 +427,11 @@ struct SkeletonRootComponent {
     int               selectedBoneIdx  = -1;    // Clicked bone in Viewport or Skeleton Studio
     float             gaitPhase        = 0.0f;  // Runtime locomotion phase (radians)
     bool              hasActivePoseOverride = false; // [FIX-41] True when animation/physics overrides bind pose
+    bool              enableBonePhysics     = true;  // [FIX-44] Enables 120Hz VRM SpringBone/XPBD solver
+    bool              previewPhysicsInEdit  = false; // [FIX-44] Run hair/cloth/skirt physics live in Edit Mode
+    glm::vec3         prevRootWorldPos      = glm::vec3(0.0f); // [FIX-44] Root translational inertia reference
+    bool              hasPrevRootPos        = false; // [FIX-44]
+    float             physAccumSec          = 0.0f;  // [FIX-44] Fixed-step 120Hz accumulator
     std::vector<SkeletonBoneRuntime> bones;
     std::vector<glm::mat4>           skinMatrices;   // [FIX-41] GPU LBS palette (currentLocalMatrix * inverseBindMatrix)
 };

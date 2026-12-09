@@ -69,6 +69,18 @@ const char* SkeletonSystem::SurfaceKindName(FootSurfaceKind k) {
     }
 }
 
+const char* SkeletonSystem::BonePhysicsTagName(BonePhysicsTag tag) {
+    switch (tag) {
+        case BonePhysicsTag::Hair:     return "Hair";
+        case BonePhysicsTag::Cloth:    return "Cloth";
+        case BonePhysicsTag::Skirt:    return "Skirt";
+        case BonePhysicsTag::Ribbon:   return "Ribbon";
+        case BonePhysicsTag::SoftBody: return "SoftBody";
+        case BonePhysicsTag::Collider: return "Collider";
+        default:                       return "None";
+    }
+}
+
 std::string SkeletonSystem::FootstepWavForSurface(FootSurfaceKind k) {
     switch (k) {
         case FootSurfaceKind::Grass: return "AudioAssets/Footstep_Grass.wav";
@@ -231,11 +243,18 @@ void SkeletonSystem::BuildBoneHierarchy(SkeletonRootComponent& skel) {
         b.role               = role;
         b.localRestPos       = restPos * sc;
         b.worldPos           = b.localRestPos;
-        b.bindWorldMatrix    = glm::translate(glm::mat4(1.0f), b.localRestPos); // [FIX-42] Valid bind matrix for procedural rigs
-        b.inverseBindMatrix  = glm::translate(glm::mat4(1.0f), -b.localRestPos);
-        b.currentLocalMatrix = b.bindWorldMatrix;
-        b.hasFootContact     = footContact;
-        b.hasSpringBone      = springBone;
+        b.bindWorldMatrix     = glm::translate(glm::mat4(1.0f), b.localRestPos); // [FIX-42] Valid bind matrix for procedural rigs
+        b.inverseBindMatrix   = glm::translate(glm::mat4(1.0f), -b.localRestPos);
+        b.basePoseLocalMatrix = b.bindWorldMatrix; // [FIX-44]
+        b.currentLocalMatrix  = b.bindWorldMatrix;
+        b.hasFootContact      = footContact;
+        b.hasSpringBone       = springBone;
+        if (springBone) {
+            if (role == BodyPartRole::Hair)       ApplyPhysicsTagPreset(b, BonePhysicsTag::Hair);
+            else if (role == BodyPartRole::Cloth) ApplyPhysicsTagPreset(b, BonePhysicsTag::Cloth);
+            else if (role == BodyPartRole::Tail)  ApplyPhysicsTagPreset(b, BonePhysicsTag::Ribbon);
+            else                                  ApplyPhysicsTagPreset(b, BonePhysicsTag::Hair);
+        }
         skel.bones.push_back(b);
     };
 
@@ -344,9 +363,10 @@ bool SkeletonSystem::BuildFromImportedBones(
         b.parentBoneIndex    = nb.parentIndex;
         b.localRestPos       = nb.localRestPos;
         b.worldPos           = nb.localRestPos;
-        b.bindWorldMatrix    = nb.bindWorldMatrix;    // [FIX-41]
-        b.inverseBindMatrix  = nb.inverseBindMatrix;  // [FIX-41]
-        b.currentLocalMatrix = nb.bindWorldMatrix;    // [FIX-41] Exact bind pose initially -> Identity skin matrix!
+        b.bindWorldMatrix     = nb.bindWorldMatrix;    // [FIX-41]
+        b.inverseBindMatrix   = nb.inverseBindMatrix;  // [FIX-41]
+        b.basePoseLocalMatrix = nb.bindWorldMatrix;    // [FIX-44] Clean base pose before physics
+        b.currentLocalMatrix  = nb.bindWorldMatrix;    // [FIX-41] Exact bind pose initially -> Identity skin matrix!
 
         std::string nm = ToLowerStr(b.name);
         bool isLeft  = (nm.find("left") != std::string::npos || nm.find("_l") != std::string::npos ||
@@ -396,6 +416,8 @@ bool SkeletonSystem::BuildFromImportedBones(
     // [FIX-41] Initialize GPU skinning matrix palette to Identity (exact bind pose!)
     skel.skinMatrices.assign(skel.bones.size(), glm::mat4(1.0f));
     skel.hasActivePoseOverride = false;
+    // [FIX-44] Automatically assign Hair/Cloth/Skirt/Ribbon/Collider physics tags on imported character rigs
+    AutoTagPhysicsBones(skel);
     return true;
 }
 
@@ -1309,13 +1331,32 @@ void SkeletonSystem::update(
             child.updateWorldAABB(glm::vec3(-0.5f), glm::vec3(0.5f));
         }
 
-        // [FIX-41] Build per-rig GPU Linear Blend Skinning matrix palette (currentLocalMatrix * inverseBindMatrix)
+        // [FIX-44] Fixed-Timestep (120 Hz) VRM SpringBone + XPBD Length-Preserving + Body Collider Solver!
+        bool physicsActiveNow = skel.enableBonePhysics &&
+            (isPlaying || skel.previewPhysicsInEdit || (windSystem && windSystem->GetConfig().animateInEditMode));
+        int physBonesSolved = 0;
+        if (physicsActiveNow && !skel.bones.empty()) {
+            float maxDefl = 0.0f;
+            physBonesSolved = StepSpringBoneXPBD(root, dt, windSystem, m_time, &maxDefl);
+            if (physBonesSolved > 0) {
+                m_telemetry.activeSpringBones += static_cast<uint32_t>(physBonesSolved);
+                if (maxDefl > m_telemetry.maxSpringAngleDeg) m_telemetry.maxSpringAngleDeg = maxDefl;
+            }
+        } else if (!skel.bones.empty()) {
+            // Keep root velocity reference fresh & reset Verlet state when physics is paused in Edit Mode
+            skel.prevRootWorldPos = glm::vec3(root.model[3]);
+            skel.hasPrevRootPos   = true;
+            skel.physAccumSec     = 0.0f;
+            for (auto& b : skel.bones) b.physInitialized = false;
+        }
+
+        // [FIX-41 / FIX-44] Build per-rig GPU Linear Blend Skinning matrix palette (currentLocalMatrix * inverseBindMatrix)
         if (!skel.bones.empty()) {
             const size_t nBones = std::min<size_t>(skel.bones.size(), MAX_SKIN_BONES_PER_ACTOR);
             if (skel.skinMatrices.size() != nBones) {
                 skel.skinMatrices.assign(nBones, glm::mat4(1.0f));
             }
-            if (skel.hasActivePoseOverride) {
+            if (skel.hasActivePoseOverride || physBonesSolved > 0) {
                 for (size_t bi = 0; bi < nBones; ++bi) {
                     skel.skinMatrices[bi] = skel.bones[bi].currentLocalMatrix * skel.bones[bi].inverseBindMatrix;
                 }
@@ -1727,8 +1768,9 @@ int SkeletonSystem::EvaluateBoneClip(
     }
     for (size_t bi = 0; bi < nBones; ++bi) {
         auto& b = skel.bones[bi];
-        b.currentLocalMatrix = newLocalWorld[bi];
-        b.worldPos           = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
+        b.basePoseLocalMatrix = newLocalWorld[bi]; // [FIX-44] Clean animated pose for SpringBone/XPBD layer
+        b.currentLocalMatrix  = newLocalWorld[bi];
+        b.worldPos            = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
         if (bi < nSkin) {
             skel.skinMatrices[bi] = b.currentLocalMatrix * b.inverseBindMatrix;
         }
@@ -1753,10 +1795,519 @@ void SkeletonSystem::ResetToBindPose(GameObject& actor) {
     skel.skinMatrices.assign(nSkin, glm::mat4(1.0f));
     for (size_t bi = 0; bi < nBones; ++bi) {
         auto& b = skel.bones[bi];
-        b.currentLocalMatrix = b.bindWorldMatrix;
-        b.worldPos           = glm::vec3(actor.model * glm::vec4(b.localRestPos, 1.0f));
+        b.basePoseLocalMatrix = b.bindWorldMatrix;
+        b.currentLocalMatrix  = b.bindWorldMatrix;
+        b.worldPos            = glm::vec3(actor.model * glm::vec4(b.localRestPos, 1.0f));
+        b.physInitialized     = false;
     }
     skel.hasActivePoseOverride = false;
+    skel.physAccumSec          = 0.0f;
+}
+
+// ============================================================================
+// [FIX-44] PER-BONE PHYSICS TAGGING, AUTO-TAGGER & 120 Hz VRM SPRINGBONE / XPBD SOLVER
+// ============================================================================
+void SkeletonSystem::ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysicsTag tag) {
+    bone.physicsTag      = tag;
+    bone.physInitialized = false;
+    switch (tag) {
+        case BonePhysicsTag::Hair:
+            bone.hasSpringBone     = true;
+            bone.physStiffness     = 0.34f;
+            bone.physDamping       = 0.24f;
+            bone.physWindDrag      = 1.25f;
+            bone.physGravityWeight = 0.52f;
+            bone.physColliderRad   = 0.032f;
+            break;
+        case BonePhysicsTag::Cloth:
+            bone.hasSpringBone     = true;
+            bone.physStiffness     = 0.24f;
+            bone.physDamping       = 0.32f;
+            bone.physWindDrag      = 1.50f;
+            bone.physGravityWeight = 0.72f;
+            bone.physColliderRad   = 0.042f;
+            break;
+        case BonePhysicsTag::Skirt:
+            bone.hasSpringBone     = true;
+            bone.physStiffness     = 0.28f;
+            bone.physDamping       = 0.35f;
+            bone.physWindDrag      = 1.35f;
+            bone.physGravityWeight = 0.85f;
+            bone.physColliderRad   = 0.048f;
+            break;
+        case BonePhysicsTag::Ribbon:
+            bone.hasSpringBone     = true;
+            bone.physStiffness     = 0.16f;
+            bone.physDamping       = 0.18f;
+            bone.physWindDrag      = 2.15f;
+            bone.physGravityWeight = 0.34f;
+            bone.physColliderRad   = 0.025f;
+            break;
+        case BonePhysicsTag::SoftBody:
+            bone.hasSpringBone     = true;
+            bone.physStiffness     = 0.72f;
+            bone.physDamping       = 0.26f;
+            bone.physWindDrag      = 0.30f;
+            bone.physGravityWeight = 0.22f;
+            bone.physColliderRad   = 0.045f;
+            break;
+        case BonePhysicsTag::Collider:
+            bone.hasSpringBone     = false;
+            bone.physStiffness     = 0.0f;
+            bone.physDamping       = 0.0f;
+            bone.physWindDrag      = 0.0f;
+            bone.physGravityWeight = 0.0f;
+            if (bone.role == BodyPartRole::Head) bone.physColliderRad = 0.115f;
+            else if (bone.role == BodyPartRole::Torso) bone.physColliderRad = 0.145f;
+            else if (bone.role == BodyPartRole::Pelvis) bone.physColliderRad = 0.130f;
+            else if (bone.role == BodyPartRole::LeftLeg || bone.role == BodyPartRole::RightLeg) bone.physColliderRad = 0.092f;
+            else bone.physColliderRad = 0.105f;
+            break;
+        case BonePhysicsTag::None:
+        default:
+            bone.hasSpringBone = false;
+            break;
+    }
+}
+
+int SkeletonSystem::ApplyPhysicsTagToChain(SkeletonRootComponent& skel, int rootBoneIdx, BonePhysicsTag tag) {
+    const int n = static_cast<int>(skel.bones.size());
+    if (rootBoneIdx < 0 || rootBoneIdx >= n) return 0;
+
+    // Collect rootBoneIdx and all descendants via iterative queue
+    std::vector<int> stack;
+    std::vector<uint8_t> visited(static_cast<size_t>(n), 0);
+    stack.push_back(rootBoneIdx);
+    visited[static_cast<size_t>(rootBoneIdx)] = 1;
+    int count = 0;
+
+    while (!stack.empty()) {
+        int cur = stack.back();
+        stack.pop_back();
+        ApplyPhysicsTagPreset(skel.bones[static_cast<size_t>(cur)], tag);
+        ++count;
+        for (int i = 0; i < n; ++i) {
+            if (!visited[static_cast<size_t>(i)] && skel.bones[static_cast<size_t>(i)].parentBoneIndex == cur) {
+                visited[static_cast<size_t>(i)] = 1;
+                stack.push_back(i);
+            }
+        }
+    }
+    return count;
+}
+
+int SkeletonSystem::AutoTagPhysicsBones(SkeletonRootComponent& skel) {
+    int tagged = 0;
+    for (auto& b : skel.bones) {
+        std::string nm = ToLowerStr(b.name);
+        if (nm.find("hair") != std::string::npos || nm.find("bang") != std::string::npos ||
+            nm.find("ponytail") != std::string::npos || nm.find("ahoge") != std::string::npos ||
+            nm.find("braid") != std::string::npos || nm.find("fringe") != std::string::npos ||
+            nm.find("twin") != std::string::npos || nm.find("strand") != std::string::npos) {
+            ApplyPhysicsTagPreset(b, BonePhysicsTag::Hair);
+            ++tagged;
+        } else if (nm.find("skirt") != std::string::npos || nm.find("dress") != std::string::npos ||
+                   nm.find("hakama") != std::string::npos || nm.find("apron") != std::string::npos ||
+                   nm.find("tasset") != std::string::npos) {
+            ApplyPhysicsTagPreset(b, BonePhysicsTag::Skirt);
+            ++tagged;
+        } else if (nm.find("ribbon") != std::string::npos || nm.find("tassel") != std::string::npos ||
+                   nm.find("scarf") != std::string::npos || nm.find("sash") != std::string::npos ||
+                   nm.find("dangle") != std::string::npos || nm.find("pendant") != std::string::npos ||
+                   nm.find("earring") != std::string::npos || nm.find("tail") != std::string::npos ||
+                   nm.find("cord") != std::string::npos) {
+            ApplyPhysicsTagPreset(b, BonePhysicsTag::Ribbon);
+            ++tagged;
+        } else if (nm.find("cloth") != std::string::npos || nm.find("cape") != std::string::npos ||
+                   nm.find("cloak") != std::string::npos || nm.find("coat") != std::string::npos ||
+                   nm.find("sleeve") != std::string::npos || nm.find("mantle") != std::string::npos ||
+                   nm.find("hem") != std::string::npos) {
+            ApplyPhysicsTagPreset(b, BonePhysicsTag::Cloth);
+            ++tagged;
+        } else if (nm.find("breast") != std::string::npos || nm.find("bust") != std::string::npos ||
+                   nm.find("jiggle") != std::string::npos || nm.find("softbody") != std::string::npos) {
+            ApplyPhysicsTagPreset(b, BonePhysicsTag::SoftBody);
+            ++tagged;
+        } else {
+            // Auto-tag core body anatomy bones as Colliders so hair & skirts drape cleanly without clipping!
+            bool isTwist = (nm.find("part1") != std::string::npos || nm.find("part2") != std::string::npos ||
+                            nm.find("twist") != std::string::npos || nm.find("roll") != std::string::npos);
+            if (!isTwist && (
+                nm == "head" || nm == "head_m" || nm.find("head_") != std::string::npos ||
+                nm == "chest" || nm == "chest_m" || nm == "spine2" || nm == "spine_02" ||
+                nm == "hips" || nm == "pelvis" || nm == "root_m" ||
+                nm == "hip_l" || nm == "hip_r" || nm.find("thigh") != std::string::npos || nm.find("upleg") != std::string::npos ||
+                nm == "knee_l" || nm == "knee_r" || nm.find("calf") != std::string::npos || nm.find("shin") != std::string::npos)) {
+                ApplyPhysicsTagPreset(b, BonePhysicsTag::Collider);
+                if (nm.find("head") != std::string::npos) b.physColliderRad = 0.115f;
+                else if (nm.find("chest") != std::string::npos || nm.find("spine") != std::string::npos) b.physColliderRad = 0.145f;
+                else if (nm == "hips" || nm == "pelvis" || nm == "root_m") b.physColliderRad = 0.130f;
+                else if (nm.find("knee") != std::string::npos || nm.find("calf") != std::string::npos || nm.find("shin") != std::string::npos) b.physColliderRad = 0.072f;
+                else b.physColliderRad = 0.095f;
+                ++tagged;
+            }
+        }
+    }
+    return tagged;
+}
+
+void SkeletonSystem::ResetBonePhysicsState(GameObject& actor) {
+    if (!actor.skeleton.enabled) return;
+    auto& skel = actor.skeleton;
+    for (auto& b : skel.bones) {
+        b.physInitialized    = false;
+        b.currentLocalMatrix = b.basePoseLocalMatrix;
+        b.worldPos           = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
+    }
+    skel.physAccumSec = 0.0f;
+}
+
+namespace {
+
+inline bool IsDynamicPhysicsTag(BonePhysicsTag tag) {
+    return (tag == BonePhysicsTag::Hair ||
+            tag == BonePhysicsTag::Cloth ||
+            tag == BonePhysicsTag::Skirt ||
+            tag == BonePhysicsTag::Ribbon ||
+            tag == BonePhysicsTag::SoftBody);
+}
+
+inline bool IsFiniteVec3(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+glm::quat SafeFromToQuat(const glm::vec3& fromUnit, const glm::vec3& toUnit) {
+    float d = std::clamp(glm::dot(fromUnit, toUnit), -1.0f, 1.0f);
+    if (d > 0.99999f) return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    if (d < -0.99999f) {
+        glm::vec3 ortho = (std::abs(fromUnit.x) < 0.85f) ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        glm::vec3 axis = glm::normalize(glm::cross(fromUnit, ortho));
+        return glm::angleAxis(kPi, axis);
+    }
+    glm::vec3 axis = glm::cross(fromUnit, toUnit);
+    float s = std::sqrt((1.0f + d) * 2.0f);
+    float invS = 1.0f / std::max(s, 1e-6f);
+    return glm::normalize(glm::quat(s * 0.5f, axis.x * invS, axis.y * invS, axis.z * invS));
+}
+
+glm::vec3 ClosestPointOnSegment(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b) {
+    glm::vec3 ab = b - a;
+    float ab2 = glm::dot(ab, ab);
+    if (ab2 < 1e-8f) return a;
+    float t = std::clamp(glm::dot(p - a, ab) / ab2, 0.0f, 1.0f);
+    return a + ab * t;
+}
+
+} // anonymous namespace
+
+int SkeletonSystem::StepSpringBoneXPBD(
+    GameObject& actor,
+    float deltaTime,
+    const Cogent::Physics::WindSystem* windSystem,
+    float simTime,
+    float* outMaxDeflectDeg
+) {
+    if (outMaxDeflectDeg) *outMaxDeflectDeg = 0.0f;
+    auto& skel = actor.skeleton;
+    if (!skel.enabled || skel.bones.empty()) return 0;
+
+    const size_t nBones = skel.bones.size();
+    int dynamicCount = 0;
+    for (const auto& b : skel.bones) {
+        if (IsDynamicPhysicsTag(b.physicsTag)) ++dynamicCount;
+    }
+    if (dynamicCount == 0) return 0;
+
+    // 1. Clamp raw dt aggressively so lag spikes / breakpoints NEVER cause NaN or Verlet explosions!
+    const float clampedDt = std::clamp(std::isfinite(deltaTime) ? deltaTime : 0.0f, 0.0f, 0.05f);
+    constexpr float kFixedDt = 1.0f / 120.0f; // 120 Hz VRM SpringBone / XPBD fixed timestep
+    skel.physAccumSec = std::min(skel.physAccumSec + clampedDt, kFixedDt * 4.0f);
+
+    int subSteps = 0;
+    while (skel.physAccumSec >= kFixedDt && subSteps < 4) {
+        skel.physAccumSec -= kFixedDt;
+        ++subSteps;
+    }
+    if (subSteps == 0) subSteps = 1; // Guarantee continuous smooth pose evaluation at >120 FPS
+
+    // 2. Real character root translational velocity (rootPos - prevRootPos)/dt for authentic movement drag
+    glm::vec3 rootWorldPos = glm::vec3(actor.model[3]);
+    glm::vec3 rootVel(0.0f);
+    if (skel.hasPrevRootPos && clampedDt > 1e-4f) {
+        rootVel = (rootWorldPos - skel.prevRootWorldPos) / clampedDt;
+        float rvLen = glm::length(rootVel);
+        if (!std::isfinite(rvLen) || rvLen > 12.0f) {
+            rootVel = (rvLen > 1e-4f && std::isfinite(rvLen)) ? (rootVel * (12.0f / rvLen)) : glm::vec3(0.0f);
+        }
+    }
+    skel.prevRootWorldPos = rootWorldPos;
+    skel.hasPrevRootPos   = true;
+
+    // 3. Build topological parent-before-child ordering + primary child tip vectors + relative base transforms
+    std::vector<int> topoOrder;
+    topoOrder.reserve(nBones);
+    std::vector<uint8_t> visited(nBones, 0);
+    std::function<void(size_t)> visitTopo = [&](size_t bi) {
+        if (visited[bi]) return;
+        visited[bi] = 1;
+        int p = skel.bones[bi].parentBoneIndex;
+        if (p >= 0 && p < static_cast<int>(nBones) && static_cast<size_t>(p) != bi) {
+            visitTopo(static_cast<size_t>(p));
+        }
+        topoOrder.push_back(static_cast<int>(bi));
+    };
+    for (size_t bi = 0; bi < nBones; ++bi) visitTopo(bi);
+
+    std::vector<int> primaryChild(nBones, -1);
+    for (size_t ci = 0; ci < nBones; ++ci) {
+        int p = skel.bones[ci].parentBoneIndex;
+        if (p < 0 || p >= static_cast<int>(nBones)) continue;
+        float dist = glm::length(glm::vec3(skel.bones[ci].bindWorldMatrix[3]) - glm::vec3(skel.bones[p].bindWorldMatrix[3]));
+        if (dist < 1e-4f) continue;
+        if (primaryChild[p] < 0 ||
+            (skel.bones[ci].physicsTag == skel.bones[p].physicsTag &&
+             skel.bones[primaryChild[p]].physicsTag != skel.bones[p].physicsTag)) {
+            primaryChild[p] = static_cast<int>(ci);
+        }
+    }
+
+    std::vector<glm::vec3> localTipVec(nBones, glm::vec3(0.0f, 0.0f, -0.12f));
+    std::vector<glm::mat4> baseLocalRel(nBones, glm::mat4(1.0f));
+    std::vector<glm::mat4> solvedModelLocal(nBones, glm::mat4(1.0f));
+
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        auto& b = skel.bones[bi];
+        // Guard against uninitialized basePoseLocalMatrix on legacy rigs
+        float detBase = glm::determinant(glm::mat3(b.basePoseLocalMatrix));
+        if (!std::isfinite(detBase) || std::abs(detBase) < 1e-7f) {
+            b.basePoseLocalMatrix = b.bindWorldMatrix;
+        }
+        solvedModelLocal[bi] = b.basePoseLocalMatrix;
+
+        int p = b.parentBoneIndex;
+        if (p >= 0 && p < static_cast<int>(nBones)) {
+            float pDet = glm::determinant(glm::mat3(skel.bones[p].basePoseLocalMatrix));
+            glm::mat4 invP = (std::abs(pDet) > 1e-7f) ? glm::inverse(skel.bones[p].basePoseLocalMatrix) : glm::mat4(1.0f);
+            baseLocalRel[bi] = invP * b.basePoseLocalMatrix;
+        } else {
+            baseLocalRel[bi] = b.basePoseLocalMatrix;
+        }
+
+        if (primaryChild[bi] >= 0) {
+            glm::vec3 childBindW = glm::vec3(skel.bones[primaryChild[bi]].bindWorldMatrix[3]);
+            glm::vec3 tipL = glm::vec3(b.inverseBindMatrix * glm::vec4(childBindW, 1.0f));
+            if (glm::length(tipL) > 1e-4f && IsFiniteVec3(tipL)) {
+                localTipVec[bi] = tipL;
+            }
+        } else if (p >= 0 && p < static_cast<int>(nBones)) {
+            glm::vec3 d = glm::vec3(b.bindWorldMatrix[3]) - glm::vec3(skel.bones[p].bindWorldMatrix[3]);
+            float dLen = glm::length(d);
+            glm::vec3 dirM = (dLen > 1e-4f) ? (d / dLen) : glm::vec3(0.0f, 0.0f, -1.0f);
+            float leafLen = std::clamp(dLen * 0.75f, 0.08f, 0.22f);
+            glm::vec3 tipL = glm::vec3(b.inverseBindMatrix * glm::vec4(dirM * leafLen, 0.0f));
+            if (glm::length(tipL) > 1e-4f && IsFiniteVec3(tipL)) {
+                localTipVec[bi] = tipL;
+            }
+        }
+    }
+
+    // 4. Collect active body Capsule / Sphere Colliders in World Space
+    struct BodyCollider {
+        int       boneIdx;
+        glm::vec3 a;
+        glm::vec3 b;
+        float     radius;
+    };
+    std::vector<BodyCollider> colliders;
+    colliders.reserve(24);
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        const auto& b = skel.bones[bi];
+        if (b.physicsTag != BonePhysicsTag::Collider) continue;
+        glm::vec3 a = glm::vec3(actor.model * glm::vec4(glm::vec3(b.basePoseLocalMatrix[3]), 1.0f));
+        glm::vec3 bEnd = a;
+        if (primaryChild[bi] >= 0) {
+            const auto& cb = skel.bones[primaryChild[bi]];
+            bEnd = glm::vec3(actor.model * glm::vec4(glm::vec3(cb.basePoseLocalMatrix[3]), 1.0f));
+        }
+        colliders.push_back({ static_cast<int>(bi), a, bEnd, std::clamp(b.physColliderRad, 0.02f, 0.45f) });
+    }
+
+    const float detAct = glm::determinant(glm::mat3(actor.model));
+    const glm::mat4 invActorModel = (std::abs(detAct) > 1e-7f) ? glm::inverse(actor.model) : glm::mat4(1.0f);
+    float maxDeflDeg = 0.0f;
+
+    // 5. Execute Fixed-Timestep 120 Hz Substeps (Verlet + Stiffness + Wind + Gravity + XPBD Length + Colliders)
+    std::vector<uint8_t> affectedByPhys(nBones, 0);
+    for (int bi : topoOrder) {
+        int p = skel.bones[static_cast<size_t>(bi)].parentBoneIndex;
+        if (IsDynamicPhysicsTag(skel.bones[static_cast<size_t>(bi)].physicsTag) ||
+            (p >= 0 && p < static_cast<int>(nBones) && affectedByPhys[static_cast<size_t>(p)])) {
+            affectedByPhys[static_cast<size_t>(bi)] = 1;
+        }
+    }
+
+    for (int step = 0; step < subSteps; ++step) {
+        float stepTime = simTime + static_cast<float>(step) * kFixedDt;
+
+        for (int bi : topoOrder) {
+            auto& bone = skel.bones[static_cast<size_t>(bi)];
+            int p = bone.parentBoneIndex;
+            glm::mat4 restMat = (p >= 0 && p < static_cast<int>(nBones))
+                ? (solvedModelLocal[static_cast<size_t>(p)] * baseLocalRel[static_cast<size_t>(bi)])
+                : baseLocalRel[static_cast<size_t>(bi)];
+
+            if (!IsDynamicPhysicsTag(bone.physicsTag)) {
+                solvedModelLocal[static_cast<size_t>(bi)] = restMat;
+                continue;
+            }
+
+            glm::vec3 headM    = glm::vec3(restMat[3]);
+            glm::vec3 restTipM = glm::vec3(restMat * glm::vec4(localTipVec[static_cast<size_t>(bi)], 1.0f));
+            glm::vec3 headW    = glm::vec3(actor.model * glm::vec4(headM, 1.0f));
+            glm::vec3 restTipW = glm::vec3(actor.model * glm::vec4(restTipM, 1.0f));
+
+            glm::vec3 restSpanW = restTipW - headW;
+            float boneLenW = glm::length(restSpanW);
+            if (!std::isfinite(boneLenW) || boneLenW < 1e-4f) {
+                solvedModelLocal[static_cast<size_t>(bi)] = restMat;
+                continue;
+            }
+            glm::vec3 restDirW = restSpanW / boneLenW;
+
+            if (!bone.physInitialized || !IsFiniteVec3(bone.currTipWorld) || !IsFiniteVec3(bone.prevTipWorld) ||
+                glm::length(bone.currTipWorld - headW) > boneLenW * 6.0f) {
+                bone.currTipWorld    = restTipW;
+                bone.prevTipWorld    = restTipW;
+                bone.physInitialized = true;
+            }
+
+            // Verlet inertia with VRM drag damping
+            const float damp = std::clamp(bone.physDamping, 0.02f, 0.95f);
+            glm::vec3 verletVel = (bone.currTipWorld - bone.prevTipWorld) * (1.0f - damp);
+
+            // External forces: Stiffness toward rest pose + Gravity (-Z) + Real 3D Wind + Character Root Drag
+            const float stiff = std::clamp(bone.physStiffness, 0.02f, 2.5f);
+            glm::vec3 fStiff  = (restTipW - bone.currTipWorld) * (stiff * 380.0f);
+            glm::vec3 fGrav   = glm::vec3(0.0f, 0.0f, -9.81f * std::clamp(bone.physGravityWeight, 0.0f, 2.5f));
+
+            glm::vec3 windV(0.0f);
+            if (windSystem && windSystem->GetConfig().enabled) {
+                windV = windSystem->sampleWindVelocity(bone.currTipWorld, stepTime);
+            }
+            float wSpd = glm::length(windV);
+            glm::vec3 fWind(0.0f);
+            if (wSpd > 0.01f && std::isfinite(wSpd)) {
+                // Aerodynamic drag + subtle organic cloth/ribbon flutter perpendicular to wind
+                float flutterPhase = stepTime * (6.5f + wSpd * 0.35f) + static_cast<float>(bi) * 1.13f + bone.currTipWorld.x * 2.1f;
+                glm::vec3 flutterDir(0.0f, std::sin(flutterPhase), std::cos(flutterPhase * 0.8f) * 0.5f);
+                fWind = (windV * (1.35f + wSpd * 0.06f) + flutterDir * (wSpd * 0.22f)) * std::clamp(bone.physWindDrag, 0.0f, 3.5f);
+            }
+
+            glm::vec3 fInertia = -rootVel * (2.6f * std::clamp(bone.physWindDrag, 0.1f, 3.0f));
+            glm::vec3 totalAccel = fStiff + fGrav + fWind + fInertia;
+
+            glm::vec3 nextTipW = bone.currTipWorld + verletVel + totalAccel * (kFixedDt * kFixedDt);
+
+            // XPBD Exact Bone-Length Projection (Pass 1)
+            auto projectExactLength = [&](glm::vec3& tip) {
+                glm::vec3 span = tip - headW;
+                float len = glm::length(span);
+                if (std::isfinite(len) && len > 1e-6f) {
+                    tip = headW + (span / len) * boneLenW;
+                } else {
+                    tip = restTipW;
+                }
+            };
+            projectExactLength(nextTipW);
+
+            // Body Capsule / Sphere Collider Resolution (prevents skirts/hair clipping through thighs/torso/head!)
+            const float tipRad = std::clamp(bone.physColliderRad, 0.01f, 0.15f);
+            for (const auto& col : colliders) {
+                if (col.boneIdx == bi) continue;
+                glm::vec3 closest = ClosestPointOnSegment(nextTipW, col.a, col.b);
+                glm::vec3 push = nextTipW - closest;
+                float dist = glm::length(push);
+                float minDist = col.radius + tipRad;
+                if (dist < minDist) {
+                    glm::vec3 pushDir = (dist > 1e-5f) ? (push / dist) : restDirW;
+                    nextTipW = closest + pushDir * minDist;
+                    // Immediately re-project exact bone length so collision NEVER stretches the bone!
+                    projectExactLength(nextTipW);
+                }
+            }
+
+            // Max Cone Deflection Clamp (keeps hair/cloth physically plausible under hurricane wind)
+            float maxConeDeg = (bone.physicsTag == BonePhysicsTag::Ribbon)   ? 82.0f
+                             : (bone.physicsTag == BonePhysicsTag::SoftBody) ? 34.0f : 70.0f;
+            glm::vec3 curDirW = glm::normalize(nextTipW - headW);
+            float cosAng = std::clamp(glm::dot(restDirW, curDirW), -1.0f, 1.0f);
+            float angRad = std::acos(cosAng);
+            float maxRad = glm::radians(maxConeDeg);
+            if (angRad > maxRad && angRad > 1e-5f) {
+                glm::vec3 axis = glm::cross(restDirW, curDirW);
+                float aLen = glm::length(axis);
+                if (aLen > 1e-5f) {
+                    curDirW = glm::normalize(glm::angleAxis(maxRad, axis / aLen) * restDirW);
+                    nextTipW = headW + curDirW * boneLenW;
+                    angRad = maxRad;
+                }
+            }
+            if (!IsFiniteVec3(nextTipW)) {
+                nextTipW = restTipW;
+                angRad   = 0.0f;
+            }
+
+            float degNow = glm::degrees(angRad);
+            if (degNow > maxDeflDeg) maxDeflDeg = degNow;
+
+            bone.prevTipWorld = bone.currTipWorld;
+            bone.currTipWorld = nextTipW;
+
+            // Convert solved tip back to model-local space & apply swing rotation around headM
+            glm::vec3 solvedTipM = glm::vec3(invActorModel * glm::vec4(nextTipW, 1.0f));
+            glm::vec3 dRestM = restTipM - headM;
+            glm::vec3 dSolvM = solvedTipM - headM;
+            if (glm::length(dRestM) > 1e-5f && glm::length(dSolvM) > 1e-5f) {
+                glm::quat qSwing = SafeFromToQuat(glm::normalize(dRestM), glm::normalize(dSolvM));
+                glm::mat4 swingM = glm::translate(glm::mat4(1.0f), headM)
+                                 * glm::mat4_cast(qSwing)
+                                 * glm::translate(glm::mat4(1.0f), -headM);
+                solvedModelLocal[static_cast<size_t>(bi)] = swingM * restMat;
+            } else {
+                solvedModelLocal[static_cast<size_t>(bi)] = restMat;
+            }
+        }
+    }
+
+    // 6. Commit final solved transforms, live worldPos/worldDir, and GPU skinning palette!
+    const size_t nSkin = std::min<size_t>(nBones, MAX_SKIN_BONES_PER_ACTOR);
+    if (skel.skinMatrices.size() != nSkin) {
+        skel.skinMatrices.assign(nSkin, glm::mat4(1.0f));
+    }
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        auto& b = skel.bones[bi];
+        if (affectedByPhys[bi]) {
+            b.currentLocalMatrix = solvedModelLocal[bi];
+            b.worldPos           = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
+        } else {
+            b.currentLocalMatrix = b.basePoseLocalMatrix;
+        }
+        if (bi < nSkin) {
+            skel.skinMatrices[bi] = b.currentLocalMatrix * b.inverseBindMatrix;
+        }
+    }
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        if (!affectedByPhys[bi]) continue;
+        auto& b = skel.bones[bi];
+        if (b.parentBoneIndex >= 0 && b.parentBoneIndex < static_cast<int>(nBones)) {
+            glm::vec3 d = b.worldPos - skel.bones[static_cast<size_t>(b.parentBoneIndex)].worldPos;
+            float dl = glm::length(d);
+            b.worldDir = (dl > 1e-4f) ? (d / dl) : glm::vec3(0.0f, 0.0f, 1.0f);
+        }
+    }
+
+    if (outMaxDeflectDeg) *outMaxDeflectDeg = maxDeflDeg;
+    return dynamicCount;
 }
 
 } // namespace Cogent::Animation

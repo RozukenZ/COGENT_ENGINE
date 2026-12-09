@@ -32,7 +32,21 @@ struct PreviewBone {
     bool footContact = false;
     bool springBone  = false;
     int depth = 0;
+    BonePhysicsTag physicsTag = BonePhysicsTag::None; // [FIX-44]
 };
+
+// [FIX-44] Distinct per-tag colors for Hierarchy & Viewport Gizmos (Cyan=Hair, Magenta=Cloth/Skirt, Gold=Ribbon, Green=Collider)
+ImVec4 PhysicsTagColor(BonePhysicsTag tag, const ImVec4& fallback) {
+    switch (tag) {
+        case BonePhysicsTag::Hair:     return C::Hex(0x38BDF8); // Cyan
+        case BonePhysicsTag::Cloth:    return C::Hex(0xE879F9); // Magenta
+        case BonePhysicsTag::Skirt:    return C::Hex(0xEC4899); // Pink-Magenta
+        case BonePhysicsTag::Ribbon:   return C::Hex(0xFACC15); // Bright Gold
+        case BonePhysicsTag::SoftBody: return C::Hex(0xFB923C); // Coral Orange
+        case BonePhysicsTag::Collider: return C::Hex(0x22C55E); // Emerald Green
+        default:                       return fallback;
+    }
+}
 
 void BuildPreviewSkeleton(int presetIdx, bool stress150, std::vector<PreviewBone>& out) {
     out.clear();
@@ -240,7 +254,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
             int d = 0;
             int p = b.parentBoneIndex;
             while (p >= 0 && d < 12) { d++; p = (p < static_cast<int>(skel.bones.size())) ? skel.bones[p].parentBoneIndex : -1; }
-            bones.push_back({ b.name, b.parentBoneIndex, b.worldPos - rootOrigin, b.hasFootContact, b.hasSpringBone, d });
+            bones.push_back({ b.name, b.parentBoneIndex, b.worldPos - rootOrigin, b.hasFootContact, b.hasSpringBone, d, b.physicsTag });
         }
         m_selectedBoneIdx = std::clamp(skel.selectedBoneIdx >= 0 ? skel.selectedBoneIdx : m_selectedBoneIdx,
                                        0, static_cast<int>(bones.size()) - 1);
@@ -312,8 +326,9 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 ImGui::SetCursorScreenPos(ImVec2(rowMin.x + 6.0f + ind, rowMin.y + 3.0f));
 
                 ImVec4 txtCol = sel ? C::GoldHover
+                              : (b.physicsTag != BonePhysicsTag::None ? PhysicsTagColor(b.physicsTag, C::TextPrimary)
                               : (b.footContact ? C::Success
-                              : (b.springBone  ? C::InfoCyan : C::TextPrimary));
+                              : (b.springBone  ? C::InfoCyan : C::TextPrimary)));
                 /* [OLD CODE - Missing transparent ImGuiCol_Header override caused ugly dark grey box inside gold highlight]
                 ImGui::PushStyleColor(ImGuiCol_Text, txtCol);
                 if (ImGui::Selectable((std::string(UI::Icons::Pin) + " " + b.name + "##BN").c_str(), sel, 0, ImVec2(std::max(40.0f, rowW - ind - 52.0f), rowH - 4.0f))) {
@@ -483,17 +498,24 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                                     pb,
                                     ImVec2(mid.x - n.x * w, mid.y - n.y * w)
                                 };
-                                dl->AddConvexPolyFilled(q, 4, C::ToU32(isSelBone ? C::GoldHover : C::Hex(0xD4AF37, 0.72f)));
-                                dl->AddPolyline(q, 4, C::ToU32(isSelBone ? C::TextPrimary : C::GoldPrimary), ImDrawFlags_Closed, 1.0f);
+                                ImVec4 linkCol = isSelBone ? C::GoldHover
+                                               : PhysicsTagColor(liveBones[i].physicsTag, C::Hex(0xD4AF37, 0.72f));
+                                ImVec4 linkFill = isSelBone ? C::GoldHover : ImVec4(linkCol.x, linkCol.y, linkCol.z, 0.72f);
+                                dl->AddConvexPolyFilled(q, 4, C::ToU32(linkFill));
+                                dl->AddPolyline(q, 4, C::ToU32(isSelBone ? C::TextPrimary : linkCol), ImDrawFlags_Closed, 1.0f);
                             }
                         }
                     }
 
                     bool sel = (i == m_selectedBoneIdx);
                     ImVec4 jCol = sel ? C::GoldHover
+                                : (liveBones[i].physicsTag != BonePhysicsTag::None ? PhysicsTagColor(liveBones[i].physicsTag, C::GoldPrimary)
                                 : (liveBones[i].hasFootContact ? C::Success
-                                : (liveBones[i].hasSpringBone  ? C::InfoCyan : C::GoldPrimary));
-                    float r = sel ? 5.5f : 3.4f;
+                                : (liveBones[i].hasSpringBone  ? C::InfoCyan : C::GoldPrimary)));
+                    float r = sel ? 5.5f : (liveBones[i].physicsTag != BonePhysicsTag::None ? 4.4f : 3.4f);
+                    if (liveBones[i].physicsTag == BonePhysicsTag::Collider) {
+                        dl->AddCircle(pb, 9.0f, C::ToU32(C::Hex(0x22C55E, 0.55f)), 16, 1.2f);
+                    }
                     if (sel && m_showGizmoRing) {
                         dl->AddCircle(pb, 12.0f, C::ToU32(C::GoldPrimary), 20, 1.5f);
                     }
@@ -887,7 +909,79 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
             }
             if (animController) UI::StudioGroupEnd();
 
-            if (UI::StudioGroupBegin("ImpBoneXform", "Bone Transform", true)) {
+            // [FIX-44] Per-Bone Physics Tagging (Hair / Cloth / Skirt / Ribbon / SoftBody / Collider) + 120 Hz XPBD Controls
+            if (UI::StudioGroupBegin("ImpBonePhysics", "Bone Physics Tag (Fix-44)", true)) {
+                if (activeRootIdx >= 0 && !gameObjects[activeRootIdx].skeleton.bones.empty()) {
+                    auto& skel = gameObjects[activeRootIdx].skeleton;
+                    const float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+
+                    if (UI::OutlineButton("Auto-Tag Rig", ImVec2(halfW, 24.0f), true)) {
+                        int nTagged = Cogent::Animation::SkeletonSystem::AutoTagPhysicsBones(skel);
+                        if (onToast) onToast("Bone Physics Auto-Tag",
+                            "Tagged " + std::to_string(nTagged) + " Hair/Cloth/Skirt/Ribbon/Collider bones", 0);
+                    }
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (UI::OutlineButton(skel.previewPhysicsInEdit ? "Sim: LIVE" : "Sim: Edit Off",
+                                          ImVec2(halfW, 24.0f), skel.previewPhysicsInEdit)) {
+                        skel.previewPhysicsInEdit = !skel.previewPhysicsInEdit;
+                        if (!skel.previewPhysicsInEdit) {
+                            Cogent::Animation::SkeletonSystem::ResetBonePhysicsState(gameObjects[activeRootIdx]);
+                        }
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Preview 120 Hz Hair/Cloth/Skirt physics live in Edit Mode");
+                    }
+
+                    if (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(skel.bones.size())) {
+                        auto& sb = skel.bones[static_cast<size_t>(m_selectedBoneIdx)];
+                        ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                        ImGui::TextColored(PhysicsTagColor(sb.physicsTag, C::GoldHover),
+                            "Bone: %s [%s]", sb.name.c_str(),
+                            Cogent::Animation::SkeletonSystem::BonePhysicsTagName(sb.physicsTag));
+
+                        const char* tagLabels[7] = {
+                            "None (Rigid)", "Hair (Cyan)", "Cloth (Magenta)",
+                            "Skirt (Magenta)", "Ribbon (Gold)", "SoftBody (Orange)", "Collider (Green)"
+                        };
+                        int tagIdx = std::clamp(static_cast<int>(sb.physicsTag), 0, 6);
+                        if (UI::BeginPropertyTable("##BonePhysTagTbl")) {
+                            UI::PropertyRow("Physics Tag");
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                            if (ImGui::Combo("##BPPhysTag", &tagIdx, tagLabels, 7)) {
+                                Cogent::Animation::SkeletonSystem::ApplyPhysicsTagPreset(
+                                    sb, static_cast<BonePhysicsTag>(tagIdx));
+                            }
+                            if (sb.physicsTag == BonePhysicsTag::Collider) {
+                                UI::PropertyRow("Col. Radius");
+                                UI::GoldSliderFloat("BPCRad", &sb.physColliderRad, 0.02f, 0.35f, "%.3fm");
+                            } else if (sb.physicsTag != BonePhysicsTag::None) {
+                                UI::PropertyRow("Stiffness");
+                                UI::GoldSliderFloat("BPStiff", &sb.physStiffness, 0.05f, 1.50f, "%.2f");
+                                UI::PropertyRow("Damping");
+                                UI::GoldSliderFloat("BPDamp", &sb.physDamping, 0.02f, 0.90f, "%.2f");
+                                UI::PropertyRow("Wind Drag");
+                                UI::GoldSliderFloat("BPWind", &sb.physWindDrag, 0.00f, 3.00f, "%.2f");
+                                UI::PropertyRow("Gravity");
+                                UI::GoldSliderFloat("BPGrav", &sb.physGravityWeight, 0.00f, 2.00f, "%.2f");
+                            }
+                            UI::EndPropertyTable();
+                        }
+
+                        if (UI::SecondaryButton("Apply Tag to Child Chain", ImVec2(-FLT_MIN, 22.0f))) {
+                            int cnt = Cogent::Animation::SkeletonSystem::ApplyPhysicsTagToChain(
+                                skel, m_selectedBoneIdx, sb.physicsTag);
+                            if (onToast) onToast("Physics Chain Updated",
+                                "Applied " + std::string(Cogent::Animation::SkeletonSystem::BonePhysicsTagName(sb.physicsTag))
+                                + " to " + std::to_string(cnt) + " bone(s) in chain", 0);
+                        }
+                    }
+                } else {
+                    ImGui::TextColored(C::TextMuted, "Select a rigged character to assign bone physics tags.");
+                }
+            }
+            UI::StudioGroupEnd();
+
+            if (UI::StudioGroupBegin("ImpBoneXform", "Bone Transform", false)) {
                 if (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(bones.size())) {
                     ImGui::TextColored(C::GoldHover, "Joint: %s", bones[m_selectedBoneIdx].name.c_str());
                 }
