@@ -118,6 +118,64 @@ bool ProjectPoint3D(const glm::vec3& worldPt, const glm::mat4& vpMat, const ImVe
 
 } // anonymous namespace
 
+void SkeletonImportDock::TickDirectPreview(
+    float deltaTime,
+    std::vector<GameObject>& gameObjects,
+    int selectedObjectIndex,
+    Cogent::Animation::AnimationController* animController)
+{
+    if (!animController) return;
+    int curFrame = ImGui::GetFrameCount();
+    if (m_lastTickedFrame == curFrame && !m_previewPoseDirty) return;
+
+    auto& clips = animController->getClips();
+    if (m_previewClipIdx < 0 || m_previewClipIdx >= static_cast<int>(clips.size())) {
+        m_previewPlaying   = false;
+        m_previewPoseDirty = false;
+        return;
+    }
+    const auto& clip = clips[m_previewClipIdx];
+    if (!clip.hasBoneTracks()) {
+        m_previewPoseDirty = false;
+        return;
+    }
+
+    int activeRootIdx = -1;
+    if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()) &&
+        gameObjects[selectedObjectIndex].skeleton.enabled) {
+        activeRootIdx = selectedObjectIndex;
+    } else {
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (gameObjects[i].skeleton.enabled) { activeRootIdx = i; break; }
+        }
+    }
+    if (activeRootIdx < 0) return;
+
+    const float tStart = clip.getEffectiveStart();
+    const float tEnd   = clip.getEffectiveEnd();
+    const float tSpan  = std::max(0.05f, tEnd - tStart);
+
+    if (m_previewPlaying && m_lastTickedFrame != curFrame) {
+        m_previewTime += std::max(0.0f, deltaTime) * std::clamp(m_previewSpeed, 0.1f, 2.0f);
+        if (m_previewTime > tEnd) {
+            if (m_previewLoop) {
+                m_previewTime = tStart + std::fmod(m_previewTime - tStart, tSpan);
+            } else {
+                m_previewTime = tEnd;
+                m_previewPlaying = false;
+            }
+        }
+    }
+    m_lastTickedFrame = curFrame;
+
+    if (m_previewPlaying || m_previewPoseDirty) {
+        m_previewTime = std::clamp(m_previewTime, tStart, tEnd);
+        Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
+            gameObjects[activeRootIdx], clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+        m_previewPoseDirty = false;
+    }
+}
+
 SkeletonPanelActions SkeletonImportDock::RenderImGui(
     bool* pOpen,
     Cogent::Animation::SkeletonSystem& skeletonSystem,
@@ -131,10 +189,15 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     Camera* camera,
     ImVec2 sceneViewportSize,
     bool* showGrid,
-    int* viewportShadingMode)
+    int* viewportShadingMode,
+    Cogent::Animation::AnimationController* animController,
+    float deltaTime)
 {
     SkeletonPanelActions actions{};
     if (!embedded && (!pOpen || !*pOpen)) return actions;
+
+    // [FIX-42] Evaluate zero-condition direct rig preview BEFORE projecting 3D bone overlay (0-frame lag!)
+    TickDirectPreview(deltaTime, gameObjects, selectedObjectIndex, animController);
 
     // [FIX-32] Sync dock preview flags from unified 3-mode Viewport skeleton toggle (0=Model Only, 1=Model+Bones, 2=Bones Only)
     if (skeletonViewMode) {
@@ -676,6 +739,153 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 ImGui::EndDisabled();
             }
             UI::StudioGroupEnd();
+
+            // [FIX-42] Zero-Condition Direct Animation Tester inside Skeleton & Auto-Rig
+            if (animController && UI::StudioGroupBegin("ImpAnimTester", "Animation Tester (Preview)", true)) {
+                auto& clips = animController->getClips();
+
+                // Auto-select the most recent clip that has bone tracks if none selected yet
+                if (m_previewClipIdx < 0 || m_previewClipIdx >= static_cast<int>(clips.size())) {
+                    m_previewClipIdx = -1;
+                    for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
+                        if (clips[ci].hasBoneTracks()) { m_previewClipIdx = ci; break; }
+                    }
+                    if (m_previewClipIdx < 0 && !clips.empty()) m_previewClipIdx = 0;
+                }
+
+                // 1. Direct File Importer (Mixamo .fbx / .gltf / .glb / .canim)
+                if (UI::OutlineButton("Import Animation (.fbx/.glb)...", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    std::string animPath = Cogent::Platform::PickAnimationFileNative(
+                        L"Import Skeletal Animation (.fbx, .gltf, .glb, .canim)");
+                    if (!animPath.empty()) {
+                        std::string importedName;
+                        int addedIdx = animController->importClipFromFile(animPath, &importedName);
+                        if (addedIdx >= 0 && addedIdx < static_cast<int>(clips.size())) {
+                            m_previewClipIdx   = addedIdx;
+                            m_previewTime      = clips[addedIdx].getEffectiveStart();
+                            m_previewPlaying   = clips[addedIdx].hasBoneTracks();
+                            m_previewPoseDirty = true;
+                            if (activeRootIdx >= 0 && clips[addedIdx].hasBoneTracks()) {
+                                Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
+                                    gameObjects[activeRootIdx], clips[addedIdx], m_previewTime,
+                                    m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+                            }
+                            if (onToast) {
+                                size_t btCnt = clips[addedIdx].boneTracks.size();
+                                onToast("Animation Imported",
+                                    importedName + " (" + std::to_string(btCnt) + " bone tracks)" +
+                                    (btCnt > 0 ? " - Preview Playing!" : " - No bone tracks found"),
+                                    btCnt > 0 ? 0 : 2);
+                            }
+                        } else if (onToast) {
+                            onToast("Import Failed", "Could not read animation from selected file.", 1);
+                        }
+                    }
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+
+                // 2. Clip Selector Dropdown
+                const char* curClipLbl = (m_previewClipIdx >= 0 && m_previewClipIdx < static_cast<int>(clips.size()))
+                    ? clips[m_previewClipIdx].name.c_str() : "(No Clip)";
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##SkelAnimClip", curClipLbl)) {
+                    for (int ci = 0; ci < static_cast<int>(clips.size()); ++ci) {
+                        char lbl[160];
+                        if (clips[ci].hasBoneTracks()) {
+                            snprintf(lbl, sizeof(lbl), "%s [%zu bones, %.1fs]##SC%d",
+                                clips[ci].name.c_str(), clips[ci].boneTracks.size(), clips[ci].getEffectiveDuration(), ci);
+                        } else {
+                            snprintf(lbl, sizeof(lbl), "%s [0 bones]##SC%d", clips[ci].name.c_str(), ci);
+                        }
+                        if (ImGui::Selectable(lbl, ci == m_previewClipIdx)) {
+                            m_previewClipIdx   = ci;
+                            m_previewTime      = clips[ci].getEffectiveStart();
+                            m_previewPoseDirty = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+
+                const bool hasValidBoneClip = (m_previewClipIdx >= 0 && m_previewClipIdx < static_cast<int>(clips.size()) &&
+                                               clips[m_previewClipIdx].hasBoneTracks());
+                const bool canPreview = (activeRootIdx >= 0 && hasValidBoneClip);
+
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+
+                // 3. Zero-Condition Transport: Play/Pause + Reset T-Pose
+                const float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                ImGui::BeginDisabled(!canPreview);
+                if (m_previewPlaying) {
+                    if (UI::PrimaryButton("Pause", ImVec2(halfW, 24.0f))) {
+                        m_previewPlaying = false;
+                    }
+                } else {
+                    if (UI::OutlineButton("Play Preview", ImVec2(halfW, 24.0f), true)) {
+                        const auto& c = clips[m_previewClipIdx];
+                        if (m_previewTime >= c.getEffectiveEnd() - 0.01f) m_previewTime = c.getEffectiveStart();
+                        m_previewPlaying   = true;
+                        m_previewPoseDirty = true;
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::BeginDisabled(activeRootIdx < 0);
+                if (UI::SecondaryButton("Reset T-Pose", ImVec2(halfW, 24.0f))) {
+                    m_previewPlaying   = false;
+                    m_previewTime      = 0.0f;
+                    m_previewPoseDirty = false;
+                    m_lastRetargetStats = {};
+                    Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[activeRootIdx]);
+                }
+                ImGui::EndDisabled();
+
+                // 4. Scrub Timeline Slider + Speed / Loop / Lock Root Motion
+                if (hasValidBoneClip) {
+                    const auto& c = clips[m_previewClipIdx];
+                    float tStart = c.getEffectiveStart();
+                    float tEnd   = std::max(tStart + 0.05f, c.getEffectiveEnd());
+                    m_previewTime = std::clamp(m_previewTime, tStart, tEnd);
+
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                    char timeFmt[48];
+                    snprintf(timeFmt, sizeof(timeFmt), "%.2fs / %.2fs", m_previewTime, tEnd);
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (UI::GoldSliderFloat("SkelScrub", &m_previewTime, tStart, tEnd, timeFmt)) {
+                        m_previewPoseDirty = true;
+                        if (activeRootIdx >= 0) {
+                            Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
+                                gameObjects[activeRootIdx], c, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+                        }
+                    }
+
+                    if (UI::BeginPropertyTable("##SkelAnimTestTbl")) {
+                        UI::PropertyRow("Speed");
+                        UI::GoldSliderFloat("SkelSpd", &m_previewSpeed, 0.1f, 2.0f, "%.2fx");
+                        UI::PropertyRow("Loop");
+                        UI::ToggleSwitch("##SkelLoop", &m_previewLoop);
+                        UI::PropertyRow("Lock Root");
+                        if (UI::ToggleSwitch("##SkelLockRoot", &m_previewLockRoot)) {
+                            m_previewPoseDirty = true;
+                        }
+                        UI::EndPropertyTable();
+                    }
+
+                    // Live Retarget Match Telemetry
+                    if (m_lastRetargetStats.matchedBones > 0) {
+                        ImGui::TextColored(C::Success, "Matched: %d/%d tracks (Exact:%d Retarget:%d)",
+                            m_lastRetargetStats.matchedBones, m_lastRetargetStats.totalClipTracks,
+                            m_lastRetargetStats.exactMatches, m_lastRetargetStats.retargetedMatches);
+                    } else if (activeRootIdx >= 0) {
+                        ImGui::TextColored(C::TextMuted, "Ready: %zu bone tracks (click Play Preview)", c.boneTracks.size());
+                    } else {
+                        ImGui::TextColored(C::Warning, "Select a rigged character to preview.");
+                    }
+                } else {
+                    ImGui::TextColored(C::TextMuted, "Import .fbx / .glb animation to test live on rig.");
+                }
+            }
+            if (animController) UI::StudioGroupEnd();
 
             if (UI::StudioGroupBegin("ImpBoneXform", "Bone Transform", true)) {
                 if (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(bones.size())) {

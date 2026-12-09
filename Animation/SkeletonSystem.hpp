@@ -15,6 +15,16 @@
 
 namespace Cogent::Animation {
 
+struct AnimationClip; // Forward decl for [FIX-42] direct skeletal clip evaluation
+
+// [FIX-42] Retarget telemetry returned by SkeletonSystem::EvaluateBoneClip
+struct BoneRetargetStats {
+    int  totalClipTracks   = 0;
+    int  matchedBones      = 0;
+    int  exactMatches      = 0;
+    int  retargetedMatches = 0;
+};
+
 struct FootstepEvent {
     int             actorIndex  = -1;
     int             boneIndex   = -1;
@@ -72,6 +82,20 @@ public:
         const glm::vec3& localMin,
         const glm::vec3& localMax
     );
+
+    // [FIX-42] Direct Skeletal Animation Evaluator with 3-Pass Bone Name Auto-Remapper
+    // (Exact -> Stripped Prefix -> Canonical Humanoid/Mixamo/UE/HSR AdvancedSkeleton) + Space-Normalized Retargeting!
+    static int EvaluateBoneClip(
+        GameObject& actor,
+        const AnimationClip& clip,
+        float timeSec,
+        bool lockRootMotion = true,
+        float blendWeight = 1.0f,
+        BoneRetargetStats* outStats = nullptr
+    );
+
+    // [FIX-42] Restores a rigged actor cleanly back to its exact T/A-Pose Bind Pose (Identity skin matrices)
+    static void ResetToBindPose(GameObject& actor);
 
     // Smart Root Auto-Partition: reads child actors of rootIdx (by name heuristics or vertical/lateral bounds),
     // classifies important body parts (Head, Torso, Arms, Legs, Feet, Hair, Cloth), binds bones, and auto-attaches

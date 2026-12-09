@@ -9,6 +9,7 @@
 #include <vulkan/vulkan.h>
 #include <imgui.h>
 #include "../../Animation/SkeletonSystem.hpp"
+#include "../../Animation/AnimationClip.hpp"
 #include "../../Core/Camera.hpp"
 #include "../../Core/Types.hpp"
 #include "../../Resources/AssetRegistry.hpp"
@@ -35,7 +36,17 @@ public:
         Camera* camera = nullptr,
         ImVec2 sceneViewportSize = ImVec2(1280.0f, 720.0f),
         bool* showGrid = nullptr,
-        int* viewportShadingMode = nullptr
+        int* viewportShadingMode = nullptr,
+        Cogent::Animation::AnimationController* animController = nullptr,
+        float deltaTime = 0.016f
+    );
+
+    // [FIX-42] Keeps zero-condition rig animation preview ticking even when user views main 3D Viewport
+    void TickDirectPreview(
+        float deltaTime,
+        std::vector<GameObject>& gameObjects,
+        int selectedObjectIndex,
+        Cogent::Animation::AnimationController* animController
     );
 
     // Triggered by Content Browser / Asset Importer when inspecting a model
@@ -74,6 +85,17 @@ private:
     // Per-bone UI visibility & lock masks (supports up to 256 bones)
     bool  m_boneHidden[256]    = {};
     bool  m_boneLocked[256]    = {};
+
+    // [FIX-42] Zero-Condition Direct Animation Tester State
+    int   m_previewClipIdx     = -1;
+    bool  m_previewPlaying     = false;
+    bool  m_previewLoop        = true;
+    bool  m_previewLockRoot    = true;
+    float m_previewSpeed       = 1.0f;
+    float m_previewTime        = 0.0f;
+    bool  m_previewPoseDirty   = false;
+    int   m_lastTickedFrame    = -1;
+    Cogent::Animation::BoneRetargetStats m_lastRetargetStats{};
 };
 
 } // namespace Cogent::Editor::UI

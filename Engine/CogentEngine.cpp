@@ -1384,6 +1384,112 @@ void CogentEngine::runAnimationPhase7SelfTest() {
             + " | FiniteStop=" + (pulseFiniteOk ? "OK" : "FAIL"));
     }
 
+    // [FIX-42] Targeted Skeletal Animation Baking, Mixamo->HSR Auto-Remapper, SLERP, LockRoot & Reset T-Pose Self-Test
+    {
+        using namespace Cogent::Animation;
+        AnimationClip mixamoClip{};
+        mixamoClip.name                 = "Mixamo_Walk_Test";
+        mixamoClip.duration             = 1.0f;
+        mixamoClip.fps                  = 30.0f;
+        mixamoClip.sourceSkeletonHeight = 1.80f;
+
+        auto addMixamoTrack = [&](const char* nm, const glm::vec3& bp, const glm::quat& br, const glm::quat& bw,
+                                  const glm::vec3& p1, const glm::quat& r1) {
+            BoneKeyTrack tr{};
+            tr.boneName       = nm;
+            tr.bindLocalPos   = bp;
+            tr.bindLocalRot   = glm::normalize(br);
+            tr.bindLocalScale = glm::vec3(1.0f);
+            tr.bindWorldRot   = glm::normalize(bw);
+            tr.hasBindPose    = true;
+            tr.posKeys.push_back({ 0.0f, bp });
+            tr.posKeys.push_back({ 1.0f, p1 });
+            tr.rotKeys.push_back({ 0.0f, glm::normalize(br) });
+            tr.rotKeys.push_back({ 1.0f, glm::normalize(r1) });
+            mixamoClip.boneTracks.push_back(std::move(tr));
+        };
+
+        const glm::quat qId(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::quat qRotX90 = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::quat qRotX45 = glm::angleAxis(glm::radians(45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+
+        addMixamoTrack("mixamorig:Hips",         { 0.0f, 0.0f, 0.95f }, qId, qId, { 0.4f, 1.2f, 1.05f }, qId);
+        addMixamoTrack("mixamorig:Spine2",       { 0.0f, 0.0f, 0.35f }, qId, qId, { 0.0f, 0.0f, 0.35f }, qId);
+        addMixamoTrack("mixamorig:Head",         { 0.0f, 0.0f, 0.25f }, qId, qId, { 0.0f, 0.0f, 0.25f }, qId);
+        addMixamoTrack("mixamorig:LeftShoulder", {-0.08f,0.0f, 0.15f }, qId, qId, {-0.08f,0.0f, 0.15f }, qId);
+        addMixamoTrack("mixamorig:LeftArm",      {-0.15f,0.0f, 0.00f }, qId, qId, {-0.15f,0.0f, 0.00f }, qRotX90);
+        addMixamoTrack("mixamorig:LeftForeArm",  {-0.25f,0.0f, 0.00f }, qId, qId, {-0.25f,0.0f, 0.00f }, qId);
+        addMixamoTrack("mixamorig:LeftUpLeg",    {-0.11f,0.0f,-0.05f }, qId, qId, {-0.11f,0.0f,-0.05f }, qId);
+        addMixamoTrack("mixamorig:LeftLeg",      { 0.0f, 0.0f,-0.40f }, qId, qId, { 0.0f, 0.0f,-0.40f }, qId);
+        addMixamoTrack("mixamorig:LeftFoot",     { 0.0f, 0.0f,-0.40f }, qId, qId, { 0.0f, 0.0f,-0.40f }, qId);
+
+        // 1. Verify quaternion SLERP at t=0.5s gives exact 45 deg X rotation
+        glm::quat midQ = mixamoClip.boneTracks[4].evaluateRot(0.5f, qId);
+        float slerpErr = glm::length((midQ * glm::vec3(0.0f, 1.0f, 0.0f)) - (qRotX45 * glm::vec3(0.0f, 1.0f, 0.0f)));
+
+        // 2. Build HSR / Maya AdvancedSkeleton target actor (with rolled bind orientation on Shoulder_L + twist helpers)
+        GameObject hsrActor{};
+        hsrActor.name = "HSR_Test_Rig";
+        hsrActor.skeleton.enabled      = true;
+        hsrActor.skeleton.heightMeters = 1.80f;
+        auto addHsrBone = [&](const char* nm, int parent, const glm::vec3& wp, const glm::quat& wq) {
+            SkeletonBoneRuntime b{};
+            b.name               = nm;
+            b.parentBoneIndex    = parent;
+            b.localRestPos       = wp;
+            b.worldPos           = wp;
+            b.bindWorldMatrix    = glm::translate(glm::mat4(1.0f), wp) * glm::mat4_cast(glm::normalize(wq));
+            b.inverseBindMatrix  = glm::inverse(b.bindWorldMatrix);
+            b.currentLocalMatrix = b.bindWorldMatrix;
+            hsrActor.skeleton.bones.push_back(std::move(b));
+        };
+        const glm::quat qRollZ90 = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        addHsrBone("Root_M",       -1, {  0.00f, 0.0f, 0.95f }, qId);      // 0 -> Hips
+        addHsrBone("Chest_M",       0, {  0.00f, 0.0f, 1.30f }, qId);      // 1 -> Chest
+        addHsrBone("Head_M",        1, {  0.00f, 0.0f, 1.62f }, qId);      // 2 -> Head
+        addHsrBone("Scapula_L",     1, { -0.08f, 0.0f, 1.42f }, qId);      // 3 -> LeftShoulder
+        addHsrBone("Shoulder_L",    3, { -0.22f, 0.0f, 1.42f }, qRollZ90); // 4 -> LeftUpperArm (rolled local axes!)
+        addHsrBone("Elbow_L",       4, { -0.48f, 0.0f, 1.42f }, qRollZ90); // 5 -> LeftLowerArm
+        addHsrBone("ElbowPart1_L",  5, { -0.60f, 0.0f, 1.42f }, qRollZ90); // 6 -> Twist helper (MUST be skipped!)
+        addHsrBone("Hip_L",         0, { -0.11f, 0.0f, 0.90f }, qId);      // 7 -> LeftUpperLeg
+        addHsrBone("HipPart1_L",    7, { -0.11f, 0.0f, 0.70f }, qId);      // 8 -> Twist helper (MUST be skipped!)
+        addHsrBone("Knee_L",        7, { -0.11f, 0.0f, 0.48f }, qId);      // 9 -> LeftLowerLeg
+        addHsrBone("Ankle_L",       9, { -0.11f, 0.0f, 0.06f }, qId);      // 10 -> LeftFoot
+
+        BoneRetargetStats rStats{};
+        int matched = SkeletonSystem::EvaluateBoneClip(hsrActor, mixamoClip, 0.5f, true, 1.0f, &rStats);
+        bool mapOk = (matched == 9 && rStats.retargetedMatches == 9);
+
+        // Verify Lock Root Motion locked Root_M horizontal XY while keeping Z bounce (+0.05m)
+        glm::vec3 rootAnimP = glm::vec3(hsrActor.skeleton.bones[0].currentLocalMatrix[3]);
+        bool lockRootOk = (std::abs(rootAnimP.x) < 1e-4f && std::abs(rootAnimP.y) < 1e-4f && std::abs(rootAnimP.z - 1.00f) < 1e-3f);
+
+        // Verify Space-Normalized Retargeting rotated Shoulder_L's child direction (+Y test offset) around character +X by 45 deg
+        glm::vec3 shOrigin = glm::vec3(hsrActor.skeleton.bones[4].bindWorldMatrix[3]);
+        glm::vec3 testPt   = shOrigin + glm::vec3(0.0f, 0.5f, 0.0f);
+        glm::vec3 skinPt   = glm::vec3(hsrActor.skeleton.skinMatrices[4] * glm::vec4(testPt, 1.0f));
+        glm::vec3 expectPt = shOrigin + glm::vec3(0.0f, 0.0f, 0.05f) + (qRotX45 * glm::vec3(0.0f, 0.5f, 0.0f));
+        float retargetErr  = glm::length(skinPt - expectPt);
+
+        // Verify ResetToBindPose restores exact Identity skin matrices
+        SkeletonSystem::ResetToBindPose(hsrActor);
+        float resetErr = 0.0f;
+        for (const auto& sm : hsrActor.skeleton.skinMatrices) {
+            for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+                resetErr = std::max(resetErr, std::abs(sm[c][r] - (c == r ? 1.0f : 0.0f)));
+            }
+        }
+        bool resetOk = (!hsrActor.skeleton.hasActivePoseOverride && resetErr < 1e-5f);
+
+        bool skelAnimPass = (slerpErr < 1e-4f && mapOk && lockRootOk && retargetErr < 1e-3f && resetOk);
+        char f42Buf[256];
+        snprintf(f42Buf, sizeof(f42Buf),
+            "[TEST-ANIM] SKELETAL FIX-42 %s: SlerpErr=%.5f | MixamoToHSR=%d/9 | LockRootXY=%s | Retarget45Err=%.5f | ResetTPose=%s",
+            skelAnimPass ? "PASS" : "FAIL", slerpErr, matched,
+            lockRootOk ? "OK" : "FAIL", retargetErr, resetOk ? "OK" : "FAIL");
+        LOG_INFO(std::string(f42Buf));
+    }
+
     animationController.getActiveClip() = std::move(reloaded);
     animationController.setTime(0.0f);
     animationController.isPlaying = true;

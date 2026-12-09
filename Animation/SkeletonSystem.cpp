@@ -3,15 +3,18 @@
 #endif
 
 #include "SkeletonSystem.hpp"
+#include "AnimationClip.hpp"
 #include "../Core/Logger.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cctype>
 #include <fstream>
 #include <filesystem>
+#include <unordered_map>
 
 namespace Cogent::Animation {
 
@@ -223,13 +226,16 @@ void SkeletonSystem::BuildBoneHierarchy(SkeletonRootComponent& skel) {
     auto addBone = [&](const char* name, int parent, BodyPartRole role, const glm::vec3& restPos,
                        bool footContact = false, bool springBone = false) {
         SkeletonBoneRuntime b{};
-        b.name            = name;
-        b.parentBoneIndex = parent;
-        b.role            = role;
-        b.localRestPos    = restPos * sc;
-        b.worldPos        = b.localRestPos;
-        b.hasFootContact  = footContact;
-        b.hasSpringBone   = springBone;
+        b.name               = name;
+        b.parentBoneIndex    = parent;
+        b.role               = role;
+        b.localRestPos       = restPos * sc;
+        b.worldPos           = b.localRestPos;
+        b.bindWorldMatrix    = glm::translate(glm::mat4(1.0f), b.localRestPos); // [FIX-42] Valid bind matrix for procedural rigs
+        b.inverseBindMatrix  = glm::translate(glm::mat4(1.0f), -b.localRestPos);
+        b.currentLocalMatrix = b.bindWorldMatrix;
+        b.hasFootContact     = footContact;
+        b.hasSpringBone      = springBone;
         skel.bones.push_back(b);
     };
 
@@ -1023,6 +1029,24 @@ void SkeletonSystem::update(
         };
 
         // 2. Evaluate FK pose for every bone + SpringBone Wind deflection
+        if (skel.hasActivePoseOverride) {
+            // [FIX-42] Animated / Physics Pose Override active: derive worldPos & worldDir directly from currentLocalMatrix!
+            for (size_t bi = 0; bi < skel.bones.size(); ++bi) {
+                auto& bone = skel.bones[bi];
+                if (bone.contactFlash > 0.0f) {
+                    bone.contactFlash = std::max(0.0f, bone.contactFlash - dt * 2.8f);
+                }
+                bone.worldPos = toWorld(glm::vec3(bone.currentLocalMatrix[3]));
+            }
+            for (size_t bi = 0; bi < skel.bones.size(); ++bi) {
+                auto& bone = skel.bones[bi];
+                if (bone.parentBoneIndex >= 0 && bone.parentBoneIndex < static_cast<int>(skel.bones.size())) {
+                    glm::vec3 d = bone.worldPos - skel.bones[bone.parentBoneIndex].worldPos;
+                    float dl = glm::length(d);
+                    bone.worldDir = (dl > 1e-4f) ? (d / dl) : glm::vec3(0.0f, 0.0f, 1.0f);
+                }
+            }
+        } else {
         for (size_t bi = 0; bi < skel.bones.size(); ++bi) {
             auto& bone = skel.bones[bi];
             glm::vec3 localP = bone.localRestPos;
@@ -1185,6 +1209,7 @@ void SkeletonSystem::update(
                 }
             }
         }
+        } // end else (!hasActivePoseOverride)
 
         // 4. Drive articulated child body-part GameObjects cleanly from evaluated bone world positions!
         for (size_t bi = 0; bi < skel.bones.size(); ++bi) {
@@ -1304,6 +1329,434 @@ void SkeletonSystem::update(
 
     auto t1 = std::chrono::high_resolution_clock::now();
     m_telemetry.lastTickMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+}
+
+// ============================================================================
+// [FIX-42] 3-PASS BONE NAME AUTO-REMAPPER & SPACE-NORMALIZED CLIP EVALUATOR
+// Supports Mixamo, HSR / Maya AdvancedSkeleton, Unreal Mannequin, Unity/COGENT
+// ============================================================================
+namespace {
+
+enum class HumanoidSlot : int {
+    None = 0,
+    Hips,
+    Spine,
+    Spine1,
+    Chest,
+    Neck,
+    Head,
+    LeftShoulder,
+    LeftUpperArm,
+    LeftLowerArm,
+    LeftHand,
+    RightShoulder,
+    RightUpperArm,
+    RightLowerArm,
+    RightHand,
+    LeftUpperLeg,
+    LeftLowerLeg,
+    LeftFoot,
+    LeftToe,
+    RightUpperLeg,
+    RightLowerLeg,
+    RightFoot,
+    RightToe
+};
+
+std::string StripBoneNamespaceAndPunct(const std::string& raw) {
+    std::string s = ToLowerStr(raw);
+    // Strip namespaces like "mixamorig:", "Armature|", "ValveBiped."
+    size_t colon = s.rfind(':');
+    if (colon != std::string::npos) s = s.substr(colon + 1);
+    size_t pipe = s.rfind('|');
+    if (pipe != std::string::npos) s = s.substr(pipe + 1);
+    if (s.rfind("mixamorig", 0) == 0) s = s.substr(9);
+    if (s.rfind("character1_", 0) == 0) s = s.substr(11);
+    if (s.rfind("bip01 ", 0) == 0) s = s.substr(6);
+    if (s.rfind("bip01_", 0) == 0) s = s.substr(6);
+    if (s.rfind("bip001 ", 0) == 0) s = s.substr(7);
+    if (s.rfind("bip001_", 0) == 0) s = s.substr(7);
+
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (std::isalnum(static_cast<unsigned char>(c))) out.push_back(c);
+    }
+    return out;
+}
+
+bool IsHelperOrTwistBone(const std::string& lowRaw) {
+    return (lowRaw.find("part1") != std::string::npos ||
+            lowRaw.find("part2") != std::string::npos ||
+            lowRaw.find("twist") != std::string::npos ||
+            lowRaw.find("roll")  != std::string::npos ||
+            lowRaw.find("helper") != std::string::npos ||
+            lowRaw.find("_nub")  != std::string::npos ||
+            lowRaw.find("_end")  != std::string::npos ||
+            lowRaw.find("ik_")   != std::string::npos ||
+            lowRaw.find("_ik")   != std::string::npos ||
+            lowRaw.find("pole")  != std::string::npos ||
+            lowRaw.find("ctrl")  != std::string::npos ||
+            lowRaw.find("finger") != std::string::npos ||
+            lowRaw.find("thumb")  != std::string::npos ||
+            lowRaw.find("index")  != std::string::npos ||
+            lowRaw.find("middle") != std::string::npos ||
+            lowRaw.find("ring")   != std::string::npos ||
+            lowRaw.find("pinky")  != std::string::npos);
+}
+
+// Returns -1 = Left, +1 = Right, 0 = Center/Unmarked
+int DetectBoneSide(const std::string& lowRaw) {
+    if (lowRaw.find("left") != std::string::npos)  return -1;
+    if (lowRaw.find("right") != std::string::npos) return +1;
+    auto endsWith = [&](const char* suf) {
+        size_t sl = std::strlen(suf);
+        return lowRaw.size() >= sl && lowRaw.compare(lowRaw.size() - sl, sl, suf) == 0;
+    };
+    if (endsWith("_l") || endsWith(".l") || endsWith("-l") || lowRaw.find("_l_") != std::string::npos ||
+        lowRaw.rfind("l_", 0) == 0 || lowRaw.rfind("l.", 0) == 0 || lowRaw.find(" l ") != std::string::npos) return -1;
+    if (endsWith("_r") || endsWith(".r") || endsWith("-r") || lowRaw.find("_r_") != std::string::npos ||
+        lowRaw.rfind("r_", 0) == 0 || lowRaw.rfind("r.", 0) == 0 || lowRaw.find(" r ") != std::string::npos) return +1;
+    return 0;
+}
+
+HumanoidSlot ClassifyHumanoidBone(const std::string& rawName, bool isAdvancedSkeletonRig) {
+    std::string low = ToLowerStr(rawName);
+    if (IsHelperOrTwistBone(low)) return HumanoidSlot::None;
+    // Ignore physics/cloth/hair/accessory chains so they don't hijack torso/legs
+    if (low.find("hair") != std::string::npos || low.find("skirt") != std::string::npos ||
+        low.find("cloth") != std::string::npos || low.find("cape") != std::string::npos ||
+        low.find("ribbon") != std::string::npos || low.find("weapon") != std::string::npos ||
+        low.find("eye") != std::string::npos || low.find("jaw") != std::string::npos ||
+        low.find("brow") != std::string::npos || low.find("breast") != std::string::npos ||
+        low.find("boob") != std::string::npos || low.find("sleeve") != std::string::npos) {
+        return HumanoidSlot::None;
+    }
+
+    int side = DetectBoneSide(low);
+    std::string norm = StripBoneNamespaceAndPunct(rawName);
+
+    // Center Spine / Head / Pelvis
+    if (side == 0) {
+        if (norm == "hips" || norm == "pelvis" || norm == "rootm" || norm == "hip" || norm == "bip01pelvis") {
+            return HumanoidSlot::Hips;
+        }
+        if (norm.find("head") != std::string::npos || norm.find("skull") != std::string::npos) return HumanoidSlot::Head;
+        if (norm.find("neck") != std::string::npos) return HumanoidSlot::Neck;
+        if (norm.find("chest") != std::string::npos || norm == "spine2" || norm == "spine02" ||
+            norm == "spine2m" || norm == "spine3" || norm == "spine03") {
+            return HumanoidSlot::Chest;
+        }
+        if (norm == "spine1" || norm == "spine01" || norm == "spine1m") {
+            return isAdvancedSkeletonRig ? HumanoidSlot::Spine : HumanoidSlot::Spine1;
+        }
+        if (norm == "spine" || norm == "spinem" || norm == "waist") {
+            return HumanoidSlot::Spine;
+        }
+        return HumanoidSlot::None;
+    }
+
+    // Sided Limbs (Left = -1, Right = +1)
+    const bool L = (side < 0);
+    if (norm.find("scapula") != std::string::npos || norm.find("clavicle") != std::string::npos || norm.find("collar") != std::string::npos) {
+        return L ? HumanoidSlot::LeftShoulder : HumanoidSlot::RightShoulder;
+    }
+    if (norm.find("shoulder") != std::string::npos) {
+        // In HSR / Maya AdvancedSkeleton ("Scapula_L" + "Shoulder_L" + "Elbow_L"), Shoulder_L IS the UpperArm!
+        if (isAdvancedSkeletonRig) return L ? HumanoidSlot::LeftUpperArm : HumanoidSlot::RightUpperArm;
+        return L ? HumanoidSlot::LeftShoulder : HumanoidSlot::RightShoulder;
+    }
+    if (norm.find("forearm") != std::string::npos || norm.find("lowerarm") != std::string::npos || norm.find("elbow") != std::string::npos) {
+        return L ? HumanoidSlot::LeftLowerArm : HumanoidSlot::RightLowerArm;
+    }
+    if (norm.find("upperarm") != std::string::npos || norm.find("uparm") != std::string::npos || norm.find("arm") != std::string::npos) {
+        return L ? HumanoidSlot::LeftUpperArm : HumanoidSlot::RightUpperArm;
+    }
+    if (norm.find("hand") != std::string::npos || norm.find("wrist") != std::string::npos) {
+        return L ? HumanoidSlot::LeftHand : HumanoidSlot::RightHand;
+    }
+    if (norm.find("upleg") != std::string::npos || norm.find("upperleg") != std::string::npos ||
+        norm.find("thigh") != std::string::npos || (norm.find("hip") != std::string::npos && side != 0)) {
+        return L ? HumanoidSlot::LeftUpperLeg : HumanoidSlot::RightUpperLeg;
+    }
+    if (norm.find("calf") != std::string::npos || norm.find("shin") != std::string::npos ||
+        norm.find("knee") != std::string::npos || norm.find("lowerleg") != std::string::npos ||
+        norm.find("leg") != std::string::npos) {
+        return L ? HumanoidSlot::LeftLowerLeg : HumanoidSlot::RightLowerLeg;
+    }
+    if (norm.find("toe") != std::string::npos || norm.find("ball") != std::string::npos) {
+        return L ? HumanoidSlot::LeftToe : HumanoidSlot::RightToe;
+    }
+    if (norm.find("foot") != std::string::npos || norm.find("ankle") != std::string::npos) {
+        return L ? HumanoidSlot::LeftFoot : HumanoidSlot::RightFoot;
+    }
+    return HumanoidSlot::None;
+}
+
+void DecomposeLocalMatTRS(const glm::mat4& m, glm::vec3& outPos, glm::quat& outRot, glm::vec3& outScale) {
+    outPos = glm::vec3(m[3]);
+    glm::vec3 c0(m[0]), c1(m[1]), c2(m[2]);
+    outScale.x = std::max(1e-4f, glm::length(c0));
+    outScale.y = std::max(1e-4f, glm::length(c1));
+    outScale.z = std::max(1e-4f, glm::length(c2));
+    glm::mat3 r(c0 / outScale.x, c1 / outScale.y, c2 / outScale.z);
+    if (glm::determinant(r) < 0.0f) r[0] = -r[0];
+    outRot = glm::normalize(glm::quat_cast(r));
+}
+
+glm::quat ExtractBindWorldQuat(const glm::mat4& m) {
+    glm::vec3 p, s;
+    glm::quat q;
+    DecomposeLocalMatTRS(m, p, q, s);
+    return q;
+}
+
+} // anonymous namespace
+
+int SkeletonSystem::EvaluateBoneClip(
+    GameObject& actor,
+    const AnimationClip& clip,
+    float timeSec,
+    bool lockRootMotion,
+    float blendWeight,
+    BoneRetargetStats* outStats
+) {
+    if (outStats) *outStats = BoneRetargetStats{};
+    if (!actor.skeleton.enabled || actor.skeleton.bones.empty() || clip.boneTracks.empty()) return 0;
+
+    auto& skel = actor.skeleton;
+    const size_t nBones = skel.bones.size();
+    const float w = std::clamp(blendWeight, 0.0f, 1.0f);
+
+    // Detect whether target skeleton or source clip uses HSR/Maya AdvancedSkeleton convention ("Scapula"+"Elbow")
+    bool targetIsAdvSkel = false;
+    for (const auto& b : skel.bones) {
+        std::string low = ToLowerStr(b.name);
+        if (low.find("scapula") != std::string::npos || low.find("elbow_") != std::string::npos || low.find("root_m") != std::string::npos) {
+            targetIsAdvSkel = true;
+            break;
+        }
+    }
+    bool clipIsAdvSkel = false;
+    for (const auto& tr : clip.boneTracks) {
+        std::string low = ToLowerStr(tr.boneName);
+        if (low.find("scapula") != std::string::npos || low.find("elbow_") != std::string::npos || low.find("root_m") != std::string::npos) {
+            clipIsAdvSkel = true;
+            break;
+        }
+    }
+
+    // Build lookup tables over clip boneTracks: Pass 1 (Exact), Pass 2 (Normalized), Pass 3 (Canonical Humanoid Slot)
+    std::unordered_map<std::string, int> exactMap;
+    std::unordered_map<std::string, int> normMap;
+    std::unordered_map<int, int> slotMap;
+    exactMap.reserve(clip.boneTracks.size());
+    normMap.reserve(clip.boneTracks.size());
+
+    for (int ti = 0; ti < static_cast<int>(clip.boneTracks.size()); ++ti) {
+        const auto& tr = clip.boneTracks[ti];
+        exactMap[ToLowerStr(tr.boneName)] = ti;
+        std::string nrm = StripBoneNamespaceAndPunct(tr.boneName);
+        if (!nrm.empty() && normMap.find(nrm) == normMap.end()) normMap[nrm] = ti;
+        HumanoidSlot slot = ClassifyHumanoidBone(tr.boneName, clipIsAdvSkel);
+        if (slot != HumanoidSlot::None && slotMap.find(static_cast<int>(slot)) == slotMap.end()) {
+            slotMap[static_cast<int>(slot)] = ti;
+        }
+    }
+
+    // Match each target bone to a clip track
+    std::vector<int>  boneToTrack(nBones, -1);
+    std::vector<bool> boneExact(nBones, false);
+    std::vector<HumanoidSlot> boneSlots(nBones, HumanoidSlot::None);
+    int matchedCount = 0, exactCount = 0, retargetCount = 0;
+
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        const std::string& bName = skel.bones[bi].name;
+        std::string low = ToLowerStr(bName);
+        HumanoidSlot slot = ClassifyHumanoidBone(bName, targetIsAdvSkel);
+        boneSlots[bi] = slot;
+
+        auto it1 = exactMap.find(low);
+        if (it1 != exactMap.end()) {
+            boneToTrack[bi] = it1->second;
+            boneExact[bi]   = true;
+            matchedCount++;
+            exactCount++;
+            continue;
+        }
+        std::string nrm = StripBoneNamespaceAndPunct(bName);
+        auto it2 = normMap.find(nrm);
+        if (!nrm.empty() && it2 != normMap.end()) {
+            boneToTrack[bi] = it2->second;
+            boneExact[bi]   = false;
+            matchedCount++;
+            retargetCount++;
+            continue;
+        }
+        if (slot != HumanoidSlot::None) {
+            auto it3 = slotMap.find(static_cast<int>(slot));
+            if (it3 != slotMap.end()) {
+                boneToTrack[bi] = it3->second;
+                boneExact[bi]   = false;
+                matchedCount++;
+                retargetCount++;
+            }
+        }
+    }
+
+    if (outStats) {
+        outStats->totalClipTracks   = static_cast<int>(clip.boneTracks.size());
+        outStats->matchedBones      = matchedCount;
+        outStats->exactMatches      = exactCount;
+        outStats->retargetedMatches = retargetCount;
+    }
+    if (matchedCount == 0) return 0;
+
+    // Height scaling ratio for cross-rig Pelvis vertical bounce / translation
+    const float heightRatio = (clip.sourceSkeletonHeight > 0.25f)
+        ? std::clamp(skel.heightMeters / clip.sourceSkeletonHeight, 0.35f, 3.0f)
+        : 1.0f;
+
+    // Memoized topological FK evaluator (handles arbitrary parent indices safely!)
+    std::vector<uint8_t> evaluated(nBones, 0);
+    std::vector<glm::mat4> newLocalWorld(nBones, glm::mat4(1.0f));
+
+    std::function<void(size_t)> evalBone = [&](size_t bi) {
+        if (evaluated[bi]) return;
+        evaluated[bi] = 1; // Guard against malformed cycles
+
+        const auto& b = skel.bones[bi];
+        int p = b.parentBoneIndex;
+        glm::mat4 parentWorld(1.0f);
+        glm::mat4 bindLocal = b.bindWorldMatrix;
+        if (p >= 0 && p < static_cast<int>(nBones) && static_cast<size_t>(p) != bi) {
+            evalBone(static_cast<size_t>(p));
+            parentWorld = newLocalWorld[p];
+            bindLocal   = skel.bones[p].inverseBindMatrix * b.bindWorldMatrix;
+        }
+
+        glm::vec3 bindPos, bindScale;
+        glm::quat bindRot;
+        DecomposeLocalMatTRS(bindLocal, bindPos, bindRot, bindScale);
+
+        glm::vec3 finalPos   = bindPos;
+        glm::quat finalRot   = bindRot;
+        glm::vec3 finalScale = bindScale;
+
+        int ti = boneToTrack[bi];
+        if (ti >= 0 && ti < static_cast<int>(clip.boneTracks.size())) {
+            const auto& tr = clip.boneTracks[ti];
+            const bool isHipsOrRoot = (boneSlots[bi] == HumanoidSlot::Hips ||
+                                       b.role == BodyPartRole::Pelvis ||
+                                       b.role == BodyPartRole::Root ||
+                                       p < 0);
+
+            // 1. Space-Normalized Rotation Retargeting
+            // Reduces identically to animRot for same-rig clips AND auto-aligns joint axes for cross-rig (Mixamo -> HSR)!
+            if (!tr.rotKeys.empty()) {
+                glm::quat animRot = tr.evaluateRot(timeSec, tr.bindLocalRot);
+                if (tr.hasBindPose) {
+                    glm::quat targetBindWorldQ = ExtractBindWorldQuat(b.bindWorldMatrix);
+                    glm::quat deltaWorld = tr.bindWorldRot * (glm::inverse(tr.bindLocalRot) * animRot) * glm::inverse(tr.bindWorldRot);
+                    glm::quat retargeted = glm::normalize((bindRot * glm::inverse(targetBindWorldQ)) * deltaWorld * targetBindWorldQ);
+                    finalRot = retargeted;
+                } else {
+                    finalRot = animRot;
+                }
+            }
+
+            // 2. Translation (Hips/Pelvis with optional In-Place Root Motion Lock; exact-rig limbs preserve translation)
+            if (!tr.posKeys.empty()) {
+                glm::vec3 animPos = tr.evaluatePos(timeSec, tr.bindLocalPos);
+                if (isHipsOrRoot) {
+                    glm::vec3 deltaLocal = tr.hasBindPose ? (animPos - tr.bindLocalPos) : glm::vec3(0.0f);
+                    // Convert delta into character model space so Root Motion XY lock is always true world horizontal!
+                    glm::quat parentBindWorldQ = (p >= 0 && p < static_cast<int>(nBones))
+                        ? ExtractBindWorldQuat(skel.bones[p].bindWorldMatrix)
+                        : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                    glm::quat srcParentWorldQ = tr.bindWorldRot * glm::inverse(tr.bindLocalRot);
+                    glm::vec3 deltaWorld = (srcParentWorldQ * deltaLocal) * (boneExact[bi] ? 1.0f : heightRatio);
+                    if (lockRootMotion) {
+                        deltaWorld.x = 0.0f;
+                        deltaWorld.y = 0.0f; // Keep vertical Z bounce while locking horizontal walk drift!
+                    }
+                    glm::vec3 targetDeltaLocal = glm::inverse(parentBindWorldQ) * deltaWorld;
+                    finalPos = bindPos + targetDeltaLocal;
+                } else if (boneExact[bi] && tr.hasBindPose) {
+                    float bindLenDiff = std::abs(glm::length(tr.bindLocalPos) - glm::length(bindPos));
+                    if (bindLenDiff < 0.08f) {
+                        finalPos = animPos;
+                    }
+                }
+            }
+
+            // 3. Scale (exact-rig only, clamped positive)
+            if (boneExact[bi] && !tr.scaleKeys.empty()) {
+                finalScale = glm::max(tr.evaluateScale(timeSec, bindScale), glm::vec3(0.01f));
+            }
+        }
+
+        // Cross-fade blend against existing pose if w < 1.0
+        if (w < 0.999f) {
+            glm::mat4 curLocal = (p >= 0 && p < static_cast<int>(nBones))
+                ? (glm::inverse(skel.bones[p].currentLocalMatrix) * b.currentLocalMatrix)
+                : b.currentLocalMatrix;
+            glm::vec3 curP, curS;
+            glm::quat curR;
+            DecomposeLocalMatTRS(curLocal, curP, curR, curS);
+            finalPos   = glm::mix(curP, finalPos, w);
+            if (glm::dot(curR, finalRot) < 0.0f) finalRot = -finalRot;
+            finalRot   = glm::normalize(glm::slerp(curR, finalRot, w));
+            finalScale = glm::mix(curS, finalScale, w);
+        }
+
+        glm::mat4 localM = glm::translate(glm::mat4(1.0f), finalPos)
+                         * glm::mat4_cast(finalRot)
+                         * glm::scale(glm::mat4(1.0f), finalScale);
+        newLocalWorld[bi] = parentWorld * localM;
+    };
+
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        evalBone(bi);
+    }
+
+    // Write back model-local pose, live worldPos/worldDir, and GPU Linear Blend Skinning matrix palette immediately!
+    const size_t nSkin = std::min<size_t>(nBones, MAX_SKIN_BONES_PER_ACTOR);
+    if (skel.skinMatrices.size() != nSkin) {
+        skel.skinMatrices.assign(nSkin, glm::mat4(1.0f));
+    }
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        auto& b = skel.bones[bi];
+        b.currentLocalMatrix = newLocalWorld[bi];
+        b.worldPos           = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
+        if (bi < nSkin) {
+            skel.skinMatrices[bi] = b.currentLocalMatrix * b.inverseBindMatrix;
+        }
+    }
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        auto& b = skel.bones[bi];
+        if (b.parentBoneIndex >= 0 && b.parentBoneIndex < static_cast<int>(nBones)) {
+            glm::vec3 d = b.worldPos - skel.bones[b.parentBoneIndex].worldPos;
+            float dl = glm::length(d);
+            b.worldDir = (dl > 1e-4f) ? (d / dl) : glm::vec3(0.0f, 0.0f, 1.0f);
+        }
+    }
+    skel.hasActivePoseOverride = true;
+    return matchedCount;
+}
+
+void SkeletonSystem::ResetToBindPose(GameObject& actor) {
+    if (!actor.skeleton.enabled) return;
+    auto& skel = actor.skeleton;
+    const size_t nBones = skel.bones.size();
+    const size_t nSkin  = std::min<size_t>(nBones, MAX_SKIN_BONES_PER_ACTOR);
+    skel.skinMatrices.assign(nSkin, glm::mat4(1.0f));
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        auto& b = skel.bones[bi];
+        b.currentLocalMatrix = b.bindWorldMatrix;
+        b.worldPos           = glm::vec3(actor.model * glm::vec4(b.localRestPos, 1.0f));
+    }
+    skel.hasActivePoseOverride = false;
 }
 
 } // namespace Cogent::Animation

@@ -4,6 +4,7 @@
 #include <vector>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include "../Core/Types.hpp"
 #include "../Core/Camera.hpp"
 
@@ -97,6 +98,33 @@ struct AnimationTrack {
     glm::vec4 evaluate(float t) const;
 };
 
+// [FIX-42] Baked Skeletal Bone Animation Track (ufbx_bake_anim / cgltf sampler -> Z-up COGENT space)
+struct BoneVec3Key {
+    float     time  = 0.0f;
+    glm::vec3 value = glm::vec3(0.0f);
+};
+
+struct BoneQuatKey {
+    float     time  = 0.0f;
+    glm::quat value = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+};
+
+struct BoneKeyTrack {
+    std::string              boneName;
+    glm::vec3                bindLocalPos   = glm::vec3(0.0f);
+    glm::quat                bindLocalRot   = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::vec3                bindLocalScale = glm::vec3(1.0f);
+    glm::quat                bindWorldRot   = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // For cross-rig space-normalized retargeting
+    bool                     hasBindPose    = false;
+    std::vector<BoneVec3Key> posKeys;
+    std::vector<BoneQuatKey> rotKeys;
+    std::vector<BoneVec3Key> scaleKeys;
+
+    glm::vec3 evaluatePos(float t, const glm::vec3& fallback) const;
+    glm::quat evaluateRot(float t, const glm::quat& fallback) const;
+    glm::vec3 evaluateScale(float t, const glm::vec3& fallback) const;
+};
+
 struct AnimationClip {
     std::string                 name          = "MainSequence";
     float                       duration      = 5.0f;
@@ -108,8 +136,11 @@ struct AnimationClip {
     float                       trimEnd       = -1.0f; // < 0 means full clip duration
     float                       playbackSpeed = 1.0f;  // 0.1x .. 3.0x
     std::string                 sourceFilePath;        // [FIX-40] Original imported .fbx/.gltf/.glb/.canim file path
+    float                       sourceSkeletonHeight = 1.75f; // [FIX-42] Estimated stature (m) for cross-rig hip scaling
     std::vector<AnimationTrack> tracks;
+    std::vector<BoneKeyTrack>   boneTracks;            // [FIX-42] Baked per-bone TRS animation tracks
 
+    bool  hasBoneTracks() const { return !boneTracks.empty(); }
     float getEffectiveStart() const;
     float getEffectiveEnd() const;
     float getEffectiveDuration() const;

@@ -2,12 +2,14 @@
 #define NOMINMAX
 #endif
 #include "AnimationClip.hpp"
+#include "SkeletonSystem.hpp"
 #include "../Core/Logger.hpp"
 #include "../Vendor/ufbx/ufbx.h"
 #include "../Vendor/cgltf/cgltf.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -201,6 +203,65 @@ glm::vec4 AnimationTrack::evaluate(float t) const {
     }
 }
 
+// =========================================================================
+// [FIX-42] BoneKeyTrack Fast Binary-Search LERP / Shortest-Path SLERP
+// =========================================================================
+namespace {
+
+glm::vec3 EvalVec3Keys(const std::vector<BoneVec3Key>& keys, float t, const glm::vec3& fallback) {
+    if (keys.empty()) return fallback;
+    if (keys.size() == 1 || t <= keys.front().time) return keys.front().value;
+    if (t >= keys.back().time) return keys.back().value;
+    auto it = std::upper_bound(keys.begin(), keys.end(), t,
+        [](float val, const BoneVec3Key& k) { return val < k.time; });
+    size_t i1 = static_cast<size_t>(it - keys.begin());
+    size_t i0 = (i1 > 0) ? (i1 - 1) : 0;
+    float span = keys[i1].time - keys[i0].time;
+    if (span <= 1e-6f) return keys[i1].value;
+    float u = std::clamp((t - keys[i0].time) / span, 0.0f, 1.0f);
+    return glm::mix(keys[i0].value, keys[i1].value, u);
+}
+
+glm::quat EvalQuatKeys(const std::vector<BoneQuatKey>& keys, float t, const glm::quat& fallback) {
+    if (keys.empty()) return fallback;
+    if (keys.size() == 1 || t <= keys.front().time) return glm::normalize(keys.front().value);
+    if (t >= keys.back().time) return glm::normalize(keys.back().value);
+    auto it = std::upper_bound(keys.begin(), keys.end(), t,
+        [](float val, const BoneQuatKey& k) { return val < k.time; });
+    size_t i1 = static_cast<size_t>(it - keys.begin());
+    size_t i0 = (i1 > 0) ? (i1 - 1) : 0;
+    float span = keys[i1].time - keys[i0].time;
+    if (span <= 1e-6f) return glm::normalize(keys[i1].value);
+    float u = std::clamp((t - keys[i0].time) / span, 0.0f, 1.0f);
+    glm::quat q0 = glm::normalize(keys[i0].value);
+    glm::quat q1 = glm::normalize(keys[i1].value);
+    if (glm::dot(q0, q1) < 0.0f) q1 = -q1; // Shortest-arc SLERP (no 360-deg flip!)
+    return glm::normalize(glm::slerp(q0, q1, u));
+}
+
+glm::quat ExtractUnitQuatFromMat3(const glm::mat3& m) {
+    glm::vec3 c0 = m[0], c1 = m[1], c2 = m[2];
+    float l0 = glm::length(c0), l1 = glm::length(c1), l2 = glm::length(c2);
+    if (l0 < 1e-6f || l1 < 1e-6f || l2 < 1e-6f) return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::mat3 r(c0 / l0, c1 / l1, c2 / l2);
+    if (glm::determinant(r) < 0.0f) r[0] = -r[0];
+    return glm::normalize(glm::quat_cast(r));
+}
+
+} // anonymous namespace
+
+glm::vec3 BoneKeyTrack::evaluatePos(float t, const glm::vec3& fallback) const {
+    return EvalVec3Keys(posKeys, t, fallback);
+}
+
+glm::quat BoneKeyTrack::evaluateRot(float t, const glm::quat& fallback) const {
+    return EvalQuatKeys(rotKeys, t, fallback);
+}
+
+glm::vec3 BoneKeyTrack::evaluateScale(float t, const glm::vec3& fallback) const {
+    return EvalVec3Keys(scaleKeys, t, fallback);
+}
+
 float AnimationClip::getEffectiveStart() const {
     float dur = std::max(0.1f, duration);
     return std::clamp(trimStart, 0.0f, std::max(0.0f, dur - 0.05f));
@@ -255,6 +316,40 @@ AnimationClip AnimationClip::extractSubClip(const std::string& newName, float st
             ntr.setOrInsertKeyframe(newDur, tr.evaluate(e), KeyInterpMode::EaseInOut);
         }
         sub.tracks.push_back(std::move(ntr));
+    }
+    // [FIX-42] Preserve & crop baked skeletal BoneKeyTracks when extracting sub-clips
+    sub.sourceSkeletonHeight = sourceSkeletonHeight;
+    sub.sourceFilePath       = sourceFilePath;
+    for (const auto& bt : boneTracks) {
+        BoneKeyTrack nbt{};
+        nbt.boneName       = bt.boneName;
+        nbt.bindLocalPos   = bt.bindLocalPos;
+        nbt.bindLocalRot   = bt.bindLocalRot;
+        nbt.bindLocalScale = bt.bindLocalScale;
+        nbt.bindWorldRot   = bt.bindWorldRot;
+        nbt.hasBindPose    = bt.hasBindPose;
+        if (!bt.posKeys.empty()) {
+            nbt.posKeys.push_back({ 0.0f, bt.evaluatePos(s, bt.bindLocalPos) });
+            for (const auto& k : bt.posKeys) {
+                if (k.time > s + 0.005f && k.time < e - 0.005f) nbt.posKeys.push_back({ k.time - s, k.value });
+            }
+            nbt.posKeys.push_back({ newDur, bt.evaluatePos(e, bt.bindLocalPos) });
+        }
+        if (!bt.rotKeys.empty()) {
+            nbt.rotKeys.push_back({ 0.0f, bt.evaluateRot(s, bt.bindLocalRot) });
+            for (const auto& k : bt.rotKeys) {
+                if (k.time > s + 0.005f && k.time < e - 0.005f) nbt.rotKeys.push_back({ k.time - s, k.value });
+            }
+            nbt.rotKeys.push_back({ newDur, bt.evaluateRot(e, bt.bindLocalRot) });
+        }
+        if (!bt.scaleKeys.empty()) {
+            nbt.scaleKeys.push_back({ 0.0f, bt.evaluateScale(s, bt.bindLocalScale) });
+            for (const auto& k : bt.scaleKeys) {
+                if (k.time > s + 0.005f && k.time < e - 0.005f) nbt.scaleKeys.push_back({ k.time - s, k.value });
+            }
+            nbt.scaleKeys.push_back({ newDur, bt.evaluateScale(e, bt.bindLocalScale) });
+        }
+        sub.boneTracks.push_back(std::move(nbt));
     }
     return sub;
 }
@@ -516,7 +611,17 @@ void AnimationController::applyClipSample(
     Camera& camera,
     float weight
 ) {
-    if (clip.tracks.empty() || weight <= 0.0f) return;
+    if ((clip.tracks.empty() && clip.boneTracks.empty()) || weight <= 0.0f) return;
+
+    // [FIX-42] Drive GPU-skinned rigged characters directly when clip carries baked skeletal BoneKeyTracks!
+    if (!clip.boneTracks.empty()) {
+        for (auto& obj : objects) {
+            if (obj.visible && obj.skeleton.enabled && !obj.skeleton.bones.empty()) {
+                SkeletonSystem::EvaluateBoneClip(obj, clip, timeSec, true, weight, nullptr);
+            }
+        }
+    }
+    if (clip.tracks.empty()) return;
 
     struct PendingTRS {
         bool hasPos = false, hasRot = false, hasScale = false;
@@ -749,52 +854,142 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
     }
 
     if (ext == ".fbx") {
+        /* [OLD CODE - Fix-40 metadata-only FBX loader without ufbx_bake_anim keyframe extraction]
         ufbx_load_opts opts{};
         opts.ignore_geometry = true; // Fast animation-only load!
         opts.ignore_embedded = true;
+        ...
+        */
+        // [FIX-42] Full Z-up Meter-Scaled FBX Animation Baking via ufbx_bake_anim()!
+        ufbx_load_opts opts{};
+        opts.target_axes        = ufbx_axes_right_handed_z_up;
+        opts.target_unit_meters = 1.0f;
+        opts.ignore_geometry    = true;
+        opts.ignore_embedded    = true;
         ufbx_error err{};
         ufbx_scene* scene = ufbx_load_file(filepath.c_str(), &opts, &err);
         if (!scene) {
             LOG_WARN("AnimationController: ufbx failed to read animation from " + filepath);
             return -1;
         }
+
+        // Estimate source skeleton height (Z-up) for proportional cross-rig Pelvis translation scaling
+        float minNodeZ = 1e20f, maxNodeZ = -1e20f;
+        for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+            const ufbx_node* n = scene->nodes.data[ni];
+            if (!n || n->is_root) continue;
+            float nz = static_cast<float>(n->node_to_world.m23);
+            minNodeZ = std::min(minNodeZ, nz);
+            maxNodeZ = std::max(maxNodeZ, nz);
+        }
+        float estSrcHeight = (maxNodeZ > minNodeZ + 0.20f) ? std::clamp(maxNodeZ - minNodeZ, 0.4f, 4.5f) : 1.75f;
+
+        auto bakeFbxStack = [&](const ufbx_anim* anim, const std::string& stackName, double rawDur) -> int {
+            AnimationClip c{};
+            c.name                 = makeUniqueClipName(stackName);
+            c.fps                  = (scene->settings.frames_per_second > 1.0) ? static_cast<float>(scene->settings.frames_per_second) : 30.0f;
+            c.duration             = (rawDur > 0.05) ? static_cast<float>(rawDur) : 2.0f;
+            c.loop                 = true;
+            c.sourceFilePath       = filepath;
+            c.sourceSkeletonHeight = estSrcHeight;
+
+            if (anim) {
+                ufbx_bake_opts bOpts{};
+                bOpts.trim_start_time     = true;
+                bOpts.resample_rate       = std::clamp(static_cast<double>(c.fps), 24.0, 60.0);
+                bOpts.minimum_sample_rate = 24.0;
+                bOpts.maximum_sample_rate = 60.0;
+                ufbx_error bErr{};
+                ufbx_baked_anim* baked = ufbx_bake_anim(scene, anim, &bOpts, &bErr);
+                if (baked) {
+                    double bakedSpan = baked->playback_duration;
+                    if (bakedSpan > 0.05) c.duration = static_cast<float>(bakedSpan);
+                    c.boneTracks.reserve(baked->nodes.count);
+
+                    for (size_t bni = 0; bni < baked->nodes.count; ++bni) {
+                        const ufbx_baked_node& bn = baked->nodes.data[bni];
+                        if (bn.typed_id >= scene->nodes.count) continue;
+                        const ufbx_node* node = scene->nodes.data[bn.typed_id];
+                        if (!node || node->is_root || node->name.length == 0) continue;
+
+                        BoneKeyTrack tr{};
+                        tr.boneName       = std::string(node->name.data, node->name.length);
+                        tr.bindLocalPos   = glm::vec3(
+                            static_cast<float>(node->local_transform.translation.x),
+                            static_cast<float>(node->local_transform.translation.y),
+                            static_cast<float>(node->local_transform.translation.z));
+                        tr.bindLocalRot   = glm::normalize(glm::quat(
+                            static_cast<float>(node->local_transform.rotation.w),
+                            static_cast<float>(node->local_transform.rotation.x),
+                            static_cast<float>(node->local_transform.rotation.y),
+                            static_cast<float>(node->local_transform.rotation.z)));
+                        tr.bindLocalScale = glm::vec3(
+                            static_cast<float>(node->local_transform.scale.x),
+                            static_cast<float>(node->local_transform.scale.y),
+                            static_cast<float>(node->local_transform.scale.z));
+
+                        glm::mat3 wMat3(
+                            glm::vec3(static_cast<float>(node->node_to_world.m00), static_cast<float>(node->node_to_world.m10), static_cast<float>(node->node_to_world.m20)),
+                            glm::vec3(static_cast<float>(node->node_to_world.m01), static_cast<float>(node->node_to_world.m11), static_cast<float>(node->node_to_world.m21)),
+                            glm::vec3(static_cast<float>(node->node_to_world.m02), static_cast<float>(node->node_to_world.m12), static_cast<float>(node->node_to_world.m22)));
+                        tr.bindWorldRot = ExtractUnitQuatFromMat3(wMat3);
+                        tr.hasBindPose  = true;
+
+                        tr.posKeys.reserve(bn.translation_keys.count);
+                        for (size_t k = 0; k < bn.translation_keys.count; ++k) {
+                            const auto& tk = bn.translation_keys.data[k];
+                            tr.posKeys.push_back({ static_cast<float>(tk.time),
+                                glm::vec3(static_cast<float>(tk.value.x), static_cast<float>(tk.value.y), static_cast<float>(tk.value.z)) });
+                        }
+                        tr.rotKeys.reserve(bn.rotation_keys.count);
+                        for (size_t k = 0; k < bn.rotation_keys.count; ++k) {
+                            const auto& rk = bn.rotation_keys.data[k];
+                            glm::quat q(static_cast<float>(rk.value.w), static_cast<float>(rk.value.x),
+                                        static_cast<float>(rk.value.y), static_cast<float>(rk.value.z));
+                            tr.rotKeys.push_back({ static_cast<float>(rk.time), glm::normalize(q) });
+                        }
+                        tr.scaleKeys.reserve(bn.scale_keys.count);
+                        for (size_t k = 0; k < bn.scale_keys.count; ++k) {
+                            const auto& sk = bn.scale_keys.data[k];
+                            tr.scaleKeys.push_back({ static_cast<float>(sk.time),
+                                glm::vec3(static_cast<float>(sk.value.x), static_cast<float>(sk.value.y), static_cast<float>(sk.value.z)) });
+                        }
+
+                        if (!tr.posKeys.empty() || !tr.rotKeys.empty() || !tr.scaleKeys.empty()) {
+                            c.boneTracks.push_back(std::move(tr));
+                        }
+                    }
+                    ufbx_free_baked_anim(baked);
+                }
+            }
+
+            clips.push_back(std::move(c));
+            return static_cast<int>(clips.size()) - 1;
+        };
+
         int firstAdded = -1;
         if (scene->anim_stacks.count > 0) {
             for (size_t i = 0; i < scene->anim_stacks.count; ++i) {
                 const ufbx_anim_stack* st = scene->anim_stacks.data[i];
                 if (!st) continue;
                 std::string rawName = (st->name.length > 0) ? std::string(st->name.data, st->name.length) : stem;
-                // Prefer filename stem when Mixamo/Blender exports generic "mixamo.com" or "Take 001"
                 std::string lowRaw = rawName;
-                for (char& c : lowRaw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                for (char& ch : lowRaw) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 if (lowRaw.find("mixamo") != std::string::npos || lowRaw == "take 001" || lowRaw == "animstack") {
                     rawName = (scene->anim_stacks.count == 1) ? stem : (stem + "_" + std::to_string(i + 1));
                 }
-                double dur = st->time_end - st->time_begin;
-                AnimationClip c{};
-                c.name           = makeUniqueClipName(rawName);
-                c.duration       = (dur > 0.05) ? static_cast<float>(dur) : 2.0f;
-                c.fps            = (scene->settings.frames_per_second > 1.0) ? static_cast<float>(scene->settings.frames_per_second) : 30.0f;
-                c.loop           = true;
-                c.sourceFilePath = filepath;
-                clips.push_back(std::move(c));
-                if (firstAdded < 0) firstAdded = static_cast<int>(clips.size()) - 1;
+                int idx = bakeFbxStack(st->anim, rawName, st->time_end - st->time_begin);
+                if (firstAdded < 0) firstAdded = idx;
             }
         } else {
-            AnimationClip c{};
-            c.name           = makeUniqueClipName(stem);
-            c.duration       = 2.0f;
-            c.fps            = 30.0f;
-            c.loop           = true;
-            c.sourceFilePath = filepath;
-            clips.push_back(std::move(c));
-            firstAdded = static_cast<int>(clips.size()) - 1;
+            firstAdded = bakeFbxStack(scene->anim, stem, 2.0);
         }
         ufbx_free_scene(scene);
         if (firstAdded >= 0) {
             if (outClipName) *outClipName = clips[firstAdded].name;
-            LOG_INFO("AnimationController: Imported FBX animation clip '" + clips[firstAdded].name
-                + "' (dur=" + std::to_string(clips[firstAdded].duration) + "s) from " + filepath);
+            LOG_INFO("AnimationController: Baked FBX clip '" + clips[firstAdded].name
+                + "' (dur=" + std::to_string(clips[firstAdded].duration) + "s, boneTracks="
+                + std::to_string(clips[firstAdded].boneTracks.size()) + ") from " + filepath);
         }
         return firstAdded;
     }
@@ -806,41 +1001,143 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
             LOG_WARN("AnimationController: cgltf failed to read animation from " + filepath);
             return -1;
         }
+        // [FIX-42] Load glTF/GLB binary buffers so animation keyframes can be read!
+        cgltf_load_buffers(&opts, data, filepath.c_str());
+
+        const glm::mat4 yUpToZUpMat(
+            1.0f,  0.0f, 0.0f, 0.0f,
+            0.0f,  0.0f, 1.0f, 0.0f,
+            0.0f, -1.0f, 0.0f, 0.0f,
+            0.0f,  0.0f, 0.0f, 1.0f
+        ); // Maps (x, y, z) -> (x, -z, y)
+        const glm::mat4 zUpToYUpMat = glm::transpose(yUpToZUpMat);
+        auto convPosYToZ = [](const glm::vec3& v) -> glm::vec3 { return glm::vec3(v.x, -v.z, v.y); };
+        auto convQuatYToZ = [&](const glm::quat& qY) -> glm::quat {
+            glm::mat4 zRot = yUpToZUpMat * glm::mat4_cast(glm::normalize(qY)) * zUpToYUpMat;
+            return ExtractUnitQuatFromMat3(glm::mat3(zRot));
+        };
+        auto convScaleYToZ = [](const glm::vec3& s) -> glm::vec3 {
+            return glm::vec3(std::max(0.001f, s.x), std::max(0.001f, s.z), std::max(0.001f, s.y));
+        };
+
+        float minNodeZ = 1e20f, maxNodeZ = -1e20f;
+        for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+            cgltf_float wm[16] = {};
+            cgltf_node_transform_world(&data->nodes[ni], wm);
+            glm::mat4 zMat = yUpToZUpMat * glm::make_mat4(wm) * zUpToYUpMat;
+            minNodeZ = std::min(minNodeZ, zMat[3].z);
+            maxNodeZ = std::max(maxNodeZ, zMat[3].z);
+        }
+        float estSrcHeight = (maxNodeZ > minNodeZ + 0.20f) ? std::clamp(maxNodeZ - minNodeZ, 0.4f, 4.5f) : 1.75f;
+
         int firstAdded = -1;
         if (data->animations_count > 0) {
             for (cgltf_size i = 0; i < data->animations_count; ++i) {
                 const cgltf_animation& anim = data->animations[i];
                 std::string rawName = (anim.name && anim.name[0]) ? std::string(anim.name)
                     : ((data->animations_count == 1) ? stem : (stem + "_" + std::to_string(i + 1)));
+
                 float maxDur = 0.0f;
-                for (cgltf_size s = 0; s < anim.samplers_count; ++s) {
-                    const cgltf_accessor* inp = anim.samplers[s].input;
-                    if (inp && inp->has_max && inp->max[0] > maxDur) maxDur = inp->max[0];
-                }
+                std::unordered_map<const cgltf_node*, size_t> nodeToTrack;
                 AnimationClip c{};
-                c.name           = makeUniqueClipName(rawName);
-                c.duration       = (maxDur > 0.05f) ? maxDur : 2.0f;
-                c.fps            = 30.0f;
-                c.loop           = true;
-                c.sourceFilePath = filepath;
+                c.name                 = makeUniqueClipName(rawName);
+                c.fps                  = 30.0f;
+                c.loop                 = true;
+                c.sourceFilePath       = filepath;
+                c.sourceSkeletonHeight = estSrcHeight;
+
+                auto getOrCreateBoneTrack = [&](const cgltf_node* node) -> BoneKeyTrack& {
+                    auto it = nodeToTrack.find(node);
+                    if (it != nodeToTrack.end()) return c.boneTracks[it->second];
+                    BoneKeyTrack tr{};
+                    tr.boneName = (node->name && node->name[0]) ? std::string(node->name)
+                                : ("Node_" + std::to_string(c.boneTracks.size()));
+                    glm::vec3 lPos(0.0f), lScl(1.0f);
+                    glm::quat lRot(1.0f, 0.0f, 0.0f, 0.0f);
+                    if (node->has_translation) lPos = glm::vec3(node->translation[0], node->translation[1], node->translation[2]);
+                    if (node->has_rotation)    lRot = glm::normalize(glm::quat(node->rotation[3], node->rotation[0], node->rotation[1], node->rotation[2]));
+                    if (node->has_scale)       lScl = glm::vec3(node->scale[0], node->scale[1], node->scale[2]);
+                    else if (node->has_matrix) {
+                        glm::mat4 lm = glm::make_mat4(node->matrix);
+                        lPos = glm::vec3(lm[3]);
+                        lScl = glm::vec3(glm::length(glm::vec3(lm[0])), glm::length(glm::vec3(lm[1])), glm::length(glm::vec3(lm[2])));
+                        lRot = ExtractUnitQuatFromMat3(glm::mat3(lm));
+                    }
+                    tr.bindLocalPos   = convPosYToZ(lPos);
+                    tr.bindLocalRot   = convQuatYToZ(lRot);
+                    tr.bindLocalScale = convScaleYToZ(lScl);
+
+                    cgltf_float wm[16] = {};
+                    cgltf_node_transform_world(node, wm);
+                    glm::mat4 zWorld = yUpToZUpMat * glm::make_mat4(wm) * zUpToYUpMat;
+                    tr.bindWorldRot = ExtractUnitQuatFromMat3(glm::mat3(zWorld));
+                    tr.hasBindPose  = true;
+
+                    size_t idx = c.boneTracks.size();
+                    nodeToTrack[node] = idx;
+                    c.boneTracks.push_back(std::move(tr));
+                    return c.boneTracks[idx];
+                };
+
+                for (cgltf_size ci = 0; ci < anim.channels_count; ++ci) {
+                    const cgltf_animation_channel& ch = anim.channels[ci];
+                    if (!ch.target_node || !ch.sampler || !ch.sampler->input || !ch.sampler->output) continue;
+                    const cgltf_accessor* inp = ch.sampler->input;
+                    const cgltf_accessor* out = ch.sampler->output;
+                    if (!inp->buffer_view || !out->buffer_view) continue;
+
+                    const cgltf_size keyCount = inp->count;
+                    const bool isCubic = (ch.sampler->interpolation == cgltf_interpolation_type_cubic_spline);
+                    BoneKeyTrack& tr = getOrCreateBoneTrack(ch.target_node);
+
+                    for (cgltf_size k = 0; k < keyCount; ++k) {
+                        cgltf_float tVal = 0.0f;
+                        if (!cgltf_accessor_read_float(inp, k, &tVal, 1)) continue;
+                        if (tVal > maxDur) maxDur = tVal;
+                        cgltf_size outIdx = isCubic ? (k * 3 + 1) : k;
+                        if (outIdx >= out->count) continue;
+
+                        if (ch.target_path == cgltf_animation_path_type_translation) {
+                            cgltf_float v[3] = { 0, 0, 0 };
+                            if (cgltf_accessor_read_float(out, outIdx, v, 3)) {
+                                tr.posKeys.push_back({ tVal, convPosYToZ(glm::vec3(v[0], v[1], v[2])) });
+                            }
+                        } else if (ch.target_path == cgltf_animation_path_type_rotation) {
+                            cgltf_float v[4] = { 0, 0, 0, 1 };
+                            if (cgltf_accessor_read_float(out, outIdx, v, 4)) {
+                                glm::quat qY(v[3], v[0], v[1], v[2]);
+                                tr.rotKeys.push_back({ tVal, convQuatYToZ(qY) });
+                            }
+                        } else if (ch.target_path == cgltf_animation_path_type_scale) {
+                            cgltf_float v[3] = { 1, 1, 1 };
+                            if (cgltf_accessor_read_float(out, outIdx, v, 3)) {
+                                tr.scaleKeys.push_back({ tVal, convScaleYToZ(glm::vec3(v[0], v[1], v[2])) });
+                            }
+                        }
+                    }
+                }
+
+                c.duration = (maxDur > 0.05f) ? maxDur : 2.0f;
                 clips.push_back(std::move(c));
                 if (firstAdded < 0) firstAdded = static_cast<int>(clips.size()) - 1;
             }
         } else {
             AnimationClip c{};
-            c.name           = makeUniqueClipName(stem);
-            c.duration       = 2.0f;
-            c.fps            = 30.0f;
-            c.loop           = true;
-            c.sourceFilePath = filepath;
+            c.name                 = makeUniqueClipName(stem);
+            c.duration             = 2.0f;
+            c.fps                  = 30.0f;
+            c.loop                 = true;
+            c.sourceFilePath       = filepath;
+            c.sourceSkeletonHeight = estSrcHeight;
             clips.push_back(std::move(c));
             firstAdded = static_cast<int>(clips.size()) - 1;
         }
         cgltf_free(data);
         if (firstAdded >= 0) {
             if (outClipName) *outClipName = clips[firstAdded].name;
-            LOG_INFO("AnimationController: Imported glTF animation clip '" + clips[firstAdded].name
-                + "' (dur=" + std::to_string(clips[firstAdded].duration) + "s) from " + filepath);
+            LOG_INFO("AnimationController: Baked glTF clip '" + clips[firstAdded].name
+                + "' (dur=" + std::to_string(clips[firstAdded].duration) + "s, boneTracks="
+                + std::to_string(clips[firstAdded].boneTracks.size()) + ") from " + filepath);
         }
         return firstAdded;
     }
