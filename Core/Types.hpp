@@ -32,7 +32,9 @@ namespace Cogent::Core {
 
 // Phase 1 Scale-Up Constants (Bindless Textures + GPU Instancing)
 static constexpr uint32_t MAX_BINDLESS_TEXTURES = 64;
-static constexpr uint32_t MAX_GPU_INSTANCES     = 65536;
+static constexpr uint32_t MAX_GPU_INSTANCES       = 65536;
+static constexpr uint32_t MAX_SKIN_BONES_PER_ACTOR = 256; // [FIX-41] Fits HSR characters (e.g. Hanya 233 bones)
+static constexpr uint32_t MAX_SKINNED_ACTORS       = 64;  // [FIX-41] Up to 64 simultaneous GPU-skinned actors (slot 0 = Identity)
 
 enum class ProjectMode {
     MODE_3D,
@@ -74,15 +76,19 @@ struct DrawBatch {
 // 1. VERTEX STRUCT
 // ==========================================
 struct Vertex {
-    glm::vec3 pos;
-    glm::vec3 color;
-    glm::vec3 normal;
-    glm::vec2 texCoord;
+    glm::vec3  pos{};
+    glm::vec3  color{1.0f, 1.0f, 1.0f};
+    glm::vec3  normal{0.0f, 0.0f, 1.0f};
+    glm::vec2  texCoord{0.0f, 0.0f};
+    // [FIX-41] GPU Linear Blend Skinning (up to 4 bone influences per vertex; defaults to unskinned -1 / 0.0!)
+    glm::ivec4 boneIndices{-1, -1, -1, -1};
+    glm::vec4  boneWeights{0.0f, 0.0f, 0.0f, 0.0f};
 
     // [FIX] Overload == operator (Required for unordered_map)
     bool operator==(const Vertex& other) const {
         return pos == other.pos && color == other.color && 
-               normal == other.normal && texCoord == other.texCoord;
+               normal == other.normal && texCoord == other.texCoord &&
+               boneIndices == other.boneIndices && boneWeights == other.boneWeights;
     }
 
     // Helper to tell Vulkan how to read this struct from memory
@@ -94,8 +100,9 @@ struct Vertex {
         return bindingDescription;
     }
 
-    static std::array<VkVertexInputAttributeDescription, 4> getAttributeDescriptions() {
-        std::array<VkVertexInputAttributeDescription, 4> attributeDescriptions{};
+    // [OLD CODE] 4 vertex attributes (pos, color, normal, texCoord)
+    static std::array<VkVertexInputAttributeDescription, 6> getAttributeDescriptions() {
+        std::array<VkVertexInputAttributeDescription, 6> attributeDescriptions{};
 
         // Position
         attributeDescriptions[0].binding = 0;
@@ -121,9 +128,22 @@ struct Vertex {
         attributeDescriptions[3].format = VK_FORMAT_R32G32_SFLOAT;
         attributeDescriptions[3].offset = offsetof(Vertex, texCoord);
 
+        // [FIX-41] Bone Indices (ivec4)
+        attributeDescriptions[4].binding = 0;
+        attributeDescriptions[4].location = 4;
+        attributeDescriptions[4].format = VK_FORMAT_R32G32B32A32_SINT;
+        attributeDescriptions[4].offset = offsetof(Vertex, boneIndices);
+
+        // [FIX-41] Bone Weights (vec4)
+        attributeDescriptions[5].binding = 0;
+        attributeDescriptions[5].location = 5;
+        attributeDescriptions[5].format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        attributeDescriptions[5].offset = offsetof(Vertex, boneWeights);
+
         return attributeDescriptions;
     }
 };
+static_assert(sizeof(Vertex) == 76, "Vertex with 4-bone GPU skinning must be 76 bytes");
 
 // ==========================================
 // 2. UNIFORM BUFFER OBJECT (Camera Data)
@@ -360,6 +380,9 @@ struct SkeletonBoneRuntime {
     glm::vec3    localRestPos    = glm::vec3(0.0f);
     glm::vec3    worldPos        = glm::vec3(0.0f);
     glm::vec3    worldDir        = glm::vec3(0.0f, 0.0f, 1.0f);
+    glm::mat4    bindWorldMatrix    = glm::mat4(1.0f); // [FIX-41] Model-local bind-pose bone matrix
+    glm::mat4    inverseBindMatrix  = glm::mat4(1.0f); // [FIX-41] inverse(bindWorldMatrix) for GPU LBS
+    glm::mat4    currentLocalMatrix = glm::mat4(1.0f); // [FIX-41] Animated / physics-driven model-local bone matrix
     int          boundActorId    = -1; // Child GameObject::id partitioned & driven by this bone
     bool         hasFootContact  = false;
     bool         hasSpringBone   = false;
@@ -380,7 +403,9 @@ struct SkeletonRootComponent {
     bool              autoPartitioned  = false; // True once Smart Root Auto-Partition has mapped/built body parts
     int               selectedBoneIdx  = -1;    // Clicked bone in Viewport or Skeleton Studio
     float             gaitPhase        = 0.0f;  // Runtime locomotion phase (radians)
+    bool              hasActivePoseOverride = false; // [FIX-41] True when animation/physics overrides bind pose
     std::vector<SkeletonBoneRuntime> bones;
+    std::vector<glm::mat4>           skinMatrices;   // [FIX-41] GPU LBS palette (currentLocalMatrix * inverseBindMatrix)
 };
 
 struct FootContactComponent {

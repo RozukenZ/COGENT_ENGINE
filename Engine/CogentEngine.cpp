@@ -2888,6 +2888,36 @@ void CogentEngine::spawnStressTestSkeleton() {
     mainCamera.processMouseMovement(0.0f, 0.0f);
     selectedObjectIndex = heroRootIdx;
 
+    // [FIX-41] Targeted GPU Linear Blend Skinning Self-Test (Vertex 6-Attr Layout + Bind Identity + 90-deg Pivot Deform + Palette SSBO)
+    {
+        auto attrs = Vertex::getAttributeDescriptions();
+        bool layoutOk = (sizeof(Vertex) == 76) && (attrs.size() == 6)
+                     && (attrs[4].format == VK_FORMAT_R32G32B32A32_SINT)
+                     && (attrs[5].format == VK_FORMAT_R32G32B32A32_SFLOAT);
+
+        glm::mat4 bindMat = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        glm::mat4 invBind = glm::inverse(bindMat);
+        glm::vec3 restVert(1.0f, 0.0f, 1.0f);
+
+        glm::mat4 skinBind = bindMat * invBind;
+        float bindErr = glm::length(glm::vec3(skinBind * glm::vec4(restVert, 1.0f)) - restVert);
+
+        glm::mat4 animMat = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+                          * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        glm::mat4 skinRot = animMat * invBind;
+        glm::vec3 deformed = glm::vec3(skinRot * glm::vec4(restVert, 1.0f));
+        float rotErr = glm::length(deformed - glm::vec3(0.0f, 1.0f, 1.0f));
+
+        uint32_t palCap = (skinMatrixBuffers[0]) ? skinMatrixBuffers[0]->getCapacity() : 0u;
+        bool pass = layoutOk && (bindErr < 1e-5f) && (rotErr < 1e-4f) && (palCap == MAX_SKINNED_ACTORS * MAX_SKIN_BONES_PER_ACTOR);
+
+        char sBuf[256];
+        snprintf(sBuf, sizeof(sBuf),
+            "[TEST-SKEL] FIX-41 GPU-SKINNING %s: VertexSize=%zu | Attrs=%zu | BindErr=%.5f | Rot90Err=%.5f | PaletteCap=%u",
+            pass ? "PASS" : "FAIL", sizeof(Vertex), attrs.size(), bindErr, rotErr, palCap);
+        LOG_INFO(std::string(sBuf));
+    }
+
     LOG_INFO("Phase H Skeleton & Smart Root Lab Ready: 6 Humanoids + 2 Lifeforms across Stone/Grass/Wood/Water with FootContact SFX & SpringBone Wind.");
 }
 
@@ -3133,6 +3163,27 @@ void CogentEngine::updateInstanceDescriptor(uint32_t frameIndex) {
     vkUpdateDescriptorSets(graphicsDevice.getDevice(), 1, &ssboWrite, 0, nullptr);
 }
 
+void CogentEngine::updateSkinPaletteDescriptor(uint32_t frameIndex) {
+    uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
+    if (!skinMatrixBuffers[f] || textureDescriptorSets[f] == VK_NULL_HANDLE) return;
+
+    VkDescriptorBufferInfo skinInfo{};
+    skinInfo.buffer = skinMatrixBuffers[f]->getBuffer();
+    skinInfo.offset = 0;
+    skinInfo.range  = skinMatrixBuffers[f]->getBufferSize();
+
+    VkWriteDescriptorSet skinWrite{};
+    skinWrite.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    skinWrite.dstSet          = textureDescriptorSets[f];
+    skinWrite.dstBinding      = 2;
+    skinWrite.dstArrayElement = 0;
+    skinWrite.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    skinWrite.descriptorCount = 1;
+    skinWrite.pBufferInfo     = &skinInfo;
+
+    vkUpdateDescriptorSets(graphicsDevice.getDevice(), 1, &skinWrite, 0, nullptr);
+}
+
 void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
     uint32_t f = frameIndex % MAX_FRAMES_IN_FLIGHT;
     if (!instanceBuffers[f] || meshes.empty()) return;
@@ -3165,6 +3216,39 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
     }
 
     frameInstanceScratch.reserve(visibleObjects.size() + gameObjects.size());
+
+    // [FIX-41] Pack per-actor GPU Linear Blend Skinning bone matrix palettes into slot 1..63 (slot 0 = Identity)
+    std::unordered_map<int, uint32_t> actorSkinSlotMap;
+    uint32_t usedSkinSlots = 1u;
+    for (const auto& obj : gameObjects) {
+        if (!obj.visible || !obj.skeleton.enabled || obj.skeleton.skinMatrices.empty()) continue;
+        if (obj.meshID < 0 || static_cast<size_t>(obj.meshID) >= meshCount) continue;
+        if (!meshes[obj.meshID].isSkinned()) continue;
+        if (usedSkinSlots >= MAX_SKINNED_ACTORS) break;
+        actorSkinSlotMap[obj.id] = usedSkinSlots++;
+    }
+    if (usedSkinSlots > 1u && skinMatrixBuffers[f]) {
+        frameSkinScratch.assign(static_cast<size_t>(usedSkinSlots) * MAX_SKIN_BONES_PER_ACTOR, glm::mat4(1.0f));
+        for (const auto& obj : gameObjects) {
+            auto it = actorSkinSlotMap.find(obj.id);
+            if (it == actorSkinSlotMap.end()) continue;
+            const size_t baseOff = static_cast<size_t>(it->second) * MAX_SKIN_BONES_PER_ACTOR;
+            const size_t cnt = std::min<size_t>(obj.skeleton.skinMatrices.size(), MAX_SKIN_BONES_PER_ACTOR);
+            for (size_t bi = 0; bi < cnt; ++bi) {
+                frameSkinScratch[baseOff + bi] = obj.skeleton.skinMatrices[bi];
+            }
+        }
+        skinMatrixBuffers[f]->update(frameSkinScratch);
+    }
+
+    auto packNormalAndSkin = [&](const GameObject* o, uint32_t normalTexIdx) -> uint32_t {
+        uint32_t slot = 0u;
+        if (o) {
+            auto it = actorSkinSlotMap.find(o->id);
+            if (it != actorSkinSlotMap.end()) slot = it->second;
+        }
+        return (slot << 16u) | (normalTexIdx & 0xFFFFu);
+    };
 
     auto packMaterialFlags = [&](const GameObject* o, const Cogent::Resources::MaterialAsset& mat) -> uint32_t {
         uint32_t f = o->packReflectionFlags() & 0xFFu;
@@ -3206,8 +3290,8 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                         inst.prevModel    = o->prevModel;
                         inst.color        = o->color * mat.baseColorTint;
                         inst.pbrParams    = glm::vec4(sub.metallic, sub.roughness, o->emissive, static_cast<float>(o->id));
-                        // [OLD CODE] inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
-                        inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
+                        // [OLD CODE] inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
+                        inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, packNormalAndSkin(o, mat.normalTexIndex), packMaterialFlags(o, mat));
                         frameInstanceScratch.push_back(inst);
                         ++added;
                     }
@@ -3234,8 +3318,8 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                     inst.prevModel    = o->prevModel;
                     inst.color        = o->color * mat.baseColorTint;
                     inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
-                    // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, o->packReflectionFlags());
-                    inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
+                    // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
+                    inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, packNormalAndSkin(o, mat.normalTexIndex), packMaterialFlags(o, mat));
                     frameInstanceScratch.push_back(inst);
                     ++added;
                 }
@@ -4833,6 +4917,7 @@ void CogentEngine::cleanup() {
 
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         instanceBuffers[i].reset();
+        skinMatrixBuffers[i].reset();
     }
     if (descriptorPool != VK_NULL_HANDLE) vkDestroyDescriptorPool(dev, descriptorPool, nullptr);
     if (descriptorSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, descriptorSetLayout, nullptr);
@@ -5497,8 +5582,9 @@ void CogentEngine::createTextureDescriptors() {
     samplerLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     ...
     */
-    // Set 1: Binding 0 = Bindless Material Texture Array (64), Binding 1 = GPU Instance SSBO
-    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    // Set 1: Binding 0 = Bindless Material Texture Array (64), Binding 1 = GPU Instance SSBO, Binding 2 = GPU Skinning Bone Palette SSBO
+    // [OLD CODE] std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
     bindings[0].binding = 0;
     bindings[0].descriptorCount = MAX_BINDLESS_TEXTURES;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -5510,6 +5596,13 @@ void CogentEngine::createTextureDescriptors() {
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[1].pImmutableSamplers = nullptr;
     bindings[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+
+    // [FIX-41] Binding 2 = BonePaletteSSBO (shared by G-Buffer & ShadowPass!)
+    bindings[2].binding = 2;
+    bindings[2].descriptorCount = 1;
+    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[2].pImmutableSamplers = nullptr;
+    bindings[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -5524,7 +5617,8 @@ void CogentEngine::createTextureDescriptors() {
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     poolSizes[0].descriptorCount = MAX_FRAMES_IN_FLIGHT * MAX_BINDLESS_TEXTURES;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[1].descriptorCount = MAX_FRAMES_IN_FLIGHT;
+    // [OLD CODE] poolSizes[1].descriptorCount = MAX_FRAMES_IN_FLIGHT;
+    poolSizes[1].descriptorCount = MAX_FRAMES_IN_FLIGHT * 2; // InstanceSSBO + BonePaletteSSBO
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -5550,12 +5644,14 @@ void CogentEngine::createTextureDescriptors() {
     }
     textureDescriptorSet = textureDescriptorSets[0];
 
-    // Initialize AssetRegistry with whiteTexture fallback at Slot 0 & create per-frame GPU Instance SSBOs
+    // Initialize AssetRegistry with whiteTexture fallback at Slot 0 & create per-frame GPU Instance + Skinning Palette SSBOs
     assetRegistry.init(whiteTexture.getImageView(), whiteTexture.getSampler());
     for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
-        instanceBuffers[f] = std::make_unique<Cogent::Renderer::InstanceBuffer>(graphicsDevice, 8192);
+        instanceBuffers[f]   = std::make_unique<Cogent::Renderer::InstanceBuffer>(graphicsDevice, 8192);
+        skinMatrixBuffers[f] = std::make_unique<Cogent::Renderer::SkinMatrixBuffer>(graphicsDevice, MAX_SKINNED_ACTORS * MAX_SKIN_BONES_PER_ACTOR);
         assetRegistry.writeTextureArrayDescriptor(graphicsDevice.getDevice(), textureDescriptorSets[f], 0);
         updateInstanceDescriptor(f);
+        updateSkinPaletteDescriptor(f);
     }
 }
 

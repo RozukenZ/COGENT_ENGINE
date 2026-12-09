@@ -1,10 +1,12 @@
 #version 450
 
-// INPUT: Must match C++ Vertex struct (pos, color, normal, texCoord)
+// INPUT: Must match C++ Vertex struct (pos, color, normal, texCoord, boneIndices, boneWeights)
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inColor;
 layout(location = 2) in vec3 inNormal;
 layout(location = 3) in vec2 inTexCoord;
+layout(location = 4) in ivec4 inBoneIndices; // [FIX-41] Up to 4 bone influences
+layout(location = 5) in vec4  inBoneWeights; // [FIX-41] Normalized weights summing to 1.0
 
 // OUTPUT to Fragment Shader
 layout(location = 0) out vec3 fragPos;
@@ -44,6 +46,11 @@ layout(std430, set = 1, binding = 1) readonly buffer InstanceSSBO {
     GPUInstanceData instances[];
 } instanceBuf;
 
+// [FIX-41] GPU Linear Blend Skinning Bone Palette SSBO (Set 1, Binding 2: 256 mat4s per actor slot)
+layout(std430, set = 1, binding = 2) readonly buffer BonePaletteSSBO {
+    mat4 bones[];
+} boneBuf;
+
 /* [OLD CODE] Per-object push constants replaced by GPU Instancing SSBO:
 layout(push_constant) uniform PushConsts {
     mat4 model;
@@ -59,13 +66,35 @@ layout(push_constant) uniform PushConsts {
 void main() {
     GPUInstanceData inst = instanceBuf.instances[gl_InstanceIndex];
 
-    vec4 worldPos = inst.model * vec4(inPosition, 1.0);
-    vec4 prevWorldPos = inst.prevModel * vec4(inPosition, 1.0);
+    // [FIX-41] 4-Bone GPU Linear Blend Skinning (zero cost on static meshes where skinSlot == 0!)
+    vec3 localPos = inPosition;
+    vec3 localNrm = inNormal;
+    uint skinSlot = (inst.materialData.z >> 16u);
+    if (skinSlot > 0u) {
+        float wSum = inBoneWeights.x + inBoneWeights.y + inBoneWeights.z + inBoneWeights.w;
+        if (wSum > 0.001) {
+            uint baseBone = skinSlot * 256u;
+            mat4 skinMat = mat4(0.0);
+            if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.x), 255u)] * inBoneWeights.x;
+            if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.y), 255u)] * inBoneWeights.y;
+            if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.z), 255u)] * inBoneWeights.z;
+            if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.w), 255u)] * inBoneWeights.w;
+            localPos = (skinMat * vec4(inPosition, 1.0)).xyz;
+            vec3 sn = mat3(skinMat) * inNormal;
+            float snLen = length(sn);
+            localNrm = (snLen > 1e-5) ? (sn / snLen) : inNormal;
+        }
+    }
+
+    // [OLD CODE] vec4 worldPos = inst.model * vec4(inPosition, 1.0);
+    // [OLD CODE] vec4 prevWorldPos = inst.prevModel * vec4(inPosition, 1.0);
+    vec4 worldPos = inst.model * vec4(localPos, 1.0);
+    vec4 prevWorldPos = inst.prevModel * vec4(localPos, 1.0);
     
     fragPos = worldPos.xyz;
     fragColor = inst.color.rgb * inColor;
     // Inverse-transpose keeps normals correct under non-uniform scaling
-    fragNormal = transpose(inverse(mat3(inst.model))) * inNormal;
+    fragNormal = transpose(inverse(mat3(inst.model))) * localNrm;
     fragTexCoord = inTexCoord;
     fragPbrParams = inst.pbrParams;
     fragAlbedoTexIdx = inst.materialData.y;

@@ -172,6 +172,7 @@ private:
     void configureDefaultPhysics(GameObject& obj) const;
     void buildInstanceBatches(uint32_t frameIndex);
     void updateInstanceDescriptor(uint32_t frameIndex);
+    void updateSkinPaletteDescriptor(uint32_t frameIndex); // [FIX-41] Binding 2 = GPU Skinning Bone Palette SSBO
     void importAssetFromFile(const std::string& filepath, bool autoSpawn = true);
     void resolveLoadedSceneAssets();
     
@@ -280,7 +281,9 @@ private:
     std::vector<std::string> pendingDroppedFiles;
     std::vector<std::string> startupImportPaths;
     std::array<std::unique_ptr<Cogent::Renderer::InstanceBuffer>, MAX_FRAMES_IN_FLIGHT> instanceBuffers;
+    std::array<std::unique_ptr<Cogent::Renderer::SkinMatrixBuffer>, MAX_FRAMES_IN_FLIGHT> skinMatrixBuffers; // [FIX-41]
     std::vector<GPUInstanceData> frameInstanceScratch;
+    std::vector<glm::mat4>       frameSkinScratch; // [FIX-41] Per-frame packed bone palette upload scratch
     std::vector<DrawBatch> gbufferBatches;
     std::vector<DrawBatch> shadowBatches;
     uint32_t lastGbufferDrawCalls = 0;

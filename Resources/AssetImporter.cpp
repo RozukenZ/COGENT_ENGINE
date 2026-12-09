@@ -24,11 +24,11 @@ namespace fs = std::filesystem;
 namespace Cogent::Resources {
 
 namespace {
-    // [FIX-25] CMesh Cache Version 2: invalidates legacy single-material / anime vertex-color caches
-    // and stores full multi-material SubMesh ranges + per-SubMesh texture paths!
+    // [FIX-25 / FIX-41] CMesh Cache Version 3: bumped for 76-byte Vertex with 4-bone GPU skinning weights!
     struct CMeshCacheHeader {
         char     magic[4]     = { 'C', 'M', 'S', 'H' };
-        uint32_t version      = 2;
+        // [OLD CODE] uint32_t version = 2;
+        uint32_t version      = 3;
         uint64_t sourceSize   = 0;
         int64_t  sourceMtime  = 0;
         uint32_t vertexCount  = 0;
@@ -422,6 +422,36 @@ namespace {
         std::vector<Vertex>   verts;
         std::vector<uint32_t> indices;
     };
+
+    // [FIX-41] Sort bone weight pairs descending, keep top 4 influences, and normalize sum to 1.0
+    void AssignTop4BoneWeights(Vertex& v, std::vector<std::pair<int, float>>& pairs) {
+        if (pairs.empty()) return;
+        std::sort(pairs.begin(), pairs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        int   idx[4] = { -1, -1, -1, -1 };
+        float w[4]   = { 0.0f, 0.0f, 0.0f, 0.0f };
+        float sum    = 0.0f;
+        size_t cnt   = std::min<size_t>(4, pairs.size());
+        for (size_t k = 0; k < cnt; ++k) {
+            if (pairs[k].first < 0 || pairs[k].second <= 1e-6f) continue;
+            idx[k] = std::min(pairs[k].first, static_cast<int>(MAX_SKIN_BONES_PER_ACTOR - 1));
+            w[k]   = pairs[k].second;
+            sum   += w[k];
+        }
+        if (sum > 1e-6f) {
+            float inv = 1.0f / sum;
+            v.boneIndices = glm::ivec4(idx[0], idx[1], idx[2], idx[3]);
+            v.boneWeights = glm::vec4(w[0] * inv, w[1] * inv, w[2] * inv, w[3] * inv);
+        }
+    }
+
+    glm::mat4 UfbxMatrixToGlmScaled(const ufbx_matrix& m, float scalePos) {
+        glm::mat4 out(1.0f);
+        out[0] = glm::vec4(static_cast<float>(m.m00), static_cast<float>(m.m10), static_cast<float>(m.m20), 0.0f);
+        out[1] = glm::vec4(static_cast<float>(m.m01), static_cast<float>(m.m11), static_cast<float>(m.m21), 0.0f);
+        out[2] = glm::vec4(static_cast<float>(m.m02), static_cast<float>(m.m12), static_cast<float>(m.m22), 0.0f);
+        out[3] = glm::vec4(static_cast<float>(m.m03) * scalePos, static_cast<float>(m.m13) * scalePos, static_cast<float>(m.m23) * scalePos, 1.0f);
+        return out;
+    }
 
     // Flatten per-material geometry buckets into a single GPU vertex/index buffer with exact SubMesh ranges
     void FlattenBucketsToModel(
@@ -884,8 +914,50 @@ ImportResult AssetImporter::ImportMesh(
             roughness = matSlots[0].roughness;
         }
 
+        // [FIX-32 / FIX-41] Extract Native FBX Skeleton Hierarchy + Inverse Bind Matrices BEFORE vertex loop
+        // so every vertex receives exact normalized top-4 GPU skinning bone indices & weights!
+        std::vector<const ufbx_node*> fbxBoneNodes;
+        std::unordered_map<const ufbx_node*, int> fbxBoneNodeToIdx;
+        {
+            auto addBoneNode = [&](const ufbx_node* n) {
+                if (!n || fbxBoneNodeToIdx.count(n)) return;
+                fbxBoneNodeToIdx[n] = static_cast<int>(fbxBoneNodes.size());
+                fbxBoneNodes.push_back(n);
+            };
+            for (size_t di = 0; di < scene->skin_deformers.count; ++di) {
+                const ufbx_skin_deformer* sd = scene->skin_deformers.data[di];
+                if (!sd) continue;
+                for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                    if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addBoneNode(sd->clusters.data[ci]->bone_node);
+                }
+            }
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* n = scene->nodes.data[ni];
+                if (n && n->bone) addBoneNode(n);
+            }
+            importedBones.reserve(fbxBoneNodes.size());
+            for (const ufbx_node* n : fbxBoneNodes) {
+                Model::ImportedBone b{};
+                b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
+                b.bindWorldMatrix = UfbxMatrixToGlmScaled(n->node_to_world, importScale);
+                float det = glm::determinant(glm::mat3(b.bindWorldMatrix));
+                b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(b.bindWorldMatrix) : glm::mat4(1.0f);
+                b.localRestPos = glm::vec3(b.bindWorldMatrix[3]);
+                const ufbx_node* p = n->parent;
+                while (p) {
+                    auto it = fbxBoneNodeToIdx.find(p);
+                    if (it != fbxBoneNodeToIdx.end()) { b.parentIndex = it->second; break; }
+                    p = p->parent;
+                }
+                importedBones.push_back(std::move(b));
+            }
+        }
+
         std::vector<uint32_t> triIndices(64);
+        std::vector<std::pair<int, float>> vtxWeightScratch;
+        vtxWeightScratch.reserve(8);
         auto appendFbxFace = [&](const ufbx_mesh* mesh, const ufbx_matrix& geoToWorld, const ufbx_matrix& normalMat,
+                                 const ufbx_skin_deformer* skinDef, const std::vector<int>& clusterToBoneIdx,
                                  ufbx_face face, size_t bucketIdx) {
             if (face.num_indices < 3) return;
             size_t maxTris = face.num_indices - 2;
@@ -914,13 +986,30 @@ ImportResult AssetImporter::ImportMesh(
                     v.texCoord = glm::vec2(static_cast<float>(uv.x), 1.0f - static_cast<float>(uv.y));
                 }
                 // [OLD CODE - Fix-25: Anime/HSR/Unity Toon meshes store red/green outline & ramp masks in vertex_color!]
-                // if (mesh->vertex_color.exists) {
-                //     ufbx_vec4 vc = ufbx_get_vertex_vec4(&mesh->vertex_color, idx);
-                //     v.color = glm::vec3(static_cast<float>(vc.x), static_cast<float>(vc.y), static_cast<float>(vc.z));
-                // } else {
-                //     v.color = glm::vec3(1.0f);
-                // }
                 v.color = glm::vec3(1.0f);
+
+                // [FIX-41] Extract top-4 normalized GPU Linear Blend Skinning weights from ufbx_skin_deformer!
+                if (skinDef && idx < mesh->vertex_indices.count) {
+                    uint32_t origVertIdx = mesh->vertex_indices.data[idx];
+                    if (origVertIdx < skinDef->vertices.count) {
+                        const ufbx_skin_vertex& sv = skinDef->vertices.data[origVertIdx];
+                        if (sv.num_weights > 0) {
+                            vtxWeightScratch.clear();
+                            for (uint32_t wi = 0; wi < sv.num_weights; ++wi) {
+                                uint32_t wOff = sv.weight_begin + wi;
+                                if (wOff >= skinDef->weights.count) break;
+                                const ufbx_skin_weight& sw = skinDef->weights.data[wOff];
+                                if (sw.cluster_index < clusterToBoneIdx.size()) {
+                                    int bi = clusterToBoneIdx[sw.cluster_index];
+                                    if (bi >= 0 && sw.weight > 1e-6) {
+                                        vtxWeightScratch.emplace_back(bi, static_cast<float>(sw.weight));
+                                    }
+                                }
+                            }
+                            AssignTop4BoneWeights(v, vtxWeightScratch);
+                        }
+                    }
+                }
 
                 b.indices.push_back(static_cast<uint32_t>(b.verts.size()));
                 b.verts.push_back(v);
@@ -948,6 +1037,19 @@ ImportResult AssetImporter::ImportMesh(
             ufbx_matrix geoToWorld = node->geometry_to_world;
             ufbx_matrix normalMat = ufbx_matrix_for_normals(&geoToWorld);
 
+            const ufbx_skin_deformer* skinDef = (mesh->skin_deformers.count > 0) ? mesh->skin_deformers.data[0] : nullptr;
+            std::vector<int> clusterToBoneIdx;
+            if (skinDef) {
+                clusterToBoneIdx.resize(skinDef->clusters.count, -1);
+                for (size_t ci = 0; ci < skinDef->clusters.count; ++ci) {
+                    const ufbx_skin_cluster* cl = skinDef->clusters.data[ci];
+                    if (cl && cl->bone_node) {
+                        auto it = fbxBoneNodeToIdx.find(cl->bone_node);
+                        if (it != fbxBoneNodeToIdx.end()) clusterToBoneIdx[ci] = it->second;
+                    }
+                }
+            }
+
             if (mesh->material_parts.count > 0) {
                 for (size_t pi = 0; pi < mesh->material_parts.count; ++pi) {
                     const ufbx_mesh_part& part = mesh->material_parts.data[pi];
@@ -955,7 +1057,7 @@ ImportResult AssetImporter::ImportMesh(
                     for (size_t k = 0; k < part.face_indices.count; ++k) {
                         uint32_t fi = part.face_indices.data[k];
                         if (fi < mesh->faces.count) {
-                            appendFbxFace(mesh, geoToWorld, normalMat, mesh->faces.data[fi], bucketIdx);
+                            appendFbxFace(mesh, geoToWorld, normalMat, skinDef, clusterToBoneIdx, mesh->faces.data[fi], bucketIdx);
                         }
                     }
                 }
@@ -963,47 +1065,8 @@ ImportResult AssetImporter::ImportMesh(
                 for (size_t fi = 0; fi < mesh->faces.count; ++fi) {
                     uint32_t localMatIdx = (fi < mesh->face_material.count) ? mesh->face_material.data[fi] : 0u;
                     size_t bucketIdx = resolveNodeMatBucket(node, mesh, localMatIdx);
-                    appendFbxFace(mesh, geoToWorld, normalMat, mesh->faces.data[fi], bucketIdx);
+                    appendFbxFace(mesh, geoToWorld, normalMat, skinDef, clusterToBoneIdx, mesh->faces.data[fi], bucketIdx);
                 }
-            }
-        }
-
-        // [FIX-32] Extract Native FBX Skeleton Hierarchy (exact Z-up rest-pose joint positions!)
-        {
-            std::vector<const ufbx_node*> boneNodes;
-            std::unordered_map<const ufbx_node*, int> nodeToIdx;
-            auto addBoneNode = [&](const ufbx_node* n) {
-                if (!n || nodeToIdx.count(n)) return;
-                nodeToIdx[n] = static_cast<int>(boneNodes.size());
-                boneNodes.push_back(n);
-            };
-            for (size_t di = 0; di < scene->skin_deformers.count; ++di) {
-                const ufbx_skin_deformer* sd = scene->skin_deformers.data[di];
-                if (!sd) continue;
-                for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
-                    if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addBoneNode(sd->clusters.data[ci]->bone_node);
-                }
-            }
-            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
-                const ufbx_node* n = scene->nodes.data[ni];
-                if (n && n->bone) addBoneNode(n);
-            }
-            importedBones.reserve(boneNodes.size());
-            for (const ufbx_node* n : boneNodes) {
-                Model::ImportedBone b{};
-                b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
-                b.localRestPos = glm::vec3(
-                    static_cast<float>(n->node_to_world.m03),
-                    static_cast<float>(n->node_to_world.m13),
-                    static_cast<float>(n->node_to_world.m23)
-                ) * importScale;
-                const ufbx_node* p = n->parent;
-                while (p) {
-                    auto it = nodeToIdx.find(p);
-                    if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
-                    p = p->parent;
-                }
-                importedBones.push_back(std::move(b));
             }
         }
 
@@ -1131,16 +1194,62 @@ ImportResult AssetImporter::ImportMesh(
             roughness = matSlots[0].roughness;
         }
 
+        // [FIX-32 / FIX-41] Extract Native glTF/GLB Skin Joints + Z-up Inverse Bind Matrices BEFORE primitive loop!
+        const glm::mat4 yUpToZUpMat(
+            1.0f,  0.0f, 0.0f, 0.0f,
+            0.0f,  0.0f, 1.0f, 0.0f,
+            0.0f, -1.0f, 0.0f, 0.0f,
+            0.0f,  0.0f, 0.0f, 1.0f
+        ); // Maps (x, y, z) -> (x, -z, y)
+        const glm::mat4 zUpToYUpMat = glm::transpose(yUpToZUpMat);
+        if (data->skins_count > 0) {
+            const cgltf_skin& skin = data->skins[0];
+            std::unordered_map<const cgltf_node*, int> nodeToIdx;
+            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
+                if (skin.joints[ji]) nodeToIdx[skin.joints[ji]] = static_cast<int>(ji);
+            }
+            importedBones.reserve(skin.joints_count);
+            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
+                const cgltf_node* jn = skin.joints[ji];
+                Model::ImportedBone b{};
+                b.name = (jn && jn->name && jn->name[0]) ? std::string(jn->name) : ("Joint_" + std::to_string(ji));
+                if (jn) {
+                    cgltf_float wm[16] = {};
+                    cgltf_node_transform_world(jn, wm);
+                    glm::mat4 yMat = glm::make_mat4(wm);
+                    glm::mat4 zMat = yUpToZUpMat * yMat * zUpToYUpMat;
+                    zMat[3] = glm::vec4(glm::vec3(zMat[3]) * importScale, 1.0f);
+                    b.bindWorldMatrix   = zMat;
+                    float det = glm::determinant(glm::mat3(zMat));
+                    b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(zMat) : glm::mat4(1.0f);
+                    b.localRestPos      = glm::vec3(zMat[3]);
+                    const cgltf_node* p = jn->parent;
+                    while (p) {
+                        auto it = nodeToIdx.find(p);
+                        if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
+                        p = p->parent;
+                    }
+                }
+                importedBones.push_back(std::move(b));
+            }
+        }
+
+        std::vector<std::pair<int, float>> gltfWeightScratch;
+        gltfWeightScratch.reserve(4);
         auto appendPrimitive = [&](const cgltf_primitive& prim, const glm::mat4& worldMat) {
             if (prim.type != cgltf_primitive_type_triangles) return;
             const cgltf_accessor* posAcc = nullptr;
             const cgltf_accessor* nrmAcc = nullptr;
             const cgltf_accessor* uvAcc  = nullptr;
+            const cgltf_accessor* jntAcc = nullptr;
+            const cgltf_accessor* wgtAcc = nullptr;
             for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
                 const auto& attr = prim.attributes[a];
                 if (attr.type == cgltf_attribute_type_position) posAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_normal) nrmAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_texcoord && attr.index == 0) uvAcc = attr.data;
+                else if (attr.type == cgltf_attribute_type_joints && attr.index == 0) jntAcc = attr.data;
+                else if (attr.type == cgltf_attribute_type_weights && attr.index == 0) wgtAcc = attr.data;
             }
             if (!posAcc || posAcc->count == 0) return;
 
@@ -1177,6 +1286,18 @@ ImportResult AssetImporter::ImportMesh(
                     cgltf_accessor_read_float(uvAcc, vi, uvf, 2);
                     v.texCoord = glm::vec2(uvf[0], uvf[1]);
                 }
+                // [FIX-41] Extract glTF JOINTS_0 + WEIGHTS_0 for GPU Linear Blend Skinning!
+                if (jntAcc && wgtAcc) {
+                    cgltf_uint jv[4] = { 0, 0, 0, 0 };
+                    cgltf_float wv[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                    cgltf_accessor_read_uint(jntAcc, vi, jv, 4);
+                    cgltf_accessor_read_float(wgtAcc, vi, wv, 4);
+                    gltfWeightScratch.clear();
+                    for (int k = 0; k < 4; ++k) {
+                        if (wv[k] > 1e-6f) gltfWeightScratch.emplace_back(static_cast<int>(jv[k]), static_cast<float>(wv[k]));
+                    }
+                    AssignTop4BoneWeights(v, gltfWeightScratch);
+                }
                 // [OLD CODE - Fix-25: Anime/HSR glTF/GLB meshes pack outline/ramp masks in COLOR_0]
                 v.color = glm::vec3(1.0f);
                 b.verts.push_back(v);
@@ -1210,32 +1331,6 @@ ImportResult AssetImporter::ImportMesh(
                 for (cgltf_size pi = 0; pi < data->meshes[mi].primitives_count; ++pi) {
                     appendPrimitive(data->meshes[mi].primitives[pi], glm::mat4(1.0f));
                 }
-            }
-        }
-        // [FIX-32] Extract Native glTF/GLB Skin Joints (converted to COGENT Z-up meter space!)
-        if (data->skins_count > 0) {
-            const cgltf_skin& skin = data->skins[0];
-            std::unordered_map<const cgltf_node*, int> nodeToIdx;
-            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
-                if (skin.joints[ji]) nodeToIdx[skin.joints[ji]] = static_cast<int>(ji);
-            }
-            importedBones.reserve(skin.joints_count);
-            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
-                const cgltf_node* jn = skin.joints[ji];
-                Model::ImportedBone b{};
-                b.name = (jn && jn->name && jn->name[0]) ? std::string(jn->name) : ("Joint_" + std::to_string(ji));
-                if (jn) {
-                    cgltf_float wm[16] = {};
-                    cgltf_node_transform_world(jn, wm);
-                    b.localRestPos = toZUp(glm::vec3(wm[12], wm[13], wm[14])) * importScale;
-                    const cgltf_node* p = jn->parent;
-                    while (p) {
-                        auto it = nodeToIdx.find(p);
-                        if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
-                        p = p->parent;
-                    }
-                }
-                importedBones.push_back(std::move(b));
             }
         }
 

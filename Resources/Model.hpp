@@ -26,11 +26,13 @@ public:
         std::string albedoTexPath;
     };
 
-    // [FIX-32] Native Skeleton Joint extracted directly from .fbx (ufbx) or .gltf/.glb (cgltf)
+    // [FIX-32 / FIX-41] Native Skeleton Joint + Inverse Bind Matrix extracted from .fbx (ufbx) or .gltf/.glb (cgltf)
     struct ImportedBone {
         std::string name;
         int         parentIndex = -1;
-        glm::vec3   localRestPos = glm::vec3(0.0f);
+        glm::vec3   localRestPos      = glm::vec3(0.0f);
+        glm::mat4   bindWorldMatrix   = glm::mat4(1.0f); // [FIX-41] Model-local bind-pose transform
+        glm::mat4   inverseBindMatrix = glm::mat4(1.0f); // [FIX-41] Exact inverse(bindWorldMatrix)
     };
 
     void loadModel(VkDevice device, VkPhysicalDevice physDevice, const std::string& filepath);
@@ -45,6 +47,7 @@ public:
     void loadFromMesh(VkDevice device, VkPhysicalDevice physDevice, const std::vector<Vertex>& inVertices, const std::vector<uint32_t>& inIndices) {
         this->vertices = inVertices;
         this->indices = inIndices;
+        countSkinnedVertices();
         computeLocalAABB();
         createVertexBuffer(device, physDevice);
         createIndexBuffer(device, physDevice);
@@ -54,6 +57,7 @@ public:
     void loadFromMesh(GraphicsDevice& graphicsDevice, const std::vector<Vertex>& inVertices, const std::vector<uint32_t>& inIndices) {
         this->vertices = inVertices;
         this->indices = inIndices;
+        countSkinnedVertices();
         computeLocalAABB();
         createVertexBuffer(graphicsDevice);
         createIndexBuffer(graphicsDevice);
@@ -69,9 +73,19 @@ public:
     void setImportedBones(std::vector<ImportedBone> bones) { importedBones = std::move(bones); }
     const std::vector<ImportedBone>& getImportedBones() const { return importedBones; }
     bool hasImportedBones() const { return !importedBones.empty(); }
+    uint32_t getSkinnedVertexCount() const { return skinnedVertexCount; }
+    bool isSkinned() const { return skinnedVertexCount > 0u; }
 
 private:
+    void countSkinnedVertices() {
+        skinnedVertexCount = 0u;
+        for (const auto& v : vertices) {
+            float w = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+            if (w > 0.001f) ++skinnedVertexCount;
+        }
+    }
     void computeLocalAABB();
+    uint32_t skinnedVertexCount = 0u;
     glm::vec3 localAabbMin = glm::vec3(-0.5f);
     glm::vec3 localAabbMax = glm::vec3(0.5f);
     // Data CPU

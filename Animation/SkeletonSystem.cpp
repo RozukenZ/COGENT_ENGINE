@@ -334,10 +334,13 @@ bool SkeletonSystem::BuildFromImportedBones(
     for (size_t i = 0; i < nativeBones.size(); ++i) {
         const auto& nb = nativeBones[i];
         SkeletonBoneRuntime b{};
-        b.name            = nb.name.empty() ? ("Bone_" + std::to_string(i)) : nb.name;
-        b.parentBoneIndex = nb.parentIndex;
-        b.localRestPos    = nb.localRestPos;
-        b.worldPos        = nb.localRestPos;
+        b.name               = nb.name.empty() ? ("Bone_" + std::to_string(i)) : nb.name;
+        b.parentBoneIndex    = nb.parentIndex;
+        b.localRestPos       = nb.localRestPos;
+        b.worldPos           = nb.localRestPos;
+        b.bindWorldMatrix    = nb.bindWorldMatrix;    // [FIX-41]
+        b.inverseBindMatrix  = nb.inverseBindMatrix;  // [FIX-41]
+        b.currentLocalMatrix = nb.bindWorldMatrix;    // [FIX-41] Exact bind pose initially -> Identity skin matrix!
 
         std::string nm = ToLowerStr(b.name);
         bool isLeft  = (nm.find("left") != std::string::npos || nm.find("_l") != std::string::npos ||
@@ -384,6 +387,9 @@ bool SkeletonSystem::BuildFromImportedBones(
 
         skel.bones.push_back(std::move(b));
     }
+    // [FIX-41] Initialize GPU skinning matrix palette to Identity (exact bind pose!)
+    skel.skinMatrices.assign(skel.bones.size(), glm::mat4(1.0f));
+    skel.hasActivePoseOverride = false;
     return true;
 }
 
@@ -1276,6 +1282,23 @@ void SkeletonSystem::update(
             }
             child.localModel = child.model;
             child.updateWorldAABB(glm::vec3(-0.5f), glm::vec3(0.5f));
+        }
+
+        // [FIX-41] Build per-rig GPU Linear Blend Skinning matrix palette (currentLocalMatrix * inverseBindMatrix)
+        if (!skel.bones.empty()) {
+            const size_t nBones = std::min<size_t>(skel.bones.size(), MAX_SKIN_BONES_PER_ACTOR);
+            if (skel.skinMatrices.size() != nBones) {
+                skel.skinMatrices.assign(nBones, glm::mat4(1.0f));
+            }
+            if (skel.hasActivePoseOverride) {
+                for (size_t bi = 0; bi < nBones; ++bi) {
+                    skel.skinMatrices[bi] = skel.bones[bi].currentLocalMatrix * skel.bones[bi].inverseBindMatrix;
+                }
+            } else {
+                for (size_t bi = 0; bi < nBones; ++bi) {
+                    skel.skinMatrices[bi] = glm::mat4(1.0f);
+                }
+            }
         }
     }
 
