@@ -99,10 +99,12 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
     const std::vector<Model>* sceneMeshes,
     bool& showAeroPressureOverlay,
     float gravityZ,
-    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+    const std::function<void(const std::string&, const std::string&, int)>& onToast,
+    bool embedded)
 {
     AeroWaterDockActions act{};
-    if (!pOpen || !*pOpen) return act;
+    // [OLD CODE] if (!pOpen || !*pOpen) return act;
+    if (!embedded && (!pOpen || !*pOpen)) return act; // [FIX-43] embedded mode ignores standalone open flag
 
     auto& wCfg  = windSystem.GetConfig();
     auto& wtCfg = waterSystem.GetConfig();
@@ -176,8 +178,13 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
-    if (!ImGui::Begin("Aero & Water Interaction Lab", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::End();
+    // [OLD CODE] if (!ImGui::Begin("Aero & Water Interaction Lab", pOpen, ...)) { ImGui::End(); ... }
+    // [FIX-43] Embedded (child of Character & Animation Studio) OR standalone window
+    const bool winOpened = embedded
+        ? ImGui::BeginChild("##AeroWaterEmbedded", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+        : ImGui::Begin("Aero & Water Interaction Lab", pOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!winOpened) {
+        if (embedded) ImGui::EndChild(); else ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         return act;
@@ -655,6 +662,21 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
         // Layer 1: Header
         UI::StudioHeader(UI::Icons::Wind, "Aero & Water Lab");
 
+        // [FIX-43] Embedded quick controls: auto-bound character target + 1-click Wind Gust test
+        if (embedded) {
+            if (selObj) ImGui::TextColored(C::GoldHover, "Target: %s", selObj->name.c_str());
+            else        ImGui::TextColored(C::TextMuted, "Target: select a character in Hierarchy");
+            if (UI::OutlineButton("Test Wind Gust", ImVec2(-FLT_MIN, 22.0f), true)) {
+                wCfg.enabled         = true;
+                wCfg.showWindVisuals = true;
+                wCfg.animateInEditMode = true;
+                wCfg.baseSpeed       = std::max(wCfg.baseSpeed, 18.0f);
+                wCfg.gustStrength    = std::max(wCfg.gustStrength, 0.9f);
+                if (onToast) onToast("Wind Gust", "Gust test enabled for character hair/cloth", 0);
+            }
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+        }
+
         // Sub-Tab Switcher: Aero & Wind | Water & Buoyancy (Ref #10!)
         if (UI::WorkspaceModeTab(nullptr, "Aero & Wind", m_activeTab == 0))      m_activeTab = 0;
         ImGui::SameLine(0.0f, 6.0f);
@@ -816,7 +838,7 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
 
-    ImGui::End();
+    if (embedded) ImGui::EndChild(); else ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     return act;

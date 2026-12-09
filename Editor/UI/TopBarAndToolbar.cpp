@@ -643,6 +643,8 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             activeWorkspace = WorkspaceMode::RigAnim;
             workspaceLayoutDirty = true;
             ImGui::SetWindowFocus("Model Import & Skeleton Inspector");
+            characterStudioTab = 3; // [FIX-43] Exercise embedded Aero & Water Physics tab (Tab 4) in Character & Animation Studio
+            LOG_INFO("[TEST-UI] FIX-43 Character Studio Tab 4 'Aero & Water Physics' embedded render ACTIVE");
             LOG_INFO("[TEST-UI] Stage 3/7: 1600x900 Workspace=Rig & Anim (Dock #9 SkeletonImport + Scene #12 ASM + Scene #13 Sync)");
         } else if (uiStressStage == 3) {
             activeWorkspace = WorkspaceMode::BlueprintCode;

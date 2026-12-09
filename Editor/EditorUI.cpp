@@ -4504,15 +4504,17 @@ void EditorUI::RenderFolderBrowserModal() {
                 hdl->AddLine(ImVec2(hMin.x, hMin.y + topBarH - 1.0f), ImVec2(hMin.x + totalW, hMin.y + topBarH - 1.0f), C::ToU32(C::BorderDefault), 1.0f);
 
                 ImGui::SetCursorPos(ImVec2(8.0f, 6.0f));
-                const bool compact = (totalW < 640.0f);
-                const char* tabLbls[3] = {
+                // [FIX-43] 4 tabs: + Aero & Water Physics (merged Aero & Water Interaction Lab)
+                const bool compact = (totalW < 780.0f);
+                const char* tabLbls[4] = {
                     compact ? "Rig"      : "Skeleton & Auto-Rig",
                     compact ? "Animator" : "Animator State Machine",
-                    compact ? "BT Sync"  : "Behavior Tree & Sync"
+                    compact ? "BT Sync"  : "Behavior Tree & Sync",
+                    compact ? "Physics"  : "Aero & Water Physics"
                 };
-                for (int ti = 0; ti < 3; ++ti) {
+                for (int ti = 0; ti < 4; ++ti) {
                     if (ti > 0) ImGui::SameLine(0.0f, 5.0f);
-                    float w = compact ? 74.0f : 148.0f;
+                    float w = compact ? 70.0f : 138.0f;
                     if (characterStudioTab == ti) {
                         if (UI::PrimaryButton(tabLbls[ti], ImVec2(w, 24.0f))) characterStudioTab = ti;
                     } else {
@@ -4533,7 +4535,8 @@ void EditorUI::RenderFolderBrowserModal() {
                     if (UI::SecondaryButton("Pop-Out", ImVec2(popBtnW, 24.0f))) {
                         if (characterStudioTab == 0)      { settings.panelSkeletonImport   = true; ImGui::SetWindowFocus("Model Import & Skeleton Inspector"); }
                         else if (characterStudioTab == 1) { settings.panelAnimStateMachine = true; ImGui::SetWindowFocus("Animation State Machine"); }
-                        else                              { settings.panelAnimBehaviorSync = true; ImGui::SetWindowFocus("Anim & Behavior Tree Sync"); }
+                        else if (characterStudioTab == 2) { settings.panelAnimBehaviorSync = true; ImGui::SetWindowFocus("Anim & Behavior Tree Sync"); }
+                        else                              { settings.panelAeroWater        = true; ImGui::SetWindowFocus("Aero & Water Interaction Lab"); }
                     }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open active sub-studio in its own standalone window");
                 }
@@ -4582,6 +4585,31 @@ void EditorUI::RenderFolderBrowserModal() {
                     animStateMachineScene.RenderImGui(
                         &dummyOpen, deltaTime, animationController, gameObjects, selectedIndex,
                         [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                } else if (characterStudioTab == 3 && windSystem && waterSystem) {
+                    // [FIX-43] Embedded Aero & Water Physics lab bound to the selected character
+                    auto awAct = aeroWaterDock.RenderImGui(
+                        &dummyOpen, deltaTime, *windSystem, *waterSystem, gameObjects,
+                        selectedIndex, sceneMeshes, settings.showAeroPressureOverlay, settings.gravity[2],
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                    if (awAct.launchWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
+                    if (awAct.launchWaterLabScene)   pendingWaterActions.spawnWaterLabScene  = true;
+                    if (awAct.spawnWaterPool)        pendingWaterActions.spawnWaterPool      = true;
+                    if (awAct.applyAndTestInScene && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
+                        auto& obj = gameObjects[selectedIndex];
+                        obj.physics.enabled    = true;
+                        obj.physics.motionType = PhysicsMotionType::Dynamic;
+                        obj.physics.isSensor   = false;
+                        obj.wind.enabled       = true;
+                        obj.buoyancy.enabled   = true;
+                        windSystem->GetConfig().enabled         = true;
+                        windSystem->GetConfig().showWindVisuals = true;
+                        waterSystem->GetConfig().enabled        = true;
+                        settings.enablePhysicsInPlay            = true;
+                        settings.showAeroPressureOverlay        = true;
+                        isPlaying = true;
+                        isPaused  = false;
+                        PushToast("Physics Test Started", obj.name + " live with Gravity, Wind & Water Buoyancy!", 0);
+                    }
                 } else {
                     animBehaviorSyncScene.RenderImGui(
                         &dummyOpen, deltaTime, animationController, sceneMeshes,

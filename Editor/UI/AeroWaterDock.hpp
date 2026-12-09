@@ -36,7 +36,8 @@ public:
         const std::vector<Model>* sceneMeshes,
         bool& showAeroPressureOverlay,
         float gravityZ,
-        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr
+        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr,
+        bool embedded = false // [FIX-43] true = rendered as child inside Character & Animation Studio (Tab 4)
     );
 
 private:
