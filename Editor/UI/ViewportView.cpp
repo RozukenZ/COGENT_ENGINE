@@ -160,10 +160,10 @@ void EditorUI::RenderViewportPanel(
             }
         }
 
-        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | Clay/Lit/Tex | RT | Rig | AI | Layers | Cam)
-        if (imgSize.x > 460.0f) {
-            // [OLD CODE] float pillW = 282.0f;
-            float pillW = 338.0f;
+        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | Clay/Lit/Tex | Shader | RT | Rig | AI | Layers | Cam)
+        if (imgSize.x > 520.0f) {
+            // [OLD CODE] float pillW = 338.0f;
+            float pillW = 396.0f;
             float pillH = 28.0f;
             ImVec2 q0(imgMin.x + imgSize.x - pillW - 76.0f, imgMin.y + 12.0f);
             ImVec2 q1(q0.x + pillW, q0.y + pillH);
@@ -206,6 +206,41 @@ void EditorUI::RenderViewportPanel(
                     if (ImGui::Selectable("Clay (Grey Only - Unlit)", sm == 0))            settings.viewportShadingMode = 0;
                     if (ImGui::Selectable("Lit Clay (Grey + Lights & Shadows)", sm == 1))  settings.viewportShadingMode = 1;
                     if (ImGui::Selectable("Textured PBR (Full Textures)", sm == 2))        settings.viewportShadingMode = 2;
+                    ImGui::EndPopup();
+                }
+            }
+            ImGui::SameLine();
+            // [FIX-46] Quick Scene Shader & LookDev Studio Button (LMB opens Studio, RMB quick 1-click preset switch!)
+            {
+                const bool stylized = settings.shaderStyle.isCustomStylizedActive();
+                if ((stylized || settings.panelShaderStudio)
+                    ? Cogent::UI::OutlineButton("Shader", ImVec2(54.0f, 22.0f), true)
+                    : Cogent::UI::SecondaryButton("Shader", ImVec2(54.0f, 22.0f))) {
+                    settings.panelShaderStudio = true;
+                    ImGui::SetWindowFocus("Shader & LookDev Studio");
+                }
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    ImGui::OpenPopup("##VPShaderStylePop");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Scene Shader & LookDev Studio (Active: %s)\nLeft-Click: Open Shader Studio | Right-Click: Quick Preset",
+                        settings.shaderStyle.styleName.c_str());
+                }
+                if (ImGui::BeginPopup("##VPShaderStylePop")) {
+                    ImGui::TextColored(C::GoldPrimary, "Quick Scene Shader Preset");
+                    ImGui::Separator();
+                    for (int gi = 0; gi < Cogent::Renderer::SceneShaderStyle::GalleryPresetCount(); ++gi) {
+                        const char* pName = Cogent::Renderer::SceneShaderStyle::GalleryPresetName(gi);
+                        if (ImGui::Selectable(pName, settings.shaderStyle.styleName == pName)) {
+                            settings.shaderStyle.applyGalleryPreset(gi);
+                            settings.viewportShadingMode = 2;
+                        }
+                    }
+                    ImGui::Separator();
+                    if (ImGui::Selectable("Open Shader & LookDev Studio...")) {
+                        settings.panelShaderStudio = true;
+                        ImGui::SetWindowFocus("Shader & LookDev Studio");
+                    }
                     ImGui::EndPopup();
                 }
             }

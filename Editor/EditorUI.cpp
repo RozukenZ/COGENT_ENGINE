@@ -4711,6 +4711,14 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
+    // [FIX-46] Unity-Style Scene Shader & LookDev Studio
+    if (settings.panelShaderStudio) {
+        shaderStudioPanel.RenderImGui(
+            &settings.panelShaderStudio,
+            settings.shaderStyle,
+            &settings.viewportShadingMode,
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+    }
     if (uiStressActive) {
         TickUIStressTest(deltaTime);
     }

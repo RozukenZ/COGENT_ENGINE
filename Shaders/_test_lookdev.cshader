@@ -1,0 +1,17 @@
+# COGENT Engine Scene Shader Style (.cshader v1)
+styleName=HSR Anime Cel
+shaderPreset=1
+celBands=4
+celThreshold=0.04
+celSmoothness=0.032
+shadowTint=0.48,0.44,0.66
+rimStrength=0.65
+rimPower=3.4
+rimColor=0.94,0.96,1
+hairSpecStrength=0.78
+faceShadowSmooth=0.72
+outlineEnabled=1
+outlineWidth=1.45
+outlineColor=0.09,0.07,0.14
+colorSaturation=1.18
+colorContrast=1.04

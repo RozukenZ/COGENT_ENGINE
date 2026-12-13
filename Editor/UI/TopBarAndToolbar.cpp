@@ -58,6 +58,7 @@ void EditorUI::RebuildWorkspaceDockLayout(ImGuiID dockspaceId, WorkspaceMode mod
     ImGui::DockBuilderDockWindow("NavMesh & Pathfinding Inspector",   dockMain);
     ImGui::DockBuilderDockWindow("Animation State Machine",           dockMain);
     ImGui::DockBuilderDockWindow("Anim & Behavior Tree Sync",         dockMain);
+    ImGui::DockBuilderDockWindow("Shader & LookDev Studio",           dockMain);
     ImGui::DockBuilderDockWindow("Scene Hierarchy",                   dockLeft);
     ImGui::DockBuilderDockWindow("Inspector",             dockRight);
     ImGui::DockBuilderDockWindow("Content Browser",       dockDown);
@@ -322,6 +323,7 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
         ImGui::MenuItem("Script Editor (.luau)", nullptr, &settings.panelScriptEditor);
         ImGui::Separator();
         ImGui::MenuItem("Character & Animation Studio (Unified)", nullptr, &settings.panelCharacterStudio);
+        ImGui::MenuItem("Shader & LookDev Studio (.cshader)", nullptr, &settings.panelShaderStudio);
         ImGui::MenuItem("Terrain Studio", nullptr, &settings.panelTerrain);
         ImGui::MenuItem("Wind & Aerodynamics Studio", nullptr, &settings.panelWind);
         ImGui::MenuItem("Water Physics Studio", nullptr, &settings.panelWater);
@@ -662,6 +664,10 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             workspaceLayoutDirty = true;
             showBuildExportModal = true;
             LOG_INFO("[TEST-UI] Stage 6/7: Workspace=Audio & VFX (4-Bus Mixer + Timeline + VFX Studio + Build Modal)");
+            // [FIX-46] Exercise Shader & LookDev Studio live rendering with HSR Anime Cel + Outline!
+            settings.panelShaderStudio = true;
+            settings.shaderStyle.applyGalleryPreset(1); // HSR Anime Cel + Outline
+            LOG_INFO("[TEST-UI] FIX-46 Shader & LookDev Studio live render ACTIVE (HSR Anime Cel + Edge Outline)");
         } else if (uiStressStage == 6) {
             showBuildExportModal = false;
             showSettings = true;

@@ -341,6 +341,69 @@ inline std::string PickAnimationFileNative(const wchar_t* title = L"Import Anima
     return result;
 }
 
+// [FIX-46] Native Windows Explorer Save/Load Dialog for Scene Shader Style (.cshader)
+inline std::string PickShaderPresetFileNative(bool saveMode, const wchar_t* title = nullptr) {
+    std::string result;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    const COMDLG_FILTERSPEC filters[] = {
+        { L"COGENT Scene Shader (*.cshader)", L"*.cshader" },
+        { L"All Files (*.*)", L"*.*" }
+    };
+
+    if (saveMode) {
+        IFileSaveDialog* pDialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog))) && pDialog) {
+            DWORD opts = 0;
+            if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+                pDialog->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+            }
+            pDialog->SetTitle(title ? title : L"Save Scene Shader Style (.cshader)");
+            pDialog->SetFileTypes(2, filters);
+            pDialog->SetDefaultExtension(L"cshader");
+            pDialog->SetFileName(L"MyStyle.cshader");
+            if (SUCCEEDED(pDialog->Show(nullptr))) {
+                IShellItem* pItem = nullptr;
+                if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                    PWSTR pszPath = nullptr;
+                    if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                        result = WideToUtf8(pszPath);
+                        CoTaskMemFree(pszPath);
+                    }
+                    pItem->Release();
+                }
+            }
+            pDialog->Release();
+        }
+    } else {
+        IFileOpenDialog* pDialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog))) && pDialog) {
+            DWORD opts = 0;
+            if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+                pDialog->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+            }
+            pDialog->SetTitle(title ? title : L"Load Scene Shader Style (.cshader)");
+            pDialog->SetFileTypes(2, filters);
+            if (SUCCEEDED(pDialog->Show(nullptr))) {
+                IShellItem* pItem = nullptr;
+                if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                    PWSTR pszPath = nullptr;
+                    if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                        result = WideToUtf8(pszPath);
+                        CoTaskMemFree(pszPath);
+                    }
+                    pItem->Release();
+                }
+            }
+            pDialog->Release();
+        }
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return result;
+}
+
 // Native Windows Explorer Folder Picker (IFileOpenDialog with FOS_PICKFOLDERS)
 inline std::string PickFolderNative(const wchar_t* title = L"Select Asset Folder to Import") {
     std::string result;
@@ -380,6 +443,7 @@ inline std::vector<std::string> PickAudioFilesNative(const wchar_t* = nullptr, b
 inline std::string PickImageFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickVFXPresetFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickAnimationFileNative(const wchar_t* = nullptr) { return {}; }
+inline std::string PickShaderPresetFileNative(bool, const wchar_t* = nullptr) { return {}; }
 inline std::string PickFolderNative(const wchar_t* = nullptr) { return {}; }
 #endif
 

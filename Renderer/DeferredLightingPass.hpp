@@ -6,14 +6,28 @@
 #include "GBuffer.hpp"
 #include <glm/glm.hpp>
 
-// [PHASE B - v0.4.2] 64-byte Push Constant for Live Editable Sky, Ambient & Exponential Distance Fog
+// [OLD CODE - Phase B 64-byte Atmosphere-only Push Constant before Fix-46 Scene Shader Style]
+// struct AtmospherePushConstant {
+//     glm::vec4 skyZenithAndFogDensity = glm::vec4(0.06f, 0.11f, 0.22f, 0.016f);
+//     glm::vec4 skyHorizonAndAmbient   = glm::vec4(0.24f, 0.30f, 0.38f, 1.0f);
+//     glm::vec4 groundAndFogStart      = glm::vec4(0.05f, 0.055f, 0.065f, 10.0f);
+//     glm::vec4 fogColorAndEnabled     = glm::vec4(0.18f, 0.22f, 0.28f, 0.0f);
+// };
+// static_assert(sizeof(AtmospherePushConstant) == 64, "AtmospherePushConstant must be 64 bytes");
+
+// [PHASE B + FIX-46] 128-byte Push Constant (exact Vulkan guaranteed min!) uniting Atmosphere + Live Scene Shader Style
 struct AtmospherePushConstant {
     glm::vec4 skyZenithAndFogDensity = glm::vec4(0.06f, 0.11f, 0.22f, 0.016f); // rgb=zenith, w=fogDensity
     glm::vec4 skyHorizonAndAmbient   = glm::vec4(0.24f, 0.30f, 0.38f, 1.0f);   // rgb=horizon, w=ambientStrength
     glm::vec4 groundAndFogStart      = glm::vec4(0.05f, 0.055f, 0.065f, 10.0f); // rgb=ground, w=fogStartDist
     glm::vec4 fogColorAndEnabled     = glm::vec4(0.18f, 0.22f, 0.28f, 0.0f);   // rgb=fogColor, w=fogEnabled(0/1)
+    // [FIX-46] Scene Shader & LookDev Studio Parameters (64 bytes -> 128 bytes total)
+    glm::vec4 styleModeAndCel        = glm::vec4(0.0f, 3.0f, 0.05f, 0.04f);    // x=preset(0..4), y=celBands, z=celThresh, w=celSmooth
+    glm::vec4 styleShadowAndHair     = glm::vec4(0.45f, 0.43f, 0.60f, 0.0f);   // rgb=shadowTint, w=hairSpecStrength
+    glm::vec4 styleRimAndFace        = glm::vec4(0.0f, 3.4f, 0.0f, 0.0f);      // x=rimStrength, y=rimPower, z=faceSmooth, w=packedRimRGB8
+    glm::vec4 styleOutlineAndGrade   = glm::vec4(0.0f, 1.0f, 1.0f, 0.0f);      // x=outlineWidth(0=off), y=saturation, z=contrast, w=packedOutlineRGB8
 };
-static_assert(sizeof(AtmospherePushConstant) == 64, "AtmospherePushConstant must be 64 bytes");
+static_assert(sizeof(AtmospherePushConstant) == 128, "AtmospherePushConstant must be 128 bytes (Vulkan guaranteed min)");
 
 class DeferredLightingPass {
 public:

@@ -724,6 +724,49 @@ void CogentEngine::initResources() {
             gbufCountHidden, gbufCountShown, shadCountHidden,
             sockOk ? "OK" : "FAIL");
         LOG_INFO(std::string(f45Buf));
+
+        // [FIX-46] Targeted Scene Shader & LookDev Studio (.cshader Save/Load Round-Trip + All 7 Presets + 128B PushConstant)
+        {
+            using Cogent::Renderer::SceneShaderStyle;
+            bool allPresetsOk = true;
+            for (int gi = 0; gi < SceneShaderStyle::GalleryPresetCount(); ++gi) {
+                SceneShaderStyle ps{};
+                ps.applyGalleryPreset(gi);
+                if (ps.shaderPreset < 0 || ps.shaderPreset > 4 || ps.celBands < 2 || ps.celBands > 6) {
+                    allPresetsOk = false;
+                }
+            }
+
+            SceneShaderStyle src{};
+            src.applyGalleryPreset(1); // HSR Anime Cel + Outline
+            src.celBands         = 4;
+            src.outlineWidth     = 1.45f;
+            src.colorSaturation  = 1.18f;
+            const std::string testShaderPath = "Shaders/_test_lookdev.cshader";
+            bool saved  = src.saveToFile(testShaderPath);
+            SceneShaderStyle dst{};
+            bool loaded = dst.loadFromFile(testShaderPath);
+            bool rtOk   = saved && loaded &&
+                          dst.styleName == src.styleName &&
+                          dst.shaderPreset == src.shaderPreset &&
+                          dst.celBands == src.celBands &&
+                          dst.outlineEnabled == src.outlineEnabled &&
+                          std::abs(dst.outlineWidth - src.outlineWidth) < 1e-3f &&
+                          std::abs(dst.hairSpecStrength - src.hairSpecStrength) < 1e-3f &&
+                          std::abs(dst.faceShadowSmooth - src.faceShadowSmooth) < 1e-3f &&
+                          std::abs(dst.colorSaturation - src.colorSaturation) < 1e-3f;
+            bool pcSizeOk = (sizeof(AtmospherePushConstant) == 128);
+            bool f46Pass  = allPresetsOk && rtOk && pcSizeOk;
+
+            char f46Buf[256];
+            snprintf(f46Buf, sizeof(f46Buf),
+                "[TEST-UI] FIX-46 SHADER-STUDIO %s: PushConst=%zuB | Presets=%d/7 | CShaderRoundTrip=%s",
+                f46Pass ? "PASS" : "FAIL",
+                sizeof(AtmospherePushConstant),
+                allPresetsOk ? 7 : 0,
+                rtOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f46Buf));
+        }
     }
 }
 
@@ -6308,6 +6351,12 @@ void CogentEngine::buildRenderGraph() {
             atmo.skyHorizonAndAmbient   = glm::vec4(editorUI.settings.skyHorizon[0], editorUI.settings.skyHorizon[1], editorUI.settings.skyHorizon[2], editorUI.settings.ambientIntensity);
             atmo.groundAndFogStart      = glm::vec4(editorUI.settings.skyGround[0], editorUI.settings.skyGround[1], editorUI.settings.skyGround[2], editorUI.settings.fogStart);
             atmo.fogColorAndEnabled     = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], editorUI.settings.enableFog ? 1.0f : 0.0f);
+            // [FIX-46] Pack live Scene Shader & LookDev Studio style into Push Constant (0-stall real-time!)
+            const auto& ss = editorUI.settings.shaderStyle;
+            atmo.styleModeAndCel        = glm::vec4(static_cast<float>(ss.shaderPreset), static_cast<float>(ss.celBands), ss.celThreshold, ss.celSmoothness);
+            atmo.styleShadowAndHair     = glm::vec4(ss.shadowTint[0], ss.shadowTint[1], ss.shadowTint[2], ss.hairSpecStrength);
+            atmo.styleRimAndFace        = glm::vec4(ss.rimStrength, ss.rimPower, ss.faceShadowSmooth, Cogent::Renderer::SceneShaderStyle::PackRGB8AsFloat(ss.rimColor));
+            atmo.styleOutlineAndGrade   = glm::vec4(ss.outlineEnabled ? ss.outlineWidth : 0.0f, ss.colorSaturation, ss.colorContrast, Cogent::Renderer::SceneShaderStyle::PackRGB8AsFloat(ss.outlineColor));
             // [OLD CODE] deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame);
             deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame, &atmo);
         }

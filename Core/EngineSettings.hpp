@@ -9,6 +9,7 @@
 #include <thread>
 #include <algorithm>
 #include <cctype>
+#include "../Renderer/ShaderStyleConfig.hpp"
 
 namespace Cogent::Core {
 
@@ -79,6 +80,7 @@ struct EngineSettings {
     bool  showAxisCompass   = true;  // LIVE: toggles top-right XYZ compass
     bool  showInfiniteGrid  = true;  // LIVE: toggles gridPipeline draw in GBuffer pass
     int   viewportShadingMode = 2;   // [FIX-39] 0=Flat Clay (Unlit Grey), 1=Lit Clay (Grey + Lights), 2=Textured PBR
+    Cogent::Renderer::SceneShaderStyle shaderStyle{}; // [FIX-46] Live Scene Shader & LookDev Studio Config
     bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
     float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size
     bool  smartGuidesEnabled   = true;  // LIVE: Canva-style magnetic guides & distance ruler
@@ -121,6 +123,7 @@ struct EngineSettings {
     bool  panelNavMeshDock        = false;
     bool  panelAnimStateMachine   = false;
     bool  panelAnimBehaviorSync   = false;
+    bool  panelShaderStudio       = false; // [FIX-46] Unity-Style Scene Shader & LookDev Studio
     bool  requestResetLayout      = false;
 
     // 4. AUDIO

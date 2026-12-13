@@ -39,12 +39,24 @@ struct PointLight {
     vec4 spotAndAreaParams;
 };
 
-// [PHASE B - v0.4.2] 64-byte Atmosphere & Fog Push Constant
+// [OLD CODE - Phase B 64-byte Atmosphere-only Push Constant]
+// layout(push_constant) uniform AtmospherePC {
+//     vec4 skyZenithAndFogDensity;
+//     vec4 skyHorizonAndAmbient;
+//     vec4 groundAndFogStart;
+//     vec4 fogColorAndEnabled;
+// } atmo;
+
+// [PHASE B + FIX-46] 128-byte Atmosphere + Live Scene Shader Style Push Constant
 layout(push_constant) uniform AtmospherePC {
     vec4 skyZenithAndFogDensity; // rgb=zenith, w=fogDensity
     vec4 skyHorizonAndAmbient;   // rgb=horizon, w=ambientStrength
     vec4 groundAndFogStart;      // rgb=ground, w=fogStart
     vec4 fogColorAndEnabled;     // rgb=fogColor, w=fogEnabled
+    vec4 styleModeAndCel;        // [FIX-46] x=preset(0..4), y=celBands, z=celThreshold, w=celSmoothness
+    vec4 styleShadowAndHair;     // [FIX-46] rgb=shadowTint, w=hairSpecStrength
+    vec4 styleRimAndFace;        // [FIX-46] x=rimStrength, y=rimPower, z=faceShadowSmooth, w=packedRimRGB8
+    vec4 styleOutlineAndGrade;   // [FIX-46] x=outlineWidth(0=off), y=saturation, z=contrast, w=packedOutlineRGB8
 } atmo;
 
 struct LightGrid {
@@ -575,6 +587,134 @@ void main() {
     vec3 emissive = Albedo * emissiveStrength;
     
     vec3 color = ambient + Lo + emissive;
+
+    // =========================================================================
+    // [FIX-46] UNITY-STYLE SCENE SHADER & LOOKDEV STUDIO (5 Live Styles + Outline)
+    // =========================================================================
+    int   shaderPreset     = int(atmo.styleModeAndCel.x + 0.5);
+    float celBands         = clamp(atmo.styleModeAndCel.y, 2.0, 6.0);
+    float celThresh        = atmo.styleModeAndCel.z;
+    float celSmooth        = clamp(atmo.styleModeAndCel.w, 0.005, 0.45);
+    vec3  shadowTint       = atmo.styleShadowAndHair.rgb;
+    float hairSpecStr      = max(atmo.styleShadowAndHair.w, 0.0);
+    float rimStrength      = max(atmo.styleRimAndFace.x, 0.0);
+    float rimPower         = clamp(atmo.styleRimAndFace.y, 0.8, 12.0);
+    float faceSmooth       = clamp(atmo.styleRimAndFace.z, 0.0, 1.0);
+    vec3  rimColor         = unpackUnorm4x8(floatBitsToUint(atmo.styleRimAndFace.w)).rgb;
+    float outlineWidth     = max(atmo.styleOutlineAndGrade.x, 0.0);
+    float colorSaturation  = clamp(atmo.styleOutlineAndGrade.y, 0.0, 2.5);
+    float colorContrast    = clamp(atmo.styleOutlineAndGrade.z, 0.4, 2.0);
+    vec3  outlineColor     = unpackUnorm4x8(floatBitsToUint(atmo.styleOutlineAndGrade.w)).rgb;
+
+    float NdotV = clamp(dot(N, V), 0.0, 1.0);
+    float dirShadowVis = (ubo.lightIntensity > 0.0001)
+        ? min(computeCSMShadow(WorldPos, N, L, viewDepth), mix(1.0, texture(samplerSSS, inUV).r, 0.15))
+        : 1.0;
+
+    if (shaderPreset == 1) {
+        // --- STYLE 1: ANIME CEL-TOON (HSR / Genshin Stylized) ---
+        // Soft half-Lambert wrap controlled by faceShadowSmooth eliminates harsh face terminators!
+        float rawNDL   = dot(N, L);
+        float wrapNDL  = mix(max(rawNDL, 0.0), rawNDL * 0.5 + 0.5, faceSmooth * 0.72);
+        float litVal   = wrapNDL * mix(1.0, dirShadowVis, 0.78) - celThresh;
+        float scaled   = clamp(litVal, 0.0, 1.0) * celBands;
+        float bandIdx  = floor(scaled);
+        float bandFrac = smoothstep(0.5 - celSmooth * celBands, 0.5 + celSmooth * celBands, fract(scaled));
+        float celRamp  = clamp((bandIdx + bandFrac) / celBands, 0.0, 1.0);
+
+        vec3 sunTone   = mix(vec3(1.0), ubo.lightColor, 0.55) * clamp(ubo.lightIntensity * 0.55, 0.45, 1.85);
+        vec3 shadowCol = Albedo * shadowTint * mix(0.70, 1.0, ssao) * mix(0.82, 1.08, hemi);
+        vec3 litCol    = Albedo * sunTone * (0.94 + 0.14 * hemi);
+        vec3 celBase   = mix(shadowCol, litCol, celRamp);
+
+        // Anime Hair Angel-Ring Specular Highlight (Kajiya-Kay inspired dual band)
+        float ndh = max(dot(N, H), 0.0);
+        float ringMain = smoothstep(0.92 - roughness * 0.14, 0.97 - roughness * 0.08, ndh);
+        float ringSoft = smoothstep(0.72, 0.88, ndh) * (1.0 - ringMain) * 0.28;
+        vec3 hairSpec  = (ringMain + ringSoft) * hairSpecStr * (1.0 - roughness * 0.55) * mix(vec3(1.0), Albedo + vec3(0.35), 0.45) * dirShadowVis;
+
+        // Crisp Light-Biased Fresnel Rim Light
+        float fres = pow(1.0 - NdotV, rimPower);
+        float rimMask = smoothstep(0.35, 0.65, fres) * mix(0.45, 1.0, clamp(rawNDL * 0.5 + 0.5, 0.0, 1.0));
+        vec3 rimGlow = rimColor * rimMask * rimStrength;
+
+        // Preserve local Point/Spot/Area lights as soft quantized accents + emissive + RT reflection
+        vec3 localAccent = clamp(Lo - (kD * Albedo / PI + specular) * radiance * NdotL * dirShadowVis, vec3(0.0), vec3(4.0)) * 0.55;
+        color = celBase + hairSpec + rimGlow + localAccent + ambientSpec * 0.35 + emissive;
+    } else if (shaderPreset == 2) {
+        // --- STYLE 2: STUDIO MATCAP (Ceramic / Sculpt LookDev) ---
+        vec3 viewN = normalize(mat3(ubo.view) * N);
+        vec2 mUV = clamp(viewN.xy * 0.5 + 0.5, 0.0, 1.0);
+        float keyLobe  = smoothstep(0.05, 0.95, 1.0 - length(mUV - vec2(0.36, 0.68)) * 1.15);
+        float fillLobe = smoothstep(0.0, 0.95, 1.0 - length(mUV - vec2(0.75, 0.25)) * 1.25);
+        float specDot  = pow(clamp(1.0 - length(mUV - vec2(0.34, 0.72)) * 2.4, 0.0, 1.0), 6.0);
+        vec3 matCapCol = mix(shadowTint * 0.75, vec3(0.92, 0.90, 0.86), keyLobe)
+                       + vec3(0.22, 0.28, 0.38) * fillLobe * 0.55
+                       + vec3(0.95, 0.94, 0.90) * specDot * (1.0 - roughness * 0.6) * 0.75;
+        vec3 rimGlow = rimColor * pow(1.0 - NdotV, rimPower) * rimStrength;
+        color = mix(matCapCol, matCapCol * Albedo * 1.35, 0.45) * mix(0.65, 1.0, ssao) + rimGlow + emissive;
+    } else if (shaderPreset == 3) {
+        // --- STYLE 3: GHIBLI PAINTERLY (Soft Cel + Brushstroke Grain + Warm-Cool Shift) ---
+        float brush1 = sin(WorldPos.x * 11.0 + WorldPos.z * 7.0) * cos(WorldPos.y * 9.0 - WorldPos.z * 13.0);
+        float brush2 = sin(WorldPos.y * 23.0 + WorldPos.x * 19.0) * 0.5;
+        float paintNoise = (brush1 + brush2) * 0.055;
+        float wrapNDL = clamp(dot(N, L) * 0.5 + 0.5 + paintNoise, 0.0, 1.0) * mix(1.0, dirShadowVis, 0.68) - celThresh;
+        float scaled  = clamp(wrapNDL, 0.0, 1.0) * celBands;
+        float bandF   = smoothstep(0.5 - celSmooth * celBands, 0.5 + celSmooth * celBands, fract(scaled));
+        float ramp    = clamp((floor(scaled) + bandF) / celBands, 0.0, 1.0);
+        vec3 coolShad = Albedo * shadowTint * mix(0.74, 1.0, ssao);
+        vec3 warmLit  = Albedo * mix(vec3(1.04, 1.01, 0.93), ubo.lightColor, 0.45) * clamp(ubo.lightIntensity * 0.52, 0.5, 1.65);
+        vec3 rimGlow  = rimColor * pow(1.0 - NdotV, rimPower) * rimStrength * 0.85;
+        color = mix(coolShad, warmLit, ramp) * (1.0 + paintNoise * 0.45) + rimGlow + emissive;
+    } else if (shaderPreset == 4) {
+        // --- STYLE 4: RETRO PS1 (Ordered 4x4 Bayer Dither + Quantized Color & Faceted Light) ---
+        const float bayer4[16] = float[](
+             0.0/16.0,  8.0/16.0,  2.0/16.0, 10.0/16.0,
+            12.0/16.0,  4.0/16.0, 14.0/16.0,  6.0/16.0,
+             3.0/16.0, 11.0/16.0,  1.0/16.0,  9.0/16.0,
+            15.0/16.0,  7.0/16.0, 13.0/16.0,  5.0/16.0
+        );
+        ivec2 px = ivec2(gl_FragCoord.xy) & 3;
+        float dither = bayer4[px.y * 4 + px.x] - 0.5;
+        float qLight = floor(clamp(NdotL * dirShadowVis, 0.0, 1.0) * celBands + 0.5 + dither * 0.35) / celBands;
+        vec3 retroCol = mix(Albedo * shadowTint * 0.72, Albedo * clamp(ubo.lightIntensity * 0.58, 0.5, 1.6), qLight) + emissive;
+        float colorLevels = 20.0;
+        color = floor(max(retroCol, vec3(0.0)) * colorLevels + dither * 0.65) / colorLevels;
+    } else if (rimStrength > 0.001) {
+        // --- STYLE 0: REALISTIC AAA PBR + Optional Stylized Rim Accent (e.g. Dark Fantasy) ---
+        color += rimColor * pow(1.0 - NdotV, rimPower) * rimStrength;
+    }
+
+    // [FIX-46] Shimmer-Free Distance-Adaptive Depth + Normal Edge Outline Pass (Roberts Cross)
+    if (outlineWidth > 0.01 && ubo.screenDimensions.x > 1.0 && ubo.screenDimensions.y > 1.0) {
+        // Gentle distance scaling so far silhouettes stay crisp instead of blobbing black
+        float distFade = clamp(6.0 / max(viewDepth, 1.5), 0.35, 1.0);
+        vec2 texel = (outlineWidth * distFade) / ubo.screenDimensions;
+
+        vec3 nTL = texture(samplerNormal, inUV + vec2(-texel.x, -texel.y)).xyz;
+        vec3 nTR = texture(samplerNormal, inUV + vec2( texel.x, -texel.y)).xyz;
+        vec3 nBL = texture(samplerNormal, inUV + vec2(-texel.x,  texel.y)).xyz;
+        vec3 nBR = texture(samplerNormal, inUV + vec2( texel.x,  texel.y)).xyz;
+        vec3 dN1 = nTR - nBL;
+        vec3 dN2 = nTL - nBR;
+        float normalEdge = sqrt(dot(dN1, dN1) + dot(dN2, dN2));
+
+        float dTL = length(texture(samplerPosition, inUV + vec2(-texel.x, -texel.y)).xyz - ubo.viewPos);
+        float dTR = length(texture(samplerPosition, inUV + vec2( texel.x, -texel.y)).xyz - ubo.viewPos);
+        float dBL = length(texture(samplerPosition, inUV + vec2(-texel.x,  texel.y)).xyz - ubo.viewPos);
+        float dBR = length(texture(samplerPosition, inUV + vec2( texel.x,  texel.y)).xyz - ubo.viewPos);
+        float depthEdge = sqrt((dTR - dBL) * (dTR - dBL) + (dTL - dBR) * (dTL - dBR)) / max(viewDepth * 0.14, 0.25);
+
+        float edgeMask = max(smoothstep(0.42, 0.82, normalEdge), smoothstep(0.55, 1.15, depthEdge));
+        color = mix(color, outlineColor, clamp(edgeMask * 0.92, 0.0, 0.95));
+    }
+
+    // [FIX-46] Final LookDev Saturation & Contrast Color Grade (identity when sat=1.0, contrast=1.0)
+    if (abs(colorSaturation - 1.0) > 0.005 || abs(colorContrast - 1.0) > 0.005) {
+        float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        color = mix(vec3(luma), color, colorSaturation);
+        color = max((color - vec3(0.18)) * colorContrast + vec3(0.18), vec3(0.0));
+    }
 
     // [PHASE B - v0.4.2] Optional Exponential Distance Fog
     if (atmo.fogColorAndEnabled.w > 0.5) {
