@@ -4476,6 +4476,11 @@ void EditorUI::RenderFolderBrowserModal() {
         if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
         if (skImp.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skImp.autoPartitionRootIdx;
         if (skImp.autoFitMeshActorIdx  >= 0) pendingSkeletonActions.autoFitMeshActorIdx  = skImp.autoFitMeshActorIdx;
+        // [FIX-51] Sync selection when user drops an actor from Hierarchy onto Skeleton & Import Studio
+        if (skImp.selectActorIndex >= 0 && skImp.selectActorIndex < static_cast<int>(gameObjects.size())) {
+            selectedIndex = skImp.selectActorIndex;
+            selectedIndices = { selectedIndex };
+        }
         if (!skImp.requestImportPaths.empty()) {
             if (skImp.enableAutoBoneForImport) settings.autoBoneOnImport = true;
             for (const auto& p : skImp.requestImportPaths) pendingImportPaths.push_back(p);
@@ -4635,6 +4640,11 @@ void EditorUI::RenderFolderBrowserModal() {
                     if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
                     if (skImp.autoPartitionRootIdx >= 0) pendingSkeletonActions.autoPartitionRootIdx = skImp.autoPartitionRootIdx;
                     if (skImp.autoFitMeshActorIdx  >= 0) pendingSkeletonActions.autoFitMeshActorIdx  = skImp.autoFitMeshActorIdx;
+                    // [FIX-51] Sync selection when user drops an actor from Hierarchy onto Character & Animation Studio
+                    if (skImp.selectActorIndex >= 0 && skImp.selectActorIndex < static_cast<int>(gameObjects.size())) {
+                        selectedIndex = skImp.selectActorIndex;
+                        selectedIndices = { selectedIndex };
+                    }
                     if (!skImp.requestImportPaths.empty()) {
                         if (skImp.enableAutoBoneForImport) settings.autoBoneOnImport = true;
                         for (const auto& p : skImp.requestImportPaths) pendingImportPaths.push_back(p);

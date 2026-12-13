@@ -814,10 +814,17 @@ struct GameObject {
 
     // [FIX-45] Per-SubMesh Visibility (1=visible, 0=hidden) & Per-SubMesh Material Override (-1=use mesh default)
     std::vector<uint8_t> subMeshVisible;
+    std::vector<uint8_t> subMeshRemoved; // [FIX-51] Per-actor non-destructive SubMesh removal (undoable + restorable!)
     std::vector<int>     subMeshMaterialOverride;
 
     bool isSubMeshVisible(size_t subIdx) const {
         return (subIdx < subMeshVisible.size()) ? (subMeshVisible[subIdx] != 0) : true;
+    }
+    bool isSubMeshRemoved(size_t subIdx) const {
+        return (subIdx < subMeshRemoved.size()) ? (subMeshRemoved[subIdx] != 0) : false;
+    }
+    bool isSubMeshRenderable(size_t subIdx) const {
+        return isSubMeshVisible(subIdx) && !isSubMeshRemoved(subIdx);
     }
     void setSubMeshVisible(size_t subIdx, size_t totalSubMeshes, bool vis) {
         if (subMeshVisible.size() < totalSubMeshes) {
@@ -826,6 +833,32 @@ struct GameObject {
         if (subIdx < subMeshVisible.size()) {
             subMeshVisible[subIdx] = vis ? 1u : 0u;
         }
+    }
+    void setSubMeshRemoved(size_t subIdx, size_t totalSubMeshes, bool rem) {
+        if (subMeshRemoved.size() < totalSubMeshes) {
+            subMeshRemoved.resize(totalSubMeshes, 0u);
+        }
+        if (subIdx < subMeshRemoved.size()) {
+            subMeshRemoved[subIdx] = rem ? 1u : 0u;
+        }
+    }
+    bool hasAnyRemovedSubMesh(size_t totalSubMeshes) const {
+        const size_t n = (totalSubMeshes < subMeshRemoved.size()) ? totalSubMeshes : subMeshRemoved.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (subMeshRemoved[i] != 0u) return true;
+        }
+        return false;
+    }
+    size_t countRemovedSubMeshes(size_t totalSubMeshes) const {
+        size_t cnt = 0;
+        const size_t n = (totalSubMeshes < subMeshRemoved.size()) ? totalSubMeshes : subMeshRemoved.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (subMeshRemoved[i] != 0u) ++cnt;
+        }
+        return cnt;
+    }
+    void restoreAllRemovedSubMeshes() {
+        subMeshRemoved.clear();
     }
     bool hasAnyHiddenSubMesh(size_t totalSubMeshes) const {
         const size_t n = (totalSubMeshes < subMeshVisible.size()) ? totalSubMeshes : subMeshVisible.size();

@@ -433,6 +433,33 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
             ImGui::Separator();
 
+            // [FIX-51] Drop target banner to quickly Unparent any dragged bone (make Root)
+            if (activeRootIdx >= 0 && !m_stress150Bones) {
+                const ImGuiPayload* dragPay = ImGui::GetDragDropPayload();
+                const bool draggingBone = (dragPay && dragPay->IsDataType("COGENT_STUDIO_BONE"));
+                ImGui::PushStyleColor(ImGuiCol_Button, draggingBone ? C::GoldSubtle : C::SurfaceL2);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, C::GoldSubtle);
+                ImGui::PushStyleColor(ImGuiCol_Text, draggingBone ? C::GoldHover : C::TextMuted);
+                ImGui::Button("Drop Bone Here to Unparent (Root)##StudioUnparentDrop", ImVec2(-FLT_MIN, 20.0f));
+                ImGui::PopStyleColor(3);
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* pay = ImGui::AcceptDragDropPayload("COGENT_STUDIO_BONE")) {
+                        int dragBoneIdx = *static_cast<const int*>(pay->Data);
+                        auto& rootObj = gameObjects[activeRootIdx];
+                        if (dragBoneIdx >= 0 && dragBoneIdx < static_cast<int>(rootObj.skeleton.bones.size())) {
+                            std::string bName = rootObj.skeleton.bones[dragBoneIdx].name;
+                            if (Cogent::Animation::SkeletonSystem::UnparentBone(rootObj.skeleton, dragBoneIdx)) {
+                                if (onToast) onToast("Bone Unparented", "Made '" + bName + "' a Root bone (world pose preserved)", 0);
+                            } else if (onToast) {
+                                onToast("Unparent Skipped", "'" + bName + "' is already a Root bone", 2);
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            }
+
             std::string q = LowerStr(m_boneSearch);
             ImGui::BeginChild("##BoneTreeScroll", ImVec2(0.0f, 0.0f), false);
             for (int i = 0; i < static_cast<int>(bones.size()); ++i) {
@@ -481,6 +508,41 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                     m_selectedBoneIdx = i;
                     if (activeRootIdx >= 0 && i < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
                         gameObjects[activeRootIdx].skeleton.selectedBoneIdx = i;
+                    }
+                }
+                // [FIX-51] Bone Drag-and-Drop Reparent & RMB Unparent inside Studio Skeleton Hierarchy
+                if (activeRootIdx >= 0 && !m_stress150Bones && i < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
+                    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                        ImGui::SetDragDropPayload("COGENT_STUDIO_BONE", &i, sizeof(int));
+                        ImGui::TextColored(C::GoldHover, "Reparent Bone: %s", b.name.c_str());
+                        ImGui::EndDragDropSource();
+                    }
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* pay = ImGui::AcceptDragDropPayload("COGENT_STUDIO_BONE")) {
+                            int dragBoneIdx = *static_cast<const int*>(pay->Data);
+                            auto& rootObj = gameObjects[activeRootIdx];
+                            if (dragBoneIdx >= 0 && dragBoneIdx < static_cast<int>(rootObj.skeleton.bones.size())) {
+                                std::string childName = rootObj.skeleton.bones[dragBoneIdx].name;
+                                if (Cogent::Animation::SkeletonSystem::ReparentBone(rootObj.skeleton, dragBoneIdx, i)) {
+                                    if (onToast) onToast("Bone Reparented", "Attached '" + childName + "' -> '" + b.name + "'", 0);
+                                } else if (onToast) {
+                                    onToast("Reparent Blocked", "Cannot parent '" + childName + "' under itself or a descendant", 2);
+                                }
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+                    if (ImGui::BeginPopupContextItem("##StudioBoneCtx")) {
+                        ImGui::TextColored(C::GoldHover, "Bone: %s", b.name.c_str());
+                        ImGui::Separator();
+                        bool isRootBone = (b.parentIdx < 0);
+                        if (ImGui::MenuItem("Unparent Bone (Make Root)", nullptr, false, !isRootBone)) {
+                            auto& rootObj = gameObjects[activeRootIdx];
+                            if (Cogent::Animation::SkeletonSystem::UnparentBone(rootObj.skeleton, i)) {
+                                if (onToast) onToast("Bone Unparented", "Made '" + b.name + "' a Root bone", 0);
+                            }
+                        }
+                        ImGui::EndPopup();
                     }
                 }
                 ImGui::PopClipRect();
@@ -977,11 +1039,46 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         drawAxis({ 0, 1, 0 }, C::Success,  "Y");
         drawAxis({ 0, 0, 1 }, C::InfoCyan, "Z");
 
+        // [FIX-51] Visual Drop Hint Overlay when dragging an Actor from Scene Hierarchy!
+        if (const ImGuiPayload* activePay = ImGui::GetDragDropPayload()) {
+            if (activePay->IsDataType("COGENT_HIERARCHY_ACTOR")) {
+                dl->AddRectFilled(vMin, vMax, C::ToU32(C::Hex(0xD4AF37, 0.14f)));
+                dl->AddRect(ImVec2(vMin.x + 6.0f, vMin.y + 6.0f), ImVec2(vMax.x - 6.0f, vMax.y - 6.0f),
+                    C::ToU32(C::GoldPrimary), 6.0f, 0, 2.0f);
+                const char* hint = "Drop Actor Here to Attach & Inspect Rig";
+                ImVec2 ts = ImGui::CalcTextSize(hint);
+                ImVec2 cPos((vMin.x + vMax.x - ts.x) * 0.5f, (vMin.y + vMax.y - ts.y) * 0.5f);
+                dl->AddRectFilled(ImVec2(cPos.x - 12.0f, cPos.y - 6.0f), ImVec2(cPos.x + ts.x + 12.0f, cPos.y + ts.y + 6.0f),
+                    C::ToU32(C::Hex(0x0B0C0E, 0.88f)), 5.0f);
+                dl->AddText(cPos, C::ToU32(C::GoldHover), hint);
+            }
+        }
+
         ImGui::SetCursorScreenPos(vMin);
         ImGui::Dummy(ImVec2(1.0f, 1.0f));
         dl->PopClipRect();
     }
     ImGui::EndChild();
+    // [FIX-51] Accept Scene Hierarchy Actor Drop directly onto Studio Viewport to auto-attach rig & focus!
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* pay = ImGui::AcceptDragDropPayload("COGENT_HIERARCHY_ACTOR")) {
+            int droppedIdx = *static_cast<const int*>(pay->Data);
+            if (droppedIdx >= 0 && droppedIdx < static_cast<int>(gameObjects.size())) {
+                auto& dropObj = gameObjects[droppedIdx];
+                bool hadRig = dropObj.skeleton.enabled && !dropObj.skeleton.bones.empty();
+                int boneCnt = hadRig ? static_cast<int>(dropObj.skeleton.bones.size())
+                                     : Cogent::Animation::SkeletonSystem::AttachRigFromMesh(dropObj, sceneMeshes);
+                actions.selectActorIndex = droppedIdx;
+                m_inspectedAssetName = dropObj.name;
+                m_lastAutoFrameId = -1; // Re-frame Studio camera on dropped model
+                if (onToast) {
+                    onToast(hadRig ? "Actor Focused in Studio" : "Rig Attached from Hierarchy",
+                        dropObj.name + " (" + std::to_string(boneCnt) + " bones)", 0);
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
     ImGui::PopStyleColor();
 
     ImGui::SameLine(0.0f, 0.0f);
@@ -1330,6 +1427,21 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 }
                 if (UI::SecondaryButton("Reset Bone Transform", ImVec2(-FLT_MIN, 22.0f))) {
                     m_boneRotOffset[0] = m_boneRotOffset[1] = m_boneRotOffset[2] = 0.0f;
+                }
+                // [FIX-51] One-click Unparent Selected Bone (Make Root, preserves world pose)
+                if (activeRootIdx >= 0 && !m_stress150Bones &&
+                    m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(gameObjects[activeRootIdx].skeleton.bones.size())) {
+                    auto& selBone = gameObjects[activeRootIdx].skeleton.bones[m_selectedBoneIdx];
+                    bool isRoot = (selBone.parentBoneIndex < 0);
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    ImGui::BeginDisabled(isRoot);
+                    if (UI::OutlineButton("Unparent Selected Bone (Make Root)", ImVec2(-FLT_MIN, 22.0f), false)) {
+                        std::string bName = selBone.name;
+                        if (Cogent::Animation::SkeletonSystem::UnparentBone(gameObjects[activeRootIdx].skeleton, m_selectedBoneIdx)) {
+                            if (onToast) onToast("Bone Unparented", "Made '" + bName + "' a Root bone", 0);
+                        }
+                    }
+                    ImGui::EndDisabled();
                 }
             }
             UI::StudioGroupEnd();

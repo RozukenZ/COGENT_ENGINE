@@ -477,8 +477,10 @@ void ModelPreviewPass::record(
         const auto& subs = mdl.getSubMeshes();
         if (!subs.empty()) {
             for (size_t si = 0; si < subs.size(); ++si) {
-                // Respect Fix-45 per-SubMesh visibility toggle!
-                if (si < targetActor->subMeshVisible.size() && !targetActor->subMeshVisible[si]) continue;
+                // [OLD CODE - Fix-45 only checked subMeshVisible]
+                // if (si < targetActor->subMeshVisible.size() && !targetActor->subMeshVisible[si]) continue;
+                // [FIX-51] Respect BOTH per-SubMesh visibility AND per-instance SubMesh removal!
+                if (!targetActor->isSubMeshRenderable(si)) continue;
 
                 const auto& sm = subs[si];
                 uint32_t matId = sm.materialID;

@@ -240,6 +240,13 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
             camera.position = pos - camera.front * 6.0f + glm::vec3(0.0f, 0.0f, 1.5f);
         }
 
+        // [FIX-51] Drag source so any Hierarchy actor can be dragged directly into Skeleton & Import Studio to rig!
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            ImGui::SetDragDropPayload("COGENT_HIERARCHY_ACTOR", &index, sizeof(int));
+            ImGui::TextColored(C::GoldHover, "%s  %s (Drop in Rig Studio)", ActorTypeIcon(obj), obj.name.c_str());
+            ImGui::EndDragDropSource();
+        }
+
         // Inline Eye Visibility Toggle aligned right
         ImGui::SameLine(std::max(120.0f, availW - 22.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
@@ -275,6 +282,48 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
                     sceneDirty = true;
                 }
             }
+            if (hasSubMeshes && obj.hasAnyRemovedSubMesh(modelPtr->getSubMeshes().size())) {
+                char restLbl[80];
+                snprintf(restLbl, sizeof(restLbl), "Restore Removed SubMeshes (%zu)", obj.countRemovedSubMeshes(modelPtr->getSubMeshes().size()));
+                if (ImGui::MenuItem(restLbl)) {
+                    PushUndoState(objects);
+                    obj.restoreAllRemovedSubMeshes();
+                    sceneDirty = true;
+                    PushToast("SubMeshes Restored", obj.name, 0);
+                }
+            }
+            if (obj.meshID >= 0 || obj.skeleton.enabled) {
+                ImGui::Separator();
+                if (ImGui::MenuItem("Send to Rig & Animation Studio")) {
+                    selectedIndex          = index;
+                    selectedIndices        = { index };
+                    selectedSubMeshActorId = -1;
+                    selectedSubMeshIndex   = -1;
+                    selectedBoneActorId    = -1;
+                    selectedBoneIndex      = -1;
+                    if (!obj.skeleton.enabled || obj.skeleton.bones.empty()) {
+                        int bCnt = Cogent::Animation::SkeletonSystem::AttachRigFromMesh(obj, sceneMeshes);
+                        PushToast("Rig Attached", obj.name + " (" + std::to_string(bCnt) + " bones)", 0);
+                        sceneDirty = true;
+                    }
+                    settings.panelCharacterStudio = true;
+                    characterStudioTab = 0;
+                    ImGui::SetWindowFocus("Character & Animation Studio");
+                }
+            }
+            if (obj.meshID >= 0) {
+                if (ImGui::MenuItem("Remove Mesh Component")) {
+                    PushUndoState(objects);
+                    obj.meshID = MESH_EMPTY;
+                    obj.meshAssetPath.clear();
+                    obj.subMeshVisible.clear();
+                    obj.subMeshRemoved.clear();
+                    obj.subMeshMaterialOverride.clear();
+                    if (selectedSubMeshActorId == obj.id) { selectedSubMeshActorId = -1; selectedSubMeshIndex = -1; }
+                    sceneDirty = true;
+                    PushToast("Mesh Removed", obj.name + " (Ctrl+Z to undo)", 0);
+                }
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Delete (Del)")) {
                 pendingHierarchyDeleteIndex = index;
@@ -284,17 +333,23 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
     }
 
     if (opened && hasExpandable) {
-        // [FIX-45] 1. Unity-Style Sub-Group: Meshes & Materials (Face, Hair, Body, Skirt, etc.)
+        // [FIX-45 / FIX-51] 1. Unity-Style Sub-Group: Meshes & Materials (respects non-destructive Remove SubMesh Part!)
         if (hasSubMeshes) {
             const auto& subs = modelPtr->getSubMeshes();
+            const size_t remCnt = obj.countRemovedSubMeshes(subs.size());
             char meshGrpLbl[96];
-            snprintf(meshGrpLbl, sizeof(meshGrpLbl), "%s  Meshes & Materials (%zu)##MeshGrp", Icons::Cube, subs.size());
+            if (remCnt > 0) {
+                snprintf(meshGrpLbl, sizeof(meshGrpLbl), "%s  Meshes & Materials (%zu/%zu)##MeshGrp", Icons::Cube, subs.size() - remCnt, subs.size());
+            } else {
+                snprintf(meshGrpLbl, sizeof(meshGrpLbl), "%s  Meshes & Materials (%zu)##MeshGrp", Icons::Cube, subs.size());
+            }
             ImGuiTreeNodeFlags grpFlags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen;
             ImGui::PushStyleColor(ImGuiCol_Text, C::GoldHover);
             bool meshGrpOpen = ImGui::TreeNodeEx(meshGrpLbl, grpFlags);
             ImGui::PopStyleColor();
             if (meshGrpOpen) {
                 for (size_t si = 0; si < subs.size(); ++si) {
+                    if (obj.isSubMeshRemoved(si)) continue; // [FIX-51] Removed parts hidden from tree & renderer (restorable!)
                     const auto& sub = subs[si];
                     ImGui::PushID(static_cast<int>(10000 + si));
                     const bool smVis = obj.isSubMeshVisible(si);
@@ -352,6 +407,17 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
                         if (ImGui::MenuItem("Show All Parts")) {
                             obj.subMeshVisible.assign(subs.size(), 1u);
                             sceneDirty = true;
+                        }
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Remove SubMesh Part")) {
+                            PushUndoState(objects);
+                            obj.setSubMeshRemoved(si, subs.size(), true);
+                            if (selectedSubMeshActorId == obj.id && selectedSubMeshIndex == static_cast<int>(si)) {
+                                selectedSubMeshActorId = -1;
+                                selectedSubMeshIndex   = -1;
+                            }
+                            sceneDirty = true;
+                            PushToast("SubMesh Removed", partName + " removed (Restore via Actor RMB / Inspector)", 0);
                         }
                         ImGui::EndPopup();
                     }
@@ -434,6 +500,15 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
                             }
                             ImGui::EndMenu();
                         }
+                        ImGui::Separator();
+                        bool canUnparent = (obj.skeleton.bones[static_cast<size_t>(bi)].parentBoneIndex >= 0);
+                        if (ImGui::MenuItem("Unparent Bone (Make Root)", nullptr, false, canUnparent)) {
+                            PushUndoState(objects);
+                            if (Cogent::Animation::SkeletonSystem::UnparentBone(obj.skeleton, bi)) {
+                                sceneDirty = true;
+                                PushToast("Bone Unparented", obj.skeleton.bones[static_cast<size_t>(bi)].name + " is now a root bone", 0);
+                            }
+                        }
                         ImGui::EndPopup();
                     }
                 };
@@ -499,6 +574,30 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
                             selectedBoneIndex            = bi;
                             selectedSubMeshActorId       = -1;
                             selectedSubMeshIndex         = -1;
+                        }
+                        // [FIX-51] Drag-and-Drop Reparent Bone inside Hierarchy Skeleton Armature (anti-cycle safe!)
+                        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                            int payload[2] = { obj.id, bi };
+                            ImGui::SetDragDropPayload("COGENT_HIER_BONE", payload, sizeof(payload));
+                            ImGui::Text("Reparent Bone: %s", b.name.c_str());
+                            ImGui::EndDragDropSource();
+                        }
+                        if (ImGui::BeginDragDropTarget()) {
+                            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("COGENT_HIER_BONE")) {
+                                const int* data = reinterpret_cast<const int*>(pl->Data);
+                                if (data[0] == obj.id && data[1] != bi) {
+                                    if (Cogent::Animation::SkeletonSystem::IsBoneDescendant(obj.skeleton, bi, data[1])) {
+                                        PushToast("Reparent Blocked", "Cannot parent a bone underneath its own descendant!", 2);
+                                    } else {
+                                        PushUndoState(objects);
+                                        if (Cogent::Animation::SkeletonSystem::ReparentBone(obj.skeleton, data[1], bi)) {
+                                            sceneDirty = true;
+                                            PushToast("Bone Reparented", obj.skeleton.bones[static_cast<size_t>(data[1])].name + " -> " + b.name, 0);
+                                        }
+                                    }
+                                }
+                            }
+                            ImGui::EndDragDropTarget();
                         }
                         drawBoneContextMenu(bi);
 

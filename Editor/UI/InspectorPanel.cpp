@@ -466,6 +466,14 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         curObj.subMeshVisible.assign(subs.size(), 1u);
                         sceneDirty = true;
                     }
+                    if (Cogent::UI::SecondaryButton("Remove SubMesh Part", ImVec2(-FLT_MIN, 22.0f))) {
+                        PushUndoState(gameObjects);
+                        curObj.setSubMeshRemoved(si, subs.size(), true);
+                        selectedSubMeshActorId = -1;
+                        selectedSubMeshIndex   = -1;
+                        sceneDirty = true;
+                        PushToast("SubMesh Removed", partName + " removed (Restore from Mesh Renderer)", 0);
+                    }
                     if (Cogent::UI::SecondaryButton("Back to Full Actor", ImVec2(-FLT_MIN, 22.0f))) {
                         selectedSubMeshActorId = -1;
                         selectedSubMeshIndex   = -1;
@@ -520,6 +528,15 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         curObj.skeleton, selectedBoneIndex, sb.physicsTag);
                     PushToast("Physics Chain", "Applied tag to " + std::to_string(cnt) + " bones", 0);
                 }
+                ImGui::BeginDisabled(sb.parentBoneIndex < 0);
+                if (Cogent::UI::SecondaryButton("Unparent Bone (Make Root)", ImVec2(-FLT_MIN, 22.0f))) {
+                    PushUndoState(gameObjects);
+                    if (Cogent::Animation::SkeletonSystem::UnparentBone(curObj.skeleton, selectedBoneIndex)) {
+                        sceneDirty = true;
+                        PushToast("Bone Unparented", sb.name + " is now a root bone", 0);
+                    }
+                }
+                ImGui::EndDisabled();
             }
             Cogent::UI::ComponentCardEnd();
         }
@@ -662,6 +679,29 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                             }
                         }
                     }
+                    if (curObj.hasAnyRemovedSubMesh(subs.size())) {
+                        char restBtn[80];
+                        snprintf(restBtn, sizeof(restBtn), "Restore All Removed SubMeshes (%zu)", curObj.countRemovedSubMeshes(subs.size()));
+                        if (Cogent::UI::OutlineButton(restBtn, ImVec2(-FLT_MIN, 22.0f), true)) {
+                            PushUndoState(gameObjects);
+                            curObj.restoreAllRemovedSubMeshes();
+                            sceneDirty = true;
+                            PushToast("SubMeshes Restored", curObj.name, 0);
+                        }
+                    }
+                }
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                if (Cogent::UI::SecondaryButton("Remove Mesh Component", ImVec2(-FLT_MIN, 22.0f))) {
+                    PushUndoState(gameObjects);
+                    curObj.meshID = MESH_EMPTY;
+                    curObj.meshAssetPath.clear();
+                    curObj.subMeshVisible.clear();
+                    curObj.subMeshRemoved.clear();
+                    curObj.subMeshMaterialOverride.clear();
+                    selectedSubMeshActorId = -1;
+                    selectedSubMeshIndex   = -1;
+                    sceneDirty = true;
+                    PushToast("Mesh Removed", curObj.name + " (Ctrl+Z to undo)", 0);
                 }
             }
             Cogent::UI::ComponentCardEnd();
@@ -1404,6 +1444,7 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     curObj.vfx.burstRequested = true;
                 }
                 if (compItem("Humanoid / Lifeform Skeleton")) {
+                    /* [OLD CODE - Fix-45 built generic procedural rig without checking native mesh bones or volumetric auto-fit]
                     curObj.skeleton.enabled = true;
                     curObj.skeleton.archetype = RigArchetype::Humanoid;
                     curObj.skeleton.heightMeters = std::clamp(curObj.aabbMax.z - curObj.aabbMin.z, 0.8f, 3.5f);
@@ -1411,6 +1452,12 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     settings.showSkeletonOverlay = true;
                     Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
                     pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                    */
+                    // [FIX-51] Smart Direct Rigging from Hierarchy: extracts native FBX/glTF bones OR volumetric auto-fit to mesh!
+                    int bCnt = Cogent::Animation::SkeletonSystem::AttachRigFromMesh(curObj, sceneMeshes);
+                    settings.showSkeletonOverlay = true;
+                    pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
+                    PushToast("Skeleton Rig Attached", curObj.name + " (" + std::to_string(bCnt) + " bones fitted)", 0);
                 }
                 if (compItem("SpringBone Hair / Cloth Wind")) {
                     curObj.springBone.enabled = true;

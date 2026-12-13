@@ -124,6 +124,12 @@ public:
     // [FIX-42] Restores a rigged actor cleanly back to its exact T/A-Pose Bind Pose (Identity skin matrices)
     static void ResetToBindPose(GameObject& actor);
 
+    // [FIX-51] Bone Hierarchy Editing (Unparent & Anti-Cycle Reparent) + Direct Rigging from Scene Hierarchy
+    static bool IsBoneDescendant(const SkeletonRootComponent& skel, int candidateDescendant, int ancestorIdx);
+    static bool UnparentBone(SkeletonRootComponent& skel, int boneIdx);
+    static bool ReparentBone(SkeletonRootComponent& skel, int childBoneIdx, int newParentBoneIdx);
+    static int  AttachRigFromMesh(GameObject& actor, const std::vector<Model>* sceneMeshes);
+
     // Smart Root Auto-Partition: reads child actors of rootIdx (by name heuristics or vertical/lateral bounds),
     // classifies important body parts (Head, Torso, Arms, Legs, Feet, Hair, Cloth), binds bones, and auto-attaches
     // FootContactComponent (feet) + SpringBoneComponent (hair/cloth/tail)!

@@ -2319,6 +2319,83 @@ void SkeletonSystem::ResetToBindPose(GameObject& actor) {
 }
 
 // ============================================================================
+// [FIX-51] BONE UNPARENT / ANTI-CYCLE REPARENT & DIRECT RIGGING FROM HIERARCHY
+// ============================================================================
+bool SkeletonSystem::IsBoneDescendant(const SkeletonRootComponent& skel, int candidateDescendant, int ancestorIdx) {
+    const int n = static_cast<int>(skel.bones.size());
+    if (candidateDescendant < 0 || candidateDescendant >= n || ancestorIdx < 0 || ancestorIdx >= n) return false;
+    if (candidateDescendant == ancestorIdx) return true;
+    int cur = skel.bones[static_cast<size_t>(candidateDescendant)].parentBoneIndex;
+    int guard = 0;
+    while (cur >= 0 && cur < n && guard < n) {
+        if (cur == ancestorIdx) return true;
+        cur = skel.bones[static_cast<size_t>(cur)].parentBoneIndex;
+        ++guard;
+    }
+    return false;
+}
+
+bool SkeletonSystem::UnparentBone(SkeletonRootComponent& skel, int boneIdx) {
+    const int n = static_cast<int>(skel.bones.size());
+    if (boneIdx < 0 || boneIdx >= n) return false;
+    auto& b = skel.bones[static_cast<size_t>(boneIdx)];
+    if (b.parentBoneIndex < 0) return false; // Already a root bone!
+    // Preserve exact world-space bind transform & rest position so mesh geometry NEVER shifts!
+    b.parentBoneIndex = -1;
+    b.localRestPos    = glm::vec3(b.bindWorldMatrix[3]);
+    b.physInitialized = false;
+    return true;
+}
+
+bool SkeletonSystem::ReparentBone(SkeletonRootComponent& skel, int childBoneIdx, int newParentBoneIdx) {
+    const int n = static_cast<int>(skel.bones.size());
+    if (childBoneIdx < 0 || childBoneIdx >= n) return false;
+    if (newParentBoneIdx < 0) {
+        return UnparentBone(skel, childBoneIdx);
+    }
+    if (newParentBoneIdx >= n || childBoneIdx == newParentBoneIdx) return false;
+    // Anti-cycle guard: refuse to parent an ancestor underneath its own descendant!
+    if (IsBoneDescendant(skel, newParentBoneIdx, childBoneIdx)) return false;
+
+    auto& child = skel.bones[static_cast<size_t>(childBoneIdx)];
+    if (child.parentBoneIndex == newParentBoneIdx) return false;
+    // bindWorldMatrix & inverseBindMatrix stay invariant in model space; FK computes relative local dynamically!
+    child.parentBoneIndex = newParentBoneIdx;
+    child.localRestPos    = glm::vec3(child.bindWorldMatrix[3]);
+    child.physInitialized = false;
+    return true;
+}
+
+int SkeletonSystem::AttachRigFromMesh(GameObject& actor, const std::vector<Model>* sceneMeshes) {
+    auto& skel = actor.skeleton;
+    skel.enabled          = true;
+    skel.archetype        = RigArchetype::Humanoid;
+    skel.showSkeletonInVP = true;
+
+    const Model* mdl = (sceneMeshes && actor.meshID >= 0 && actor.meshID < static_cast<int>(sceneMeshes->size()))
+        ? &(*sceneMeshes)[static_cast<size_t>(actor.meshID)] : nullptr;
+
+    // Priority #1: Extract exact native FBX/glTF skeleton joints if mesh carries importedBones!
+    if (mdl && mdl->hasImportedBones() && BuildFromImportedBones(skel, mdl->getImportedBones())) {
+        ResetToBindPose(actor);
+        return static_cast<int>(skel.bones.size());
+    }
+    // Priority #2: Volumetric silhouette Auto-Fit Rig directly onto actual mesh vertices!
+    if (mdl && !mdl->getVertices().empty() &&
+        FitHumanoidRigToMesh(skel, mdl->getVertices(), mdl->getLocalAabbMin(), mdl->getLocalAabbMax())) {
+        AutoMapHumanoidAvatar(skel);
+        ResetToBindPose(actor);
+        return static_cast<int>(skel.bones.size());
+    }
+    // Priority #3: Canonical procedural Humanoid rig matched to actor AABB height!
+    skel.heightMeters = std::clamp(actor.aabbMax.z - actor.aabbMin.z, 0.8f, 3.5f);
+    BuildBoneHierarchy(skel);
+    AutoMapHumanoidAvatar(skel);
+    ResetToBindPose(actor);
+    return static_cast<int>(skel.bones.size());
+}
+
+// ============================================================================
 // [FIX-44] PER-BONE PHYSICS TAGGING, AUTO-TAGGER & 120 Hz VRM SPRINGBONE / XPBD SOLVER
 // ============================================================================
 void SkeletonSystem::ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysicsTag tag) {

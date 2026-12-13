@@ -808,6 +808,125 @@ void CogentEngine::initResources() {
                 openReqOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f49Buf));
         }
+
+        // [FIX-51] Targeted Self-Test: Bone Unparent/Reparent (Anti-Cycle), Per-Instance SubMesh Removal, & Hierarchy AttachRigFromMesh
+        {
+            // 1. Bone Unparent & Reparent (including anti-cycle guard)
+            GameObject rigObj{};
+            rigObj.id = 999951;
+            rigObj.name = "Fix51_RigProbe";
+            rigObj.meshID = (!meshes.empty()) ? 0 : -1;
+            rigObj.model = glm::mat4(1.0f);
+            int attachedBones = Cogent::Animation::SkeletonSystem::AttachRigFromMesh(rigObj, &meshes);
+            bool attachOk = (attachedBones > 0 && rigObj.skeleton.enabled &&
+                             static_cast<int>(rigObj.skeleton.bones.size()) == attachedBones);
+
+            bool unparentOk = false;
+            bool reparentOk = false;
+            bool cycleBlocked = false;
+            float unparentPosErr = 999.0f;
+
+            if (attachOk && rigObj.skeleton.bones.size() >= 4) {
+                // Find a non-root bone that has both a parent AND at least one child
+                int targetBone = -1;
+                int childOfTarget = -1;
+                int origParent = -1;
+                for (int bi = 0; bi < static_cast<int>(rigObj.skeleton.bones.size()); ++bi) {
+                    if (rigObj.skeleton.bones[bi].parentBoneIndex >= 0) {
+                        for (int ci = 0; ci < static_cast<int>(rigObj.skeleton.bones.size()); ++ci) {
+                            if (rigObj.skeleton.bones[ci].parentBoneIndex == bi) {
+                                targetBone = bi;
+                                origParent = rigObj.skeleton.bones[bi].parentBoneIndex;
+                                childOfTarget = ci;
+                                break;
+                            }
+                        }
+                        if (targetBone >= 0) break;
+                    }
+                }
+                if (targetBone >= 0 && childOfTarget >= 0 && origParent >= 0) {
+                    glm::vec3 worldBefore = glm::vec3(rigObj.skeleton.bones[targetBone].bindWorldMatrix[3]);
+                    bool didUnparent = Cogent::Animation::SkeletonSystem::UnparentBone(rigObj.skeleton, targetBone);
+                    glm::vec3 worldAfter = glm::vec3(rigObj.skeleton.bones[targetBone].bindWorldMatrix[3]);
+                    unparentPosErr = glm::length(worldAfter - worldBefore);
+                    unparentOk = didUnparent &&
+                                 (rigObj.skeleton.bones[targetBone].parentBoneIndex == -1) &&
+                                 (unparentPosErr < 1e-4f);
+
+                    // Anti-cycle check: parenting targetBone under its own descendant OR itself MUST be rejected
+                    bool selfRejected  = !Cogent::Animation::SkeletonSystem::ReparentBone(rigObj.skeleton, targetBone, targetBone);
+                    bool descDetected  = Cogent::Animation::SkeletonSystem::IsBoneDescendant(rigObj.skeleton, childOfTarget, targetBone);
+                    bool descRejected  = !Cogent::Animation::SkeletonSystem::ReparentBone(rigObj.skeleton, targetBone, childOfTarget);
+                    cycleBlocked = (selfRejected && descDetected && descRejected);
+
+                    // Valid reparent back to origParent MUST succeed and keep world pose
+                    bool didReparent = Cogent::Animation::SkeletonSystem::ReparentBone(rigObj.skeleton, targetBone, origParent);
+                    float reparentErr = glm::length(glm::vec3(rigObj.skeleton.bones[targetBone].bindWorldMatrix[3]) - worldBefore);
+                    reparentOk = didReparent &&
+                                 (rigObj.skeleton.bones[targetBone].parentBoneIndex == origParent) &&
+                                 (reparentErr < 1e-4f);
+                }
+            }
+
+            // 2. Non-destructive Per-Instance SubMesh Removal (Instance A removes SubMesh 0, Instance B unaffected!)
+            bool subMeshIsolOk = false;
+            bool subMeshRestoreOk = false;
+            if (!meshes.empty()) {
+                auto savedObjs = gameObjects;
+                auto savedVis  = visibleObjects;
+                Model& testMesh = meshes[0];
+                auto savedSubs = testMesh.getSubMeshes();
+
+                std::vector<Model::SubMesh> fakeSubs(2);
+                fakeSubs[0].name = "PartA"; fakeSubs[0].firstIndex = 0; fakeSubs[0].indexCount = 3; fakeSubs[0].materialID = 0;
+                fakeSubs[1].name = "PartB"; fakeSubs[1].firstIndex = 3; fakeSubs[1].indexCount = 3; fakeSubs[1].materialID = 0;
+                testMesh.setSubMeshes(fakeSubs);
+
+                GameObject instA{}, instB{};
+                instA.id = 999952; instA.meshID = 0; instA.visible = true; instA.castShadows = true;
+                instB.id = 999953; instB.meshID = 0; instB.visible = true; instB.castShadows = true;
+                instA.setSubMeshRemoved(0, 2, true); // Remove PartA ONLY on instA
+
+                gameObjects.clear();
+                gameObjects.push_back(instA);
+                gameObjects.push_back(instB);
+                visibleObjects.clear();
+                visibleObjects.push_back(&gameObjects[0]);
+                visibleObjects.push_back(&gameObjects[1]);
+
+                buildInstanceBatches(0);
+                uint32_t gbTotalInst = 0, shTotalInst = 0;
+                for (const auto& b : gbufferBatches) gbTotalInst += b.instanceCount;
+                for (const auto& b : shadowBatches)  shTotalInst += b.instanceCount;
+                // instA draws 1 submesh (PartB), instB draws 2 submeshes (PartA + PartB) => total = 3 instances!
+                subMeshIsolOk = (gbTotalInst == 3u && shTotalInst == 3u &&
+                                 !gameObjects[0].isSubMeshRenderable(0) && gameObjects[0].isSubMeshRenderable(1) &&
+                                 gameObjects[1].isSubMeshRenderable(0) && gameObjects[1].isSubMeshRenderable(1));
+
+                gameObjects[0].restoreAllRemovedSubMeshes();
+                buildInstanceBatches(0);
+                uint32_t gbRestored = 0;
+                for (const auto& b : gbufferBatches) gbRestored += b.instanceCount;
+                subMeshRestoreOk = (gbRestored == 4u && !gameObjects[0].hasAnyRemovedSubMesh(2));
+
+                testMesh.setSubMeshes(savedSubs);
+                gameObjects    = std::move(savedObjs);
+                visibleObjects = std::move(savedVis);
+            }
+
+            const bool f51Pass = (attachOk && unparentOk && cycleBlocked && reparentOk && subMeshIsolOk && subMeshRestoreOk);
+            char f51Buf[320];
+            snprintf(f51Buf, sizeof(f51Buf),
+                "[TEST-UI] FIX-51 RIG-HIERARCHY-EDIT %s: AttachRig=%dBones | Unparent=%s(Err=%.6f) | CycleGuard=%s | Reparent=%s | SubMeshIsol=%s | Restore=%s",
+                f51Pass ? "PASS" : "FAIL",
+                attachedBones,
+                unparentOk ? "OK" : "FAIL", unparentPosErr,
+                cycleBlocked ? "OK" : "FAIL",
+                reparentOk ? "OK" : "FAIL",
+                subMeshIsolOk ? "OK" : "FAIL",
+                subMeshRestoreOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f51Buf));
+        }
     }
 }
 
@@ -3833,13 +3952,14 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
         for (size_t m = 0; m < meshCount; ++m) {
             if (buckets[m].empty()) continue;
 
-            // [FIX-25 / FIX-36 / FIX-45] Multi-Material SubMesh Batching with Per-SubMesh Visibility & Material Override!
-            // Also splits shadow batches automatically if any actor hid an individual SubMesh so hidden parts cast 0 ghost shadows!
+            // [FIX-25 / FIX-36 / FIX-45 / FIX-51] Multi-Material SubMesh Batching with Per-SubMesh Visibility, Removal & Material Override!
+            // Also splits shadow batches automatically if any actor hid OR removed an individual SubMesh so removed parts cast 0 ghost shadows!
             bool anySubMeshHidden = false;
             if (meshes[m].hasMultiSubMeshes()) {
                 const size_t nSubs = meshes[m].getSubMeshes().size();
                 for (const GameObject* o : buckets[m]) {
-                    if (o && o->hasAnyHiddenSubMesh(nSubs)) { anySubMeshHidden = true; break; }
+                    // [OLD CODE] if (o && o->hasAnyHiddenSubMesh(nSubs)) { anySubMeshHidden = true; break; }
+                    if (o && (o->hasAnyHiddenSubMesh(nSubs) || o->hasAnyRemovedSubMesh(nSubs))) { anySubMeshHidden = true; break; }
                 }
             }
             if (meshes[m].hasMultiSubMeshes() && (splitSubMeshes || anySubMeshHidden)) {
@@ -3855,8 +3975,10 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                     bool batchDoubleSided = sub.doubleSided;
                     for (const GameObject* o : buckets[m]) {
                         if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
-                        // [FIX-45] Respect per-SubMesh visibility toggle from Unity-style Hierarchy!
-                        if (!o->isSubMeshVisible(subIdx)) continue;
+                        // [OLD CODE - Fix-45 only checked isSubMeshVisible]
+                        // if (!o->isSubMeshVisible(subIdx)) continue;
+                        // [FIX-51] Respect BOTH per-SubMesh visibility AND per-instance SubMesh removal!
+                        if (!o->isSubMeshRenderable(subIdx)) continue;
                         // Respect explicit per-SubMesh material override first, then single-texture drag override, then mesh default
                         int smOvr = o->getSubMeshMaterialOverride(subIdx);
                         const bool userOverrodeMat = (o->materialID != 0 && o->materialID != defaultFirstMat && !o->albedoTexPath.empty() && o->albedoTexPath != subs[0].albedoTexPath);
@@ -3894,7 +4016,8 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                 uint32_t added = 0;
                 for (const GameObject* o : buckets[m]) {
                     if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
-                    if (!o->isSubMeshVisible(0)) continue;
+                    // [OLD CODE] if (!o->isSubMeshVisible(0)) continue;
+                    if (!o->isSubMeshRenderable(0)) continue;
                     int smOvr0 = o->getSubMeshMaterialOverride(0);
                     uint32_t useMatId = (smOvr0 >= 0 && static_cast<uint32_t>(smOvr0) < assetRegistry.getMaterialCount())
                         ? static_cast<uint32_t>(smOvr0) : o->materialID;
