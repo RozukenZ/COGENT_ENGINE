@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "AssetImporter.hpp"
 #include "../Core/Logger.hpp"
+#include "../Core/RuntimePaths.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -232,8 +233,11 @@ namespace {
         // [OLD CODE] size_t h = hasher(sourcePath + "@v2@" + std::to_string(static_cast<int>(importScale * 100.0f)));
         size_t h = hasher(sourcePath + "@v4@" + std::to_string(static_cast<int>(importScale * 100.0f)));
         char buf[64];
-        snprintf(buf, sizeof(buf), ".cogent_cache/%016llx.cmesh", static_cast<unsigned long long>(h));
-        return buf;
+        // [OLD CODE - Fix-54 moved .cmesh cache from .cogent_cache/ into managed cache/meshes/]
+        // snprintf(buf, sizeof(buf), ".cogent_cache/%016llx.cmesh", static_cast<unsigned long long>(h));
+        // return buf;
+        snprintf(buf, sizeof(buf), "%016llx.cmesh", static_cast<unsigned long long>(h));
+        return (Cogent::Core::RuntimePaths::Get().GetMeshCacheDir() / buf).string();
     }
 
     bool TryLoadCMeshCacheFromPath(const std::string& cachePath, uint64_t expectedSize, int64_t expectedMtime, bool checkSourceMeta,
@@ -1602,7 +1606,8 @@ ImportResult AssetImporter::ImportMesh(
 
 bool AssetImporter::VerifyCMeshV4RoundTripSelfTest(float& outMaxMatrixErr) {
     outMaxMatrixErr = 999.0f;
-    const std::string tmpPath = ".cogent_cache/_fix47_roundtrip_test.cmesh";
+    // [OLD CODE] const std::string tmpPath = ".cogent_cache/_fix47_roundtrip_test.cmesh";
+    const std::string tmpPath = (Cogent::Core::RuntimePaths::Get().GetMeshCacheDir() / "_fix47_roundtrip_test.cmesh").string();
 
     std::vector<Vertex> verts(3);
     verts[0].pos = glm::vec3(0.0f, 0.0f, 0.0f); verts[0].boneIndices = glm::ivec4(0, 1, -1, -1); verts[0].boneWeights = glm::vec4(0.7f, 0.3f, 0.0f, 0.0f);

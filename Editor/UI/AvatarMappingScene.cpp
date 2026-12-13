@@ -412,13 +412,15 @@ void AvatarMappingScene::RenderImGui(
             }
         }
 
-        // Top-Left Locked T-Pose Calibration Badge
-        dl->AddRectFilled(ImVec2(vMin.x + 8.0f, vMin.y + 8.0f), ImVec2(vMin.x + 258.0f, vMin.y + 46.0f),
+        // Top-Left Locked T-Pose Calibration Badge (dynamically sized to never clip text!)
+        const char* modeLbl  = (m_subTab == 0) ? "LOCKED T-POSE CALIBRATION MODE" : "AVATAR MUSCLES PREVIEW MODE";
+        const char* actorLbl = (targetIdx >= 0) ? gameObjects[targetIdx].name.c_str() : "Select a Rigged Character";
+        const float badgeW   = std::min(vSz.x - 160.0f,
+            std::max(230.0f, std::max(ImGui::CalcTextSize(modeLbl).x, ImGui::CalcTextSize(actorLbl).x) + 22.0f));
+        dl->AddRectFilled(ImVec2(vMin.x + 8.0f, vMin.y + 8.0f), ImVec2(vMin.x + 8.0f + badgeW, vMin.y + 46.0f),
                           C::ToU32(C::Hex(0x0B0C0E, 0.80f)), 4.0f);
-        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 11.0f), IM_COL32(34, 211, 94, 255),
-                    m_subTab == 0 ? "LOCKED T-POSE CALIBRATION MODE" : "AVATAR MUSCLES PREVIEW MODE");
-        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 27.0f), C::ToU32(C::GoldHover),
-                    targetIdx >= 0 ? gameObjects[targetIdx].name.c_str() : "Select a Rigged Character");
+        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 11.0f), IM_COL32(34, 211, 94, 255), modeLbl);
+        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 27.0f), C::ToU32(C::GoldHover), actorLbl);
 
         // Top-Right Compact Studio Controls
         dl->AddRectFilled(ImVec2(tbMin.x - 4.0f, tbMin.y - 3.0f), ImVec2(tbMax.x + 4.0f, tbMax.y + 3.0f), C::ToU32(C::Hex(0x0E1014, 0.80f)), 5.0f);

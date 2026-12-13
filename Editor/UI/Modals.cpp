@@ -4,6 +4,8 @@
 
 #include "../EditorUI.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Core/RuntimePaths.hpp"
+#include "../../Core/Logger.hpp"
 #include "../../Core/Logger.hpp"
 #include "../../Core/Version.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
@@ -394,6 +396,43 @@ void EditorUI::RenderSettingsPanel() {
 
     Cogent::UI::BeginStickyScrollBody("##SettingsScroll", 46.0f);
     RenderSettingsContent(false);
+
+    // [FIX-54] Managed Runtime Folders & Crash Diagnostics (dump/, temp/, cache/, logs/)
+    ImGui::Dummy(ImVec2(0.0f, 8.0f));
+    if (Cogent::UI::ComponentCardBegin("CompRuntimeFolders", Icons::Folder, "Runtime Folders & Crash Diagnostics", nullptr, nullptr, true)) {
+        auto& rp = Cogent::Core::RuntimePaths::Get();
+        rp.EnsureInit();
+        ImGui::TextColored(C::TextSecondary, "Logs  : %s", rp.GetLogsDir().string().c_str());
+        ImGui::TextColored(C::TextSecondary, "Dumps : %s", rp.GetDumpDir().string().c_str());
+        ImGui::TextColored(C::TextSecondary, "Cache : %s", rp.GetCacheDir().string().c_str());
+        ImGui::TextColored(C::TextSecondary, "Temp  : %s", rp.GetTempDir().string().c_str());
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+
+        const float bw = std::max(110.0f, (ImGui::GetContentRegionAvail().x - 18.0f) * 0.25f);
+        if (Cogent::UI::OutlineButton("Open dump/", ImVec2(bw, 26.0f), false)) {
+            Cogent::Core::RuntimePaths::OpenInExplorer(rp.GetDumpDir());
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (Cogent::UI::OutlineButton("Open logs/", ImVec2(bw, 26.0f), false)) {
+            Cogent::Core::RuntimePaths::OpenInExplorer(rp.GetLogsDir());
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (Cogent::UI::OutlineButton("Clear temp & cache", ImVec2(bw, 26.0f), false)) {
+            size_t n = rp.ClearTempAndCache();
+            PushToast("Cache Cleared", "Removed " + std::to_string(n) + " item(s) from temp/ & cache/", 0);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (Cogent::UI::SecondaryButton("Save Diag Dump", ImVec2(bw, 26.0f))) {
+            std::string dmp, txt;
+            if (Cogent::Core::Logger::Get().WriteDiagnosticDump("manual_diag", &dmp, &txt)) {
+                PushToast("Diagnostic Dump Saved", std::filesystem::path(dmp).filename().string() + " -> dump/", 0);
+            } else {
+                PushToast("Dump Failed", "Could not write diagnostic minidump", 1);
+            }
+        }
+    }
+    Cogent::UI::ComponentCardEnd();
+
     Cogent::UI::EndStickyScrollBodyAndBeginFooter();
 
     if (Cogent::UI::SecondaryButton("Reset Defaults", ImVec2(120.0f, 28.0f))) {

@@ -275,6 +275,14 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     $<$<BOOL:${WIN32}>:ws2_32>
 )
 
+# [FIX-54] No-Terminal GUI Launch on Windows (/SUBSYSTEM:WINDOWS + /ENTRY:mainCRTStartup)
+# Double-clicking COGENT_Engine.exe launches cleanly with 0 black console window,
+# while CLI flags (--test*, --stress*, --console) attach cleanly to the parent terminal!
+if(MSVC)
+    set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_options(${PROJECT_NAME} PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+endif()
+
 # [PHASE 10] Standalone Lightweight Internet Collaboration Relay Server (< 200 KB)
 add_executable(CogentRelayServer
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/main.cpp

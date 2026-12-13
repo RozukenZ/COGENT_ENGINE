@@ -2,6 +2,8 @@
 #include <stdexcept>
 #include "Engine/CogentEngine.hpp"
 #include "Core/Logger.hpp"
+#include "Core/RuntimePaths.hpp"
+#include <cstdio>
 
 #ifdef _WIN32
 // #pragma comment(linker, "/SUBSYSTEM:windows /ENTRY:mainCRTStartup")
@@ -32,8 +34,14 @@ int main(int argc, char** argv) {
     bool stressAI = false;
     bool testNAI = false;
     bool testUI = false;
+    bool wantsCliConsole = false;
     std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], "--test", 6) == 0 ||
+            std::strncmp(argv[i], "--stress", 8) == 0 ||
+            std::strcmp(argv[i], "--console") == 0) {
+            wantsCliConsole = true;
+        }
         if (std::strcmp(argv[i], "--editor") == 0) {
             startInEditor = true;
         } else if (std::strcmp(argv[i], "--stress5k") == 0) {
@@ -102,12 +110,36 @@ int main(int argc, char** argv) {
         }
     }
 
-    // 1. Init Logging
-    // Use relative path to build directory or where executable runs
-    LOG_INIT("cogent_log.txt");
-    LOG_INFO("COGENT ENGINE STARTED");
-    LOG_INFO("Bootstrapping System...");
+    // [FIX-54] Conditional Parent Console Attach:
+    // Normal GUI double-click spawns ZERO terminal window (/SUBSYSTEM:WINDOWS),
+    // while CLI invocations (--test*, --stress*, --console) cleanly print to the caller's terminal!
+#ifdef _WIN32
+    if (wantsCliConsole) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            FILE* fOut = nullptr;
+            FILE* fErr = nullptr;
+            freopen_s(&fOut, "CONOUT$", "w", stdout);
+            freopen_s(&fErr, "CONOUT$", "w", stderr);
+            std::ios::sync_with_stdio(true);
+        }
+    }
+#endif
 
+    // [FIX-54] Initialize Managed Runtime Directories (dump/, temp/, cache/, logs/)
+    auto& rPaths = Cogent::Core::RuntimePaths::Get();
+    rPaths.Init();
+    const size_t cleanedTemp = rPaths.CleanupTempOnStartup();
+    rPaths.RotateLogs(10);
+
+    // 1. Init Logging into logs/cogent_latest.log
+    // [OLD CODE] LOG_INIT("cogent_log.txt");
+    LOG_INIT(rPaths.GetLatestLogPath());
+    LOG_INFO("COGENT ENGINE STARTED");
+    LOG_INFO("Runtime Paths Ready: logs=" + rPaths.GetLogsDir().string() +
+             " | dump=" + rPaths.GetDumpDir().string() +
+             " | cache=" + rPaths.GetMeshCacheDir().string() +
+             " | temp=" + rPaths.GetTempDir().string() +
+             " (cleaned " + std::to_string(cleanedTemp) + " stale temp items)");
     LOG_INFO("Bootstrapping System...");
     
     // Initialize GLFW before CogentEngine (which creates Vulkan Instance)

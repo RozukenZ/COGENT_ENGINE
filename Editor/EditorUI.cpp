@@ -4552,68 +4552,83 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, C::BgCanvas);
         if (ImGui::Begin("Character & Animation Studio", &settings.panelCharacterStudio, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-            const float totalW = ImGui::GetContentRegionAvail().x;
-            const float totalH = ImGui::GetContentRegionAvail().y;
-            const float topBarH = 36.0f;
+            // [FIX-54b] Capture exact content-region origin (below docked tab bar!) so TopBar is NEVER sunk/buried!
+            const ImVec2 basePos = ImGui::GetCursorPos();
+            const float totalW   = ImGui::GetContentRegionAvail().x;
+            const float totalH   = ImGui::GetContentRegionAvail().y;
+            const float topBarH  = 38.0f;
 
-            // 1. UNIFIED TOP MODE-SWITCHER PILL BAR
+            // 1. UNIFIED TOP MODE-SWITCHER PILL BAR (Responsive auto-fit: 0 sunken, 0 overlap, 0 clipping!)
+            ImGui::SetCursorPos(basePos);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, C::HeaderBg);
             ImGui::BeginChild("##CharStudioTopBar", ImVec2(totalW, topBarH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
                 ImDrawList* hdl = ImGui::GetWindowDrawList();
                 ImVec2 hMin = ImGui::GetWindowPos();
-                hdl->AddLine(ImVec2(hMin.x, hMin.y + topBarH - 1.0f), ImVec2(hMin.x + totalW, hMin.y + topBarH - 1.0f), C::ToU32(C::BorderDefault), 1.0f);
+                hdl->AddLine(ImVec2(hMin.x, hMin.y + topBarH - 1.0f), ImVec2(hMin.x + totalW, hMin.y + topBarH - 1.0f), C::ToU32(C::GoldBorderSoft), 1.0f);
 
-                ImGui::SetCursorPos(ImVec2(8.0f, 6.0f));
-                // [FIX-43 / FIX-50] 5 tabs: + Avatar & T-Pose (Unity-Style Humanoid Mapping & Locked T-Pose Calibration!)
-                const bool compact = (totalW < 920.0f);
-                const char* tabLbls[5] = {
-                    compact ? "Rig"      : "Skeleton & Auto-Rig",
-                    compact ? "Animator" : "Animator State Machine",
-                    compact ? "BT Sync"  : "Behavior Tree & Sync",
-                    compact ? "Physics"  : "Aero & Water Physics",
-                    compact ? "Avatar"   : "Avatar & T-Pose"
+                const bool tightRight = (totalW < 820.0f);
+                const float tlBtnW    = tightRight ? 74.0f : 96.0f;
+                const float popBtnW   = tightRight ? 54.0f : 68.0f;
+                const float rightBlkW = tlBtnW + 4.0f + popBtnW + 14.0f;
+                const float tabsAreaW = std::max(240.0f, totalW - rightBlkW - 18.0f);
+                const float tabGap    = 4.0f;
+                const float tabW      = std::clamp(std::floor((tabsAreaW - tabGap * 4.0f) / 5.0f), 46.0f, 164.0f);
+
+                const char* fullNames[5] = {
+                    "Skeleton & Auto-Rig",
+                    "Animator State Machine",
+                    "Behavior Tree & Sync",
+                    "Aero & Water Physics",
+                    "Avatar & T-Pose"
                 };
+                const char* medNames[5] = {
+                    "Skeleton & Rig",
+                    "Animator",
+                    "Behavior Sync",
+                    "Physics Lab",
+                    "Avatar T-Pose"
+                };
+                const char* shortNames[5] = { "Rig", "Anim", "BT Sync", "Physics", "Avatar" };
+                const char* const* activeLbls = (tabW >= 142.0f) ? fullNames : ((tabW >= 96.0f) ? medNames : shortNames);
+
+                ImGui::SetCursorPos(ImVec2(8.0f, 7.0f));
                 for (int ti = 0; ti < 5; ++ti) {
-                    if (ti > 0) ImGui::SameLine(0.0f, 4.0f);
-                    float w = compact ? 64.0f : 124.0f;
+                    if (ti > 0) ImGui::SameLine(0.0f, tabGap);
                     if (characterStudioTab == ti) {
-                        if (UI::PrimaryButton(tabLbls[ti], ImVec2(w, 24.0f))) characterStudioTab = ti;
+                        if (UI::PrimaryButton(activeLbls[ti], ImVec2(tabW, 24.0f))) characterStudioTab = ti;
                     } else {
-                        if (UI::OutlineButton(tabLbls[ti], ImVec2(w, 24.0f), false)) characterStudioTab = ti;
+                        if (UI::OutlineButton(activeLbls[ti], ImVec2(tabW, 24.0f), false)) characterStudioTab = ti;
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s", fullNames[ti]);
                     }
                 }
 
-                // Right-side Collapsible Timeline Toggle + Pop-Out Standalone Button
-                float tlBtnW  = compact ? 68.0f : 98.0f;
-                float popBtnW = compact ? 54.0f : 72.0f;
-                float rX = std::max(ImGui::GetCursorPosX() + 10.0f, totalW - tlBtnW - popBtnW - 14.0f);
-                if (rX + tlBtnW <= totalW) {
-                    ImGui::SetCursorPos(ImVec2(rX, 6.0f));
+                // Right-side Collapsible Timeline Toggle + Pop-Out Standalone Button (never overlaps tabs!)
+                float rX = std::max(8.0f + 5.0f * tabW + 4.0f * tabGap + 8.0f, totalW - rightBlkW);
+                if (rX + tlBtnW + 4.0f <= totalW) {
+                    ImGui::SetCursorPos(ImVec2(rX, 7.0f));
                     if (UI::OutlineButton(characterStudioShowTimeline ? "Timeline: ON" : "Timeline: OFF", ImVec2(tlBtnW, 24.0f), characterStudioShowTimeline)) {
                         characterStudioShowTimeline = !characterStudioShowTimeline;
                     }
-                    ImGui::SameLine(0.0f, 4.0f);
-                    if (UI::SecondaryButton("Pop-Out", ImVec2(popBtnW, 24.0f))) {
-                        if (characterStudioTab == 0)      { settings.panelSkeletonImport   = true; ImGui::SetWindowFocus("Model Import & Skeleton Inspector"); }
-                        else if (characterStudioTab == 1) { settings.panelAnimStateMachine = true; ImGui::SetWindowFocus("Animation State Machine"); }
-                        else if (characterStudioTab == 2) { settings.panelAnimBehaviorSync = true; ImGui::SetWindowFocus("Anim & Behavior Tree Sync"); }
-                        else                              { settings.panelAeroWater        = true; ImGui::SetWindowFocus("Aero & Water Interaction Lab"); }
+                    if (rX + tlBtnW + 4.0f + popBtnW <= totalW - 4.0f) {
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (UI::SecondaryButton("Pop-Out", ImVec2(popBtnW, 24.0f))) {
+                            if (characterStudioTab == 0)      { settings.panelSkeletonImport   = true; ImGui::SetWindowFocus("Model Import & Skeleton Inspector"); }
+                            else if (characterStudioTab == 1) { settings.panelAnimStateMachine = true; ImGui::SetWindowFocus("Animation State Machine"); }
+                            else if (characterStudioTab == 2) { settings.panelAnimBehaviorSync = true; ImGui::SetWindowFocus("Anim & Behavior Tree Sync"); }
+                            else if (characterStudioTab == 3) { settings.panelAeroWater        = true; ImGui::SetWindowFocus("Aero & Water Interaction Lab"); }
+                            else                              { PushToast("Avatar & T-Pose", "Active inside Character & Animation Studio", 0); }
+                        }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open active sub-studio in its own standalone window");
                     }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open active sub-studio in its own standalone window");
                 }
             }
             ImGui::EndChild();
             ImGui::PopStyleColor();
 
-            // [OLD CODE - Missing exact cursor Y placement + min-height clamps caused 12-18px overflow clipping bottom bars behind Timeline]
-            // const float bodyH      = std::max(120.0f, totalH - topBarH);
-            // const float drawerHdrH = 24.0f;
-            // const float timelineH  = (animationController && characterStudioShowTimeline)
-            //     ? std::clamp(bodyH * 0.33f, 128.0f, 260.0f)
-            //     : 0.0f;
-            // const float mainTabH   = std::max(90.0f, bodyH - drawerHdrH - timelineH);
-            // [FIX-38] Exact pixel-budgeted vertical bands with explicit SetCursorPos (zero ItemSpacing drift, zero clipping!)
+            // [FIX-38 / FIX-54b] Exact pixel-budgeted vertical bands anchored strictly to basePos (NEVER buries TopBar!)
             const float bodyH      = std::max(80.0f, totalH - topBarH);
             const float drawerHdrH = 24.0f;
             const float maxTlH     = std::max(0.0f, bodyH - drawerHdrH - 160.0f);
@@ -4623,7 +4638,8 @@ void EditorUI::RenderFolderBrowserModal() {
             const float mainTabH   = std::max(60.0f, bodyH - drawerHdrH - timelineH);
 
             // 2. EMBEDDED ACTIVE CHARACTER SUB-STUDIO
-            ImGui::SetCursorPos(ImVec2(0.0f, topBarH));
+            // [OLD BUG] ImGui::SetCursorPos(ImVec2(0.0f, topBarH)); // Ignored docked tab bar offset -> buried ##CharStudioTopBar!
+            ImGui::SetCursorPos(ImVec2(basePos.x, basePos.y + topBarH));
             ImGui::BeginChild("##CharStudioMainTab", ImVec2(totalW, mainTabH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
                 bool dummyOpen = true;
@@ -4695,7 +4711,8 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::EndChild();
 
             // 3. INTEGRATED COLLAPSIBLE BOTTOM TIMELINE DRAWER (Fix-16 Trim/Curves/Sub-Clip live!)
-            ImGui::SetCursorPos(ImVec2(0.0f, topBarH + mainTabH));
+            // [OLD BUG] ImGui::SetCursorPos(ImVec2(0.0f, topBarH + mainTabH));
+            ImGui::SetCursorPos(ImVec2(basePos.x, basePos.y + topBarH + mainTabH));
             ImGui::PushStyleColor(ImGuiCol_ChildBg, C::SurfaceL1);
             ImGui::BeginChild("##CharStudioTlHdr", ImVec2(totalW, drawerHdrH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
@@ -4721,7 +4738,8 @@ void EditorUI::RenderFolderBrowserModal() {
             ImGui::PopStyleColor();
 
             if (animationController && characterStudioShowTimeline && timelineH > 40.0f) {
-                ImGui::SetCursorPos(ImVec2(0.0f, topBarH + mainTabH + drawerHdrH));
+                // [OLD BUG] ImGui::SetCursorPos(ImVec2(0.0f, topBarH + mainTabH + drawerHdrH));
+                ImGui::SetCursorPos(ImVec2(basePos.x, basePos.y + topBarH + mainTabH + drawerHdrH));
                 ImGui::BeginChild("##CharStudioTlBody", ImVec2(totalW, timelineH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
                 animationPanel.RenderImGui(*animationController, gameObjects, selectedIndex, selectedObject, camera, isPlaying, true);
                 ImGui::EndChild();

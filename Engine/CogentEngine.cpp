@@ -1040,6 +1040,64 @@ void CogentEngine::initResources() {
                 rtOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f53Buf));
         }
+
+        // [FIX-54] Targeted Self-Test: No-Terminal PE Subsystem (WINDOWS_GUI=2), Managed Folders (dump/temp/cache/logs), & Diagnostic Dump Writer
+        {
+            namespace fs = std::filesystem;
+            auto& rp = Cogent::Core::RuntimePaths::Get();
+            rp.EnsureInit();
+            const bool dirsOk = fs::exists(rp.GetDumpDir()) && fs::exists(rp.GetTempDir()) &&
+                                fs::exists(rp.GetMeshCacheDir()) && fs::exists(rp.GetShaderCacheDir()) &&
+                                fs::exists(rp.GetLogsDir());
+            const bool logOk  = fs::exists(rp.GetLatestLogPath());
+
+            std::string dmpPath, txtPath;
+            bool dumpOk = Cogent::Core::Logger::Get().WriteDiagnosticDump("selftest_fix54", &dmpPath, &txtPath);
+            uintmax_t dmpBytes = 0;
+            if (dumpOk) {
+                std::error_code ecSz;
+                dmpBytes = fs::file_size(dmpPath, ecSz);
+                dumpOk = (dmpBytes > 1024 && fs::exists(txtPath, ecSz));
+                // Clean up synthetic self-test dump so dump/ stays clean for real crashes
+                fs::remove(dmpPath, ecSz);
+                fs::remove(txtPath, ecSz);
+            }
+
+            // Inspect running EXE's PE OptionalHeader.Subsystem directly (2 == IMAGE_SUBSYSTEM_WINDOWS_GUI)
+            uint16_t peSubsystem = 0;
+#ifdef _WIN32
+            wchar_t exePathW[MAX_PATH] = {};
+            if (GetModuleFileNameW(nullptr, exePathW, MAX_PATH) > 0) {
+                std::ifstream exeIn(fs::path(exePathW), std::ios::binary);
+                IMAGE_DOS_HEADER dos{};
+                if (exeIn.read(reinterpret_cast<char*>(&dos), sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE) {
+                    exeIn.seekg(dos.e_lfanew, std::ios::beg);
+                    DWORD peSig = 0;
+                    IMAGE_FILE_HEADER fh{};
+                    IMAGE_OPTIONAL_HEADER64 opt{};
+                    if (exeIn.read(reinterpret_cast<char*>(&peSig), sizeof(peSig)) && peSig == IMAGE_NT_SIGNATURE &&
+                        exeIn.read(reinterpret_cast<char*>(&fh), sizeof(fh)) &&
+                        exeIn.read(reinterpret_cast<char*>(&opt), sizeof(opt))) {
+                        peSubsystem = opt.Subsystem;
+                    }
+                }
+            }
+            const bool guiSubsysOk = (peSubsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI);
+#else
+            const bool guiSubsysOk = true;
+#endif
+            const bool f54Pass = (dirsOk && logOk && dumpOk && guiSubsysOk);
+            char f54Buf[320];
+            snprintf(f54Buf, sizeof(f54Buf),
+                "[TEST-UI] FIX-54 RUNTIME-FOLDERS-GUI %s: PESubsystem=%u(GUI=2) | Dirs4/4=%s | LogLatest=%s | DiagDump=%s(%lluB)",
+                f54Pass ? "PASS" : "FAIL",
+                static_cast<unsigned>(peSubsystem),
+                dirsOk ? "OK" : "FAIL",
+                logOk ? "OK" : "FAIL",
+                dumpOk ? "OK" : "FAIL",
+                static_cast<unsigned long long>(dmpBytes));
+            LOG_INFO(std::string(f54Buf));
+        }
     }
 }
 
