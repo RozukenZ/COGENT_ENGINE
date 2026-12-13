@@ -860,10 +860,12 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
         opts.ignore_embedded = true;
         ...
         */
-        // [FIX-42] Full Z-up Meter-Scaled FBX Animation Baking via ufbx_bake_anim()!
+        // [FIX-42 / FIX-47] Full Z-up Meter-Scaled FBX Animation Baking via ufbx_bake_anim()!
         ufbx_load_opts opts{};
         opts.target_axes        = ufbx_axes_right_handed_z_up;
         opts.target_unit_meters = 1.0f;
+        // [FIX-47] Bake space & unit conversion directly into nodes/baked tracks (fixes 100x cm root_node launch!)
+        opts.space_conversion   = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
         opts.ignore_geometry    = true;
         opts.ignore_embedded    = true;
         ufbx_error err{};
@@ -882,7 +884,9 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
             minNodeZ = std::min(minNodeZ, nz);
             maxNodeZ = std::max(maxNodeZ, nz);
         }
-        float estSrcHeight = (maxNodeZ > minNodeZ + 0.20f) ? std::clamp(maxNodeZ - minNodeZ, 0.4f, 4.5f) : 1.75f;
+        float rawSpanZ = maxNodeZ - minNodeZ;
+        if (rawSpanZ > 20.0f) rawSpanZ *= 0.01f; // [FIX-47] Guard against raw cm authored nodes
+        float estSrcHeight = (rawSpanZ > 0.20f) ? std::clamp(rawSpanZ, 0.4f, 4.5f) : 1.75f;
 
         auto bakeFbxStack = [&](const ufbx_anim* anim, const std::string& stackName, double rawDur) -> int {
             AnimationClip c{};
@@ -933,7 +937,20 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
                             glm::vec3(static_cast<float>(node->node_to_world.m01), static_cast<float>(node->node_to_world.m11), static_cast<float>(node->node_to_world.m21)),
                             glm::vec3(static_cast<float>(node->node_to_world.m02), static_cast<float>(node->node_to_world.m12), static_cast<float>(node->node_to_world.m22)));
                         tr.bindWorldRot = ExtractUnitQuatFromMat3(wMat3);
-                        tr.hasBindPose  = true;
+                        // [FIX-47] Capture ancestor parent world scale (e.g. Mixamo/Blender Armature 0.01 cm->m scale)
+                        // so Hips translation delta is converted accurately to world meters!
+                        glm::vec3 parentScale(1.0f);
+                        if (node->parent) {
+                            const ufbx_matrix& pm = node->parent->node_to_world;
+                            float sx = glm::length(glm::vec3(static_cast<float>(pm.m00), static_cast<float>(pm.m10), static_cast<float>(pm.m20)));
+                            float sy = glm::length(glm::vec3(static_cast<float>(pm.m01), static_cast<float>(pm.m11), static_cast<float>(pm.m21)));
+                            float sz = glm::length(glm::vec3(static_cast<float>(pm.m02), static_cast<float>(pm.m12), static_cast<float>(pm.m22)));
+                            if (sx > 1e-5f && sy > 1e-5f && sz > 1e-5f && std::isfinite(sx) && std::isfinite(sy) && std::isfinite(sz)) {
+                                parentScale = glm::vec3(sx, sy, sz);
+                            }
+                        }
+                        tr.bindParentWorldScale = parentScale;
+                        tr.hasBindPose          = true;
 
                         tr.posKeys.reserve(bn.translation_keys.count);
                         for (size_t k = 0; k < bn.translation_keys.count; ++k) {

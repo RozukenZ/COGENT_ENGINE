@@ -64,6 +64,9 @@ public:
         const std::string& filepath
     );
 
+    // [FIX-47] Targeted self-test for .cmesh v4 binary cache round-trip (submesh alpha/doubleSided + full bone bind/inverseBind matrices)
+    static bool VerifyCMeshV4RoundTripSelfTest(float& outMaxMatrixErr);
+
 private:
     static std::string ToLowerExt(const std::string& path);
     static void GenerateMissingNormals(std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);

@@ -365,8 +365,16 @@ bool SkeletonSystem::BuildFromImportedBones(
         b.worldPos           = nb.localRestPos;
         b.bindWorldMatrix     = nb.bindWorldMatrix;    // [FIX-41]
         b.inverseBindMatrix   = nb.inverseBindMatrix;  // [FIX-41]
-        b.basePoseLocalMatrix = nb.bindWorldMatrix;    // [FIX-44] Clean base pose before physics
-        b.currentLocalMatrix  = nb.bindWorldMatrix;    // [FIX-41] Exact bind pose initially -> Identity skin matrix!
+        // [FIX-47] Defensive guard: if a legacy imported bone had uninitialized Identity bind/IBM while localRestPos != 0,
+        // reconstruct valid translation bind/inverseBind matrices so vertices never collapse toward floor origin (0,0,0)!
+        if (glm::length(nb.localRestPos) > 1e-4f &&
+            glm::length(glm::vec3(b.bindWorldMatrix[3])) < 1e-6f &&
+            glm::length(glm::vec3(b.inverseBindMatrix[3])) < 1e-6f) {
+            b.bindWorldMatrix   = glm::translate(glm::mat4(1.0f), nb.localRestPos);
+            b.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -nb.localRestPos);
+        }
+        b.basePoseLocalMatrix = b.bindWorldMatrix;     // [FIX-44] Clean base pose before physics
+        b.currentLocalMatrix  = b.bindWorldMatrix;     // [FIX-41] Exact bind pose initially -> Identity skin matrix!
 
         std::string nm = ToLowerStr(b.name);
         bool isLeft  = (nm.find("left") != std::string::npos || nm.find("_l") != std::string::npos ||
@@ -1722,34 +1730,57 @@ int SkeletonSystem::EvaluateBoneClip(
                 }
             }
 
-            // 2. Translation (Hips/Pelvis with optional In-Place Root Motion Lock; exact-rig limbs preserve translation)
+            // 2. Translation (Hips/Pelvis with ancestor scale & optional In-Place Root Motion Lock; non-root bones preserve exact rest length!)
             if (!tr.posKeys.empty()) {
                 glm::vec3 animPos = tr.evaluatePos(timeSec, tr.bindLocalPos);
                 if (isHipsOrRoot) {
                     glm::vec3 deltaLocal = tr.hasBindPose ? (animPos - tr.bindLocalPos) : glm::vec3(0.0f);
+                    // [FIX-47] Apply ancestor parent world scale (e.g. 0.01 cm->m on Armature wrapper) BEFORE rotating into character space!
+                    glm::vec3 scaledDeltaLocal = deltaLocal * tr.bindParentWorldScale;
                     // Convert delta into character model space so Root Motion XY lock is always true world horizontal!
                     glm::quat parentBindWorldQ = (p >= 0 && p < static_cast<int>(nBones))
                         ? ExtractBindWorldQuat(skel.bones[p].bindWorldMatrix)
                         : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
                     glm::quat srcParentWorldQ = tr.bindWorldRot * glm::inverse(tr.bindLocalRot);
-                    glm::vec3 deltaWorld = (srcParentWorldQ * deltaLocal) * (boneExact[bi] ? 1.0f : heightRatio);
+                    glm::vec3 deltaWorld = (srcParentWorldQ * scaledDeltaLocal) * (boneExact[bi] ? 1.0f : heightRatio);
+                    // [FIX-47] Guard against NaN or corrupt cm-scale FBX launching hips into orbit!
+                    const float maxHipDelta = std::max(1.5f, skel.heightMeters * 1.25f);
+                    if (!std::isfinite(deltaWorld.x) || !std::isfinite(deltaWorld.y) || !std::isfinite(deltaWorld.z)) {
+                        deltaWorld = glm::vec3(0.0f);
+                    }
                     if (lockRootMotion) {
                         deltaWorld.x = 0.0f;
                         deltaWorld.y = 0.0f; // Keep vertical Z bounce while locking horizontal walk drift!
+                        deltaWorld.z = std::clamp(deltaWorld.z, -maxHipDelta, maxHipDelta);
                     }
                     glm::vec3 targetDeltaLocal = glm::inverse(parentBindWorldQ) * deltaWorld;
                     finalPos = bindPos + targetDeltaLocal;
-                } else if (boneExact[bi] && tr.hasBindPose) {
+                }
+                /* [OLD CODE - Fix-42: allowed non-root exact-name bones to overwrite bindPos with animPos, stretching limbs when FBX scales differed!]
+                else if (boneExact[bi] && tr.hasBindPose) {
                     float bindLenDiff = std::abs(glm::length(tr.bindLocalPos) - glm::length(bindPos));
                     if (bindLenDiff < 0.08f) {
                         finalPos = animPos;
                     }
                 }
+                */
+                // [FIX-47] Non-root bones ALWAYS preserve exact bindPos (pure-rotation evaluation)
+                // so arms, legs, fingers, and dresses NEVER stretch into bat-wings!
             }
 
-            // 3. Scale (exact-rig only, clamped positive)
+            // 3. Scale (exact-rig relative delta only, clamped to safe range — prevents 0.01/100x FBX scale explosions!)
+            /* [OLD CODE - Fix-42: applied raw anim scaleKeys directly, corrupting rig when FBX track held 0.01 or 100.0]
             if (boneExact[bi] && !tr.scaleKeys.empty()) {
                 finalScale = glm::max(tr.evaluateScale(timeSec, bindScale), glm::vec3(0.01f));
+            }
+            */
+            if (boneExact[bi] && !tr.scaleKeys.empty() && tr.hasBindPose) {
+                glm::vec3 animS     = tr.evaluateScale(timeSec, tr.bindLocalScale);
+                glm::vec3 safeBindS = glm::max(glm::abs(tr.bindLocalScale), glm::vec3(1e-4f));
+                glm::vec3 relS      = glm::clamp(animS / safeBindS, glm::vec3(0.25f), glm::vec3(4.0f));
+                if (std::isfinite(relS.x) && std::isfinite(relS.y) && std::isfinite(relS.z)) {
+                    finalScale = bindScale * relS;
+                }
             }
         }
 
@@ -1788,7 +1819,15 @@ int SkeletonSystem::EvaluateBoneClip(
         b.currentLocalMatrix  = newLocalWorld[bi];
         b.worldPos            = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
         if (bi < nSkin) {
-            skel.skinMatrices[bi] = b.currentLocalMatrix * b.inverseBindMatrix;
+            glm::mat4 skinM = b.currentLocalMatrix * b.inverseBindMatrix;
+            // [FIX-47] Sanitize skin matrix against NaN/Inf so GPU LBS never explodes geometry!
+            bool finiteOk = true;
+            for (int c = 0; c < 4 && finiteOk; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    if (!std::isfinite(skinM[c][r])) { finiteOk = false; break; }
+                }
+            }
+            skel.skinMatrices[bi] = finiteOk ? skinM : glm::mat4(1.0f);
         }
     }
     for (size_t bi = 0; bi < nBones; ++bi) {

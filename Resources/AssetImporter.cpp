@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
+#include <glm/gtc/matrix_transform.hpp>
 
 // Universal zero-bloat loaders
 #include "../Vendor/ufbx/ufbx.h"
@@ -24,16 +25,18 @@ namespace fs = std::filesystem;
 namespace Cogent::Resources {
 
 namespace {
-    // [FIX-25 / FIX-41] CMesh Cache Version 3: bumped for 76-byte Vertex with 4-bone GPU skinning weights!
+    // [FIX-25 / FIX-41 / FIX-47] CMesh Cache Version 4: 76-byte skinned Vertex + SubMesh alphaMode/doubleSided + full ImportedBone bind/inverseBind matrices!
     struct CMeshCacheHeader {
         char     magic[4]     = { 'C', 'M', 'S', 'H' };
         // [OLD CODE] uint32_t version = 2;
-        uint32_t version      = 3;
+        // [OLD CODE] uint32_t version = 3;
+        uint32_t version      = 4;
         uint64_t sourceSize   = 0;
         int64_t  sourceMtime  = 0;
         uint32_t vertexCount  = 0;
         uint32_t indexCount   = 0;
         uint32_t subMeshCount = 0;
+        uint32_t boneCount    = 0; // [FIX-47] Native skeleton bone count cached directly in .cmesh v4
         float    baseColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         float    metallic     = 0.08f;
         float    roughness    = 0.50f;
@@ -46,8 +49,21 @@ namespace {
         float    baseColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         float    metallic     = 0.08f;
         float    roughness    = 0.50f;
+        uint8_t  alphaMode    = 0;     // [FIX-47] Preserve Fix-36 Opaque/Cutout/Blend across cache reloads
+        uint8_t  doubleSided  = 0;     // [FIX-47] Preserve Fix-36 Double-Sided cloth/dress PSO flag
+        uint8_t  pad[2]       = { 0, 0 };
+        float    alphaCutoff  = 0.50f; // [FIX-47]
         uint32_t nameLen      = 0;
         uint32_t texPathLen   = 0;
+    };
+
+    // [FIX-47] Full skeletal bind/inverse-bind matrix record cached in .cmesh v4 (eliminates bat-wing Identity IBM bug on cache reload!)
+    struct CMeshBoneDisk {
+        int32_t  parentIndex           = -1;
+        float    localRestPos[3]       = { 0.0f, 0.0f, 0.0f };
+        float    bindWorldMatrix[16]   = {};
+        float    inverseBindMatrix[16] = {};
+        uint32_t nameLen               = 0;
     };
 
     std::string ToLowerStr(std::string s) {
@@ -213,19 +229,19 @@ namespace {
 
     std::string GetCacheFilePath(const std::string& sourcePath, float importScale) {
         std::hash<std::string> hasher;
-        size_t h = hasher(sourcePath + "@v2@" + std::to_string(static_cast<int>(importScale * 100.0f)));
+        // [OLD CODE] size_t h = hasher(sourcePath + "@v2@" + std::to_string(static_cast<int>(importScale * 100.0f)));
+        size_t h = hasher(sourcePath + "@v4@" + std::to_string(static_cast<int>(importScale * 100.0f)));
         char buf[64];
         snprintf(buf, sizeof(buf), ".cogent_cache/%016llx.cmesh", static_cast<unsigned long long>(h));
         return buf;
     }
 
-    bool TryLoadCMeshCache(const std::string& sourcePath, float importScale,
-                           std::vector<Vertex>& outVerts, std::vector<uint32_t>& outIndices,
-                           std::vector<Model::SubMesh>& outSubMeshes,
-                           glm::vec4& outColor, float& outMetal, float& outRough, std::string& outTexPath) {
+    bool TryLoadCMeshCacheFromPath(const std::string& cachePath, uint64_t expectedSize, int64_t expectedMtime, bool checkSourceMeta,
+                                   std::vector<Vertex>& outVerts, std::vector<uint32_t>& outIndices,
+                                   std::vector<Model::SubMesh>& outSubMeshes,
+                                   std::vector<Model::ImportedBone>& outBones,
+                                   glm::vec4& outColor, float& outMetal, float& outRough, std::string& outTexPath) {
         try {
-            if (!fs::exists(sourcePath)) return false;
-            std::string cachePath = GetCacheFilePath(sourcePath, importScale);
             if (!fs::exists(cachePath)) return false;
 
             std::ifstream in(cachePath, std::ios::binary);
@@ -233,17 +249,19 @@ namespace {
 
             CMeshCacheHeader hdr{};
             in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
-            if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 2) return false;
+            // [OLD CODE] if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 2) return false;
+            if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 4) return false;
 
-            uint64_t curSize = static_cast<uint64_t>(fs::file_size(sourcePath));
-            int64_t  curMtime = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
-            if (hdr.sourceSize != curSize || hdr.sourceMtime != curMtime) return false;
-            if (hdr.vertexCount == 0 || hdr.indexCount == 0 || hdr.subMeshCount > 256) return false;
+            if (checkSourceMeta) {
+                if (hdr.sourceSize != expectedSize || hdr.sourceMtime != expectedMtime) return false;
+            }
+            if (hdr.vertexCount == 0 || hdr.indexCount == 0 || hdr.subMeshCount > 512 || hdr.boneCount > 4096) return false;
 
             outVerts.resize(hdr.vertexCount);
             outIndices.resize(hdr.indexCount);
             in.read(reinterpret_cast<char*>(outVerts.data()), sizeof(Vertex) * hdr.vertexCount);
             in.read(reinterpret_cast<char*>(outIndices.data()), sizeof(uint32_t) * hdr.indexCount);
+            outTexPath.clear();
             if (hdr.texPathLen > 0 && hdr.texPathLen < 1024) {
                 outTexPath.resize(hdr.texPathLen);
                 in.read(outTexPath.data(), hdr.texPathLen);
@@ -255,11 +273,14 @@ namespace {
                 in.read(reinterpret_cast<char*>(&sd), sizeof(sd));
                 if (!in || sd.nameLen > 512 || sd.texPathLen > 1024) return false;
                 Model::SubMesh sm{};
-                sm.firstIndex = sd.firstIndex;
-                sm.indexCount = sd.indexCount;
-                sm.baseColor  = glm::vec4(sd.baseColor[0], sd.baseColor[1], sd.baseColor[2], sd.baseColor[3]);
-                sm.metallic   = sd.metallic;
-                sm.roughness  = sd.roughness;
+                sm.firstIndex  = sd.firstIndex;
+                sm.indexCount  = sd.indexCount;
+                sm.baseColor   = glm::vec4(sd.baseColor[0], sd.baseColor[1], sd.baseColor[2], sd.baseColor[3]);
+                sm.metallic    = sd.metallic;
+                sm.roughness   = sd.roughness;
+                sm.alphaMode   = sd.alphaMode;
+                sm.alphaCutoff = sd.alphaCutoff;
+                sm.doubleSided = (sd.doubleSided != 0);
                 if (sd.nameLen > 0) {
                     sm.name.resize(sd.nameLen);
                     in.read(sm.name.data(), sd.nameLen);
@@ -269,6 +290,25 @@ namespace {
                     in.read(sm.albedoTexPath.data(), sd.texPathLen);
                 }
                 outSubMeshes.push_back(std::move(sm));
+            }
+
+            // [FIX-47] Restore full native skeleton hierarchy + exact bindWorldMatrix & inverseBindMatrix!
+            outBones.clear();
+            outBones.reserve(hdr.boneCount);
+            for (uint32_t bi = 0; bi < hdr.boneCount; ++bi) {
+                CMeshBoneDisk bd{};
+                in.read(reinterpret_cast<char*>(&bd), sizeof(bd));
+                if (!in || bd.nameLen > 512) return false;
+                Model::ImportedBone b{};
+                b.parentIndex  = bd.parentIndex;
+                b.localRestPos = glm::vec3(bd.localRestPos[0], bd.localRestPos[1], bd.localRestPos[2]);
+                std::memcpy(&b.bindWorldMatrix[0][0],   bd.bindWorldMatrix,   sizeof(float) * 16);
+                std::memcpy(&b.inverseBindMatrix[0][0], bd.inverseBindMatrix, sizeof(float) * 16);
+                if (bd.nameLen > 0) {
+                    b.name.resize(bd.nameLen);
+                    in.read(b.name.data(), bd.nameLen);
+                }
+                outBones.push_back(std::move(b));
             }
             if (!in) return false;
 
@@ -281,24 +321,45 @@ namespace {
         }
     }
 
-    void SaveCMeshCache(const std::string& sourcePath, float importScale,
-                        const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices,
-                        const std::vector<Model::SubMesh>& subMeshes,
-                        const glm::vec4& color, float metal, float rough, const std::string& texPath) {
+    bool TryLoadCMeshCache(const std::string& sourcePath, float importScale,
+                           std::vector<Vertex>& outVerts, std::vector<uint32_t>& outIndices,
+                           std::vector<Model::SubMesh>& outSubMeshes,
+                           std::vector<Model::ImportedBone>& outBones,
+                           glm::vec4& outColor, float& outMetal, float& outRough, std::string& outTexPath) {
         try {
-            if (verts.empty() || indices.empty() || !fs::exists(sourcePath)) return;
-            fs::create_directories(".cogent_cache");
+            if (!fs::exists(sourcePath)) return false;
             std::string cachePath = GetCacheFilePath(sourcePath, importScale);
+            uint64_t curSize  = static_cast<uint64_t>(fs::file_size(sourcePath));
+            int64_t  curMtime = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
+            return TryLoadCMeshCacheFromPath(cachePath, curSize, curMtime, true,
+                                             outVerts, outIndices, outSubMeshes, outBones,
+                                             outColor, outMetal, outRough, outTexPath);
+        } catch (...) {
+            return false;
+        }
+    }
+
+    bool SaveCMeshCacheToPath(const std::string& cachePath, uint64_t sourceSize, int64_t sourceMtime,
+                              const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices,
+                              const std::vector<Model::SubMesh>& subMeshes,
+                              const std::vector<Model::ImportedBone>& bones,
+                              const glm::vec4& color, float metal, float rough, const std::string& texPath) {
+        try {
+            if (verts.empty() || indices.empty()) return false;
+            fs::path cp(cachePath);
+            if (cp.has_parent_path()) fs::create_directories(cp.parent_path());
             std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
-            if (!out.is_open()) return;
+            if (!out.is_open()) return false;
 
             CMeshCacheHeader hdr{};
-            hdr.version      = 2;
-            hdr.sourceSize   = static_cast<uint64_t>(fs::file_size(sourcePath));
-            hdr.sourceMtime  = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
+            // [OLD CODE] hdr.version = 2;
+            hdr.version      = 4;
+            hdr.sourceSize   = sourceSize;
+            hdr.sourceMtime  = sourceMtime;
             hdr.vertexCount  = static_cast<uint32_t>(verts.size());
             hdr.indexCount   = static_cast<uint32_t>(indices.size());
             hdr.subMeshCount = static_cast<uint32_t>(subMeshes.size());
+            hdr.boneCount    = static_cast<uint32_t>(bones.size());
             hdr.baseColor[0] = color.r; hdr.baseColor[1] = color.g; hdr.baseColor[2] = color.b; hdr.baseColor[3] = color.a;
             hdr.metallic     = metal;
             hdr.roughness    = rough;
@@ -318,12 +379,44 @@ namespace {
                 sd.baseColor[2] = sm.baseColor.b; sd.baseColor[3] = sm.baseColor.a;
                 sd.metallic     = sm.metallic;
                 sd.roughness    = sm.roughness;
+                sd.alphaMode    = sm.alphaMode;
+                sd.doubleSided  = sm.doubleSided ? 1u : 0u;
+                sd.alphaCutoff  = sm.alphaCutoff;
                 sd.nameLen      = static_cast<uint32_t>(sm.name.size());
                 sd.texPathLen   = static_cast<uint32_t>(sm.albedoTexPath.size());
                 out.write(reinterpret_cast<const char*>(&sd), sizeof(sd));
                 if (!sm.name.empty()) out.write(sm.name.data(), sm.name.size());
                 if (!sm.albedoTexPath.empty()) out.write(sm.albedoTexPath.data(), sm.albedoTexPath.size());
             }
+            for (const auto& b : bones) {
+                CMeshBoneDisk bd{};
+                bd.parentIndex     = b.parentIndex;
+                bd.localRestPos[0] = b.localRestPos.x;
+                bd.localRestPos[1] = b.localRestPos.y;
+                bd.localRestPos[2] = b.localRestPos.z;
+                std::memcpy(bd.bindWorldMatrix,   &b.bindWorldMatrix[0][0],   sizeof(float) * 16);
+                std::memcpy(bd.inverseBindMatrix, &b.inverseBindMatrix[0][0], sizeof(float) * 16);
+                bd.nameLen         = static_cast<uint32_t>(b.name.size());
+                out.write(reinterpret_cast<const char*>(&bd), sizeof(bd));
+                if (!b.name.empty()) out.write(b.name.data(), b.name.size());
+            }
+            return static_cast<bool>(out);
+        } catch (...) {
+            return false;
+        }
+    }
+
+    void SaveCMeshCache(const std::string& sourcePath, float importScale,
+                        const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices,
+                        const std::vector<Model::SubMesh>& subMeshes,
+                        const std::vector<Model::ImportedBone>& bones,
+                        const glm::vec4& color, float metal, float rough, const std::string& texPath) {
+        try {
+            if (verts.empty() || indices.empty() || !fs::exists(sourcePath)) return;
+            std::string cachePath = GetCacheFilePath(sourcePath, importScale);
+            uint64_t srcSize  = static_cast<uint64_t>(fs::file_size(sourcePath));
+            int64_t  srcMtime = static_cast<int64_t>(fs::last_write_time(sourcePath).time_since_epoch().count());
+            SaveCMeshCacheToPath(cachePath, srcSize, srcMtime, verts, indices, subMeshes, bones, color, metal, rough, texPath);
         } catch (...) {}
     }
 
@@ -649,22 +742,27 @@ ImportResult AssetImporter::ImportMesh(
     std::string ext = ToLowerExt(filepath);
     fs::path baseDir = fs::path(filepath).parent_path();
 
-    // 0. Try Fast Binary Cache (.cmesh v2) first!
-    if (TryLoadCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath)) {
+    // 0. [FIX-47] Try Fast Binary Cache (.cmesh v4 — includes full bind/inverseBind matrices + SubMesh alphaMode/doubleSided!)
+    // [OLD CODE] if (TryLoadCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath)) {
+    if (TryLoadCMeshCache(filepath, importScale, vertices, indices, subMeshes, importedBones, baseColor, metallic, roughness, albedoTexDiskPath)) {
         res.loadedFromCache = true;
         for (auto& sm : subMeshes) {
+            uint32_t slot = 0;
             if (!sm.albedoTexPath.empty()) {
-                uint32_t slot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, sm.albedoTexPath, sm.albedoTexPath, true);
+                slot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, sm.albedoTexPath, sm.albedoTexPath, true);
                 if (slot != 0) {
-                    MaterialAsset ma{};
-                    ma.name = "M_" + (sm.name.empty() ? res.assetName : sm.name);
-                    ma.albedoTexIndex = slot;
-                    ma.baseColorTint = sm.baseColor;
-                    sm.materialID = registry.registerMaterial(ma);
                     if (albedoTexSlot == 0) albedoTexSlot = slot;
                     loadedTexCount++;
                 }
             }
+            MaterialAsset ma{};
+            ma.name           = "M_" + (sm.name.empty() ? res.assetName : sm.name);
+            ma.albedoTexIndex = slot;
+            ma.baseColorTint  = sm.baseColor;
+            ma.alphaMode      = sm.alphaMode;   // [FIX-47] Restore Fix-36 Face/Cloth alphaMode on cache hit!
+            ma.alphaCutoff    = sm.alphaCutoff; // [FIX-47]
+            ma.doubleSided    = sm.doubleSided; // [FIX-47] Restore Fix-36 doubleSided PSO on cache hit!
+            sm.materialID     = registry.registerMaterial(ma);
         }
         if (albedoTexSlot == 0 && !albedoTexDiskPath.empty()) {
             albedoTexSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, nullptr, 0, albedoTexDiskPath, albedoTexDiskPath, true);
@@ -672,94 +770,27 @@ ImportResult AssetImporter::ImportMesh(
         }
         hasAnyNormal = true;
 
-        // [FIX-32] Lightweight native skeleton read when geometry came from .cmesh cache
+        /* [OLD CODE - Fix-32 lightweight skeleton re-read left bindWorldMatrix & inverseBindMatrix at Identity, causing bat-wing skin deformation on cached FBX/glTF models! Now full importedBones are stored directly in .cmesh v4!]
         if (ext == ".fbx") {
             ufbx_load_opts skOpts{};
             skOpts.target_axes = ufbx_axes_right_handed_z_up;
             skOpts.target_unit_meters = 1.0f;
-            skOpts.ignore_geometry = true;
-            skOpts.ignore_animation = true;
-            ufbx_error skErr{};
-            if (ufbx_scene* skScene = ufbx_load_file(filepath.c_str(), &skOpts, &skErr)) {
-                std::vector<const ufbx_node*> boneNodes;
-                std::unordered_map<const ufbx_node*, int> nodeToIdx;
-                auto addBoneNode = [&](const ufbx_node* n) {
-                    if (!n || nodeToIdx.count(n)) return;
-                    nodeToIdx[n] = static_cast<int>(boneNodes.size());
-                    boneNodes.push_back(n);
-                };
-                for (size_t di = 0; di < skScene->skin_deformers.count; ++di) {
-                    const ufbx_skin_deformer* sd = skScene->skin_deformers.data[di];
-                    if (!sd) continue;
-                    for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
-                        if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addBoneNode(sd->clusters.data[ci]->bone_node);
-                    }
-                }
-                for (size_t ni = 0; ni < skScene->nodes.count; ++ni) {
-                    const ufbx_node* n = skScene->nodes.data[ni];
-                    if (n && n->bone) addBoneNode(n);
-                }
-                importedBones.reserve(boneNodes.size());
-                for (const ufbx_node* n : boneNodes) {
-                    Model::ImportedBone b{};
-                    b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
-                    b.localRestPos = glm::vec3(
-                        static_cast<float>(n->node_to_world.m03),
-                        static_cast<float>(n->node_to_world.m13),
-                        static_cast<float>(n->node_to_world.m23)
-                    ) * importScale;
-                    const ufbx_node* p = n->parent;
-                    while (p) {
-                        auto it = nodeToIdx.find(p);
-                        if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
-                        p = p->parent;
-                    }
-                    importedBones.push_back(std::move(b));
-                }
-                ufbx_free_scene(skScene);
-            }
-        } else if (ext == ".gltf" || ext == ".glb") {
-            cgltf_options skOpts{};
-            cgltf_data* skData = nullptr;
-            if (cgltf_parse_file(&skOpts, filepath.c_str(), &skData) == cgltf_result_success && skData) {
-                if (skData->skins_count > 0) {
-                    const cgltf_skin& skin = skData->skins[0];
-                    std::unordered_map<const cgltf_node*, int> nodeToIdx;
-                    for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
-                        if (skin.joints[ji]) nodeToIdx[skin.joints[ji]] = static_cast<int>(ji);
-                    }
-                    importedBones.reserve(skin.joints_count);
-                    for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
-                        const cgltf_node* jn = skin.joints[ji];
-                        Model::ImportedBone b{};
-                        b.name = (jn && jn->name && jn->name[0]) ? std::string(jn->name) : ("Joint_" + std::to_string(ji));
-                        if (jn) {
-                            cgltf_float wm[16] = {};
-                            cgltf_node_transform_world(jn, wm);
-                            b.localRestPos = glm::vec3(wm[12], -wm[14], wm[13]) * importScale;
-                            const cgltf_node* p = jn->parent;
-                            while (p) {
-                                auto it = nodeToIdx.find(p);
-                                if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
-                                p = p->parent;
-                            }
-                        }
-                        importedBones.push_back(std::move(b));
-                    }
-                }
-                cgltf_free(skData);
-            }
-        }
+            ...
+        } else if (ext == ".gltf" || ext == ".glb") { ... }
+        */
     }
     // ========================================================================
-    // 1. FBX LOADER (ufbx — Multi-Material SubMeshes, PBR + Anime HSR Protection!)
+    // 1. FBX LOADER (ufbx — Multi-Material SubMeshes, PBR + True Skinning!)
     // ========================================================================
     else if (ext == ".fbx") {
         ufbx_load_opts opts{};
-        opts.target_axes = ufbx_axes_right_handed_z_up;
+        opts.target_axes        = ufbx_axes_right_handed_z_up;
         opts.target_unit_meters = 1.0f;
+        // [FIX-47] Bake Z-up axis conversion & cm->m unit scale directly into geometry, node transforms, and skin clusters!
+        // Prevents root_node-only 0.01 scale mismatch between mesh vertices and animation tracks!
+        opts.space_conversion   = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
         opts.generate_missing_normals = true;
-        opts.use_blender_pbr_material = true; // [FIX-25] Unpack Blender/Unity/HSR PBR materials cleanly
+        opts.use_blender_pbr_material = true; // [FIX-25] Unpack Blender/Unity PBR materials cleanly
 
         ufbx_error err{};
         ufbx_scene* scene = ufbx_load_file(filepath.c_str(), &opts, &err);
@@ -914,16 +945,39 @@ ImportResult AssetImporter::ImportMesh(
             roughness = matSlots[0].roughness;
         }
 
-        // [FIX-32 / FIX-41] Extract Native FBX Skeleton Hierarchy + Inverse Bind Matrices BEFORE vertex loop
-        // so every vertex receives exact normalized top-4 GPU skinning bone indices & weights!
+        // [FIX-32 / FIX-41 / FIX-47] Extract Native FBX Skeleton Hierarchy + True Skin-Cluster geometry_to_bone Inverse Bind Matrices!
         std::vector<const ufbx_node*> fbxBoneNodes;
         std::unordered_map<const ufbx_node*, int> fbxBoneNodeToIdx;
+        struct BoneClusterBindRef {
+            const ufbx_skin_cluster* cluster  = nullptr;
+            const ufbx_node*         meshNode = nullptr;
+        };
+        std::unordered_map<const ufbx_node*, BoneClusterBindRef> boneClusterBind;
         {
             auto addBoneNode = [&](const ufbx_node* n) {
                 if (!n || fbxBoneNodeToIdx.count(n)) return;
                 fbxBoneNodeToIdx[n] = static_cast<int>(fbxBoneNodes.size());
                 fbxBoneNodes.push_back(n);
             };
+            // First scan mesh nodes so each skin cluster knows the exact mesh node->geometry_to_world that baked its vertices!
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* mNode = scene->nodes.data[ni];
+                if (!mNode || !mNode->mesh) continue;
+                const ufbx_mesh* m = mNode->mesh;
+                for (size_t di = 0; di < m->skin_deformers.count; ++di) {
+                    const ufbx_skin_deformer* sd = m->skin_deformers.data[di];
+                    if (!sd) continue;
+                    for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                        const ufbx_skin_cluster* cl = sd->clusters.data[ci];
+                        if (cl && cl->bone_node) {
+                            addBoneNode(cl->bone_node);
+                            if (boneClusterBind.find(cl->bone_node) == boneClusterBind.end()) {
+                                boneClusterBind[cl->bone_node] = { cl, mNode };
+                            }
+                        }
+                    }
+                }
+            }
             for (size_t di = 0; di < scene->skin_deformers.count; ++di) {
                 const ufbx_skin_deformer* sd = scene->skin_deformers.data[di];
                 if (!sd) continue;
@@ -936,12 +990,42 @@ ImportResult AssetImporter::ImportMesh(
                 if (n && n->bone) addBoneNode(n);
             }
             importedBones.reserve(fbxBoneNodes.size());
+            auto mat4AllFinite = [](const glm::mat4& m) -> bool {
+                for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+                    if (!std::isfinite(m[c][r])) return false;
+                }
+                return true;
+            };
             for (const ufbx_node* n : fbxBoneNodes) {
                 Model::ImportedBone b{};
                 b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
-                b.bindWorldMatrix = UfbxMatrixToGlmScaled(n->node_to_world, importScale);
-                float det = glm::determinant(glm::mat3(b.bindWorldMatrix));
-                b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(b.bindWorldMatrix) : glm::mat4(1.0f);
+
+                // [FIX-47] Prefer ufbx_skin_cluster::geometry_to_bone matched to mesh geometry_to_world
+                // so Vertex::pos (baked in world space) and inverseBindMatrix share the exact same bind frame!
+                bool usedClusterIBM = false;
+                auto bit = boneClusterBind.find(n);
+                if (bit != boneClusterBind.end() && bit->second.cluster && bit->second.meshNode) {
+                    const ufbx_skin_cluster* cl = bit->second.cluster;
+                    const ufbx_node* mNode      = bit->second.meshNode;
+                    ufbx_matrix invGeo          = ufbx_matrix_invert(&mNode->geometry_to_world);
+                    ufbx_matrix worldToBone     = ufbx_matrix_mul(&cl->geometry_to_bone, &invGeo);
+                    glm::mat4 ibm               = UfbxMatrixToGlmScaled(worldToBone, importScale);
+                    float detIbm                = glm::determinant(glm::mat3(ibm));
+                    if (mat4AllFinite(ibm) && std::abs(detIbm) > 1e-7f) {
+                        glm::mat4 bw = glm::inverse(ibm);
+                        if (mat4AllFinite(bw)) {
+                            b.inverseBindMatrix = ibm;
+                            b.bindWorldMatrix   = bw;
+                            usedClusterIBM      = true;
+                        }
+                    }
+                }
+                if (!usedClusterIBM) {
+                    // [OLD CODE - Fix-41 fallback for unskinned/helper bones without a ufbx_skin_cluster]
+                    b.bindWorldMatrix = UfbxMatrixToGlmScaled(n->node_to_world, importScale);
+                    float det = glm::determinant(glm::mat3(b.bindWorldMatrix));
+                    b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(b.bindWorldMatrix) : glm::mat4(1.0f);
+                }
                 b.localRestPos = glm::vec3(b.bindWorldMatrix[3]);
                 const ufbx_node* p = n->parent;
                 while (p) {
@@ -1462,9 +1546,10 @@ ImportResult AssetImporter::ImportMesh(
         GenerateMissingNormals(vertices, indices);
     }
 
-    // Write fast .cmesh v2 binary cache only when no embedded binary textures are required on reload
+    // [FIX-47] Write fast .cmesh v4 binary cache (includes full importedBones + SubMesh alphaMode/doubleSided)
     if (!res.loadedFromCache && !usedEmbeddedTextures) {
-        SaveCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath);
+        // [OLD CODE] SaveCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath);
+        SaveCMeshCache(filepath, importScale, vertices, indices, subMeshes, importedBones, baseColor, metallic, roughness, albedoTexDiskPath);
     }
 
     // Upload mesh into DEVICE_LOCAL Vulkan VRAM + attach Multi-Material SubMeshes & Native Skeleton Bones
@@ -1511,8 +1596,59 @@ ImportResult AssetImporter::ImportMesh(
         + ", SubMeshes=" + std::to_string(res.subMeshCount)
         + ", Textures=" + std::to_string(res.loadedTextureCount)
         + (nativeBoneCnt > 0 ? (", NativeBones=" + std::to_string(nativeBoneCnt)) : "")
-        + (res.loadedFromCache ? ", CACHED .cmesh v2" : ", FRESH") + ")");
+        + (res.loadedFromCache ? ", CACHED .cmesh v4" : ", FRESH") + ")");
     return res;
+}
+
+bool AssetImporter::VerifyCMeshV4RoundTripSelfTest(float& outMaxMatrixErr) {
+    outMaxMatrixErr = 999.0f;
+    const std::string tmpPath = ".cogent_cache/_fix47_roundtrip_test.cmesh";
+
+    std::vector<Vertex> verts(3);
+    verts[0].pos = glm::vec3(0.0f, 0.0f, 0.0f); verts[0].boneIndices = glm::ivec4(0, 1, -1, -1); verts[0].boneWeights = glm::vec4(0.7f, 0.3f, 0.0f, 0.0f);
+    verts[1].pos = glm::vec3(1.0f, 0.0f, 0.0f); verts[1].boneIndices = glm::ivec4(1, -1, -1, -1); verts[1].boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    verts[2].pos = glm::vec3(0.0f, 1.0f, 1.5f); verts[2].boneIndices = glm::ivec4(0, -1, -1, -1); verts[2].boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    std::vector<uint32_t> indices = { 0, 1, 2 };
+
+    Model::SubMesh sm{};
+    sm.firstIndex = 0; sm.indexCount = 3; sm.name = "Skirt_Mat"; sm.alphaMode = 1; sm.alphaCutoff = 0.45f; sm.doubleSided = true;
+    std::vector<Model::SubMesh> subMeshes = { sm };
+
+    std::vector<Model::ImportedBone> bones(2);
+    bones[0].name = "Hips"; bones[0].parentIndex = -1; bones[0].localRestPos = glm::vec3(0.0f, 0.0f, 0.95f);
+    bones[0].bindWorldMatrix   = glm::translate(glm::mat4(1.0f), bones[0].localRestPos);
+    bones[0].inverseBindMatrix = glm::inverse(bones[0].bindWorldMatrix);
+
+    bones[1].name = "Shoulder_L"; bones[1].parentIndex = 0; bones[1].localRestPos = glm::vec3(-0.22f, 0.0f, 1.42f);
+    bones[1].bindWorldMatrix   = glm::translate(glm::mat4(1.0f), bones[1].localRestPos)
+                               * glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    bones[1].inverseBindMatrix = glm::inverse(bones[1].bindWorldMatrix);
+
+    if (!SaveCMeshCacheToPath(tmpPath, 1234, 5678, verts, indices, subMeshes, bones, glm::vec4(1.0f), 0.1f, 0.5f, "test.png")) {
+        return false;
+    }
+
+    std::vector<Vertex> rVerts;
+    std::vector<uint32_t> rIndices;
+    std::vector<Model::SubMesh> rSubs;
+    std::vector<Model::ImportedBone> rBones;
+    glm::vec4 rCol(0.0f); float rMet = 0.0f, rRgh = 0.0f; std::string rTex;
+    bool loaded = TryLoadCMeshCacheFromPath(tmpPath, 1234, 5678, true, rVerts, rIndices, rSubs, rBones, rCol, rMet, rRgh, rTex);
+    std::error_code ec;
+    fs::remove(tmpPath, ec);
+    if (!loaded || rBones.size() != 2 || rSubs.size() != 1) return false;
+    if (rSubs[0].alphaMode != 1 || !rSubs[0].doubleSided || std::abs(rSubs[0].alphaCutoff - 0.45f) > 1e-4f) return false;
+
+    float maxErr = 0.0f;
+    for (size_t i = 0; i < 2; ++i) {
+        if (rBones[i].name != bones[i].name || rBones[i].parentIndex != bones[i].parentIndex) return false;
+        for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+            maxErr = std::max(maxErr, std::abs(rBones[i].bindWorldMatrix[c][r]   - bones[i].bindWorldMatrix[c][r]));
+            maxErr = std::max(maxErr, std::abs(rBones[i].inverseBindMatrix[c][r] - bones[i].inverseBindMatrix[c][r]));
+        }
+    }
+    outMaxMatrixErr = maxErr;
+    return (maxErr < 1e-6f);
 }
 
 } // namespace Cogent::Resources

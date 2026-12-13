@@ -1612,6 +1612,68 @@ void CogentEngine::runAnimationPhase7SelfTest() {
             skelAnimPass ? "PASS" : "FAIL", slerpErr, matched,
             lockRootOk ? "OK" : "FAIL", retargetErr, resetOk ? "OK" : "FAIL");
         LOG_INFO(std::string(f42Buf));
+
+        // [FIX-47] Targeted Deformation Guard Self-Test:
+        // 1) .cmesh v4 binary cache round-trip (full bind/inverseBind matrices + SubMesh alpha/doubleSided)
+        // 2) Simulated cm-scale (0.01 Armature) FBX clip -> Hips must NOT fly into orbit & non-root arm length must stay exact!
+        float cmeshMaxErr = 999.0f;
+        bool cmeshV4Ok = Cogent::Resources::AssetImporter::VerifyCMeshV4RoundTripSelfTest(cmeshMaxErr);
+
+        AnimationClip cmScaleClip{};
+        cmScaleClip.name                 = "CM_Scale_FBX_Stress";
+        cmScaleClip.duration             = 1.0f;
+        cmScaleClip.fps                  = 30.0f;
+        cmScaleClip.sourceSkeletonHeight = 1.80f;
+        {
+            // Hips under a 0.01-scaled Armature wrapper: local pos moves from 95cm -> 100cm (+5cm = +0.05m, NOT +5.0m!)
+            BoneKeyTrack hipsTr{};
+            hipsTr.boneName             = "Root_M";
+            hipsTr.bindLocalPos         = glm::vec3(0.0f, 0.0f, 95.0f);
+            hipsTr.bindLocalRot         = qId;
+            hipsTr.bindLocalScale       = glm::vec3(0.01f); // Matches authored cm-scale bone!
+            hipsTr.bindWorldRot         = qId;
+            hipsTr.bindParentWorldScale = glm::vec3(0.01f); // Simulates Armature 0.01 cm->m scale!
+            hipsTr.hasBindPose          = true;
+            hipsTr.posKeys              = { { 0.0f, glm::vec3(0.0f, 0.0f, 95.0f) }, { 1.0f, glm::vec3(40.0f, 80.0f, 105.0f) } };
+            hipsTr.rotKeys              = { { 0.0f, qId }, { 1.0f, qId } };
+            hipsTr.scaleKeys            = { { 0.0f, glm::vec3(0.01f) }, { 1.0f, glm::vec3(0.01f) } }; // Legacy raw cm scale key!
+            cmScaleClip.boneTracks.push_back(std::move(hipsTr));
+
+            // Non-root Shoulder_L with huge erroneous local translation in clip (must be ignored to prevent bat-wing stretch!)
+            BoneKeyTrack armTr{};
+            armTr.boneName             = "Shoulder_L";
+            armTr.bindLocalPos         = glm::vec3(-14.0f, 0.0f, 0.0f); // cm local offset!
+            armTr.bindLocalRot         = qId;
+            armTr.bindLocalScale       = glm::vec3(100.0f);             // Extreme authored scale!
+            armTr.bindWorldRot         = qRollZ90;
+            armTr.bindParentWorldScale = glm::vec3(0.01f);
+            armTr.hasBindPose          = true;
+            armTr.posKeys              = { { 0.0f, glm::vec3(-14.0f, 0.0f, 0.0f) }, { 1.0f, glm::vec3(-250.0f, 0.0f, 0.0f) } };
+            armTr.rotKeys              = { { 0.0f, qId }, { 1.0f, qRotX90 } };
+            armTr.scaleKeys            = { { 0.0f, glm::vec3(100.0f) }, { 1.0f, glm::vec3(100.0f) } };
+            cmScaleClip.boneTracks.push_back(std::move(armTr));
+        }
+
+        const float restArmLen = glm::length(glm::vec3(hsrActor.skeleton.bones[5].bindWorldMatrix[3])
+                                           - glm::vec3(hsrActor.skeleton.bones[4].bindWorldMatrix[3]));
+        SkeletonSystem::EvaluateBoneClip(hsrActor, cmScaleClip, 0.5f, true, 1.0f, nullptr);
+        const glm::vec3 hipAfter   = glm::vec3(hsrActor.skeleton.bones[0].currentLocalMatrix[3]);
+        const float     animArmLen = glm::length(glm::vec3(hsrActor.skeleton.bones[5].currentLocalMatrix[3])
+                                               - glm::vec3(hsrActor.skeleton.bones[4].currentLocalMatrix[3]));
+        const float     stretchErr = std::abs(animArmLen - restArmLen);
+        bool hipHeightOk = (std::abs(hipAfter.x) < 1e-4f && std::abs(hipAfter.y) < 1e-4f && std::abs(hipAfter.z - 1.00f) < 1e-3f);
+        int nanCount = 0;
+        for (const auto& sm : hsrActor.skeleton.skinMatrices) {
+            for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+                if (!std::isfinite(sm[c][r])) ++nanCount;
+            }
+        }
+        bool fix47Pass = (cmeshV4Ok && hipHeightOk && stretchErr < 1e-4f && nanCount == 0);
+        char f47Buf[256];
+        snprintf(f47Buf, sizeof(f47Buf),
+            "[TEST-ANIM] FIX-47 DEFORM-GUARD %s: CMeshV4=%s (MaxErr=%.6f) | CmHipZ=%.3fm | ArmStretchErr=%.6f | NaN=%d",
+            fix47Pass ? "PASS" : "FAIL", cmeshV4Ok ? "OK" : "FAIL", cmeshMaxErr, hipAfter.z, stretchErr, nanCount);
+        LOG_INFO(std::string(f47Buf));
     }
 
     animationController.getActiveClip() = std::move(reloaded);
