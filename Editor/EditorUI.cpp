@@ -4460,8 +4460,9 @@ void EditorUI::RenderFolderBrowserModal() {
         if (naiAct.savePolicyCML)      pendingNAIActions.savePolicyCML      = true;
         if (naiAct.reloadPolicyCML)    pendingNAIActions.reloadPolicyCML    = true;
     }
-    // [FASE UI-5 / FIX-39 / FIX-42] Advanced Inspection Docks (Live 3D Vulkan Model Viewport + Direct Rig Anim Tester!)
-    skeletonImportDock.TickDirectPreview(deltaTime, gameObjects, selectedIndex, animationController);
+    // [FASE UI-5 / FIX-39 / FIX-42 / FIX-48] Advanced Inspection Docks (Live 3D Vulkan Model Viewport + Studio-Scoped Rig Anim Tester!)
+    // [OLD CODE - Fix-42 ticked preview globally in Edit Mode even when viewing main 3D Viewport!]
+    // skeletonImportDock.TickDirectPreview(deltaTime, gameObjects, selectedIndex, animationController);
     if (settings.panelSkeletonImport && skeletonSystem) {
         ImVec2 liveSz = outSceneSize ? ImVec2(outSceneSize->x, outSceneSize->y) : ImVec2(1280.0f, 720.0f);
         auto skImp = skeletonImportDock.RenderImGui(
@@ -4711,6 +4712,9 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
+    // [FIX-48] Strict Edit-Mode Isolation: if Skeleton & Animation Studio was NOT visible this frame
+    // (or Play Mode took over), immediately stop Studio preview & restore clean Bind Pose!
+    skeletonImportDock.EnforceEditModeIsolation(isPlaying, gameObjects);
     // [FIX-46] Unity-Style Scene Shader & LookDev Studio
     if (settings.panelShaderStudio) {
         shaderStudioPanel.RenderImGui(

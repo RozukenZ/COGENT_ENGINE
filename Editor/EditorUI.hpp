@@ -187,6 +187,21 @@ public:
     void Cleanup(VkDevice device);
     static std::string StripDuplicateNameSuffix(const std::string& rawName);
     static std::string MakeUniqueActorName(const std::string& rawName, const std::vector<GameObject>& objects);
+
+    // [FIX-48] Strict Edit-Mode Animation Isolation helpers
+    void StopAllAnimationPreviews(std::vector<GameObject>& gameObjects) {
+        skeletonImportDock.StopPreview(gameObjects);
+        animStateMachineScene.StopPreview();
+        animBehaviorSyncScene.StopPreview();
+        for (auto& obj : gameObjects) {
+            if (obj.skeleton.enabled) {
+                Cogent::Animation::SkeletonSystem::ResetToBindPose(obj);
+            }
+        }
+    }
+    Cogent::Editor::UI::SkeletonImportDock&    GetSkeletonImportDock()    { return skeletonImportDock; }
+    Cogent::Editor::UI::AnimStateMachineScene& GetAnimStateMachineScene() { return animStateMachineScene; }
+    Cogent::Editor::UI::AnimBehaviorSyncScene& GetAnimBehaviorSyncScene() { return animBehaviorSyncScene; }
     
 
 private:

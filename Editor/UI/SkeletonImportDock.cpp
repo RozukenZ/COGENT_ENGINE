@@ -132,6 +132,57 @@ bool ProjectPoint3D(const glm::vec3& worldPt, const glm::mat4& vpMat, const ImVe
 
 } // anonymous namespace
 
+void SkeletonImportDock::StopPreview(std::vector<GameObject>& gameObjects) {
+    m_previewPlaying   = false;
+    m_previewPoseDirty = false;
+    m_previewTime      = 0.0f;
+    m_lastRetargetStats = {};
+    m_previewSkinMatrices.clear();
+    if (m_previewAppliedToScene) {
+        if (m_previewActorIdx >= 0 && m_previewActorIdx < static_cast<int>(gameObjects.size()) &&
+            gameObjects[m_previewActorIdx].skeleton.enabled) {
+            Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[m_previewActorIdx]);
+        } else {
+            for (auto& obj : gameObjects) {
+                if (obj.skeleton.enabled) Cogent::Animation::SkeletonSystem::ResetToBindPose(obj);
+            }
+        }
+        m_previewAppliedToScene = false;
+    }
+    m_previewActorIdx = -1;
+}
+
+void SkeletonImportDock::SelectClipForPreview(int clipIdx, float startTime) {
+    m_previewClipIdx   = clipIdx;
+    m_previewTime      = startTime;
+    // [FIX-48] Selecting/importing a clip NEVER auto-plays in Edit Mode!
+    m_previewPlaying   = false;
+    m_previewPoseDirty = false;
+}
+
+void SkeletonImportDock::StartPreview() {
+    if (m_previewClipIdx >= 0) {
+        m_previewPlaying   = true;
+        m_previewPoseDirty = true;
+    }
+}
+
+void SkeletonImportDock::EnforceEditModeIsolation(bool isGamePlaying, std::vector<GameObject>& gameObjects) {
+    m_studioVisibleLastFrame = m_studioVisibleThisFrame;
+    if (isGamePlaying) {
+        // Yield cleanly to Play Mode Animator / Behavior Tree / Timeline without resetting Play Mode pose
+        m_previewPlaying        = false;
+        m_previewPoseDirty      = false;
+        m_previewAppliedToScene = false;
+        m_previewSkinMatrices.clear();
+    } else if (!m_studioVisibleThisFrame && (m_previewPlaying || m_previewAppliedToScene)) {
+        // [FIX-48] User left Skeleton & Animation Studio (back to 3D Viewport or closed tab) ->
+        // immediately stop Studio preview and restore clean Bind Pose so Edit Mode stays 100% calm!
+        StopPreview(gameObjects);
+    }
+    m_studioVisibleThisFrame = false;
+}
+
 void SkeletonImportDock::TickDirectPreview(
     float deltaTime,
     std::vector<GameObject>& gameObjects,
@@ -139,6 +190,8 @@ void SkeletonImportDock::TickDirectPreview(
     Cogent::Animation::AnimationController* animController)
 {
     if (!animController) return;
+    // [FIX-48] Never tick preview unless Skeleton & Animation Studio is visibly active this frame!
+    if (!m_studioVisibleThisFrame) return;
     int curFrame = ImGui::GetFrameCount();
     if (m_lastTickedFrame == curFrame && !m_previewPoseDirty) return;
 
@@ -165,6 +218,13 @@ void SkeletonImportDock::TickDirectPreview(
     }
     if (activeRootIdx < 0) return;
 
+    // [FIX-48] If target actor changed while previewing, cleanly reset previous actor back to Bind Pose
+    if (m_previewAppliedToScene && m_previewActorIdx >= 0 && m_previewActorIdx != activeRootIdx &&
+        m_previewActorIdx < static_cast<int>(gameObjects.size()) && gameObjects[m_previewActorIdx].skeleton.enabled) {
+        Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[m_previewActorIdx]);
+    }
+    m_previewActorIdx = activeRootIdx;
+
     const float tStart = clip.getEffectiveStart();
     const float tEnd   = clip.getEffectiveEnd();
     const float tSpan  = std::max(0.05f, tEnd - tStart);
@@ -186,7 +246,9 @@ void SkeletonImportDock::TickDirectPreview(
         m_previewTime = std::clamp(m_previewTime, tStart, tEnd);
         Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
             gameObjects[activeRootIdx], clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
-        m_previewPoseDirty = false;
+        m_previewSkinMatrices   = gameObjects[activeRootIdx].skeleton.skinMatrices;
+        m_previewAppliedToScene = true;
+        m_previewPoseDirty      = false;
     }
 }
 
@@ -210,9 +272,6 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     SkeletonPanelActions actions{};
     if (!embedded && (!pOpen || !*pOpen)) return actions;
 
-    // [FIX-42] Evaluate zero-condition direct rig preview BEFORE projecting 3D bone overlay (0-frame lag!)
-    TickDirectPreview(deltaTime, gameObjects, selectedObjectIndex, animController);
-
     // [FIX-32] Sync dock preview flags from unified 3-mode Viewport skeleton toggle (0=Model Only, 1=Model+Bones, 2=Bones Only)
     if (skeletonViewMode) {
         m_showMeshOverlay  = (*skeletonViewMode != 2);
@@ -231,6 +290,11 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         ImGui::PopStyleVar();
         return actions;
     }
+
+    // [FIX-48] Mark Studio visibly active THIS frame ONLY after Begin/BeginChild succeeded (not collapsed/hidden!)
+    m_studioVisibleThisFrame = true;
+    // [FIX-42 / FIX-48] Evaluate direct rig preview ONLY while Studio is visibly open & user explicitly clicked Play/Scrub!
+    TickDirectPreview(deltaTime, gameObjects, selectedObjectIndex, animController);
 
     // Resolve active rigged actor in scene if available
     int activeRootIdx = -1;
@@ -783,6 +847,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                         std::string importedName;
                         int addedIdx = animController->importClipFromFile(animPath, &importedName);
                         if (addedIdx >= 0 && addedIdx < static_cast<int>(clips.size())) {
+                            /* [OLD CODE - Fix-42 auto-played and mutated character immediately on import in Edit Mode!]
                             m_previewClipIdx   = addedIdx;
                             m_previewTime      = clips[addedIdx].getEffectiveStart();
                             m_previewPlaying   = clips[addedIdx].hasBoneTracks();
@@ -792,11 +857,14 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                                     gameObjects[activeRootIdx], clips[addedIdx], m_previewTime,
                                     m_previewLockRoot, 1.0f, &m_lastRetargetStats);
                             }
+                            */
+                            // [FIX-48] Strict Edit-Mode Isolation: importing a clip NEVER auto-plays or mutates Bind Pose!
+                            SelectClipForPreview(addedIdx, clips[addedIdx].getEffectiveStart());
                             if (onToast) {
                                 size_t btCnt = clips[addedIdx].boneTracks.size();
                                 onToast("Animation Imported",
                                     importedName + " (" + std::to_string(btCnt) + " bone tracks)" +
-                                    (btCnt > 0 ? " - Preview Playing!" : " - No bone tracks found"),
+                                    (btCnt > 0 ? " - Ready (click Play Preview to test)" : " - No bone tracks found"),
                                     btCnt > 0 ? 0 : 2);
                             }
                         } else if (onToast) {
@@ -821,9 +889,11 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                             snprintf(lbl, sizeof(lbl), "%s [0 bones]##SC%d", clips[ci].name.c_str(), ci);
                         }
                         if (ImGui::Selectable(lbl, ci == m_previewClipIdx)) {
+                            // [OLD CODE] m_previewPoseDirty = true; // Mutated Edit Mode pose on dropdown select!
+                            // [FIX-48] Changing dropdown selection stays calm in Bind Pose unless already playing
                             m_previewClipIdx   = ci;
                             m_previewTime      = clips[ci].getEffectiveStart();
-                            m_previewPoseDirty = true;
+                            m_previewPoseDirty = m_previewPlaying;
                         }
                     }
                     ImGui::EndCombo();
@@ -835,7 +905,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
 
                 ImGui::Dummy(ImVec2(0.0f, 3.0f));
 
-                // 3. Zero-Condition Transport: Play/Pause + Reset T-Pose
+                // 3. Zero-Condition Transport: Play/Pause + Stop/Reset T-Pose
                 const float halfW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
                 ImGui::BeginDisabled(!canPreview);
                 if (m_previewPlaying) {
@@ -853,14 +923,20 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 ImGui::EndDisabled();
                 ImGui::SameLine(0.0f, 6.0f);
                 ImGui::BeginDisabled(activeRootIdx < 0);
-                if (UI::SecondaryButton("Reset T-Pose", ImVec2(halfW, 24.0f))) {
-                    m_previewPlaying   = false;
-                    m_previewTime      = 0.0f;
-                    m_previewPoseDirty = false;
-                    m_lastRetargetStats = {};
-                    Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[activeRootIdx]);
+                if (UI::SecondaryButton("Stop / T-Pose", ImVec2(halfW, 24.0f))) {
+                    StopPreview(gameObjects);
+                    if (activeRootIdx >= 0) {
+                        Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[activeRootIdx]);
+                    }
                 }
                 ImGui::EndDisabled();
+
+                // [FIX-48] Clear Playback State Badge (Edit Mode calm vs Studio Preview active)
+                if (m_previewPlaying) {
+                    ImGui::TextColored(C::GoldHover, "STATE: STUDIO PREVIEW PLAYING");
+                } else {
+                    ImGui::TextColored(C::TextMuted, "STATE: EDIT MODE (IDLE / BIND POSE)");
+                }
 
                 // 4. Scrub Timeline Slider + Speed / Loop / Lock Root Motion
                 if (hasValidBoneClip) {
@@ -876,8 +952,11 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                     if (UI::GoldSliderFloat("SkelScrub", &m_previewTime, tStart, tEnd, timeFmt)) {
                         m_previewPoseDirty = true;
                         if (activeRootIdx >= 0) {
+                            m_previewActorIdx = activeRootIdx;
                             Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
                                 gameObjects[activeRootIdx], c, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+                            m_previewSkinMatrices   = gameObjects[activeRootIdx].skeleton.skinMatrices;
+                            m_previewAppliedToScene = true;
                         }
                     }
 

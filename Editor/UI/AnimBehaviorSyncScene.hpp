@@ -37,6 +37,10 @@ public:
         bool embedded = false
     );
 
+    // [FIX-48] Strict Edit-Mode Isolation controls
+    void StopPreview() { m_livePreviewRun = false; }
+    bool IsPreviewPlaying() const { return m_livePreviewRun; }
+
 private:
     struct CustomBTNode {
         uint32_t    id          = 0;

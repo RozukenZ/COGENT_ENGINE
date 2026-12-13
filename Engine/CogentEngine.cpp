@@ -1674,6 +1674,58 @@ void CogentEngine::runAnimationPhase7SelfTest() {
             "[TEST-ANIM] FIX-47 DEFORM-GUARD %s: CMeshV4=%s (MaxErr=%.6f) | CmHipZ=%.3fm | ArmStretchErr=%.6f | NaN=%d",
             fix47Pass ? "PASS" : "FAIL", cmeshV4Ok ? "OK" : "FAIL", cmeshMaxErr, hipAfter.z, stretchErr, nanCount);
         LOG_INFO(std::string(f47Buf));
+
+        // [FIX-48] Targeted Strict Edit-Mode Animation Isolation Self-Test:
+        // 1) All 3 Studio animation testers start strictly OFF in Edit Mode (no auto-play!)
+        // 2) Selecting/importing a skeletal clip in Edit Mode keeps actor at exact Bind Pose (Identity skin matrices!)
+        // 3) Calling TickDirectPreview when Studio is NOT visible does NOT mutate scene actor!
+        // 4) Entering preview -> closing Studio (EnforceEditModeIsolation) restores exact Identity Bind Pose!
+        SkeletonSystem::ResetToBindPose(hsrActor);
+        std::vector<GameObject> isoActors;
+        isoActors.push_back(hsrActor);
+
+        Cogent::Animation::AnimationController isoCtrl;
+        isoCtrl.getClips().push_back(mixamoClip);
+        int clipIdx = static_cast<int>(isoCtrl.getClips().size()) - 1;
+
+        auto& skDock = editorUI.GetSkeletonImportDock();
+        const bool defaultAllOff = (!skDock.IsPreviewPlaying() &&
+                                    !editorUI.GetAnimStateMachineScene().IsPreviewPlaying() &&
+                                    !editorUI.GetAnimBehaviorSyncScene().IsPreviewPlaying());
+
+        skDock.SelectClipForPreview(clipIdx, 0.0f);
+        const bool importNoAutoPlay = !skDock.IsPreviewPlaying();
+
+        // Simulate Edit-Mode frame while user is in main 3D Viewport (Studio NOT visible)
+        skDock.TickDirectPreview(0.016f, isoActors, 0, &isoCtrl);
+        auto maxSkinIdentityErr = [](const GameObject& a) -> float {
+            float err = 0.0f;
+            for (const auto& sm : a.skeleton.skinMatrices) {
+                for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+                    err = std::max(err, std::abs(sm[c][r] - (c == r ? 1.0f : 0.0f)));
+                }
+            }
+            return err;
+        };
+        const float editModeErr = maxSkinIdentityErr(isoActors[0]);
+        const bool  editModeCalm = (!isoActors[0].skeleton.hasActivePoseOverride && editModeErr < 1e-5f);
+
+        // Now simulate exiting Studio / exiting Play Mode after an active animated pose -> must restore Bind Pose!
+        SkeletonSystem::EvaluateBoneClip(isoActors[0], mixamoClip, 0.5f, true, 1.0f, nullptr);
+        const float activePoseErr = maxSkinIdentityErr(isoActors[0]);
+        editorUI.StopAllAnimationPreviews(isoActors);
+        const float postStopErr = maxSkinIdentityErr(isoActors[0]);
+        const bool  exitResetOk = (activePoseErr > 0.05f && !isoActors[0].skeleton.hasActivePoseOverride && postStopErr < 1e-5f);
+
+        const bool fix48Pass = (defaultAllOff && importNoAutoPlay && editModeCalm && exitResetOk);
+        char f48Buf[256];
+        snprintf(f48Buf, sizeof(f48Buf),
+            "[TEST-ANIM] FIX-48 EDIT-ISOLATION %s: DefaultOff=%s | ImportNoAutoPlay=%s | EditBindErr=%.6f | ExitResetErr=%.6f",
+            fix48Pass ? "PASS" : "FAIL",
+            defaultAllOff ? "OK" : "FAIL",
+            importNoAutoPlay ? "OK" : "FAIL",
+            editModeErr, postStopErr);
+        LOG_INFO(std::string(f48Buf));
     }
 
     animationController.getActiveClip() = std::move(reloaded);
@@ -4835,6 +4887,8 @@ void CogentEngine::mainLoop() {
                 }
                 updateSceneHierarchyAndAABBs();
             }
+            // [FIX-48] Strict Edit-Mode Isolation: stop any Studio previews & reset all rigged actors to clean Bind Pose on Play Stop!
+            editorUI.StopAllAnimationPreviews(gameObjects);
             editorUI.lastPhysicsBodyCount    = 0;
             editorUI.lastPhysicsDynamicCount = 0;
             editorUI.lastPhysicsStepMs       = 0.0f;

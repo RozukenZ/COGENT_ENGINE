@@ -32,6 +32,10 @@ public:
         bool embedded = false
     );
 
+    // [FIX-48] Strict Edit-Mode Isolation controls
+    void StopPreview() { m_isPlaying = false; }
+    bool IsPreviewPlaying() const { return m_isPlaying; }
+
 private:
 #if 0 // [OLD CODE - Hardcoded 5 states & 3 fixed parameters]
     struct StateNode {
@@ -76,7 +80,9 @@ private:
     ImVec2   m_scroll{ 24.0f, 24.0f };
     float    m_zoom                = 1.0f;
     bool     m_showDotGrid         = true;
-    bool     m_isPlaying           = true;
+    // [OLD CODE - Fix-17 defaulted Animator State Machine to auto-play in Edit Mode!]
+    // bool     m_isPlaying           = true;
+    bool     m_isPlaying           = false; // [FIX-48] Strict Edit-Mode Isolation: starts OFF until user clicks Play!
     float    m_playSpeed           = 1.0f;
 };
 

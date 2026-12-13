@@ -41,13 +41,24 @@ public:
         float deltaTime = 0.016f
     );
 
-    // [FIX-42] Keeps zero-condition rig animation preview ticking even when user views main 3D Viewport
+    // [FIX-42 / FIX-48] Studio-scoped direct animation preview tick (ONLY runs when Studio is visibly rendered!)
     void TickDirectPreview(
         float deltaTime,
         std::vector<GameObject>& gameObjects,
         int selectedObjectIndex,
         Cogent::Animation::AnimationController* animController
     );
+
+    // [FIX-48] Strict Edit-Mode Isolation: automatically stops preview & restores Bind Pose
+    // whenever Studio is not visible or global Play Mode takes over!
+    void EnforceEditModeIsolation(bool isGamePlaying, std::vector<GameObject>& gameObjects);
+    void StopPreview(std::vector<GameObject>& gameObjects);
+    void SelectClipForPreview(int clipIdx, float startTime = 0.0f);
+    void StartPreview();
+    bool IsPreviewPlaying() const { return m_previewPlaying; }
+    bool IsStudioVisibleLastFrame() const { return m_studioVisibleLastFrame; }
+    int  GetPreviewActorIndex() const { return m_previewActorIdx; }
+    const std::vector<glm::mat4>& GetPreviewSkinMatrices() const { return m_previewSkinMatrices; }
 
     // Triggered by Content Browser / Asset Importer when inspecting a model
     void OpenForAsset(const std::string& assetName) {
@@ -86,15 +97,20 @@ private:
     bool  m_boneHidden[256]    = {};
     bool  m_boneLocked[256]    = {};
 
-    // [FIX-42] Zero-Condition Direct Animation Tester State
-    int   m_previewClipIdx     = -1;
-    bool  m_previewPlaying     = false;
-    bool  m_previewLoop        = true;
-    bool  m_previewLockRoot    = true;
-    float m_previewSpeed       = 1.0f;
-    float m_previewTime        = 0.0f;
-    bool  m_previewPoseDirty   = false;
-    int   m_lastTickedFrame    = -1;
+    // [FIX-42 / FIX-48] Zero-Condition Direct Animation Tester State (Strict Studio-Only Isolation!)
+    int   m_previewClipIdx          = -1;
+    bool  m_previewPlaying          = false;
+    bool  m_previewLoop             = true;
+    bool  m_previewLockRoot         = true;
+    float m_previewSpeed            = 1.0f;
+    float m_previewTime             = 0.0f;
+    bool  m_previewPoseDirty        = false;
+    int   m_lastTickedFrame         = -1;
+    bool  m_studioVisibleThisFrame  = false; // [FIX-48] Set true ONLY while SkeletonImportDock::RenderImGui is visibly open
+    bool  m_studioVisibleLastFrame  = false; // [FIX-48]
+    bool  m_previewAppliedToScene   = false; // [FIX-48] Tracks whether scene actor currently carries a temporary Studio preview pose
+    int   m_previewActorIdx         = -1;    // [FIX-48] Actor index currently previewed inside Studio
+    std::vector<glm::mat4> m_previewSkinMatrices; // [FIX-48] Isolated Studio skin palette (also feeds Fix-49 ModelPreviewPass!)
     Cogent::Animation::BoneRetargetStats m_lastRetargetStats{};
 };
 
