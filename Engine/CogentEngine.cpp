@@ -5,6 +5,7 @@
 #include "../Resources/ResourceManager.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Animation/AnimatorController.hpp"
+#include "../Scene/SceneSerializer.hpp"
 #include <filesystem>
 
 #ifdef _WIN32
@@ -950,6 +951,94 @@ void CogentEngine::initResources() {
                 subMeshIsolOk ? "OK" : "FAIL",
                 subMeshRestoreOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f51Buf));
+        }
+
+        // [FIX-53] Targeted Self-Test: In-Game UI Designer (6 Widget Types, RectTransform 1280x720 & 1920x1080, Play Click & Input Consumption, .cogent Round-Trip)
+        {
+            using Cogent::UIWidgetType;
+            using Cogent::UIWidgetComponent;
+            using Cogent::Editor::UI::ViewportUIRenderer;
+
+            std::vector<GameObject> uiScene;
+            const UIWidgetType all6[6] = {
+                UIWidgetType::Canvas, UIWidgetType::Text, UIWidgetType::Button,
+                UIWidgetType::Shape,  UIWidgetType::Image, UIWidgetType::ProgressBar
+            };
+            int canvasId = -1;
+            for (int wi = 0; wi < 6; ++wi) {
+                GameObject wObj{};
+                wObj.id          = 995300 + wi;
+                wObj.meshID      = MESH_EMPTY;
+                wObj.visible     = true;
+                wObj.castShadows = false;
+                wObj.physics.enabled = false;
+                wObj.hasUIWidget = true;
+                wObj.uiWidget    = UIWidgetComponent::MakeDefault(all6[wi]);
+                wObj.name        = UIWidgetComponent::TypeLabel(all6[wi]);
+                if (wi == 0) {
+                    canvasId = wObj.id;
+                    wObj.parentId = -1;
+                } else {
+                    wObj.parentId = canvasId;
+                }
+                uiScene.push_back(std::move(wObj));
+            }
+            const bool spawn6Ok = (uiScene.size() == 6);
+
+            // 1. Verify RectTransform math at 1920x1080 (scale=1.0) and 1280x720 (scale=2/3) on Button (idx=2, centered 240x58)
+            auto r1080 = ViewportUIRenderer::ComputeWidgetRect(uiScene, 2, { 0.0f, 0.0f }, { 1920.0f, 1080.0f });
+            auto r720  = ViewportUIRenderer::ComputeWidgetRect(uiScene, 2, { 0.0f, 0.0f }, { 1280.0f,  720.0f });
+            float err1080 = glm::length(r1080.min - glm::vec2(840.0f, 511.0f)) +
+                            glm::length(r1080.size() - glm::vec2(240.0f, 58.0f));
+            float expectedW720 = 240.0f * (720.0f / 1080.0f);
+            float expectedH720 =  58.0f * (720.0f / 1080.0f);
+            glm::vec2 expectedMin720 = glm::vec2(640.0f - expectedW720 * 0.5f, 360.0f - expectedH720 * 0.5f);
+            float err720 = glm::length(r720.min - expectedMin720) +
+                           glm::length(r720.size() - glm::vec2(expectedW720, expectedH720));
+            const bool layoutOk = (err1080 < 0.5f && err720 < 0.5f);
+
+            // 2. Verify Play Mode Button Click -> OnClick fires, clickCount increments, & uiConsumedMouse == true
+            uiScene[2].uiWidget.onClickAction = Cogent::UIOnClickAction::IncrementProgress;
+            float fillBefore = uiScene[5].uiWidget.fillAmount;
+            glm::vec2 btnCenter720 = (r720.min + r720.max) * 0.5f;
+            auto hitRes  = ViewportUIRenderer::SimulatePlayClick(uiScene, { 0.0f, 0.0f }, { 1280.0f, 720.0f }, btnCenter720);
+            auto missRes = ViewportUIRenderer::SimulatePlayClick(uiScene, { 0.0f, 0.0f }, { 1280.0f, 720.0f }, { 5.0f, 5.0f });
+            const bool playClickOk = (hitRes.consumedMouse && hitRes.firedOnClick && hitRes.clickedActorIdx == 2 &&
+                                      uiScene[2].uiWidget.clickCount == 1 &&
+                                      std::abs((uiScene[5].uiWidget.fillAmount - fillBefore) - 0.10f) < 1e-3f &&
+                                      !missRes.consumedMouse);
+
+            // 3. Verify .cogent Save -> Load Round-Trip preserves all 6 widgets & properties
+            const std::string uiScenePath = "_test_fix53_ui.cogent";
+            Camera dummyCam{};
+            glm::vec4 dummyBg(0.12f, 0.12f, 0.14f, 1.0f);
+            bool saved = Cogent::SceneIO::SceneSerializer::Save(uiScenePath, uiScene, dummyCam, dummyBg);
+            std::vector<GameObject> loadedScene;
+            bool loaded = Cogent::SceneIO::SceneSerializer::Load(uiScenePath, loadedScene, dummyCam, dummyBg);
+            bool rtOk = saved && loaded && loadedScene.size() == 6;
+            if (rtOk) {
+                for (size_t i = 0; i < 6; ++i) {
+                    if (!loadedScene[i].hasUIWidget ||
+                        loadedScene[i].uiWidget.type != uiScene[i].uiWidget.type ||
+                        loadedScene[i].uiWidget.text != uiScene[i].uiWidget.text ||
+                        std::abs(loadedScene[i].uiWidget.fillAmount - uiScene[i].uiWidget.fillAmount) > 1e-3f) {
+                        rtOk = false;
+                        break;
+                    }
+                }
+            }
+            std::error_code ecRem;
+            std::filesystem::remove(uiScenePath, ecRem);
+
+            const bool f53Pass = (spawn6Ok && layoutOk && playClickOk && rtOk);
+            char f53Buf[320];
+            snprintf(f53Buf, sizeof(f53Buf),
+                "[TEST-UI] FIX-53 UI-DESIGNER %s: Widgets=6/6 | Rect1080Err=%.3fpx | Rect720Err=%.3fpx | PlayClickConsume=%s | CogentRoundTrip=%s",
+                f53Pass ? "PASS" : "FAIL",
+                err1080, err720,
+                playClickOk ? "OK" : "FAIL",
+                rtOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f53Buf));
         }
     }
 }
@@ -5478,6 +5567,48 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject = vx.getPushConstant();
                 editorUI.NotifyToast("VFX Emitter Spawned", vx.name + " (Drag Gizmo or customize in Inspector)", 0);
+            } else if (meshID >= SPAWN_UI_PROGRESS && meshID <= SPAWN_UI_CANVAS) {
+                // [FIX-53] Spawn In-Game UI Widget (Canvas / Text / Button / Shape / Image / ProgressBar)
+                Cogent::UIWidgetType wType = Cogent::UIWidgetType::Canvas;
+                if (meshID == SPAWN_UI_TEXT)     wType = Cogent::UIWidgetType::Text;
+                if (meshID == SPAWN_UI_BUTTON)   wType = Cogent::UIWidgetType::Button;
+                if (meshID == SPAWN_UI_SHAPE)    wType = Cogent::UIWidgetType::Shape;
+                if (meshID == SPAWN_UI_IMAGE)    wType = Cogent::UIWidgetType::Image;
+                if (meshID == SPAWN_UI_PROGRESS) wType = Cogent::UIWidgetType::ProgressBar;
+
+                // Auto-create a root UI Canvas if spawning a child UI element and no Canvas exists yet (Unity workflow!)
+                int canvasId = -1;
+                if (wType != Cogent::UIWidgetType::Canvas) {
+                    for (const auto& o : gameObjects) {
+                        if (o.hasUIWidget && o.uiWidget.type == Cogent::UIWidgetType::Canvas) {
+                            canvasId = o.id;
+                            break;
+                        }
+                    }
+                    if (canvasId < 0) {
+                        spawnObject(MESH_EMPTY, glm::vec3(0.0f));
+                        auto& cv = gameObjects.back();
+                        cv.name            = "UI Canvas";
+                        cv.castShadows     = false;
+                        cv.physics.enabled = false;
+                        cv.hasUIWidget     = true;
+                        cv.uiWidget        = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::Canvas);
+                        canvasId           = cv.id;
+                    }
+                }
+
+                spawnObject(MESH_EMPTY, glm::vec3(0.0f));
+                auto& uiObj = gameObjects.back();
+                uiObj.parentId        = (wType == Cogent::UIWidgetType::Canvas) ? -1 : canvasId;
+                uiObj.name            = std::string(Cogent::UIWidgetComponent::TypeLabel(wType)) + " " + std::to_string(uiObj.id);
+                uiObj.castShadows     = false;
+                uiObj.physics.enabled = false;
+                uiObj.hasUIWidget     = true;
+                uiObj.uiWidget        = Cogent::UIWidgetComponent::MakeDefault(wType);
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex   = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject        = uiObj.getPushConstant();
+                editorUI.NotifyToast("UI Widget Spawned", uiObj.name + " (Drag/Resize in Viewport or click Play to test)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }

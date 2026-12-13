@@ -124,6 +124,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimBehaviorSyncScene.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ShaderStudioPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ShaderStudioPanel.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ViewportUIRenderer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ViewportUIRenderer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShaderStyleConfig.hpp
     # [OLD CODE - Unified in Fase UI-3 TimelineMixerPanel.cpp / StudioPanels.cpp]
     # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp

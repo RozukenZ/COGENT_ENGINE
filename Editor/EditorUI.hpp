@@ -38,6 +38,7 @@
 #include "UI/AnimStateMachineScene.hpp"
 #include "UI/AnimBehaviorSyncScene.hpp"
 #include "UI/ShaderStudioPanel.hpp"
+#include "UI/ViewportUIRenderer.hpp"
 #include "UI/ThemeTokens.hpp"
 #include "UI/ThemeComponents.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
@@ -403,6 +404,7 @@ private:
     Cogent::Editor::UI::AnimStateMachineScene animStateMachineScene;
     Cogent::Editor::UI::AnimBehaviorSyncScene animBehaviorSyncScene;
     Cogent::Editor::UI::ShaderStudioPanel shaderStudioPanel; // [FIX-46] Scene Shader & LookDev Studio
+    Cogent::Editor::UI::ViewportUIRenderer viewportUIRenderer; // [FIX-53] In-Game UI Designer & Runtime UI Tester
     bool showCommandPalette = false;
 
     // [FASE UI-7] Automated --testui Stress Runner State

@@ -281,6 +281,15 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
                 if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) onSpawn(SPAWN_VFX_EMITTER);
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("UI")) {
+                if (ImGui::MenuItem("UI Canvas"))        onSpawn(SPAWN_UI_CANVAS);
+                if (ImGui::MenuItem("UI Text"))          onSpawn(SPAWN_UI_TEXT);
+                if (ImGui::MenuItem("UI Button"))        onSpawn(SPAWN_UI_BUTTON);
+                if (ImGui::MenuItem("UI Shape / Panel")) onSpawn(SPAWN_UI_SHAPE);
+                if (ImGui::MenuItem("UI Image"))         onSpawn(SPAWN_UI_IMAGE);
+                if (ImGui::MenuItem("UI Progress Bar"))  onSpawn(SPAWN_UI_PROGRESS);
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndMenu();
     }

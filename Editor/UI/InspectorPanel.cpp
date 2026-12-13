@@ -1252,6 +1252,178 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 14. [FIX-53] IN-GAME UI WIDGET & RECTTRANSFORM INSPECTOR CARD ---
+        if (curObj.hasUIWidget) {
+            bool uiOn = curObj.hasUIWidget;
+            if (Cogent::UI::ComponentCardBegin("CompUIWidget", Icons::Layers,
+                    Cogent::UIWidgetComponent::TypeLabel(curObj.uiWidget.type), &uiOn, nullptr, true)) {
+                auto& w  = curObj.uiWidget;
+                auto& rt = w.rect;
+
+                // Visual 9-Point Anchor Picker + Full Stretch
+                ImGui::TextColored(C::GoldPrimary, "RectTransform Anchor Preset");
+                const int curPreset = rt.GetAnchorPreset();
+                const char* anchorLbls[9] = { "TL", "TC", "TR", "ML", "MC", "MR", "BL", "BC", "BR" };
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(3.0f, 3.0f));
+                for (int row = 0; row < 3; ++row) {
+                    for (int col = 0; col < 3; ++col) {
+                        int idx = row * 3 + col;
+                        if (col > 0) ImGui::SameLine();
+                        if (Cogent::UI::OutlineButton(anchorLbls[idx], ImVec2(34.0f, 22.0f), curPreset == idx)) {
+                            PushUndoState(gameObjects);
+                            rt.SetAnchorPreset(idx);
+                            sceneDirty = true;
+                        }
+                    }
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                if (Cogent::UI::OutlineButton("Stretch", ImVec2(68.0f, 22.0f), curPreset == 9)) {
+                    PushUndoState(gameObjects);
+                    rt.SetAnchorPreset(9);
+                    sceneDirty = true;
+                }
+                ImGui::PopStyleVar();
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+                if (Cogent::UI::BeginPropertyTable("##UIWidgetRectTbl")) {
+                    int wTypeInt = static_cast<int>(w.type);
+                    const char* wTypes[6] = { "Canvas", "Text", "Button", "Shape / Panel", "Image", "Progress Bar" };
+                    Cogent::UI::PropertyRow("Widget Type");
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::Combo("##UITypeCmb", &wTypeInt, wTypes, 6)) {
+                        w.type = static_cast<Cogent::UIWidgetType>(wTypeInt);
+                        sceneDirty = true;
+                    }
+                    if (w.type == Cogent::UIWidgetType::Canvas) {
+                        Cogent::UI::PropertyRow("Ref Res");
+                        if (ImGui::DragFloat2("##UIRefRes", &w.refResolution.x, 4.0f, 320.0f, 7680.0f, "%.0f")) sceneDirty = true;
+                    } else {
+                        Cogent::UI::PropertyRow("Anchored Pos");
+                        if (ImGui::DragFloat2("##UIPos", &rt.anchoredPos.x, 1.0f, -4000.0f, 4000.0f, "%.0f px")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Size Delta");
+                        if (ImGui::DragFloat2("##UISz", &rt.sizeDelta.x, 1.0f, 8.0f, 4000.0f, "%.0f px")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Pivot");
+                        if (ImGui::DragFloat2("##UIPiv", &rt.pivot.x, 0.02f, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Z-Order");
+                    if (ImGui::DragInt("##UIZOrd", &w.zOrder, 1, -100, 1000)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Raycast Target");
+                    if (Cogent::UI::ToggleSwitch("##UIRayT", &w.raycastTarget)) sceneDirty = true;
+
+                    // Text / Label & Alignment (for Text, Button, Shape, Image, ProgressBar)
+                    if (w.type != Cogent::UIWidgetType::Canvas) {
+                        char txtBuf[256];
+                        snprintf(txtBuf, sizeof(txtBuf), "%s", w.text.c_str());
+                        Cogent::UI::PropertyRow("Text / Label");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputText("##UITxt", txtBuf, sizeof(txtBuf))) {
+                            w.text = txtBuf;
+                            sceneDirty = true;
+                        }
+                        Cogent::UI::PropertyRow("Font Size");
+                        if (Cogent::UI::GoldSliderFloat("##UIFontSz", &w.fontSize, 10.0f, 72.0f, "%.0f px")) sceneDirty = true;
+                        const char* aligns[3] = { "Left", "Center", "Right" };
+                        Cogent::UI::PropertyRow("Text Align");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##UIAlign", &w.textAlign, aligns, 3)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Text Color");
+                        if (ImGui::ColorEdit4("##UITxtCol", &w.textColor.r, ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    }
+
+                    // Shape Kind
+                    if (w.type == Cogent::UIWidgetType::Shape) {
+                        int sk = static_cast<int>(w.shapeKind);
+                        const char* sKinds[4] = { "Rectangle", "Rounded Box", "Circle", "Outline Frame" };
+                        Cogent::UI::PropertyRow("Shape Kind");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##UIShapeK", &sk, sKinds, 4)) {
+                            w.shapeKind = static_cast<Cogent::UIShapeKind>(sk);
+                            sceneDirty = true;
+                        }
+                    }
+
+                    // Colors & Rounding
+                    if (w.type != Cogent::UIWidgetType::Canvas) {
+                        Cogent::UI::PropertyRow("Fill Color");
+                        if (ImGui::ColorEdit4("##UIBgCol", &w.color.r, ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Border Color");
+                        if (ImGui::ColorEdit4("##UIBdrCol", &w.borderColor.r, ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Corner Rad");
+                        if (Cogent::UI::GoldSliderFloat("##UIRad", &w.cornerRadius, 0.0f, 48.0f, "%.1f px")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Border Width");
+                        if (Cogent::UI::GoldSliderFloat("##UIBdrW", &w.borderThickness, 0.0f, 8.0f, "%.1f px")) sceneDirty = true;
+                    }
+
+                    // ProgressBar Specific
+                    if (w.type == Cogent::UIWidgetType::ProgressBar) {
+                        Cogent::UI::PropertyRow("Fill Amount");
+                        if (Cogent::UI::GoldSliderFloat("##UIFillAmt", &w.fillAmount, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Bar Color");
+                        if (ImGui::ColorEdit4("##UIBarCol", &w.fillColor.r, ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    }
+
+                    // Image Specific
+                    if (w.type == Cogent::UIWidgetType::Image) {
+                        char imgBuf[256];
+                        snprintf(imgBuf, sizeof(imgBuf), "%s", w.imagePath.c_str());
+                        Cogent::UI::PropertyRow("Image Path");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputText("##UIImgPath", imgBuf, sizeof(imgBuf))) {
+                            w.imagePath = imgBuf;
+                            sceneDirty = true;
+                        }
+                    }
+
+                    // Button Specific: Hover/Pressed States & OnClick Action!
+                    if (w.type == Cogent::UIWidgetType::Button) {
+                        Cogent::UI::PropertyRow("Interactable");
+                        if (Cogent::UI::ToggleSwitch("##UIBtnInt", &w.interactable)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Hover Color");
+                        if (ImGui::ColorEdit4("##UIHovCol", &w.hoverColor.r, ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Pressed Color");
+                        if (ImGui::ColorEdit4("##UIPrsCol", &w.pressedColor.r, ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+
+                        int actInt = static_cast<int>(w.onClickAction);
+                        const char* actOpts[6] = {
+                            "None", "Log Message", "Toggle Object Active",
+                            "Play Animation State", "Increment ProgressBar (+10%)", "Call Luau Function"
+                        };
+                        Cogent::UI::PropertyRow("OnClick Action");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##UIClickAct", &actInt, actOpts, 6)) {
+                            w.onClickAction = static_cast<Cogent::UIOnClickAction>(actInt);
+                            sceneDirty = true;
+                        }
+                        char prmBuf[256];
+                        snprintf(prmBuf, sizeof(prmBuf), "%s", w.onClickParam.c_str());
+                        Cogent::UI::PropertyRow("Action Param");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputText("##UIClickPrm", prmBuf, sizeof(prmBuf))) {
+                            w.onClickParam = prmBuf;
+                            sceneDirty = true;
+                        }
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                if (w.type == Cogent::UIWidgetType::Button) {
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    if (Cogent::UI::OutlineButton("Test Button OnClick Now", ImVec2(-FLT_MIN, 24.0f), true)) {
+                        Cogent::Editor::UI::ViewportUIRenderer::ExecuteWidgetOnClick(
+                            gameObjects, selectedIndex,
+                            [&](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+                    }
+                    ImGui::TextColored(C::TextMuted, "Runtime Clicks: %d (enter Play Mode to test live!)", w.clickCount);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+            if (!uiOn) {
+                PushUndoState(gameObjects);
+                curObj.hasUIWidget = false;
+                sceneDirty = true;
+            }
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -1463,6 +1635,32 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     curObj.springBone.enabled = true;
                     curObj.wind.enabled = true;
                     curObj.wind.materialType = WindMaterialType::Cloth;
+                }
+
+                drawCat(Icons::Layers, "In-Game UI (HUD / Menu)");
+                if (compItem("UI Canvas (Screen Space Overlay)")) {
+                    curObj.hasUIWidget = true;
+                    curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::Canvas);
+                }
+                if (compItem("UI Text")) {
+                    curObj.hasUIWidget = true;
+                    curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::Text);
+                }
+                if (compItem("UI Button (Interactive OnClick)")) {
+                    curObj.hasUIWidget = true;
+                    curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::Button);
+                }
+                if (compItem("UI Shape / Panel")) {
+                    curObj.hasUIWidget = true;
+                    curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::Shape);
+                }
+                if (compItem("UI Image")) {
+                    curObj.hasUIWidget = true;
+                    curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::Image);
+                }
+                if (compItem("UI Progress Bar")) {
+                    curObj.hasUIWidget = true;
+                    curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::ProgressBar);
                 }
             }
             ImGui::EndChild();

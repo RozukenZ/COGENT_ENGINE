@@ -368,7 +368,9 @@ void EditorUI::RenderViewportPanel(
                                  selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
                                  collabSession->IsActorLockedByRemote(gameObjects[selectedIndex].uuid));
 
-    if (showCursor && !remoteLockedSelected && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+    const bool selectedIsUIWidget = (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+                                     gameObjects[selectedIndex].hasUIWidget);
+    if (showCursor && !remoteLockedSelected && !selectedIsUIWidget && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
         ImGuizmo::SetOrthographic(camera.isOrthographic);
         ImGuizmo::SetDrawlist();
         ImGuizmo::Enable(true);
@@ -479,6 +481,20 @@ void EditorUI::RenderViewportPanel(
             auto navSnap = aiNavSystem->getNavGrid();
             Cogent::Editor::Tools::AutoPositioning::DrawAIVisuals(dl, gameObjects, navSnap.get(), settings.showNavGridOverlay, selectedIndex, camera, viewportOrigin, imgSize);
         }
+        // [FIX-53] In-Game UI Designer & Runtime UI Tester (drawn above 3D scene; consumes clicks in Play/Edit Mode!)
+        auto uiRes = viewportUIRenderer.RenderAndInteract(
+            dl, gameObjects, selectedIndex, selectedIndices,
+            isPlaying, isSceneViewHovered && !overFloatingOverlay,
+            viewportOrigin, imgSize,
+            [&]() { PushUndoState(gameObjects); },
+            [&](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+        if (uiRes.consumedMouse) {
+            overFloatingOverlay = true;
+            gizmoActive = true;
+        }
+        if (uiRes.modifiedLayout) {
+            sceneDirty = true;
+        }
     }
 
     // 4. Camera Look (RMB), Pan (MMB) & Zoom (Wheel)
@@ -585,6 +601,15 @@ void EditorUI::RenderViewportPanel(
             }
             if (ImGui::BeginMenu("Effects")) {
                 if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VFX_EMITTER); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("UI")) {
+                if (ImGui::MenuItem("UI Canvas"))        { PushUndoState(gameObjects); onSpawn(SPAWN_UI_CANVAS);   sceneDirty = true; }
+                if (ImGui::MenuItem("UI Text"))          { PushUndoState(gameObjects); onSpawn(SPAWN_UI_TEXT);     sceneDirty = true; }
+                if (ImGui::MenuItem("UI Button"))        { PushUndoState(gameObjects); onSpawn(SPAWN_UI_BUTTON);   sceneDirty = true; }
+                if (ImGui::MenuItem("UI Shape / Panel")) { PushUndoState(gameObjects); onSpawn(SPAWN_UI_SHAPE);    sceneDirty = true; }
+                if (ImGui::MenuItem("UI Image"))         { PushUndoState(gameObjects); onSpawn(SPAWN_UI_IMAGE);    sceneDirty = true; }
+                if (ImGui::MenuItem("UI Progress Bar"))  { PushUndoState(gameObjects); onSpawn(SPAWN_UI_PROGRESS); sceneDirty = true; }
                 ImGui::EndMenu();
             }
         }

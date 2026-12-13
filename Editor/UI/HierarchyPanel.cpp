@@ -17,6 +17,7 @@ namespace Theme = Cogent::Editor::Theme;
 namespace {
 
 const char* ActorTypeIcon(const GameObject& obj) {
+    if (obj.hasUIWidget) return Icons::Layers;
     if (obj.isLight) return Icons::Light;
     if (obj.skeleton.enabled) return Icons::Person;
     if (obj.aiAgent.enabled || obj.aiAgent.isAITarget) return Icons::Graph;
@@ -76,10 +77,10 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
     }
 
     // Compact Type Filter Strip
-    static int hierFilter = 0; // 0=All, 1=Lights, 2=Rigs, 3=AI
+    static int hierFilter = 0; // 0=All, 1=Lights, 2=Rigs, 3=AI, 4=UI
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
-    const char* flts[4] = { "All", "Light", "Rig", "AI" };
-    for (int f = 0; f < 4; ++f) {
+    const char* flts[5] = { "All", "Light", "Rig", "AI", "UI" };
+    for (int f = 0; f < 5; ++f) {
         if (f > 0) ImGui::SameLine(0.0f, 4.0f);
         if (Cogent::UI::PresetChip(flts[f], hierFilter == f)) hierFilter = f;
     }
@@ -114,6 +115,15 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(objects); onSpawn(SPAWN_VFX_EMITTER); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("UI")) {
+                if (ImGui::MenuItem("UI Canvas"))       { PushUndoState(objects); onSpawn(SPAWN_UI_CANVAS);   sceneDirty = true; }
+                if (ImGui::MenuItem("UI Text"))         { PushUndoState(objects); onSpawn(SPAWN_UI_TEXT);     sceneDirty = true; }
+                if (ImGui::MenuItem("UI Button"))       { PushUndoState(objects); onSpawn(SPAWN_UI_BUTTON);   sceneDirty = true; }
+                if (ImGui::MenuItem("UI Shape / Panel")){ PushUndoState(objects); onSpawn(SPAWN_UI_SHAPE);    sceneDirty = true; }
+                if (ImGui::MenuItem("UI Image"))        { PushUndoState(objects); onSpawn(SPAWN_UI_IMAGE);    sceneDirty = true; }
+                if (ImGui::MenuItem("UI Progress Bar")) { PushUndoState(objects); onSpawn(SPAWN_UI_PROGRESS); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
         }
         ImGui::EndPopup();
     }
@@ -127,6 +137,7 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
             if (hierFilter == 1 && !o.isLight) return false;
             if (hierFilter == 2 && !o.skeleton.enabled && o.bodyPartRole == BodyPartRole::None) return false;
             if (hierFilter == 3 && !o.aiAgent.enabled && !o.aiAgent.isAITarget) return false;
+            if (hierFilter == 4 && !o.hasUIWidget) return false;
             if (!query.empty() && LowerCopy(o.name).find(query) == std::string::npos) return false;
             return true;
         };

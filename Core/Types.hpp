@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include "UIWidgetTypes.hpp"
 
 namespace Cogent::Animation {
     struct AnimatorControllerAsset;
@@ -237,7 +238,14 @@ enum EditorSpawnPresetID : int {
     SPAWN_LIGHT_SPOT        = -102,
     SPAWN_LIGHT_AREA        = -103,
     SPAWN_WATER_VOLUME      = -104,
-    SPAWN_VFX_EMITTER       = -105
+    SPAWN_VFX_EMITTER       = -105,
+    // [FIX-53] In-Game UI Designer Widget Spawn IDs
+    SPAWN_UI_CANVAS         = -110,
+    SPAWN_UI_TEXT           = -111,
+    SPAWN_UI_BUTTON         = -112,
+    SPAWN_UI_SHAPE          = -113,
+    SPAWN_UI_IMAGE          = -114,
+    SPAWN_UI_PROGRESS       = -115
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -957,6 +965,10 @@ struct GameObject {
         std::string controllerPath;
         std::shared_ptr<Cogent::Animation::AnimatorControllerAsset> controller;
     } animator{};
+
+    // [FIX-53] In-Game UI Designer & Runtime UI Tester Component (Canvas/Text/Button/Shape/Image/ProgressBar)
+    bool hasUIWidget = false;
+    Cogent::UIWidgetComponent uiWidget{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

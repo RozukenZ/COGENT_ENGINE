@@ -193,6 +193,34 @@ public:
                     << (obj.aiAgent.useBehaviorTreeML ? 1 : 0) << " "
                     << obj.aiAgent.agentHealth << "\n";
             }
+            // [FIX-53] In-Game UI Designer & Runtime UI Widget Serialization
+            if (obj.hasUIWidget) {
+                const auto& w = obj.uiWidget;
+                out << "UI_WIDGET "
+                    << static_cast<int>(w.type) << " "
+                    << static_cast<int>(w.shapeKind) << " "
+                    << w.rect.anchorMin.x << " " << w.rect.anchorMin.y << " "
+                    << w.rect.anchorMax.x << " " << w.rect.anchorMax.y << " "
+                    << w.rect.pivot.x << " " << w.rect.pivot.y << " "
+                    << w.rect.anchoredPos.x << " " << w.rect.anchoredPos.y << " "
+                    << w.rect.sizeDelta.x << " " << w.rect.sizeDelta.y << " "
+                    << w.fontSize << " " << w.textAlign << " "
+                    << w.cornerRadius << " " << w.borderThickness << " "
+                    << w.fillAmount << " " << w.zOrder << " "
+                    << (w.raycastTarget ? 1 : 0) << " " << (w.interactable ? 1 : 0) << " "
+                    << static_cast<int>(w.onClickAction) << " "
+                    << w.refResolution.x << " " << w.refResolution.y << "\n";
+                out << "UI_COLORS "
+                    << w.color.r << " " << w.color.g << " " << w.color.b << " " << w.color.a << " "
+                    << w.hoverColor.r << " " << w.hoverColor.g << " " << w.hoverColor.b << " " << w.hoverColor.a << " "
+                    << w.pressedColor.r << " " << w.pressedColor.g << " " << w.pressedColor.b << " " << w.pressedColor.a << " "
+                    << w.textColor.r << " " << w.textColor.g << " " << w.textColor.b << " " << w.textColor.a << " "
+                    << w.borderColor.r << " " << w.borderColor.g << " " << w.borderColor.b << " " << w.borderColor.a << " "
+                    << w.fillColor.r << " " << w.fillColor.g << " " << w.fillColor.b << " " << w.fillColor.a << "\n";
+                if (!w.text.empty())         out << "UI_TEXT " << w.text << "\n";
+                if (!w.onClickParam.empty()) out << "UI_ONCLICK " << w.onClickParam << "\n";
+                if (!w.imagePath.empty())    out << "UI_IMAGE " << w.imagePath << "\n";
+            }
         }
 
         out.close();
@@ -388,6 +416,49 @@ public:
                 current.aiAgent.enabled    = (en != 0);
                 current.aiAgent.mode       = static_cast<AIBehaviorMode>(md);
                 current.aiAgent.isAITarget = (tgt != 0);
+            } else if (tag == "UI_WIDGET" && hasCurrent) {
+                int wType = 0, sKind = 1, rayT = 1, inter = 1, actInt = 1;
+                auto& w = current.uiWidget;
+                ss >> wType >> sKind
+                   >> w.rect.anchorMin.x >> w.rect.anchorMin.y
+                   >> w.rect.anchorMax.x >> w.rect.anchorMax.y
+                   >> w.rect.pivot.x >> w.rect.pivot.y
+                   >> w.rect.anchoredPos.x >> w.rect.anchoredPos.y
+                   >> w.rect.sizeDelta.x >> w.rect.sizeDelta.y
+                   >> w.fontSize >> w.textAlign
+                   >> w.cornerRadius >> w.borderThickness
+                   >> w.fillAmount >> w.zOrder
+                   >> rayT >> inter >> actInt
+                   >> w.refResolution.x >> w.refResolution.y;
+                current.hasUIWidget = true;
+                w.type          = static_cast<Cogent::UIWidgetType>(std::clamp(wType, 0, 5));
+                w.shapeKind     = static_cast<Cogent::UIShapeKind>(std::clamp(sKind, 0, 3));
+                w.raycastTarget = (rayT != 0);
+                w.interactable  = (inter != 0);
+                w.onClickAction = static_cast<Cogent::UIOnClickAction>(std::clamp(actInt, 0, 5));
+                w.text.clear();
+                w.onClickParam.clear();
+                w.imagePath.clear();
+            } else if (tag == "UI_COLORS" && hasCurrent) {
+                auto& w = current.uiWidget;
+                ss >> w.color.r >> w.color.g >> w.color.b >> w.color.a
+                   >> w.hoverColor.r >> w.hoverColor.g >> w.hoverColor.b >> w.hoverColor.a
+                   >> w.pressedColor.r >> w.pressedColor.g >> w.pressedColor.b >> w.pressedColor.a
+                   >> w.textColor.r >> w.textColor.g >> w.textColor.b >> w.textColor.a
+                   >> w.borderColor.r >> w.borderColor.g >> w.borderColor.b >> w.borderColor.a
+                   >> w.fillColor.r >> w.fillColor.g >> w.fillColor.b >> w.fillColor.a;
+            } else if (tag == "UI_TEXT" && hasCurrent) {
+                std::string s;
+                std::getline(ss >> std::ws, s);
+                current.uiWidget.text = s;
+            } else if (tag == "UI_ONCLICK" && hasCurrent) {
+                std::string s;
+                std::getline(ss >> std::ws, s);
+                current.uiWidget.onClickParam = s;
+            } else if (tag == "UI_IMAGE" && hasCurrent) {
+                std::string s;
+                std::getline(ss >> std::ws, s);
+                current.uiWidget.imagePath = s;
             }
         }
         if (hasCurrent) loaded.push_back(current);
