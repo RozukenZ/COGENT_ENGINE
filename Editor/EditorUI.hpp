@@ -199,6 +199,16 @@ public:
             }
         }
     }
+    // [FIX-49] Dedicated Isolated 3D Model Preview Texture & Request Builder
+    VkDescriptorSet modelPreviewTexture = VK_NULL_HANDLE;
+    Cogent::Renderer::ModelPreviewRequest BuildModelPreviewRequest(
+        const std::vector<GameObject>& gameObjects,
+        int selectedIndex,
+        const std::vector<Model>& meshes) const
+    {
+        return skeletonImportDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
+    }
+
     Cogent::Editor::UI::SkeletonImportDock&    GetSkeletonImportDock()    { return skeletonImportDock; }
     Cogent::Editor::UI::AnimStateMachineScene& GetAnimStateMachineScene() { return animStateMachineScene; }
     Cogent::Editor::UI::AnimBehaviorSyncScene& GetAnimBehaviorSyncScene() { return animBehaviorSyncScene; }

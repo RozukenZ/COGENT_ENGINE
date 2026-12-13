@@ -12,7 +12,9 @@
 #include "../../Animation/AnimationClip.hpp"
 #include "../../Core/Camera.hpp"
 #include "../../Core/Types.hpp"
+#include "../../Renderer/ModelPreviewPass.hpp"
 #include "../../Resources/AssetRegistry.hpp"
+#include "../../Resources/Model.hpp"
 #include "SkeletonPanel.hpp"
 
 namespace Cogent::Editor::UI {
@@ -38,8 +40,20 @@ public:
         bool* showGrid = nullptr,
         int* viewportShadingMode = nullptr,
         Cogent::Animation::AnimationController* animController = nullptr,
-        float deltaTime = 0.016f
+        float deltaTime = 0.016f,
+        VkDescriptorSet isolatedPreviewTexture = VK_NULL_HANDLE,
+        const std::vector<Model>* sceneMeshes = nullptr
     );
+
+    // [FIX-49] Builds dedicated offscreen 1-model preview request (0 draw calls when Studio closed!)
+    Cogent::Renderer::ModelPreviewRequest BuildPreviewRequest(
+        const std::vector<GameObject>& gameObjects,
+        int selectedObjectIndex,
+        const std::vector<Model>& sceneMeshes
+    ) const;
+
+    // [FIX-49] Force-mark visibility for headless/automated self-test verification
+    void ForceStudioVisibleForTest(bool visible) { m_studioVisibleLastFrame = visible; }
 
     // [FIX-42 / FIX-48] Studio-scoped direct animation preview tick (ONLY runs when Studio is visibly rendered!)
     void TickDirectPreview(
@@ -76,10 +90,16 @@ private:
     bool  m_showFloorGrid      = true;
     bool  m_showGizmoRing      = true;
 
-    // Preview Orbit Camera
-    float m_camYawDeg          = 24.0f;
-    float m_camPitchDeg        = 12.0f;
-    float m_camDistance        = 3.4f;
+    // [FIX-49] Independent Dedicated Studio Preview Camera (never moves main 3D Viewport camera!)
+    float     m_camYawDeg           = 0.0f;    // 0 deg = facing character front (-Y -> +Y)
+    float     m_camPitchDeg         = 10.0f;
+    float     m_camDistance         = 2.85f;
+    glm::vec3 m_studioTarget        = glm::vec3(0.0f, 0.0f, 0.92f);
+    int       m_studioShadeMode     = 2;       // 0=Clay, 1=Lit, 2=Tex (independent of main viewport!)
+    bool      m_studioShowGrid      = true;    // Independent Studio floor grid toggle
+    int       m_lastAutoFrameId     = -1;      // Auto-frames Studio camera when selected actor changes
+    float     m_lastModelZOffset    = 0.0f;    // Places model feet cleanly on Z=0 studio floor
+    int       m_lastPreviewActorIdx = -1;      // Resolved single target actor rendered in isolation
 
     // Import & Rigging Parameters
     float m_boneRotOffset[3]   = { 0.0f, 0.0f, 0.0f };
@@ -110,7 +130,9 @@ private:
     bool  m_studioVisibleLastFrame  = false; // [FIX-48]
     bool  m_previewAppliedToScene   = false; // [FIX-48] Tracks whether scene actor currently carries a temporary Studio preview pose
     int   m_previewActorIdx         = -1;    // [FIX-48] Actor index currently previewed inside Studio
-    std::vector<glm::mat4> m_previewSkinMatrices; // [FIX-48] Isolated Studio skin palette (also feeds Fix-49 ModelPreviewPass!)
+    std::vector<glm::mat4> m_previewSkinMatrices; // [FIX-48 / FIX-49] Isolated Studio skin palette (feeds ModelPreviewPass!)
+    std::vector<glm::vec3> m_previewBoneLocalPos; // [FIX-49] Isolated animated bone positions for Studio 3D overlay
+    bool                   m_hasIsolatedPose = false;
     Cogent::Animation::BoneRetargetStats m_lastRetargetStats{};
 };
 

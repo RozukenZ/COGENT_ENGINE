@@ -4469,7 +4469,8 @@ void EditorUI::RenderFolderBrowserModal() {
             &settings.panelSkeletonImport, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
             [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
             &settings.skeletonViewMode, false, sceneTexture, &camera, liveSz,
-            &settings.showInfiniteGrid, &settings.viewportShadingMode, animationController, deltaTime);
+            &settings.showInfiniteGrid, &settings.viewportShadingMode, animationController, deltaTime,
+            modelPreviewTexture, sceneMeshes);
         settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
         if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
         if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;
@@ -4626,7 +4627,8 @@ void EditorUI::RenderFolderBrowserModal() {
                         &dummyOpen, *skeletonSystem, gameObjects, selectedIndex, assetRegistry,
                         [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
                         &settings.skeletonViewMode, true, sceneTexture, &camera, liveSz,
-                        &settings.showInfiniteGrid, &settings.viewportShadingMode, animationController, deltaTime);
+                        &settings.showInfiniteGrid, &settings.viewportShadingMode, animationController, deltaTime,
+                        modelPreviewTexture, sceneMeshes);
                     settings.showSkeletonOverlay = (settings.skeletonViewMode != 0);
                     if (skImp.spawnHumanoidActor)      pendingSkeletonActions.spawnHumanoidActor   = true;
                     if (skImp.spawnQuadrupedActor)     pendingSkeletonActions.spawnQuadrupedActor  = true;

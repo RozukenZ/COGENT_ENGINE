@@ -138,6 +138,8 @@ void SkeletonImportDock::StopPreview(std::vector<GameObject>& gameObjects) {
     m_previewTime      = 0.0f;
     m_lastRetargetStats = {};
     m_previewSkinMatrices.clear();
+    m_previewBoneLocalPos.clear();
+    m_hasIsolatedPose = false;
     if (m_previewAppliedToScene) {
         if (m_previewActorIdx >= 0 && m_previewActorIdx < static_cast<int>(gameObjects.size()) &&
             gameObjects[m_previewActorIdx].skeleton.enabled) {
@@ -244,12 +246,80 @@ void SkeletonImportDock::TickDirectPreview(
 
     if (m_previewPlaying || m_previewPoseDirty) {
         m_previewTime = std::clamp(m_previewTime, tStart, tEnd);
+        /* [OLD CODE - Fix-42/48 mutated gameObjects[activeRootIdx] directly in Edit Mode]
         Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
             gameObjects[activeRootIdx], clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
         m_previewSkinMatrices   = gameObjects[activeRootIdx].skeleton.skinMatrices;
         m_previewAppliedToScene = true;
-        m_previewPoseDirty      = false;
+        */
+        // [FIX-49] Evaluate clip on an ISOLATED preview actor copy so main 3D Viewport stays 100% untouched in Bind Pose!
+        GameObject isolatedCopy = gameObjects[activeRootIdx];
+        isolatedCopy.model = glm::mat4(1.0f);
+        Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
+            isolatedCopy, clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+        m_previewSkinMatrices = std::move(isolatedCopy.skeleton.skinMatrices);
+        m_previewBoneLocalPos.resize(isolatedCopy.skeleton.bones.size());
+        for (size_t bi = 0; bi < isolatedCopy.skeleton.bones.size(); ++bi) {
+            m_previewBoneLocalPos[bi] = glm::vec3(isolatedCopy.skeleton.bones[bi].currentLocalMatrix[3]);
+        }
+        m_hasIsolatedPose  = true;
+        m_previewPoseDirty = false;
     }
+}
+
+Cogent::Renderer::ModelPreviewRequest SkeletonImportDock::BuildPreviewRequest(
+    const std::vector<GameObject>& gameObjects,
+    int selectedObjectIndex,
+    const std::vector<Model>& sceneMeshes) const
+{
+    Cogent::Renderer::ModelPreviewRequest req{};
+    req.active = m_studioVisibleLastFrame;
+    if (!req.active) return req;
+
+    // Resolve single focus actor (prefer selected rigged/mesh actor, fallback to first rigged actor, else selected actor)
+    int targetIdx = -1;
+    if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()) &&
+        gameObjects[selectedObjectIndex].meshID >= 0) {
+        targetIdx = selectedObjectIndex;
+    } else if (m_lastPreviewActorIdx >= 0 && m_lastPreviewActorIdx < static_cast<int>(gameObjects.size()) &&
+               gameObjects[m_lastPreviewActorIdx].meshID >= 0) {
+        targetIdx = m_lastPreviewActorIdx;
+    } else {
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (gameObjects[i].skeleton.enabled && gameObjects[i].meshID >= 0) { targetIdx = i; break; }
+        }
+    }
+
+    float zOff = 0.0f;
+    if (targetIdx >= 0) {
+        const auto& act = gameObjects[targetIdx];
+        if (act.meshID >= 0 && act.meshID < static_cast<int>(sceneMeshes.size())) {
+            zOff = -sceneMeshes[act.meshID].getLocalAabbMin().z;
+        }
+    }
+
+    const float yawRad   = glm::radians(m_camYawDeg);
+    const float pitchRad = glm::radians(m_camPitchDeg);
+    const glm::vec3 camPos = m_studioTarget + glm::vec3(
+        std::cos(pitchRad) * std::sin(yawRad) * m_camDistance,
+        -std::cos(pitchRad) * std::cos(yawRad) * m_camDistance,
+        std::sin(pitchRad) * m_camDistance
+    );
+    glm::mat4 view = glm::lookAt(camPos, m_studioTarget, glm::vec3(0.0f, 0.0f, 1.0f));
+    glm::mat4 proj = glm::perspective(glm::radians(40.0f), 1.0f, 0.05f, 60.0f);
+    proj[1][1] *= -1.0f; // Vulkan NDC Y-down
+
+    req.actorIndex    = targetIdx;
+    req.showMesh      = m_showMeshOverlay;
+    req.showFloorGrid = m_studioShowGrid;
+    req.shadeMode     = m_studioShadeMode;
+    req.cameraPos     = camPos;
+    req.viewMatrix    = view;
+    req.projMatrix    = proj;
+    req.modelZOffset  = zOff;
+    req.useSkinning   = (m_hasIsolatedPose && !m_previewSkinMatrices.empty() && targetIdx == m_previewActorIdx);
+    req.skinMatrices  = req.useSkinning ? &m_previewSkinMatrices : nullptr;
+    return req;
 }
 
 SkeletonPanelActions SkeletonImportDock::RenderImGui(
@@ -267,7 +337,9 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
     bool* showGrid,
     int* viewportShadingMode,
     Cogent::Animation::AnimationController* animController,
-    float deltaTime)
+    float deltaTime,
+    VkDescriptorSet isolatedPreviewTexture,
+    const std::vector<Model>* sceneMeshes)
 {
     SkeletonPanelActions actions{};
     if (!embedded && (!pOpen || !*pOpen)) return actions;
@@ -460,7 +532,9 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
             C::ToU32(C::Hex(0x111318)), C::ToU32(C::Hex(0x111318)),
             C::ToU32(C::BgCanvas), C::ToU32(C::BgCanvas));
 
-        const bool useLiveVulkan3D = (sceneTexture != VK_NULL_HANDLE && camera != nullptr);
+        // [FIX-49] Prefer Dedicated Isolated 3D Model Preview Stage (ONLY renders 1 selected model, zero main-scene clutter!)
+        const bool useIsolatedStage = (isolatedPreviewTexture != VK_NULL_HANDLE);
+        const bool useLiveVulkan3D  = useIsolatedStage || (sceneTexture != VK_NULL_HANDLE && camera != nullptr);
         const float toolbarW = 226.0f;
         ImVec2 tbMin(vMax.x - toolbarW - 8.0f, vMin.y + 8.0f);
         ImVec2 tbMax(vMax.x - 8.0f, vMin.y + 34.0f);
@@ -469,23 +543,180 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                             io.MousePos.y >= tbMin.y && io.MousePos.y <= tbMax.y);
         bool vpHov = ImGui::IsWindowHovered() && !overToolbar;
 
-        // Resolve focus target for live 3D camera orbiting around the active character / model
-        glm::vec3 actorFocus(0.0f, 0.0f, 0.95f);
-        int focusActorIdx = (activeRootIdx >= 0) ? activeRootIdx
-                          : ((selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) ? selectedObjectIndex : -1);
+        // Resolve single isolated target model & auto-frame Studio camera on selection change
+        glm::vec3 actorFocus(0.0f, 0.0f, 0.92f);
+        int focusActorIdx = -1;
+        if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()) &&
+            gameObjects[selectedObjectIndex].meshID >= 0) {
+            focusActorIdx = selectedObjectIndex;
+        } else if (activeRootIdx >= 0 && gameObjects[activeRootIdx].meshID >= 0) {
+            focusActorIdx = activeRootIdx;
+        } else if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) {
+            focusActorIdx = selectedObjectIndex;
+        }
+        m_lastPreviewActorIdx = focusActorIdx;
+
+        float modelZOffset = 0.0f;
+        float modelHeight  = 1.80f;
         if (focusActorIdx >= 0) {
             const auto& fo = gameObjects[focusActorIdx];
-            actorFocus = glm::vec3(fo.model[3]) + glm::vec3(0.0f, 0.0f, 0.92f);
-            if (!fo.name.empty()) {
-                m_inspectedAssetName = fo.name;
+            if (!fo.name.empty()) m_inspectedAssetName = fo.name;
+            if (sceneMeshes && fo.meshID >= 0 && fo.meshID < static_cast<int>(sceneMeshes->size())) {
+                glm::vec3 bMin = (*sceneMeshes)[fo.meshID].getLocalAabbMin();
+                glm::vec3 bMax = (*sceneMeshes)[fo.meshID].getLocalAabbMax();
+                modelZOffset = -bMin.z;
+                modelHeight  = std::clamp(bMax.z - bMin.z, 0.35f, 6.0f);
+            } else if (fo.skeleton.enabled) {
+                modelHeight = std::clamp(fo.skeleton.heightMeters, 0.4f, 4.5f);
             }
+            if (m_lastAutoFrameId != fo.id) {
+                m_lastAutoFrameId = fo.id;
+                m_studioTarget    = glm::vec3(0.0f, 0.0f, modelHeight * 0.52f);
+                m_camDistance     = std::clamp(modelHeight * 1.65f, 1.2f, 12.0f);
+                m_camYawDeg       = 0.0f;
+                m_camPitchDeg     = 10.0f;
+            }
+            actorFocus = glm::vec3(fo.model[3]) + glm::vec3(0.0f, 0.0f, modelHeight * 0.52f);
+        } else {
+            m_inspectedAssetName = "No Model Selected";
         }
+        m_lastModelZOffset = modelZOffset;
 
         glm::mat4 view(1.0f);
         glm::mat4 proj(1.0f);
         ImVec2 uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
 
-        if (useLiveVulkan3D) {
+        if (useIsolatedStage) {
+            // [FIX-49] Dedicated 768x768 Isolated Offscreen Studio Texture (1:1 aspect-preserving center crop!)
+            float vpAspect = vSz.x / std::max(1.0f, vSz.y);
+            if (1.0f > vpAspect) {
+                uv0.x = 0.5f - vpAspect * 0.5f;
+                uv1.x = 0.5f + vpAspect * 0.5f;
+            } else if (vpAspect > 1.0f) {
+                float keep = 1.0f / vpAspect;
+                uv0.y = 0.5f - keep * 0.5f;
+                uv1.y = 0.5f + keep * 0.5f;
+            }
+            dl->AddImage((ImTextureID)isolatedPreviewTexture, vMin, vMax, uv0, uv1);
+
+            // Independent Studio Orbit (LMB/RMB), Pan (MMB), Zoom (Wheel), 'F' Frame — NEVER touches mainCamera!
+            if (vpHov) {
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
+                    m_camYawDeg   -= io.MouseDelta.x * 0.45f;
+                    m_camPitchDeg  = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.35f, -75.0f, 80.0f);
+                }
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+                    float yawRad = glm::radians(m_camYawDeg);
+                    glm::vec3 rightDir(std::cos(yawRad), std::sin(yawRad), 0.0f);
+                    float panScale = m_camDistance * 0.0022f;
+                    m_studioTarget -= rightDir * (io.MouseDelta.x * panScale);
+                    m_studioTarget.z += io.MouseDelta.y * panScale;
+                }
+                if (std::abs(io.MouseWheel) > 0.001f) {
+                    m_camDistance = std::clamp(m_camDistance * std::pow(0.88f, io.MouseWheel), 0.45f, 18.0f);
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_F)) {
+                    m_studioTarget = glm::vec3(0.0f, 0.0f, modelHeight * 0.52f);
+                    m_camDistance  = std::clamp(modelHeight * 1.65f, 1.2f, 12.0f);
+                    m_camYawDeg    = 0.0f;
+                    m_camPitchDeg  = 10.0f;
+                }
+            }
+
+            float yawRad   = glm::radians(m_camYawDeg);
+            float pitchRad = glm::radians(m_camPitchDeg);
+            glm::vec3 camPos = m_studioTarget + glm::vec3(
+                std::cos(pitchRad) * std::sin(yawRad) * m_camDistance,
+                -std::cos(pitchRad) * std::cos(yawRad) * m_camDistance,
+                std::sin(pitchRad) * m_camDistance
+            );
+            view = glm::lookAt(camPos, m_studioTarget, glm::vec3(0.0f, 0.0f, 1.0f));
+            proj = glm::perspective(glm::radians(40.0f), 1.0f, 0.05f, 60.0f);
+            proj[1][1] *= -1.0f;
+            glm::mat4 vpMat = proj * view;
+
+            auto projectStudioPt = [&](const glm::vec3& sp, ImVec2& outScreen) -> bool {
+                glm::vec4 clip = vpMat * glm::vec4(sp, 1.0f);
+                if (clip.w <= 0.05f) return false;
+                glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                float tx = ndc.x * 0.5f + 0.5f;
+                float ty = ndc.y * 0.5f + 0.5f;
+                float du = std::max(0.001f, uv1.x - uv0.x);
+                float dv = std::max(0.001f, uv1.y - uv0.y);
+                outScreen.x = vMin.x + ((tx - uv0.x) / du) * vSz.x;
+                outScreen.y = vMin.y + ((ty - uv0.y) / dv) * vSz.y;
+                return (outScreen.x >= vMin.x - 40.0f && outScreen.x <= vMax.x + 40.0f &&
+                        outScreen.y >= vMin.y - 40.0f && outScreen.y <= vMax.y + 40.0f);
+            };
+
+            // Project 3D skeleton overlay directly onto the isolated Studio model (uses isolated animated pose when playing!)
+            if (m_showBonesOverlay && activeRootIdx >= 0 && focusActorIdx == activeRootIdx) {
+                const auto& liveBones = gameObjects[activeRootIdx].skeleton.bones;
+                const bool useIsoBonePos = (m_hasIsolatedPose && m_previewActorIdx == activeRootIdx &&
+                                            m_previewBoneLocalPos.size() == liveBones.size());
+                auto getStudioBonePos = [&](int idx) -> glm::vec3 {
+                    glm::vec3 bp = useIsoBonePos ? m_previewBoneLocalPos[idx]
+                                                 : glm::vec3(liveBones[idx].bindWorldMatrix[3]);
+                    return bp + glm::vec3(0.0f, 0.0f, modelZOffset);
+                };
+
+                for (int i = 0; i < static_cast<int>(liveBones.size()); ++i) {
+                    if (m_boneHidden[i % 256]) continue;
+                    ImVec2 pb;
+                    if (!projectStudioPt(getStudioBonePos(i), pb)) continue;
+
+                    int par = liveBones[i].parentBoneIndex;
+                    if (par >= 0 && par < static_cast<int>(liveBones.size()) && !m_boneHidden[par % 256]) {
+                        ImVec2 pa;
+                        if (projectStudioPt(getStudioBonePos(par), pa)) {
+                            bool isSelBone = (i == m_selectedBoneIdx || par == m_selectedBoneIdx);
+                            ImVec2 dir(pb.x - pa.x, pb.y - pa.y);
+                            float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+                            if (len > 3.0f) {
+                                ImVec2 n(-dir.y / len, dir.x / len);
+                                float w = isSelBone ? 5.2f : 3.2f;
+                                ImVec2 mid(pa.x + dir.x * 0.22f, pa.y + dir.y * 0.22f);
+                                ImVec2 q[4] = {
+                                    pa,
+                                    ImVec2(mid.x + n.x * w, mid.y + n.y * w),
+                                    pb,
+                                    ImVec2(mid.x - n.x * w, mid.y - n.y * w)
+                                };
+                                ImVec4 linkCol  = isSelBone ? C::GoldHover
+                                                : PhysicsTagColor(liveBones[i].physicsTag, C::Hex(0xD4AF37, 0.72f));
+                                ImVec4 linkFill = isSelBone ? C::GoldHover : ImVec4(linkCol.x, linkCol.y, linkCol.z, 0.72f);
+                                dl->AddConvexPolyFilled(q, 4, C::ToU32(linkFill));
+                                dl->AddPolyline(q, 4, C::ToU32(isSelBone ? C::TextPrimary : linkCol), ImDrawFlags_Closed, 1.0f);
+                            }
+                        }
+                    }
+
+                    bool sel = (i == m_selectedBoneIdx);
+                    ImVec4 jCol = sel ? C::GoldHover
+                                : (liveBones[i].physicsTag != BonePhysicsTag::None ? PhysicsTagColor(liveBones[i].physicsTag, C::GoldPrimary)
+                                : (liveBones[i].hasFootContact ? C::Success
+                                : (liveBones[i].hasSpringBone  ? C::InfoCyan : C::GoldPrimary)));
+                    float r = sel ? 5.5f : (liveBones[i].physicsTag != BonePhysicsTag::None ? 4.4f : 3.4f);
+                    if (liveBones[i].physicsTag == BonePhysicsTag::Collider) {
+                        dl->AddCircle(pb, 9.0f, C::ToU32(C::Hex(0x22C55E, 0.55f)), 16, 1.2f);
+                    }
+                    if (sel && m_showGizmoRing) {
+                        dl->AddCircle(pb, 12.0f, C::ToU32(C::GoldPrimary), 20, 1.5f);
+                    }
+                    dl->AddCircleFilled(pb, r, C::ToU32(jCol), 12);
+                    dl->AddCircle(pb, r, C::ToU32(C::BgCanvas), 12, 1.0f);
+
+                    if (vpHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                        float dx = io.MousePos.x - pb.x;
+                        float dy = io.MousePos.y - pb.y;
+                        if (dx * dx + dy * dy <= 100.0f) {
+                            m_selectedBoneIdx = i;
+                            gameObjects[activeRootIdx].skeleton.selectedBoneIdx = i;
+                        }
+                    }
+                }
+            }
+        } else if (useLiveVulkan3D) {
             // [FIX-39] Live 3D Vulkan Model Viewport (aspect-preserving centered crop -> zero distortion!)
             float sceneW = std::max(1.0f, sceneViewportSize.x);
             float sceneH = std::max(1.0f, sceneViewportSize.y);
@@ -647,8 +878,9 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         }
 
         // Top-Left Label Pill (subtle translucent backdrop for legibility over real 3D model)
-        dl->AddRectFilled(ImVec2(vMin.x + 8.0f, vMin.y + 8.0f), ImVec2(vMin.x + 178.0f, vMin.y + 44.0f), C::ToU32(C::Hex(0x0B0C0E, 0.72f)), 4.0f);
-        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 11.0f), C::ToU32(C::TextMuted), useLiveVulkan3D ? "LIVE 3D MODEL VIEWPORT" : "3D VIEWPORT");
+        dl->AddRectFilled(ImVec2(vMin.x + 8.0f, vMin.y + 8.0f), ImVec2(vMin.x + 196.0f, vMin.y + 44.0f), C::ToU32(C::Hex(0x0B0C0E, 0.76f)), 4.0f);
+        dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 11.0f), C::ToU32(C::TextMuted),
+            useIsolatedStage ? "ISOLATED 3D MODEL STUDIO" : (useLiveVulkan3D ? "LIVE 3D MODEL VIEWPORT" : "3D VIEWPORT"));
         dl->AddText(ImVec2(vMin.x + 14.0f, vMin.y + 26.0f), C::ToU32(C::GoldHover), m_inspectedAssetName.c_str());
 
         // Top-Right Quick Viewport Controls (Grid | Clay/Lit/Tex Shading Toggle | Bones | Mesh | Gizmo | Frame)
@@ -656,36 +888,48 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         dl->AddRect(ImVec2(tbMin.x - 4.0f, tbMin.y - 3.0f), ImVec2(tbMax.x + 4.0f, tbMax.y + 3.0f), C::ToU32(C::BorderDefault), 5.0f);
         ImGui::SetCursorScreenPos(tbMin);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(3.0f, 0.0f));
-        bool gridOn = showGrid ? *showGrid : m_showFloorGrid;
+        bool gridOn = useIsolatedStage ? m_studioShowGrid : (showGrid ? *showGrid : m_showFloorGrid);
         if (UI::OutlineButton(UI::Icons::Magnet, ImVec2(26.0f, 24.0f), gridOn)) {
-            if (showGrid) *showGrid = !*showGrid;
-            m_showFloorGrid = !m_showFloorGrid;
+            if (useIsolatedStage) {
+                m_studioShowGrid = !m_studioShowGrid;
+            } else {
+                if (showGrid) *showGrid = !*showGrid;
+                m_showFloorGrid = !m_showFloorGrid;
+            }
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle 3D Floor Grid");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Studio 3D Floor Grid");
         ImGui::SameLine();
 
-        // [FIX-39] Viewport Shading Mode Toggle right beside Grid: Clay (Unlit Grey) | Lit (Grey + Lights) | Tex (Full PBR)
+        // [FIX-39 / FIX-49] Independent Studio Shading Toggle: Clay (Unlit Grey) | Lit (3-Point Studio Grey) | Tex (Full PBR)
         {
-            int curShade = viewportShadingMode ? std::clamp(*viewportShadingMode, 0, 2) : 2;
+            int curShade = useIsolatedStage ? std::clamp(m_studioShadeMode, 0, 2)
+                                            : (viewportShadingMode ? std::clamp(*viewportShadingMode, 0, 2) : 2);
             const char* shadeLbls[3] = { "Clay", "Lit", "Tex" };
             const bool isClayOverride = (curShade != 2);
             if (isClayOverride
                 ? UI::OutlineButton(shadeLbls[curShade], ImVec2(48.0f, 24.0f), true)
                 : UI::SecondaryButton(shadeLbls[curShade], ImVec2(48.0f, 24.0f))) {
-                if (viewportShadingMode) *viewportShadingMode = (curShade + 1) % 3;
+                if (useIsolatedStage) m_studioShadeMode = (curShade + 1) % 3;
+                else if (viewportShadingMode) *viewportShadingMode = (curShade + 1) % 3;
             }
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                 ImGui::OpenPopup("##SkelShadePop");
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Model Shading Preview (Left-Click cycle / Right-Click choose):\n  Clay : Solid Grey Only (Unlit)\n  Lit  : Grey Clay + Scene Lights & Shadows\n  Tex  : Full Imported Textures & PBR");
+                ImGui::SetTooltip("Studio Model Shading (Left-Click cycle / Right-Click choose):\n  Clay : Neutral Sculpt Grey (Unlit)\n  Lit  : Grey Clay + 3-Point Studio Lights\n  Tex  : Full Imported Textures + 3-Point Studio PBR");
             }
             if (ImGui::BeginPopup("##SkelShadePop")) {
-                ImGui::TextColored(C::GoldPrimary, "Viewport Model Shading");
+                ImGui::TextColored(C::GoldPrimary, "Studio Model Shading");
                 ImGui::Separator();
-                if (ImGui::Selectable("Clay (Grey Only - Unlit)", curShade == 0) && viewportShadingMode) *viewportShadingMode = 0;
-                if (ImGui::Selectable("Lit Clay (Grey + Lights & Shadows)", curShade == 1) && viewportShadingMode) *viewportShadingMode = 1;
-                if (ImGui::Selectable("Textured PBR (Full Textures)", curShade == 2) && viewportShadingMode) *viewportShadingMode = 2;
+                if (ImGui::Selectable("Clay (Grey Only - Unlit)", curShade == 0)) {
+                    if (useIsolatedStage) m_studioShadeMode = 0; else if (viewportShadingMode) *viewportShadingMode = 0;
+                }
+                if (ImGui::Selectable("Lit Clay (Grey + 3-Point Studio Lights)", curShade == 1)) {
+                    if (useIsolatedStage) m_studioShadeMode = 1; else if (viewportShadingMode) *viewportShadingMode = 1;
+                }
+                if (ImGui::Selectable("Textured PBR (Full Textures)", curShade == 2)) {
+                    if (useIsolatedStage) m_studioShadeMode = 2; else if (viewportShadingMode) *viewportShadingMode = 2;
+                }
                 ImGui::EndPopup();
             }
         }
@@ -706,15 +950,19 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Selected Bone Gizmo Ring");
         ImGui::SameLine();
         if (UI::SecondaryButton(UI::Icons::Refresh, ImVec2(26.0f, 24.0f))) {
-            if (camera) {
+            if (useIsolatedStage) {
+                m_studioTarget = glm::vec3(0.0f, 0.0f, modelHeight * 0.52f);
+                m_camDistance  = std::clamp(modelHeight * 1.65f, 1.2f, 12.0f);
+                m_camYawDeg    = 0.0f;
+                m_camPitchDeg  = 10.0f;
+            } else if (camera) {
                 camera->yaw = 90.0f;
                 camera->pitch = -8.0f;
                 camera->processMouseMovement(0.0f, 0.0f);
                 camera->Focus(actorFocus, 2.8f);
             }
-            m_camYawDeg = 24.0f; m_camPitchDeg = 12.0f; m_camDistance = 3.4f;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frame Character Front-Center");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto-Frame Model Front-Center (F)");
         ImGui::PopStyleVar();
 
         // Bottom-Left 3D XYZ Axis Compass
@@ -953,10 +1201,17 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                         m_previewPoseDirty = true;
                         if (activeRootIdx >= 0) {
                             m_previewActorIdx = activeRootIdx;
+                            // [FIX-49] Scrub into isolated preview pose copy (main 3D Viewport stays calm!)
+                            GameObject isolatedCopy = gameObjects[activeRootIdx];
+                            isolatedCopy.model = glm::mat4(1.0f);
                             Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
-                                gameObjects[activeRootIdx], c, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
-                            m_previewSkinMatrices   = gameObjects[activeRootIdx].skeleton.skinMatrices;
-                            m_previewAppliedToScene = true;
+                                isolatedCopy, c, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+                            m_previewSkinMatrices = std::move(isolatedCopy.skeleton.skinMatrices);
+                            m_previewBoneLocalPos.resize(isolatedCopy.skeleton.bones.size());
+                            for (size_t bi = 0; bi < isolatedCopy.skeleton.bones.size(); ++bi) {
+                                m_previewBoneLocalPos[bi] = glm::vec3(isolatedCopy.skeleton.bones[bi].currentLocalMatrix[3]);
+                            }
+                            m_hasIsolatedPose = true;
                         }
                     }
 

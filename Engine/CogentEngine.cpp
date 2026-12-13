@@ -371,6 +371,12 @@ void CogentEngine::initResources() {
 
     sceneDescriptorSet = ImGui_ImplVulkan_AddTexture(textureSampler, hdrPipeline->getTonemappedView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
+    // [FIX-49] Initialize Dedicated Isolated 3D Model Preview Stage (768x768 offscreen, 3-point lit, 0ms when closed!)
+    modelPreviewPass = std::make_unique<Cogent::Renderer::ModelPreviewPass>();
+    if (modelPreviewPass->init(graphicsDevice, textureDescriptorLayout)) {
+        editorUI.modelPreviewTexture = modelPreviewPass->getImGuiTexture();
+    }
+
     LOG_INFO("Initializing Ray Tracer...");
     rayTracer.init(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), swapchainExtent);
 
@@ -766,6 +772,41 @@ void CogentEngine::initResources() {
                 allPresetsOk ? 7 : 0,
                 rtOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f46Buf));
+        }
+
+        // [FIX-49] Targeted Isolated 3D Model Preview Stage Self-Test:
+        // Verifies offscreen Vulkan pass initialized, ImGui texture valid, 0 draw calls when closed,
+        // and independent Studio camera decoupled from mainCamera when open!
+        {
+            const bool initOk = (modelPreviewPass && modelPreviewPass->isInitialized() &&
+                                 modelPreviewPass->getImGuiTexture() != VK_NULL_HANDLE &&
+                                 editorUI.modelPreviewTexture == modelPreviewPass->getImGuiTexture());
+            auto& skDock = editorUI.GetSkeletonImportDock();
+            skDock.ForceStudioVisibleForTest(false);
+            auto reqClosed = editorUI.BuildModelPreviewRequest(gameObjects, selectedObjectIndex, meshes);
+            const bool zeroCostClosed = (!reqClosed.active);
+
+            const glm::vec3 camBefore = mainCamera.position;
+            skDock.ForceStudioVisibleForTest(true);
+            int targetIdx = (gameObjects.size() > 1) ? 1 : 0;
+            auto reqOpen = editorUI.BuildModelPreviewRequest(gameObjects, targetIdx, meshes);
+            const bool openReqOk = (reqOpen.active && reqOpen.actorIndex == targetIdx &&
+                                    std::isfinite(reqOpen.viewMatrix[0][0]) && std::isfinite(reqOpen.projMatrix[0][0]) &&
+                                    glm::length(mainCamera.position - camBefore) < 1e-6f);
+            skDock.ForceStudioVisibleForTest(false);
+
+            const bool f49Pass = (initOk && zeroCostClosed && openReqOk);
+            char f49Buf[256];
+            snprintf(f49Buf, sizeof(f49Buf),
+                "[TEST-UI] FIX-49 ISOLATED-PREVIEW %s: Offscreen=%ux%u | ImGuiTex=%s | ClosedActive=%d | OpenSingleActor=%d | MainCamUntouched=%s",
+                f49Pass ? "PASS" : "FAIL",
+                modelPreviewPass ? modelPreviewPass->getResolution() : 0u,
+                modelPreviewPass ? modelPreviewPass->getResolution() : 0u,
+                initOk ? "OK" : "FAIL",
+                reqClosed.active ? 1 : 0,
+                reqOpen.actorIndex,
+                openReqOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f49Buf));
         }
     }
 }
@@ -5306,6 +5347,13 @@ void CogentEngine::cleanup() {
     // [OLD BUG] Previously called ImGui_ImplVulkan_Shutdown/DestroyContext/vkDestroyDescriptorPool(uninitialized imguiPool)
     // AND THEN called editorUI.Cleanup() which repeated all 4 calls -> guaranteed 0xc0000005 double-free crash!
     // Also destroyed VkDevice BEFORE member destructors (hdrPipeline, ssao, screenSpaceShadows, taaPass, gBuffer, shaderSystem) ran!
+    // [FIX-49] Clean up ModelPreviewPass BEFORE editorUI.Cleanup(dev) so ImGui_ImplVulkan_RemoveTexture runs safely!
+    if (modelPreviewPass) {
+        modelPreviewPass->cleanup(dev);
+        modelPreviewPass.reset();
+        editorUI.modelPreviewTexture = VK_NULL_HANDLE;
+    }
+
     if (dev != VK_NULL_HANDLE) {
         editorUI.Cleanup(dev);
     }
@@ -6682,6 +6730,17 @@ void CogentEngine::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t i
             renderGraph->execute(commandBuffer, imageIndex);
         } else {
             LOG_ERROR("RenderGraph is not initialized!");
+        }
+        // [FIX-49] Dedicated Isolated 3D Model Preview Stage (renders ONLY 1 selected model; 0 draw calls when Studio closed!)
+        if (modelPreviewPass && modelPreviewPass->isInitialized()) {
+            auto previewReq = editorUI.BuildModelPreviewRequest(gameObjects, selectedObjectIndex, meshes);
+            if (previewReq.active) {
+                const GameObject* targetActor = (previewReq.actorIndex >= 0 && previewReq.actorIndex < static_cast<int>(gameObjects.size()))
+                    ? &gameObjects[previewReq.actorIndex] : nullptr;
+                modelPreviewPass->record(
+                    commandBuffer, currentFrame, previewReq, targetActor,
+                    meshes, assetRegistry, textureDescriptorSets[currentFrame]);
+            }
         }
     }
 

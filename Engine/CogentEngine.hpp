@@ -46,6 +46,7 @@
 #include "../Renderer/ShadowPass.hpp"
 #include "../Renderer/ScreenSpaceShadows.hpp"
 #include "../Renderer/HDRPipeline.hpp"
+#include "../Renderer/ModelPreviewPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
 #include "../Resources/AssetRegistry.hpp"
@@ -353,6 +354,7 @@ private:
     // Systems
     std::unique_ptr<Cogent::Memory::LinearAllocator> frameAllocator;
     std::unique_ptr<RenderGraph> renderGraph; // Fixed namespace
+    std::unique_ptr<Cogent::Renderer::ModelPreviewPass> modelPreviewPass; // [FIX-49] Dedicated Isolated 3D Studio Stage
     std::unique_ptr<Cogent::Renderer::VisibilitySystem> visibilitySystem;
     std::unique_ptr<Cogent::Resources::Streamer> streamer;
     
