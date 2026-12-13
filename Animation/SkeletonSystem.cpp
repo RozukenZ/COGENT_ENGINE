@@ -1368,6 +1368,22 @@ void SkeletonSystem::update(
         }
     }
 
+    // [FIX-45] Sync any actor attached to a Bone Socket (weapons, hats, VFX emitters, lights follow live bone transform!)
+    for (size_t i = 0; i < objects.size(); ++i) {
+        auto& att = objects[i];
+        if (att.attachedBoneParentId < 0 || att.attachedBoneIndex < 0) continue;
+        if (att.attachedBoneParentId > maxId) continue;
+        int hostIdx = idToIndex[att.attachedBoneParentId];
+        if (hostIdx < 0 || hostIdx == static_cast<int>(i)) continue;
+        const auto& host = objects[hostIdx];
+        if (!host.skeleton.enabled || att.attachedBoneIndex >= static_cast<int>(host.skeleton.bones.size())) continue;
+        const auto& bone = host.skeleton.bones[static_cast<size_t>(att.attachedBoneIndex)];
+        glm::mat4 boneWorldMat = host.model * bone.currentLocalMatrix;
+        att.prevModel = att.model;
+        att.model     = boneWorldMat * att.localModel;
+        att.updateWorldAABB(glm::vec3(-0.5f), glm::vec3(0.5f));
+    }
+
     auto t1 = std::chrono::high_resolution_clock::now();
     m_telemetry.lastTickMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
 }

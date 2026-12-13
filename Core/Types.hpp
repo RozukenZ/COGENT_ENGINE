@@ -688,6 +688,44 @@ struct GameObject {
     bool visible = true;
     bool castShadows = true;
 
+    // [FIX-45] Per-SubMesh Visibility (1=visible, 0=hidden) & Per-SubMesh Material Override (-1=use mesh default)
+    std::vector<uint8_t> subMeshVisible;
+    std::vector<int>     subMeshMaterialOverride;
+
+    bool isSubMeshVisible(size_t subIdx) const {
+        return (subIdx < subMeshVisible.size()) ? (subMeshVisible[subIdx] != 0) : true;
+    }
+    void setSubMeshVisible(size_t subIdx, size_t totalSubMeshes, bool vis) {
+        if (subMeshVisible.size() < totalSubMeshes) {
+            subMeshVisible.resize(totalSubMeshes, 1u);
+        }
+        if (subIdx < subMeshVisible.size()) {
+            subMeshVisible[subIdx] = vis ? 1u : 0u;
+        }
+    }
+    bool hasAnyHiddenSubMesh(size_t totalSubMeshes) const {
+        const size_t n = (totalSubMeshes < subMeshVisible.size()) ? totalSubMeshes : subMeshVisible.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (subMeshVisible[i] == 0u) return true;
+        }
+        return false;
+    }
+    int getSubMeshMaterialOverride(size_t subIdx) const {
+        return (subIdx < subMeshMaterialOverride.size()) ? subMeshMaterialOverride[subIdx] : -1;
+    }
+    void setSubMeshMaterialOverride(size_t subIdx, size_t totalSubMeshes, int matId) {
+        if (subMeshMaterialOverride.size() < totalSubMeshes) {
+            subMeshMaterialOverride.resize(totalSubMeshes, -1);
+        }
+        if (subIdx < subMeshMaterialOverride.size()) {
+            subMeshMaterialOverride[subIdx] = matId;
+        }
+    }
+
+    // [FIX-45] Bone Socket Attachment (locks actor transform to a live animated/physics bone of parent skeleton!)
+    int attachedBoneParentId = -1; // Parent GameObject::id whose skeleton hosts the socket (-1 = not socketed)
+    int attachedBoneIndex    = -1; // Bone index inside parent.skeleton.bones
+
     // [PHASE 4] RigidBody & Collider properties (simulated by Jolt Physics in Play Mode)
     PhysicsComponent physics{};
 

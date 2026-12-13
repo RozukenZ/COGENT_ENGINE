@@ -644,6 +644,87 @@ void CogentEngine::initResources() {
         importAssetFromFile(impPath, true);
     }
     startupImportPaths.clear();
+
+    // [FIX-45] Targeted Unity-Style Expandable Hierarchy: SubMesh Visibility DrawBatch Skip + Material Override + Bone Socket Sync
+    if (startWithTestUI && !meshes.empty()) {
+        // 1. Test GameObject per-SubMesh visibility & material override helpers
+        GameObject probe{};
+        probe.id = 999901;
+        probe.visible = true;
+        probe.castShadows = true;
+        bool defVisOk = probe.isSubMeshVisible(0) && probe.isSubMeshVisible(1) && !probe.hasAnyHiddenSubMesh(2);
+        probe.setSubMeshVisible(0, 2, false); // Hide Face (submesh 0), keep Hair (submesh 1)
+        bool hideVisOk = !probe.isSubMeshVisible(0) && probe.isSubMeshVisible(1) && probe.hasAnyHiddenSubMesh(2);
+        probe.setSubMeshMaterialOverride(1, 2, 0);
+        bool matOvrOk = (probe.getSubMeshMaterialOverride(0) == -1 && probe.getSubMeshMaterialOverride(1) == 0);
+
+        // 2. Test buildInstanceBatches respects subMeshVisible in BOTH GBuffer & Shadow passes!
+        std::vector<Model::SubMesh> fakeSubs(2);
+        fakeSubs[0].name = "Face"; fakeSubs[0].firstIndex = 0; fakeSubs[0].indexCount = 3; fakeSubs[0].materialID = 0;
+        fakeSubs[1].name = "Hair"; fakeSubs[1].firstIndex = 3; fakeSubs[1].indexCount = 3; fakeSubs[1].materialID = 0;
+        auto savedObjs = gameObjects;
+        auto savedVis  = visibleObjects;
+        Model& testMesh = meshes[0];
+        auto savedSubs = testMesh.getSubMeshes();
+        testMesh.setSubMeshes(fakeSubs);
+
+        probe.meshID = 0;
+        gameObjects.clear();
+        gameObjects.push_back(probe);
+        visibleObjects.clear();
+        visibleObjects.push_back(&gameObjects[0]);
+        buildInstanceBatches(0);
+        size_t gbufCountHidden = gbufferBatches.size();
+        size_t shadCountHidden = shadowBatches.size();
+
+        gameObjects[0].setSubMeshVisible(0, 2, true); // Show Face again -> 2 GBuffer batches!
+        buildInstanceBatches(0);
+        size_t gbufCountShown = gbufferBatches.size();
+
+        // Restore mesh & scene state cleanly
+        testMesh.setSubMeshes(savedSubs);
+        gameObjects    = std::move(savedObjs);
+        visibleObjects = std::move(savedVis);
+        bool batchSkipOk = (gbufCountHidden == 1 && shadCountHidden == 1 && gbufCountShown == 2);
+
+        // 3. Test Bone Socket Attachment live world-transform sync via SkeletonSystem::update
+        std::vector<GameObject> sockObjs(2);
+        sockObjs[0].id = 100;
+        sockObjs[0].model = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f));
+        sockObjs[0].skeleton.enabled = true;
+        sockObjs[0].skeleton.hasActivePoseOverride = true;
+        SkeletonBoneRuntime sb{};
+        sb.name = "Wrist_R";
+        sb.bindWorldMatrix     = glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 0.2f, 1.1f));
+        sb.inverseBindMatrix   = glm::inverse(sb.bindWorldMatrix);
+        sb.basePoseLocalMatrix = sb.bindWorldMatrix;
+        sb.currentLocalMatrix  = glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 0.2f, 1.4f));
+        sockObjs[0].skeleton.bones.push_back(sb);
+
+        sockObjs[1].id = 101;
+        sockObjs[1].parentId = 100;
+        sockObjs[1].attachedBoneParentId = 100;
+        sockObjs[1].attachedBoneIndex    = 0;
+        sockObjs[1].localModel = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.1f, 0.0f));
+
+        Cogent::Animation::SkeletonSystem tmpSkel;
+        tmpSkel.update(1.0f / 60.0f, false, sockObjs, nullptr, nullptr, nullptr);
+        glm::vec3 expectedSockPos(2.5f, 0.3f, 1.4f);
+        float sockErr = glm::length(glm::vec3(sockObjs[1].model[3]) - expectedSockPos);
+        bool sockOk = (sockErr < 1e-4f);
+
+        bool f45Pass = defVisOk && hideVisOk && matOvrOk && batchSkipOk && sockOk;
+        char f45Buf[256];
+        snprintf(f45Buf, sizeof(f45Buf),
+            "[TEST-UI] FIX-45 HIERARCHY-SUBMESH %s: SubMeshVis=%s | MatOverride=%s | DrawBatchSkip=%s (GBuf=%zu->%zu Shad=%zu) | BoneSocketSync=%s",
+            f45Pass ? "PASS" : "FAIL",
+            (defVisOk && hideVisOk) ? "OK" : "FAIL",
+            matOvrOk ? "OK" : "FAIL",
+            batchSkipOk ? "OK" : "FAIL",
+            gbufCountHidden, gbufCountShown, shadCountHidden,
+            sockOk ? "OK" : "FAIL");
+        LOG_INFO(std::string(f45Buf));
+    }
 }
 
 void CogentEngine::configureDefaultPhysics(GameObject& obj) const {
@@ -3473,11 +3554,20 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
         for (size_t m = 0; m < meshCount; ++m) {
             if (buckets[m].empty()) continue;
 
-            // [FIX-25 / FIX-36] Multi-Material SubMesh Batching (Face / Hair / Body / Cloth each bind their own MaterialID, AlphaMode & Double-Sided PSO!)
-            if (splitSubMeshes && meshes[m].hasMultiSubMeshes()) {
+            // [FIX-25 / FIX-36 / FIX-45] Multi-Material SubMesh Batching with Per-SubMesh Visibility & Material Override!
+            // Also splits shadow batches automatically if any actor hid an individual SubMesh so hidden parts cast 0 ghost shadows!
+            bool anySubMeshHidden = false;
+            if (meshes[m].hasMultiSubMeshes()) {
+                const size_t nSubs = meshes[m].getSubMeshes().size();
+                for (const GameObject* o : buckets[m]) {
+                    if (o && o->hasAnyHiddenSubMesh(nSubs)) { anySubMeshHidden = true; break; }
+                }
+            }
+            if (meshes[m].hasMultiSubMeshes() && (splitSubMeshes || anySubMeshHidden)) {
                 const auto& subs = meshes[m].getSubMeshes();
                 const uint32_t defaultFirstMat = subs[0].materialID;
-                for (const auto& sub : subs) {
+                for (size_t subIdx = 0; subIdx < subs.size(); ++subIdx) {
+                    const auto& sub = subs[subIdx];
                     if (sub.indexCount == 0) continue;
                     uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
                     if (firstIdx >= MAX_GPU_INSTANCES) break;
@@ -3486,9 +3576,17 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                     bool batchDoubleSided = sub.doubleSided;
                     for (const GameObject* o : buckets[m]) {
                         if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
-                        // Respect explicit single-texture override if user dragged a custom texture onto the actor
+                        // [FIX-45] Respect per-SubMesh visibility toggle from Unity-style Hierarchy!
+                        if (!o->isSubMeshVisible(subIdx)) continue;
+                        // Respect explicit per-SubMesh material override first, then single-texture drag override, then mesh default
+                        int smOvr = o->getSubMeshMaterialOverride(subIdx);
                         const bool userOverrodeMat = (o->materialID != 0 && o->materialID != defaultFirstMat && !o->albedoTexPath.empty() && o->albedoTexPath != subs[0].albedoTexPath);
-                        const uint32_t useMatId = userOverrodeMat ? o->materialID : sub.materialID;
+                        uint32_t useMatId = sub.materialID;
+                        if (smOvr >= 0 && static_cast<uint32_t>(smOvr) < assetRegistry.getMaterialCount()) {
+                            useMatId = static_cast<uint32_t>(smOvr);
+                        } else if (userOverrodeMat) {
+                            useMatId = o->materialID;
+                        }
                         const auto& mat = assetRegistry.getMaterial(useMatId);
                         if (added == 0) batchDoubleSided = mat.doubleSided;
                         GPUInstanceData inst{};
@@ -3508,7 +3606,7 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                 continue;
             }
 
-            // [FIX-36] Split single-material batches by doubleSided so back-face culled and double-sided meshes use their exact PSO!
+            // [FIX-36 / FIX-45] Split single-material batches by doubleSided & respect subMeshVisible[0]
             for (int dsPass = 0; dsPass < (splitSubMeshes ? 2 : 1); ++dsPass) {
                 const bool wantDoubleSided = (dsPass == 1);
                 uint32_t firstIdx = static_cast<uint32_t>(frameInstanceScratch.size());
@@ -3517,7 +3615,11 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                 uint32_t added = 0;
                 for (const GameObject* o : buckets[m]) {
                     if (frameInstanceScratch.size() >= MAX_GPU_INSTANCES) break;
-                    const auto& mat = assetRegistry.getMaterial(o->materialID);
+                    if (!o->isSubMeshVisible(0)) continue;
+                    int smOvr0 = o->getSubMeshMaterialOverride(0);
+                    uint32_t useMatId = (smOvr0 >= 0 && static_cast<uint32_t>(smOvr0) < assetRegistry.getMaterialCount())
+                        ? static_cast<uint32_t>(smOvr0) : o->materialID;
+                    const auto& mat = assetRegistry.getMaterial(useMatId);
                     if (splitSubMeshes && mat.doubleSided != wantDoubleSided) continue;
                     GPUInstanceData inst{};
                     inst.model        = o->model;
@@ -3525,7 +3627,7 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                     inst.color        = o->color * mat.baseColorTint;
                     inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
                     // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
-                    inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, packNormalAndSkin(o, mat.normalTexIndex), packMaterialFlags(o, mat));
+                    inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, packNormalAndSkin(o, mat.normalTexIndex), packMaterialFlags(o, mat));
                     frameInstanceScratch.push_back(inst);
                     ++added;
                 }

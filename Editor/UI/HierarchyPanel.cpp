@@ -4,9 +4,11 @@
 
 #include "../EditorUI.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Animation/SkeletonSystem.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <functional>
 
 namespace C     = Cogent::UI::Colors;
 namespace Icons = Cogent::UI::Icons;
@@ -28,6 +30,31 @@ std::string LowerCopy(const std::string& s) {
     std::string r = s;
     for (char& ch : r) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return r;
+}
+
+// [FIX-45] Per-bone Physics Tag colors & short badges inside Hierarchy Armature tree
+ImVec4 BoneTagTextColor(BonePhysicsTag tag) {
+    switch (tag) {
+        case BonePhysicsTag::Hair:     return C::Hex(0x38BDF8);
+        case BonePhysicsTag::Cloth:    return C::Hex(0xE879F9);
+        case BonePhysicsTag::Skirt:    return C::Hex(0xEC4899);
+        case BonePhysicsTag::Ribbon:   return C::Hex(0xFACC15);
+        case BonePhysicsTag::SoftBody: return C::Hex(0xFB923C);
+        case BonePhysicsTag::Collider: return C::Hex(0x22C55E);
+        default:                       return C::TextSecondary;
+    }
+}
+
+const char* BoneTagBadge(BonePhysicsTag tag) {
+    switch (tag) {
+        case BonePhysicsTag::Hair:     return " [Hair]";
+        case BonePhysicsTag::Cloth:    return " [Cloth]";
+        case BonePhysicsTag::Skirt:    return " [Skirt]";
+        case BonePhysicsTag::Ribbon:   return " [Ribbon]";
+        case BonePhysicsTag::SoftBody: return " [Soft]";
+        case BonePhysicsTag::Collider: return " [Col]";
+        default:                       return "";
+    }
 }
 
 } // namespace
@@ -125,14 +152,23 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
     if (index < 0 || index >= static_cast<int>(objects.size())) return;
     auto& obj = objects[index];
 
-    // Check if this actor has children
+    // Check if this actor has child GameObjects, multi-SubMesh parts, or a Skeleton Armature (Fix-45!)
     std::vector<int> children;
     for (int i = 0; i < static_cast<int>(objects.size()); ++i) {
         if (i != index && objects[i].parentId == obj.id) children.push_back(i);
     }
 
+    const Model* modelPtr = (sceneMeshes && obj.meshID >= 0 && obj.meshID < static_cast<int>(sceneMeshes->size()))
+        ? &(*sceneMeshes)[static_cast<size_t>(obj.meshID)] : nullptr;
+    const bool hasSubMeshes = (modelPtr != nullptr) &&
+        (modelPtr->getSubMeshes().size() > 1 || (!obj.meshAssetPath.empty() && !modelPtr->getSubMeshes().empty()));
+    const bool hasArmature  = (obj.skeleton.enabled && !obj.skeleton.bones.empty());
+    const bool hasExpandable = !children.empty() || hasSubMeshes || hasArmature;
+
     ImGui::PushID(obj.id);
-    const bool isSel = IsActorSelected(index, selectedIndex);
+    const bool isSubItemSel = (selectedSubMeshActorId == obj.id && selectedSubMeshIndex >= 0) ||
+                              (selectedBoneActorId == obj.id && selectedBoneIndex >= 0);
+    const bool isSel = IsActorSelected(index, selectedIndex) && !isSubItemSel;
     const float rowH = 24.0f;
     const float availW = ImGui::GetContentRegionAvail().x;
     ImVec2 rMin = ImGui::GetCursorScreenPos();
@@ -146,7 +182,8 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
     }
 
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
-    if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    // [OLD CODE] if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (!hasExpandable) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (isSel) flags |= ImGuiTreeNodeFlags_Selected;
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 3.0f));
@@ -154,8 +191,12 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, C::HoverNeutral);
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, C::GoldSubtle);
 
-    char lbl[160];
-    snprintf(lbl, sizeof(lbl), "%s  %s", ActorTypeIcon(obj), obj.name.c_str());
+    char lbl[192];
+    if (obj.attachedBoneParentId >= 0 && obj.attachedBoneIndex >= 0) {
+        snprintf(lbl, sizeof(lbl), "%s  %s [Socket]", ActorTypeIcon(obj), obj.name.c_str());
+    } else {
+        snprintf(lbl, sizeof(lbl), "%s  %s", ActorTypeIcon(obj), obj.name.c_str());
+    }
     bool opened = false;
     if (hierarchyRenamingIndex == index) {
         ImGui::PopStyleColor(3);
@@ -184,6 +225,10 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
             else {
                 selectedIndex = index;
                 selectedIndices = { index };
+                selectedSubMeshActorId = -1;
+                selectedSubMeshIndex   = -1;
+                selectedBoneActorId    = -1;
+                selectedBoneIndex      = -1;
             }
         }
         if (isSel && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_F2)) {
@@ -224,6 +269,12 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
                 obj.visible = !obj.visible;
                 sceneDirty = true;
             }
+            if (hasSubMeshes && obj.hasAnyHiddenSubMesh(modelPtr->getSubMeshes().size())) {
+                if (ImGui::MenuItem("Show All SubMesh Parts")) {
+                    obj.subMeshVisible.assign(modelPtr->getSubMeshes().size(), 1u);
+                    sceneDirty = true;
+                }
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Delete (Del)")) {
                 pendingHierarchyDeleteIndex = index;
@@ -232,7 +283,241 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
         }
     }
 
-    if (opened && !children.empty()) {
+    if (opened && hasExpandable) {
+        // [FIX-45] 1. Unity-Style Sub-Group: Meshes & Materials (Face, Hair, Body, Skirt, etc.)
+        if (hasSubMeshes) {
+            const auto& subs = modelPtr->getSubMeshes();
+            char meshGrpLbl[96];
+            snprintf(meshGrpLbl, sizeof(meshGrpLbl), "%s  Meshes & Materials (%zu)##MeshGrp", Icons::Cube, subs.size());
+            ImGuiTreeNodeFlags grpFlags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen;
+            ImGui::PushStyleColor(ImGuiCol_Text, C::GoldHover);
+            bool meshGrpOpen = ImGui::TreeNodeEx(meshGrpLbl, grpFlags);
+            ImGui::PopStyleColor();
+            if (meshGrpOpen) {
+                for (size_t si = 0; si < subs.size(); ++si) {
+                    const auto& sub = subs[si];
+                    ImGui::PushID(static_cast<int>(10000 + si));
+                    const bool smVis = obj.isSubMeshVisible(si);
+                    const bool smSel = (selectedSubMeshActorId == obj.id && selectedSubMeshIndex == static_cast<int>(si));
+
+                    std::string partName = sub.name;
+                    if (partName.empty() && assetRegistry && sub.materialID < assetRegistry->getMaterialCount()) {
+                        partName = assetRegistry->getMaterial(sub.materialID).name;
+                    }
+                    if (partName.empty()) partName = "SubMesh_" + std::to_string(si);
+
+                    float subAvailW = ImGui::GetContentRegionAvail().x;
+                    ImVec2 srMin = ImGui::GetCursorScreenPos();
+                    ImVec2 srMax(srMin.x + subAvailW, srMin.y + 21.0f);
+                    if (smSel) {
+                        dl->AddRectFilled(srMin, srMax, C::ToU32(C::GoldSubtle), 3.0f);
+                        dl->AddRect(srMin, srMax, C::ToU32(C::GoldPrimary), 3.0f, 0, 1.0f);
+                    }
+
+                    ImGui::PushStyleColor(ImGuiCol_Text, smSel ? C::GoldHover : (smVis ? C::TextPrimary : C::TextMuted));
+                    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+                    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, C::HoverNeutral);
+                    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+                    char smLbl[160];
+                    snprintf(smLbl, sizeof(smLbl), "%s %s##SMRow", Icons::Cube, partName.c_str());
+                    float selW = std::max(50.0f, subAvailW - 26.0f);
+                    if (ImGui::Selectable(smLbl, smSel, 0, ImVec2(selW, 19.0f))) {
+                        selectedIndex          = index;
+                        selectedIndices        = { index };
+                        selectedSubMeshActorId = obj.id;
+                        selectedSubMeshIndex   = static_cast<int>(si);
+                        selectedBoneActorId    = -1;
+                        selectedBoneIndex      = -1;
+                    }
+                    ImGui::PopStyleColor(4);
+
+                    if (ImGui::BeginPopupContextItem("##SMCtx")) {
+                        if (ImGui::MenuItem("Inspect SubMesh Material")) {
+                            selectedIndex          = index;
+                            selectedIndices        = { index };
+                            selectedSubMeshActorId = obj.id;
+                            selectedSubMeshIndex   = static_cast<int>(si);
+                            selectedBoneActorId    = -1;
+                            selectedBoneIndex      = -1;
+                        }
+                        if (ImGui::MenuItem(smVis ? "Hide Part" : "Show Part")) {
+                            obj.setSubMeshVisible(si, subs.size(), !smVis);
+                            sceneDirty = true;
+                        }
+                        if (ImGui::MenuItem("Solo This Part")) {
+                            obj.subMeshVisible.assign(subs.size(), 0u);
+                            obj.setSubMeshVisible(si, subs.size(), true);
+                            sceneDirty = true;
+                        }
+                        if (ImGui::MenuItem("Show All Parts")) {
+                            obj.subMeshVisible.assign(subs.size(), 1u);
+                            sceneDirty = true;
+                        }
+                        ImGui::EndPopup();
+                    }
+
+                    // Per-SubMesh Eye visibility toggle button
+                    ImGui::SameLine(0.0f, 2.0f);
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+                    ImGui::PushStyleColor(ImGuiCol_Text, smVis ? C::GoldPrimary : C::TextMuted);
+                    if (ImGui::SmallButton(Icons::Eye)) {
+                        obj.setSubMeshVisible(si, subs.size(), !smVis);
+                        sceneDirty = true;
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s '%s' (%u tris)", smVis ? "Hide" : "Show", partName.c_str(), sub.indexCount / 3u);
+                    }
+                    ImGui::PopStyleColor(3);
+                    ImGui::PopID();
+                }
+                ImGui::TreePop();
+            }
+        }
+
+        // [FIX-45] 2. Lazy-Expanded Skeleton Armature Sub-Group (0 cost when collapsed; supports 256-bone rigs + Bone Socket RMB!)
+        if (hasArmature) {
+            const auto& bones = obj.skeleton.bones;
+            char armLbl[96];
+            snprintf(armLbl, sizeof(armLbl), "%s  Skeleton Armature (%zu bones)##ArmGrp", Icons::Pin, bones.size());
+            ImGuiTreeNodeFlags armFlags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            ImGui::PushStyleColor(ImGuiCol_Text, C::InfoCyan);
+            bool armOpen = ImGui::TreeNodeEx(armLbl, armFlags);
+            ImGui::PopStyleColor();
+            if (armOpen) {
+                if (bones.size() > 24) {
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    ImGui::InputTextWithHint("##HierBoneFlt", "Filter bones...", hierarchyBoneSearch, sizeof(hierarchyBoneSearch));
+                }
+                std::string bq = (bones.size() > 24) ? LowerCopy(hierarchyBoneSearch) : std::string();
+
+                auto drawBoneContextMenu = [&](int bi) {
+                    if (ImGui::BeginPopupContextItem("##BoneSockCtx")) {
+                        ImGui::TextColored(C::GoldPrimary, "Bone Socket: %s", bones[static_cast<size_t>(bi)].name.c_str());
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Attach New Prop (Cube) to Socket")) {
+                            pendingAttachBoneActorIdx = index;
+                            pendingAttachBoneIdx      = bi;
+                            pendingAttachSpawnPreset  = MESH_CUBE;
+                        }
+                        if (ImGui::MenuItem("Attach New VFX Emitter to Socket")) {
+                            pendingAttachBoneActorIdx = index;
+                            pendingAttachBoneIdx      = bi;
+                            pendingAttachSpawnPreset  = SPAWN_VFX_EMITTER;
+                        }
+                        if (ImGui::MenuItem("Attach New Point Light to Socket")) {
+                            pendingAttachBoneActorIdx = index;
+                            pendingAttachBoneIdx      = bi;
+                            pendingAttachSpawnPreset  = SPAWN_LIGHT_POINT;
+                        }
+                        if (ImGui::MenuItem("Attach Empty Socket")) {
+                            pendingAttachBoneActorIdx = index;
+                            pendingAttachBoneIdx      = bi;
+                            pendingAttachSpawnPreset  = MESH_EMPTY;
+                        }
+                        ImGui::Separator();
+                        if (ImGui::BeginMenu("Physics Tag (Fix-44)")) {
+                            const char* tagNames[7] = { "None", "Hair", "Cloth", "Skirt", "Ribbon", "SoftBody", "Collider" };
+                            for (int t = 0; t < 7; ++t) {
+                                bool cur = (static_cast<int>(obj.skeleton.bones[static_cast<size_t>(bi)].physicsTag) == t);
+                                if (ImGui::MenuItem(tagNames[t], nullptr, cur)) {
+                                    Cogent::Animation::SkeletonSystem::ApplyPhysicsTagPreset(
+                                        obj.skeleton.bones[static_cast<size_t>(bi)], static_cast<BonePhysicsTag>(t));
+                                    sceneDirty = true;
+                                }
+                            }
+                            ImGui::Separator();
+                            if (ImGui::MenuItem("Apply Current Tag to Child Chain")) {
+                                auto tag = obj.skeleton.bones[static_cast<size_t>(bi)].physicsTag;
+                                int cnt = Cogent::Animation::SkeletonSystem::ApplyPhysicsTagToChain(obj.skeleton, bi, tag);
+                                PushToast("Physics Chain", "Applied tag to " + std::to_string(cnt) + " bones", 0);
+                            }
+                            ImGui::EndMenu();
+                        }
+                        ImGui::EndPopup();
+                    }
+                };
+
+                if (!bq.empty()) {
+                    // Flat filtered bone list
+                    for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+                        const auto& b = bones[static_cast<size_t>(bi)];
+                        if (LowerCopy(b.name).find(bq) == std::string::npos) continue;
+                        ImGui::PushID(20000 + bi);
+                        bool bSel = (selectedBoneActorId == obj.id && selectedBoneIndex == bi);
+                        ImGui::PushStyleColor(ImGuiCol_Text, bSel ? C::GoldHover : BoneTagTextColor(b.physicsTag));
+                        char bLbl[160];
+                        snprintf(bLbl, sizeof(bLbl), "%s %s%s##BFlt", Icons::Pin, b.name.c_str(), BoneTagBadge(b.physicsTag));
+                        if (ImGui::Selectable(bLbl, bSel)) {
+                            selectedIndex               = index;
+                            selectedIndices             = { index };
+                            obj.skeleton.selectedBoneIdx = bi;
+                            selectedBoneActorId         = obj.id;
+                            selectedBoneIndex           = bi;
+                            selectedSubMeshActorId      = -1;
+                            selectedSubMeshIndex        = -1;
+                        }
+                        ImGui::PopStyleColor();
+                        drawBoneContextMenu(bi);
+                        ImGui::PopID();
+                    }
+                } else {
+                    // Nested parent->child bone tree
+                    std::vector<std::vector<int>> boneKids(bones.size());
+                    std::vector<int> rootBones;
+                    for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+                        int p = bones[static_cast<size_t>(bi)].parentBoneIndex;
+                        if (p >= 0 && p < static_cast<int>(bones.size()) && p != bi) {
+                            boneKids[static_cast<size_t>(p)].push_back(bi);
+                        } else {
+                            rootBones.push_back(bi);
+                        }
+                    }
+
+                    std::function<void(int, int)> drawBoneSubtree = [&](int bi, int depth) {
+                        if (depth > 28) return;
+                        const auto& b = bones[static_cast<size_t>(bi)];
+                        const bool hasKids = !boneKids[static_cast<size_t>(bi)].empty();
+                        const bool bSel = (selectedBoneActorId == obj.id && selectedBoneIndex == bi);
+
+                        ImGui::PushID(20000 + bi);
+                        ImGuiTreeNodeFlags bf = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+                        if (!hasKids) bf |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+                        if (bSel)     bf |= ImGuiTreeNodeFlags_Selected;
+
+                        ImGui::PushStyleColor(ImGuiCol_Text, bSel ? C::GoldHover : BoneTagTextColor(b.physicsTag));
+                        char bLbl[160];
+                        snprintf(bLbl, sizeof(bLbl), "%s %s%s##BNd", Icons::Pin, b.name.c_str(), BoneTagBadge(b.physicsTag));
+                        bool bOpen = ImGui::TreeNodeEx(bLbl, bf);
+                        ImGui::PopStyleColor();
+
+                        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+                            selectedIndex                = index;
+                            selectedIndices              = { index };
+                            obj.skeleton.selectedBoneIdx = bi;
+                            selectedBoneActorId          = obj.id;
+                            selectedBoneIndex            = bi;
+                            selectedSubMeshActorId       = -1;
+                            selectedSubMeshIndex         = -1;
+                        }
+                        drawBoneContextMenu(bi);
+
+                        if (bOpen && hasKids) {
+                            for (int k : boneKids[static_cast<size_t>(bi)]) {
+                                drawBoneSubtree(k, depth + 1);
+                            }
+                            ImGui::TreePop();
+                        }
+                        ImGui::PopID();
+                    };
+
+                    for (int rb : rootBones) drawBoneSubtree(rb, 0);
+                }
+                ImGui::TreePop();
+            }
+        }
+
+        // 3. Regular Child GameObjects (including Bone-Socketed props/VFX/lights!)
         for (int cIdx : children) {
             RenderHierarchyNode(objects, cIdx, selectedIndex, camera);
         }

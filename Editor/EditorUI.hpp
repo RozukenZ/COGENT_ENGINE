@@ -250,6 +250,16 @@ private:
     char hierarchyRenameBuffer[128]  = "";
     int  copiedActorId               = -1; // [FIX-20] Clipboard actor ID for Ctrl+C / Ctrl+V
     bool pendingPasteCopiedActor     = false; // [FIX-20] Deferred Edit->Paste trigger
+
+    // [FIX-45] Unity-Style Expandable Character Hierarchy Selection & Bone Socket Attachment
+    int  selectedSubMeshActorId      = -1;
+    int  selectedSubMeshIndex        = -1;
+    int  selectedBoneActorId         = -1;
+    int  selectedBoneIndex           = -1;
+    int  pendingAttachBoneActorIdx   = -1;
+    int  pendingAttachBoneIdx        = -1;
+    int  pendingAttachSpawnPreset    = MESH_CUBE;
+    char hierarchyBoneSearch[64]     = "";
     
     // Project Hub State
     bool showNewProjectModal = false; // Hanya flag visual

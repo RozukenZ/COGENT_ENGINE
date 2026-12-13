@@ -4,6 +4,7 @@
 
 #include "../EditorUI.hpp"
 #include "../../Animation/AnimatorController.hpp"
+#include "../../Animation/SkeletonSystem.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
@@ -367,6 +368,176 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 
+        // [FIX-45] FOCUSED SUBMESH MATERIAL INSPECTOR CARD (when user clicks Face / Hair / Body / Skirt in Hierarchy!)
+        if (selectedSubMeshActorId == curObj.id && selectedSubMeshIndex >= 0 &&
+            assetRegistry && sceneMeshes && curObj.meshID >= 0 && curObj.meshID < static_cast<int>(sceneMeshes->size())) {
+            const auto& subs = (*sceneMeshes)[static_cast<size_t>(curObj.meshID)].getSubMeshes();
+            if (selectedSubMeshIndex < static_cast<int>(subs.size())) {
+                const size_t si = static_cast<size_t>(selectedSubMeshIndex);
+                const auto& sub = subs[si];
+                int ovrMat = curObj.getSubMeshMaterialOverride(si);
+                uint32_t activeMatId = (ovrMat >= 0 && static_cast<uint32_t>(ovrMat) < assetRegistry->getMaterialCount())
+                    ? static_cast<uint32_t>(ovrMat) : sub.materialID;
+                std::string partName = sub.name;
+                if (partName.empty() && activeMatId < assetRegistry->getMaterialCount()) {
+                    partName = assetRegistry->getMaterial(activeMatId).name;
+                }
+                if (partName.empty()) partName = "SubMesh_" + std::to_string(si);
+
+                char cardTitle[128];
+                snprintf(cardTitle, sizeof(cardTitle), "SubMesh: %s", partName.c_str());
+                if (Cogent::UI::ComponentCardBegin("CompFix45SubMesh", Icons::Cube, cardTitle, nullptr, nullptr, true)) {
+                    ImGui::TextColored(C::TextMuted, "Part #%zu  |  %u triangles", si, sub.indexCount / 3u);
+                    if (Cogent::UI::BeginPropertyTable("##Fix45SMTbl")) {
+                        bool smVis = curObj.isSubMeshVisible(si);
+                        Cogent::UI::PropertyRow("Visible");
+                        if (Cogent::UI::ToggleSwitch("##SMVisTog", &smVis)) {
+                            curObj.setSubMeshVisible(si, subs.size(), smVis);
+                            sceneDirty = true;
+                        }
+
+                        // Material Override Selector
+                        Cogent::UI::PropertyRow("Material");
+                        std::string curMatLbl = (ovrMat < 0)
+                            ? ("Default (" + assetRegistry->getMaterial(sub.materialID).name + ")")
+                            : assetRegistry->getMaterial(activeMatId).name;
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::BeginCombo("##SMMatOvr", curMatLbl.c_str())) {
+                            if (ImGui::Selectable("Default (Mesh Material)", ovrMat < 0)) {
+                                curObj.setSubMeshMaterialOverride(si, subs.size(), -1);
+                                sceneDirty = true;
+                            }
+                            const size_t matCnt = assetRegistry->getMaterialCount();
+                            for (size_t mi = 0; mi < matCnt; ++mi) {
+                                const auto& mItem = assetRegistry->getMaterial(static_cast<uint32_t>(mi));
+                                char mLbl[128];
+                                snprintf(mLbl, sizeof(mLbl), "%s##MO%zu", mItem.name.c_str(), mi);
+                                if (ImGui::Selectable(mLbl, ovrMat == static_cast<int>(mi))) {
+                                    curObj.setSubMeshMaterialOverride(si, subs.size(), static_cast<int>(mi));
+                                    sceneDirty = true;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+
+                        if (activeMatId < assetRegistry->getMaterialCount()) {
+                            auto& mat = assetRegistry->getMaterialMutable(activeMatId);
+                            Cogent::UI::PropertyRow("Base Tint");
+                            if (ImGui::ColorEdit4("##SMTint", glm::value_ptr(mat.baseColorTint), ImGuiColorEditFlags_NoInputs)) {
+                                sceneDirty = true;
+                            }
+
+                            Cogent::UI::PropertyRow("Alpha Mode");
+                            const char* alphaOpts[2] = { "Opaque (No Discard)", "Alpha Cutout" };
+                            int am = (mat.alphaMode == 1) ? 1 : 0;
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                            if (ImGui::Combo("##SMAlpha", &am, alphaOpts, 2)) {
+                                mat.alphaMode = static_cast<uint8_t>(am);
+                                sceneDirty = true;
+                            }
+                            if (mat.alphaMode == 1) {
+                                Cogent::UI::PropertyRow("Cutoff");
+                                if (Cogent::UI::GoldSliderFloat("##SMCut", &mat.alphaCutoff, 0.05f, 0.95f, "%.2f")) {
+                                    sceneDirty = true;
+                                }
+                            }
+
+                            Cogent::UI::PropertyRow("Double-Sided");
+                            if (Cogent::UI::ToggleSwitch("##SM2Side", &mat.doubleSided)) {
+                                sceneDirty = true;
+                            }
+
+                            Cogent::UI::PropertyRow("Texture");
+                            std::string texDisp = sub.albedoTexPath.empty() ? "(Material Slot #" + std::to_string(mat.albedoTexIndex) + ")"
+                                                                            : std::filesystem::path(sub.albedoTexPath).filename().string();
+                            ImGui::TextColored(C::TextSecondary, "%s", texDisp.c_str());
+                        }
+                        Cogent::UI::EndPropertyTable();
+                    }
+
+                    const float hw = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                    if (Cogent::UI::OutlineButton("Solo Part", ImVec2(hw, 22.0f), false)) {
+                        curObj.subMeshVisible.assign(subs.size(), 0u);
+                        curObj.setSubMeshVisible(si, subs.size(), true);
+                        sceneDirty = true;
+                    }
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (Cogent::UI::SecondaryButton("Show All", ImVec2(hw, 22.0f))) {
+                        curObj.subMeshVisible.assign(subs.size(), 1u);
+                        sceneDirty = true;
+                    }
+                    if (Cogent::UI::SecondaryButton("Back to Full Actor", ImVec2(-FLT_MIN, 22.0f))) {
+                        selectedSubMeshActorId = -1;
+                        selectedSubMeshIndex   = -1;
+                    }
+                }
+                Cogent::UI::ComponentCardEnd();
+            }
+        }
+
+        // [FIX-45] FOCUSED BONE INSPECTOR & SOCKET CARD (when user clicks a bone inside Hierarchy Armature!)
+        if (selectedBoneActorId == curObj.id && selectedBoneIndex >= 0 &&
+            curObj.skeleton.enabled && selectedBoneIndex < static_cast<int>(curObj.skeleton.bones.size())) {
+            auto& sb = curObj.skeleton.bones[static_cast<size_t>(selectedBoneIndex)];
+            char bTitle[128];
+            snprintf(bTitle, sizeof(bTitle), "Bone: %s", sb.name.c_str());
+            if (Cogent::UI::ComponentCardBegin("CompFix45Bone", Icons::Pin, bTitle, nullptr, nullptr, true)) {
+                ImGui::TextColored(C::TextMuted, "World: (%.2f, %.2f, %.2f)", sb.worldPos.x, sb.worldPos.y, sb.worldPos.z);
+                if (Cogent::UI::BeginPropertyTable("##Fix45BoneTbl")) {
+                    const char* tagLabels[7] = { "None", "Hair", "Cloth", "Skirt", "Ribbon", "SoftBody", "Collider" };
+                    int tIdx = std::clamp(static_cast<int>(sb.physicsTag), 0, 6);
+                    Cogent::UI::PropertyRow("Physics Tag");
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::Combo("##InspBTag", &tIdx, tagLabels, 7)) {
+                        Cogent::Animation::SkeletonSystem::ApplyPhysicsTagPreset(sb, static_cast<BonePhysicsTag>(tIdx));
+                        sceneDirty = true;
+                    }
+                    if (sb.physicsTag == BonePhysicsTag::Collider) {
+                        Cogent::UI::PropertyRow("Col. Radius");
+                        Cogent::UI::GoldSliderFloat("##InspBCRad", &sb.physColliderRad, 0.02f, 0.35f, "%.3fm");
+                    } else if (sb.physicsTag != BonePhysicsTag::None) {
+                        Cogent::UI::PropertyRow("Stiffness");
+                        Cogent::UI::GoldSliderFloat("##InspBStiff", &sb.physStiffness, 0.05f, 1.50f, "%.2f");
+                        Cogent::UI::PropertyRow("Wind Drag");
+                        Cogent::UI::GoldSliderFloat("##InspBWind", &sb.physWindDrag, 0.00f, 3.00f, "%.2f");
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+                const float hw = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                if (Cogent::UI::OutlineButton("Attach Prop", ImVec2(hw, 22.0f), false)) {
+                    pendingAttachBoneActorIdx = selectedIndex;
+                    pendingAttachBoneIdx      = selectedBoneIndex;
+                    pendingAttachSpawnPreset  = MESH_CUBE;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::OutlineButton("Attach VFX", ImVec2(hw, 22.0f), false)) {
+                    pendingAttachBoneActorIdx = selectedIndex;
+                    pendingAttachBoneIdx      = selectedBoneIndex;
+                    pendingAttachSpawnPreset  = SPAWN_VFX_EMITTER;
+                }
+                if (Cogent::UI::SecondaryButton("Apply Tag to Child Chain", ImVec2(-FLT_MIN, 22.0f))) {
+                    int cnt = Cogent::Animation::SkeletonSystem::ApplyPhysicsTagToChain(
+                        curObj.skeleton, selectedBoneIndex, sb.physicsTag);
+                    PushToast("Physics Chain", "Applied tag to " + std::to_string(cnt) + " bones", 0);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // [FIX-45] Bone Socket Attachment indicator if this actor is socketed to a character bone
+        if (curObj.attachedBoneParentId >= 0 && curObj.attachedBoneIndex >= 0) {
+            if (Cogent::UI::ComponentCardBegin("CompFix45Socket", Icons::Pin, "Bone Socket Attachment", nullptr, nullptr, true)) {
+                ImGui::TextColored(C::GoldHover, "Socketed to Parent #%d (Bone #%d)", curObj.attachedBoneParentId, curObj.attachedBoneIndex);
+                if (Cogent::UI::SecondaryButton("Detach from Bone Socket", ImVec2(-FLT_MIN, 22.0f))) {
+                    curObj.attachedBoneParentId = -1;
+                    curObj.attachedBoneIndex    = -1;
+                    curObj.localModel           = curObj.model;
+                    sceneDirty = true;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
         // --- 1. TRANSFORM CARD (Always present on every actor) ---
         {
             bool menuClicked = false;
@@ -470,7 +641,13 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                                 auto& mat = assetRegistry->getMaterialMutable(mid);
                                 ImGui::PushID(static_cast<int>(9000 + si));
                                 std::string label = subs[si].name.empty() ? mat.name : subs[si].name;
-                                ImGui::TextColored(C::GoldHover, "%s", label.c_str());
+                                bool smVis = curObj.isSubMeshVisible(si);
+                                if (ImGui::Checkbox("##smVis", &smVis)) {
+                                    curObj.setSubMeshVisible(si, subs.size(), smVis);
+                                    sceneDirty = true;
+                                }
+                                ImGui::SameLine(0.0f, 4.0f);
+                                ImGui::TextColored(smVis ? C::GoldHover : C::TextMuted, "%s", label.c_str());
                                 ImGui::SetNextItemWidth(84.0f);
                                 int am = (mat.alphaMode == 1) ? 1 : 0;
                                 if (ImGui::Combo("##smAlpha", &am, alphaOpts, 2)) {

@@ -4309,7 +4309,15 @@ void EditorUI::RenderFolderBrowserModal() {
             PushUndoState(gameObjects);
             int deletedId = gameObjects[pendingHierarchyDeleteIndex].id;
             std::string delName = gameObjects[pendingHierarchyDeleteIndex].name;
-            for (auto& o : gameObjects) { if (o.parentId == deletedId) o.parentId = -1; }
+            for (auto& o : gameObjects) {
+                if (o.parentId == deletedId) o.parentId = -1;
+                if (o.attachedBoneParentId == deletedId) {
+                    o.attachedBoneParentId = -1;
+                    o.attachedBoneIndex    = -1;
+                }
+            }
+            if (selectedSubMeshActorId == deletedId) { selectedSubMeshActorId = -1; selectedSubMeshIndex = -1; }
+            if (selectedBoneActorId == deletedId)    { selectedBoneActorId = -1;    selectedBoneIndex = -1; }
             gameObjects.erase(gameObjects.begin() + pendingHierarchyDeleteIndex);
             if (selectedIndex == pendingHierarchyDeleteIndex) {
                 selectedIndex = -1;
@@ -4321,6 +4329,52 @@ void EditorUI::RenderFolderBrowserModal() {
             PushToast("Object Deleted", delName, 2);
         }
         pendingHierarchyDeleteIndex = -1;
+
+        // [FIX-45] Deferred Bone Socket Attachment from Unity-Style Hierarchy Armature RMB menu
+        if (pendingAttachBoneActorIdx >= 0 && pendingAttachBoneActorIdx < static_cast<int>(gameObjects.size()) && onSpawn) {
+            int hostId = gameObjects[pendingAttachBoneActorIdx].id;
+            int bIdx   = pendingAttachBoneIdx;
+            if (gameObjects[pendingAttachBoneActorIdx].skeleton.enabled &&
+                bIdx >= 0 && bIdx < static_cast<int>(gameObjects[pendingAttachBoneActorIdx].skeleton.bones.size())) {
+                std::string boneName = gameObjects[pendingAttachBoneActorIdx].skeleton.bones[static_cast<size_t>(bIdx)].name;
+                glm::mat4 boneWorldMat = gameObjects[pendingAttachBoneActorIdx].model
+                                       * gameObjects[pendingAttachBoneActorIdx].skeleton.bones[static_cast<size_t>(bIdx)].currentLocalMatrix;
+                size_t beforeSz = gameObjects.size();
+                PushUndoState(gameObjects);
+                onSpawn(pendingAttachSpawnPreset);
+                if (gameObjects.size() > beforeSz) {
+                    auto& child = gameObjects.back();
+                    child.parentId             = hostId;
+                    child.attachedBoneParentId = hostId;
+                    child.attachedBoneIndex    = bIdx;
+                    if (pendingAttachSpawnPreset == SPAWN_VFX_EMITTER) {
+                        child.name = boneName + "_VFX";
+                        child.localModel = glm::mat4(1.0f);
+                    } else if (pendingAttachSpawnPreset == SPAWN_LIGHT_POINT) {
+                        child.name = boneName + "_Light";
+                        child.localModel = glm::mat4(1.0f);
+                    } else if (pendingAttachSpawnPreset == MESH_EMPTY) {
+                        child.name = boneName + "_Socket";
+                        child.localModel = glm::mat4(1.0f);
+                    } else {
+                        child.name = boneName + "_Prop";
+                        child.localModel = glm::scale(glm::mat4(1.0f), glm::vec3(0.18f));
+                    }
+                    child.model     = boneWorldMat * child.localModel;
+                    child.prevModel = child.model;
+                    selectedIndex   = static_cast<int>(gameObjects.size()) - 1;
+                    selectedIndices = { selectedIndex };
+                    selectedSubMeshActorId = -1;
+                    selectedSubMeshIndex   = -1;
+                    selectedBoneActorId    = -1;
+                    selectedBoneIndex      = -1;
+                    sceneDirty = true;
+                    PushToast("Bone Socket Attached", child.name + " -> " + boneName, 0);
+                }
+            }
+        }
+        pendingAttachBoneActorIdx = -1;
+        pendingAttachBoneIdx      = -1;
     }
 
     // 7. Content Browser & Console (Bottom Dock)
