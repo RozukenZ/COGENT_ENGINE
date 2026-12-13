@@ -556,11 +556,13 @@ namespace {
         const std::vector<GeometryBucket>& buckets,
         std::vector<Vertex>& outVerts,
         std::vector<uint32_t>& outIndices,
-        std::vector<Model::SubMesh>& outSubMeshes)
+        std::vector<Model::SubMesh>& outSubMeshes,
+        std::vector<uint32_t>* outBucketBaseVert = nullptr)
     {
         outVerts.clear();
         outIndices.clear();
         outSubMeshes.clear();
+        if (outBucketBaseVert) outBucketBaseVert->assign(buckets.size(), 0u);
 
         size_t totalV = 0, totalI = 0;
         for (const auto& b : buckets) { totalV += b.verts.size(); totalI += b.indices.size(); }
@@ -572,6 +574,7 @@ namespace {
             if (b.indices.empty()) continue;
 
             uint32_t baseV = static_cast<uint32_t>(outVerts.size());
+            if (outBucketBaseVert) (*outBucketBaseVert)[bi] = baseV;
             uint32_t firstI = static_cast<uint32_t>(outIndices.size());
 
             outVerts.insert(outVerts.end(), b.verts.begin(), b.verts.end());
@@ -734,6 +737,7 @@ ImportResult AssetImporter::ImportMesh(
     std::vector<uint32_t> indices;
     std::vector<Model::SubMesh> subMeshes;
     std::vector<Model::ImportedBone> importedBones; // [FIX-32] Native FBX/glTF skeleton joints
+    std::vector<Model::MorphTarget>  importedMorphs; // [FIX-57] Native FBX/glTF Morph Targets (Blendshapes)
     glm::vec4 baseColor(1.0f);
     float metallic = 0.08f;
     float roughness = 0.50f;
@@ -1042,10 +1046,17 @@ ImportResult AssetImporter::ImportMesh(
         }
 
         std::vector<uint32_t> triIndices(64);
+        // [FIX-57] Track FBX per-vertex morph deltas (bucketIdx, localVertIdx, posDelta, nrmDelta) keyed by blendshape name
+        struct PendingMorphEntry { size_t bucketIdx; uint32_t localVert; glm::vec3 dPos; glm::vec3 dNrm; };
+        std::unordered_map<std::string, std::vector<PendingMorphEntry>> pendingFbxMorphs;
+        std::vector<std::string> pendingFbxMorphOrder;
+
         std::vector<std::pair<int, float>> vtxWeightScratch;
         vtxWeightScratch.reserve(8);
         auto appendFbxFace = [&](const ufbx_mesh* mesh, const ufbx_matrix& geoToWorld, const ufbx_matrix& normalMat,
                                  const ufbx_skin_deformer* skinDef, const std::vector<int>& clusterToBoneIdx,
+                                 const std::vector<std::pair<std::string, const ufbx_blend_shape*>>& meshShapes,
+                                 const std::vector<std::unordered_map<uint32_t, uint32_t>>& shapeVertLookup,
                                  ufbx_face face, size_t bucketIdx) {
             if (face.num_indices < 3) return;
             size_t maxTris = face.num_indices - 2;
@@ -1076,6 +1087,8 @@ ImportResult AssetImporter::ImportMesh(
                 // [OLD CODE - Fix-25: Anime/HSR/Unity Toon meshes store red/green outline & ramp masks in vertex_color!]
                 v.color = glm::vec3(1.0f);
 
+                const uint32_t outLocalVert = static_cast<uint32_t>(b.verts.size());
+
                 // [FIX-41] Extract top-4 normalized GPU Linear Blend Skinning weights from ufbx_skin_deformer!
                 if (skinDef && idx < mesh->vertex_indices.count) {
                     uint32_t origVertIdx = mesh->vertex_indices.data[idx];
@@ -1099,7 +1112,31 @@ ImportResult AssetImporter::ImportMesh(
                     }
                 }
 
-                b.indices.push_back(static_cast<uint32_t>(b.verts.size()));
+                // [FIX-57] Extract sparse FBX Blendshape / Morph Target deltas for this vertex!
+                if (!meshShapes.empty() && idx < mesh->vertex_indices.count) {
+                    uint32_t origVertIdx = mesh->vertex_indices.data[idx];
+                    for (size_t si = 0; si < meshShapes.size(); ++si) {
+                        auto itOff = shapeVertLookup[si].find(origVertIdx);
+                        if (itOff == shapeVertLookup[si].end()) continue;
+                        const ufbx_blend_shape* sh = meshShapes[si].second;
+                        uint32_t offIdx = itOff->second;
+                        if (offIdx >= sh->position_offsets.count) continue;
+                        ufbx_vec3 dpRaw = ufbx_transform_direction(&geoToWorld, sh->position_offsets.data[offIdx]);
+                        glm::vec3 dPos(static_cast<float>(dpRaw.x), static_cast<float>(dpRaw.y), static_cast<float>(dpRaw.z));
+                        dPos *= importScale;
+                        if (glm::dot(dPos, dPos) < 1e-10f) continue;
+                        glm::vec3 dNrm(0.0f);
+                        if (offIdx < sh->normal_offsets.count) {
+                            ufbx_vec3 dnRaw = ufbx_transform_direction(&normalMat, sh->normal_offsets.data[offIdx]);
+                            dNrm = glm::vec3(static_cast<float>(dnRaw.x), static_cast<float>(dnRaw.y), static_cast<float>(dnRaw.z));
+                        }
+                        auto& vec = pendingFbxMorphs[meshShapes[si].first];
+                        if (vec.empty()) pendingFbxMorphOrder.push_back(meshShapes[si].first);
+                        vec.push_back({ bucketIdx, outLocalVert, dPos, dNrm });
+                    }
+                }
+
+                b.indices.push_back(outLocalVert);
                 b.verts.push_back(v);
             }
         };
@@ -1138,6 +1175,30 @@ ImportResult AssetImporter::ImportMesh(
                 }
             }
 
+            // [FIX-57] Gather FBX blendshape channels for this mesh node
+            std::vector<std::pair<std::string, const ufbx_blend_shape*>> meshShapes;
+            std::vector<std::unordered_map<uint32_t, uint32_t>> shapeVertLookup;
+            for (size_t bdi = 0; bdi < mesh->blend_deformers.count; ++bdi) {
+                const ufbx_blend_deformer* bd = mesh->blend_deformers.data[bdi];
+                if (!bd) continue;
+                for (size_t bci = 0; bci < bd->channels.count; ++bci) {
+                    const ufbx_blend_channel* ch = bd->channels.data[bci];
+                    if (!ch || !ch->target_shape) continue;
+                    const ufbx_blend_shape* sh = ch->target_shape;
+                    if (sh->num_offsets == 0) continue;
+                    std::string shName = (ch->name.length > 0) ? std::string(ch->name.data, ch->name.length)
+                        : ((sh->name.length > 0) ? std::string(sh->name.data, sh->name.length)
+                                                 : ("Morph_" + std::to_string(meshShapes.size())));
+                    std::unordered_map<uint32_t, uint32_t> lut;
+                    lut.reserve(sh->num_offsets);
+                    for (uint32_t oi = 0; oi < sh->num_offsets && oi < sh->offset_vertices.count; ++oi) {
+                        lut[sh->offset_vertices.data[oi]] = oi;
+                    }
+                    meshShapes.emplace_back(std::move(shName), sh);
+                    shapeVertLookup.push_back(std::move(lut));
+                }
+            }
+
             if (mesh->material_parts.count > 0) {
                 for (size_t pi = 0; pi < mesh->material_parts.count; ++pi) {
                     const ufbx_mesh_part& part = mesh->material_parts.data[pi];
@@ -1145,7 +1206,7 @@ ImportResult AssetImporter::ImportMesh(
                     for (size_t k = 0; k < part.face_indices.count; ++k) {
                         uint32_t fi = part.face_indices.data[k];
                         if (fi < mesh->faces.count) {
-                            appendFbxFace(mesh, geoToWorld, normalMat, skinDef, clusterToBoneIdx, mesh->faces.data[fi], bucketIdx);
+                            appendFbxFace(mesh, geoToWorld, normalMat, skinDef, clusterToBoneIdx, meshShapes, shapeVertLookup, mesh->faces.data[fi], bucketIdx);
                         }
                     }
                 }
@@ -1153,12 +1214,30 @@ ImportResult AssetImporter::ImportMesh(
                 for (size_t fi = 0; fi < mesh->faces.count; ++fi) {
                     uint32_t localMatIdx = (fi < mesh->face_material.count) ? mesh->face_material.data[fi] : 0u;
                     size_t bucketIdx = resolveNodeMatBucket(node, mesh, localMatIdx);
-                    appendFbxFace(mesh, geoToWorld, normalMat, skinDef, clusterToBoneIdx, mesh->faces.data[fi], bucketIdx);
+                    appendFbxFace(mesh, geoToWorld, normalMat, skinDef, clusterToBoneIdx, meshShapes, shapeVertLookup, mesh->faces.data[fi], bucketIdx);
                 }
             }
         }
 
-        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
+        std::vector<uint32_t> bucketBaseVert;
+        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes, &bucketBaseVert);
+        for (const auto& mName : pendingFbxMorphOrder) {
+            const auto& entries = pendingFbxMorphs[mName];
+            if (entries.empty()) continue;
+            Model::MorphTarget mt{};
+            mt.name = mName;
+            mt.vertexIndices.reserve(entries.size());
+            mt.posDeltas.reserve(entries.size());
+            mt.normalDeltas.reserve(entries.size());
+            for (const auto& e : entries) {
+                if (e.bucketIdx < bucketBaseVert.size()) {
+                    mt.vertexIndices.push_back(bucketBaseVert[e.bucketIdx] + e.localVert);
+                    mt.posDeltas.push_back(e.dPos);
+                    mt.normalDeltas.push_back(e.dNrm);
+                }
+            }
+            if (!mt.vertexIndices.empty()) importedMorphs.push_back(std::move(mt));
+        }
         ufbx_free_scene(scene);
     }
     // ========================================================================
@@ -1324,7 +1403,12 @@ ImportResult AssetImporter::ImportMesh(
 
         std::vector<std::pair<int, float>> gltfWeightScratch;
         gltfWeightScratch.reserve(4);
-        auto appendPrimitive = [&](const cgltf_primitive& prim, const glm::mat4& worldMat) {
+        // [FIX-57] Extract glTF 2.0 Morph Targets (primitive.targets -> POSITION / NORMAL deltas)
+        struct PendingGltfMorph { size_t bucketIdx; uint32_t localVert; glm::vec3 dPos; glm::vec3 dNrm; };
+        std::unordered_map<std::string, std::vector<PendingGltfMorph>> pendingGltfMorphs;
+        std::vector<std::string> pendingGltfMorphOrder;
+
+        auto appendPrimitive = [&](const cgltf_mesh* ownerMesh, const cgltf_primitive& prim, const glm::mat4& worldMat) {
             if (prim.type != cgltf_primitive_type_triangles) return;
             const cgltf_accessor* posAcc = nullptr;
             const cgltf_accessor* nrmAcc = nullptr;
@@ -1391,6 +1475,36 @@ ImportResult AssetImporter::ImportMesh(
                 b.verts.push_back(v);
             }
 
+            // [FIX-57] Extract glTF Morph Targets for this primitive
+            for (cgltf_size ti = 0; ti < prim.targets_count; ++ti) {
+                const cgltf_morph_target& mt = prim.targets[ti];
+                const cgltf_accessor* dPosAcc = nullptr;
+                const cgltf_accessor* dNrmAcc = nullptr;
+                for (cgltf_size a = 0; a < mt.attributes_count; ++a) {
+                    if (mt.attributes[a].type == cgltf_attribute_type_position) dPosAcc = mt.attributes[a].data;
+                    else if (mt.attributes[a].type == cgltf_attribute_type_normal) dNrmAcc = mt.attributes[a].data;
+                }
+                if (!dPosAcc) continue;
+                std::string tName = (ownerMesh && ti < ownerMesh->target_names_count && ownerMesh->target_names[ti])
+                    ? std::string(ownerMesh->target_names[ti])
+                    : ("Morph_" + std::to_string(ti));
+                for (cgltf_size vi = 0; vi < dPosAcc->count && vi < posAcc->count; ++vi) {
+                    float dp[3] = {0, 0, 0};
+                    cgltf_accessor_read_float(dPosAcc, vi, dp, 3);
+                    glm::vec3 dPos = toZUp(glm::mat3(worldMat) * glm::vec3(dp[0], dp[1], dp[2])) * importScale;
+                    if (glm::dot(dPos, dPos) < 1e-10f) continue;
+                    glm::vec3 dNrm(0.0f);
+                    if (dNrmAcc && vi < dNrmAcc->count) {
+                        float dn[3] = {0, 0, 0};
+                        cgltf_accessor_read_float(dNrmAcc, vi, dn, 3);
+                        dNrm = toZUp(nrmMat * glm::vec3(dn[0], dn[1], dn[2]));
+                    }
+                    auto& vec = pendingGltfMorphs[tName];
+                    if (vec.empty()) pendingGltfMorphOrder.push_back(tName);
+                    vec.push_back({ bucketIdx, baseVertex + static_cast<uint32_t>(vi), dPos, dNrm });
+                }
+            }
+
             if (prim.indices) {
                 for (cgltf_size ii = 0; ii < prim.indices->count; ++ii) {
                     b.indices.push_back(baseVertex + static_cast<uint32_t>(cgltf_accessor_read_index(prim.indices, ii)));
@@ -1410,19 +1524,37 @@ ImportResult AssetImporter::ImportMesh(
             cgltf_node_transform_world(node, matRaw);
             glm::mat4 worldMat = glm::make_mat4(matRaw);
             for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
-                appendPrimitive(node->mesh->primitives[pi], worldMat);
+                appendPrimitive(node->mesh, node->mesh->primitives[pi], worldMat);
             }
             loadedAnyNode = true;
         }
         if (!loadedAnyNode) {
             for (cgltf_size mi = 0; mi < data->meshes_count; ++mi) {
                 for (cgltf_size pi = 0; pi < data->meshes[mi].primitives_count; ++pi) {
-                    appendPrimitive(data->meshes[mi].primitives[pi], glm::mat4(1.0f));
+                    appendPrimitive(&data->meshes[mi], data->meshes[mi].primitives[pi], glm::mat4(1.0f));
                 }
             }
         }
 
-        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
+        std::vector<uint32_t> bucketBaseVert;
+        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes, &bucketBaseVert);
+        for (const auto& mName : pendingGltfMorphOrder) {
+            const auto& entries = pendingGltfMorphs[mName];
+            if (entries.empty()) continue;
+            Model::MorphTarget mt{};
+            mt.name = mName;
+            mt.vertexIndices.reserve(entries.size());
+            mt.posDeltas.reserve(entries.size());
+            mt.normalDeltas.reserve(entries.size());
+            for (const auto& e : entries) {
+                if (e.bucketIdx < bucketBaseVert.size()) {
+                    mt.vertexIndices.push_back(bucketBaseVert[e.bucketIdx] + e.localVert);
+                    mt.posDeltas.push_back(e.dPos);
+                    mt.normalDeltas.push_back(e.dNrm);
+                }
+            }
+            if (!mt.vertexIndices.empty()) importedMorphs.push_back(std::move(mt));
+        }
         cgltf_free(data);
     }
     // ========================================================================
@@ -1563,6 +1695,10 @@ ImportResult AssetImporter::ImportMesh(
     const uint32_t nativeBoneCnt = static_cast<uint32_t>(importedBones.size());
     if (!importedBones.empty()) {
         gpuModel.setImportedBones(std::move(importedBones));
+    }
+    if (!importedMorphs.empty()) {
+        LOG_INFO("AssetImporter: Extracted " + std::to_string(importedMorphs.size()) + " Morph Targets (Blendshapes) from '" + res.assetName + "'.");
+        gpuModel.setMorphTargets(std::move(importedMorphs));
     }
     int newMeshID = static_cast<int>(meshes.size());
     meshes.push_back(std::move(gpuModel));

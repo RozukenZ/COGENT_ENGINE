@@ -635,6 +635,40 @@ struct HumanoidAvatarConfig {
         tposeEulerOffsetsDeg.fill(glm::vec3(0.0f));
         tposeCorrectionQuat.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
     }
+
+    int getBone(HumanoidBoneSlot slot) const {
+        const int idx = static_cast<int>(slot);
+        return (idx >= 0 && idx < kHumanoidSlotCount) ? boneIndices[static_cast<size_t>(idx)] : -1;
+    }
+};
+
+// [FIX-57] Per-Actor Animation IK Constraints (Two-Bone, FABRIK, Foot IK, Look-At IK)
+struct IKConstraintConfig {
+    bool      previewIKInEdit   = false; // Explicit opt-in for Edit Mode IK preview (respects Fix-48 isolation!)
+    // 1. Foot IK / Ground Placement
+    bool      enableFootIK      = false;
+    float     footIKWeight      = 1.0f;
+    float     maxPelvisDrop     = 0.35f; // Max downward pelvis shift (m) for slopes/stairs
+    float     footHeightOffset  = 0.06f; // Ankle-to-sole vertical offset (m)
+    // 2. Look-At / Aim IK (Head + Chest split)
+    bool      enableLookAtIK    = false;
+    float     lookAtWeight      = 1.0f;
+    glm::vec3 lookAtTarget      = glm::vec3(0.0f, 3.0f, 1.5f);
+    float     lookAtMaxYawDeg   = 70.0f;
+    float     lookAtMaxPitchDeg = 40.0f;
+    float     lookAtChestShare  = 0.35f;
+    // 3. Hand Two-Bone Analytical IK (Right Hand + Pole Vector)
+    bool      enableHandIK      = false;
+    float     rightHandWeight   = 1.0f;
+    glm::vec3 rightHandTarget   = glm::vec3(0.45f, 0.45f, 1.25f);
+    glm::vec3 rightHandPole     = glm::vec3(0.55f, -0.80f, 1.05f);
+    // 4. Generic N-Bone FABRIK Chain (Tail / Tentacle / Robotic Arm / Spine)
+    bool      enableFabrik      = false;
+    int       fabrikRootBone    = -1;
+    int       fabrikTipBone     = -1;
+    float     fabrikWeight      = 1.0f;
+    float     fabrikConeDeg     = 45.0f;
+    glm::vec3 fabrikTarget      = glm::vec3(0.0f, 1.0f, 1.5f);
 };
 
 struct SkeletonRootComponent {
@@ -660,6 +694,9 @@ struct SkeletonRootComponent {
     std::vector<SkeletonBoneRuntime> bones;
     std::vector<glm::mat4>           skinMatrices;   // [FIX-41] GPU LBS palette (currentLocalMatrix * inverseBindMatrix)
     HumanoidAvatarConfig             humanoidAvatar; // [FIX-50] Universal Unity-Style Avatar Mapping & T-Pose Calibration
+    IKConstraintConfig               ikConfig{};     // [FIX-57] Foot IK, Look-At IK, Hand Two-Bone IK & FABRIK Chain
+    std::vector<float>               morphWeights;   // [FIX-57] Per-blendshape weights [0..1] (Facial/Lip-sync)
+    std::vector<std::string>         morphNames;     // [FIX-57] Cached morph target names synced from Model
 };
 
 struct FootContactComponent {

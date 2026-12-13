@@ -789,17 +789,40 @@ void AnimStateMachineScene::RenderImGui(
                     std::strncpy(snBuf, selSt->name.c_str(), sizeof(snBuf) - 1);
                     if (ImGui::InputText("##StName", snBuf, sizeof(snBuf))) selSt->name = snBuf;
 
-                    UI::PropertyRow("Motion Clip");
-                    const char* curClipLbl = selSt->clipName.empty() ? "(None)" : selSt->clipName.c_str();
-                    if (ImGui::BeginCombo("##StClip", curClipLbl)) {
-                        if (ImGui::Selectable("(None)", selSt->clipName.empty())) selSt->clipName.clear();
-                        if (animController) {
-                            for (const auto& c : animController->getClips()) {
-                                bool isSel = (selSt->clipName == c.name);
-                                if (ImGui::Selectable(c.name.c_str(), isSel)) selSt->clipName = c.name;
+                    UI::PropertyRow("Motion Type");
+                    const char* motTypes[] = { "Single Clip", "1D Blend Tree", "2D Blend Tree" };
+                    ImGui::Combo("##StMotType", &selSt->motionType, motTypes, 3);
+
+                    if (selSt->motionType == 0) {
+                        UI::PropertyRow("Motion Clip");
+                        const char* curClipLbl = selSt->clipName.empty() ? "(None)" : selSt->clipName.c_str();
+                        if (ImGui::BeginCombo("##StClip", curClipLbl)) {
+                            if (ImGui::Selectable("(None)", selSt->clipName.empty())) selSt->clipName.clear();
+                            if (animController) {
+                                for (const auto& c : animController->getClips()) {
+                                    bool isSel = (selSt->clipName == c.name);
+                                    if (ImGui::Selectable(c.name.c_str(), isSel)) selSt->clipName = c.name;
+                                }
                             }
+                            ImGui::EndCombo();
                         }
-                        ImGui::EndCombo();
+                    } else if (selSt->motionType == 1) {
+                        UI::PropertyRow("1D Param");
+                        char pBuf[64] = {};
+                        std::strncpy(pBuf, selSt->blendTree1D.paramName.c_str(), sizeof(pBuf) - 1);
+                        if (ImGui::InputText("##BT1DParam", pBuf, sizeof(pBuf))) selSt->blendTree1D.paramName = pBuf;
+                    } else if (selSt->motionType == 2) {
+                        UI::PropertyRow("2D Param X");
+                        char pxBuf[64] = {};
+                        std::strncpy(pxBuf, selSt->blendTree2D.paramX.c_str(), sizeof(pxBuf) - 1);
+                        if (ImGui::InputText("##BT2DPX", pxBuf, sizeof(pxBuf))) selSt->blendTree2D.paramX = pxBuf;
+                        UI::PropertyRow("2D Param Y");
+                        char pyBuf[64] = {};
+                        std::strncpy(pyBuf, selSt->blendTree2D.paramY.c_str(), sizeof(pyBuf) - 1);
+                        if (ImGui::InputText("##BT2DPY", pyBuf, sizeof(pyBuf))) selSt->blendTree2D.paramY = pyBuf;
+                        UI::PropertyRow("2D Mode");
+                        const char* bt2Modes[] = { "Freeform Cartesian", "Freeform Directional" };
+                        ImGui::Combo("##BT2Mode", &selSt->blendTree2D.mode, bt2Modes, 2);
                     }
 
                     UI::PropertyRow("Speed");
@@ -815,6 +838,69 @@ void AnimStateMachineScene::RenderImGui(
                     UI::PropertyRow("Write Defs");
                     UI::ToggleSwitch("##StWD", &selSt->writeDefaults);
                     UI::EndPropertyTable();
+                }
+
+                // [FIX-57] 1D / 2D Blend Tree Child Samples Editor
+                if (selSt->motionType == 1) {
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImGui::TextColored(C::GoldHover, "1D Blend Tree Children (%zu)", selSt->blendTree1D.children.size());
+                    int delChild = -1;
+                    for (int bi = 0; bi < static_cast<int>(selSt->blendTree1D.children.size()); ++bi) {
+                        auto& ch = selSt->blendTree1D.children[static_cast<size_t>(bi)];
+                        ImGui::PushID(4100 + bi);
+                        ImGui::SetNextItemWidth(104.0f);
+                        const char* clLbl = ch.clipName.empty() ? "(Clip)" : ch.clipName.c_str();
+                        if (ImGui::BeginCombo("##B1C", clLbl)) {
+                            if (animController) {
+                                for (const auto& c : animController->getClips()) {
+                                    if (ImGui::Selectable(c.name.c_str(), ch.clipName == c.name)) ch.clipName = c.name;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        ImGui::SetNextItemWidth(54.0f);
+                        ImGui::DragFloat("##B1T", &ch.threshold, 0.05f, -10.0f, 20.0f, "%.2f");
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (ImGui::SmallButton("x")) delChild = bi;
+                        ImGui::PopID();
+                    }
+                    if (delChild >= 0) selSt->blendTree1D.children.erase(selSt->blendTree1D.children.begin() + delChild);
+                    if (UI::OutlineButton("+ Add 1D Motion", ImVec2(-FLT_MIN, 22.0f), false)) {
+                        float nextTh = selSt->blendTree1D.children.empty() ? 0.0f : (selSt->blendTree1D.children.back().threshold + 1.0f);
+                        selSt->blendTree1D.children.push_back({ selSt->clipName, nextTh, 1.0f });
+                    }
+                } else if (selSt->motionType == 2) {
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImGui::TextColored(C::GoldHover, "2D Blend Tree Samples (%zu)", selSt->blendTree2D.children.size());
+                    int delChild = -1;
+                    for (int bi = 0; bi < static_cast<int>(selSt->blendTree2D.children.size()); ++bi) {
+                        auto& ch = selSt->blendTree2D.children[static_cast<size_t>(bi)];
+                        ImGui::PushID(4200 + bi);
+                        ImGui::SetNextItemWidth(86.0f);
+                        const char* clLbl = ch.clipName.empty() ? "(Clip)" : ch.clipName.c_str();
+                        if (ImGui::BeginCombo("##B2C", clLbl)) {
+                            if (animController) {
+                                for (const auto& c : animController->getClips()) {
+                                    if (ImGui::Selectable(c.name.c_str(), ch.clipName == c.name)) ch.clipName = c.name;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::SameLine(0.0f, 3.0f);
+                        ImGui::SetNextItemWidth(42.0f);
+                        ImGui::DragFloat("##B2X", &ch.posX, 0.05f, -5.0f, 5.0f, "%.1f");
+                        ImGui::SameLine(0.0f, 3.0f);
+                        ImGui::SetNextItemWidth(42.0f);
+                        ImGui::DragFloat("##B2Y", &ch.posY, 0.05f, -5.0f, 5.0f, "%.1f");
+                        ImGui::SameLine(0.0f, 3.0f);
+                        if (ImGui::SmallButton("x")) delChild = bi;
+                        ImGui::PopID();
+                    }
+                    if (delChild >= 0) selSt->blendTree2D.children.erase(selSt->blendTree2D.children.begin() + delChild);
+                    if (UI::OutlineButton("+ Add 2D Sample", ImVec2(-FLT_MIN, 22.0f), false)) {
+                        selSt->blendTree2D.children.push_back({ selSt->clipName, 0.0f, 0.0f, 1.0f });
+                    }
                 }
                 ImGui::Dummy(ImVec2(0.0f, 6.0f));
                 if (UI::OutlineButton("Make Transition ->", ImVec2(-FLT_MIN, 24.0f), m_makingTransFromId == selSt->id)) {
@@ -949,6 +1035,52 @@ void AnimStateMachineScene::RenderImGui(
         } else {
             ImGui::TextColored(C::TextMuted, "Click any State node or Transition arrow on the canvas to inspect and customize it.");
         }
+
+        // [FIX-57] Animation Layers & Avatar Masks Card (Multi-Layer Override / Additive Blending)
+        if (UI::ComponentCardBegin("ASMLayersCard", UI::Icons::Layers, "Layers & Avatar Masks", nullptr, nullptr, !ctrl.layers.empty())) {
+            int delLayer = -1;
+            for (int li = 0; li < static_cast<int>(ctrl.layers.size()); ++li) {
+                auto& lay = ctrl.layers[static_cast<size_t>(li)];
+                ImGui::PushID(4500 + li);
+                ImGui::TextColored(C::GoldHover, "Layer %d: %s", li + 1, lay.name.c_str());
+                ImGui::SameLine(std::max(120.0f, ImGui::GetContentRegionAvail().x - 18.0f));
+                if (ImGui::SmallButton("x")) delLayer = li;
+                UI::GoldSliderFloat("##LayW", &lay.weight, 0.0f, 1.0f, "Weight %.2f");
+                ImGui::Checkbox("Additive Blend", &lay.additive);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                const char* lcLbl = lay.clipName.empty() ? "(Layer Clip)" : lay.clipName.c_str();
+                if (ImGui::BeginCombo("##LayClip", lcLbl)) {
+                    if (animController) {
+                        for (const auto& c : animController->getClips()) {
+                            if (ImGui::Selectable(c.name.c_str(), lay.clipName == c.name)) lay.clipName = c.name;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::SmallButton("Full"))  lay.mask = Cogent::Animation::AvatarMask::FullBody();
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Upper")) lay.mask = Cogent::Animation::AvatarMask::UpperBodyOnly();
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Lower")) lay.mask = Cogent::Animation::AvatarMask::LowerBodyOnly();
+                ImGui::Checkbox("Hips", &lay.mask.enableHipsRoot); ImGui::SameLine();
+                ImGui::Checkbox("Legs", &lay.mask.enableLowerBody); ImGui::SameLine();
+                ImGui::Checkbox("Spine", &lay.mask.enableSpineChest);
+                ImGui::Checkbox("Head", &lay.mask.enableHead); ImGui::SameLine();
+                ImGui::Checkbox("L-Arm", &lay.mask.enableLeftArm); ImGui::SameLine();
+                ImGui::Checkbox("R-Arm", &lay.mask.enableRightArm);
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+            if (delLayer >= 0) ctrl.layers.erase(ctrl.layers.begin() + delLayer);
+            if (UI::OutlineButton("+ Add Masked Layer", ImVec2(-FLT_MIN, 22.0f), false)) {
+                Cogent::Animation::AnimatorLayer nl{};
+                nl.name   = "Layer_" + std::to_string(ctrl.layers.size() + 1);
+                nl.weight = 1.0f;
+                nl.mask   = Cogent::Animation::AvatarMask::UpperBodyOnly();
+                ctrl.layers.push_back(std::move(nl));
+            }
+        }
+        UI::ComponentCardEnd();
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();

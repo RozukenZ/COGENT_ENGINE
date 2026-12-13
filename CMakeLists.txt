@@ -161,6 +161,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp

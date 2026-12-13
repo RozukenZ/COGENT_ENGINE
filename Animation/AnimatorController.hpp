@@ -99,10 +99,228 @@ struct AnimatorTransition {
     }
 };
 
+// ============================================================================
+// [FIX-57] 1D & 2D BLEND TREES (Johansen 2009 Gradient Band Interpolation)
+//          + AVATAR MASKS & MULTI-LAYER ANIMATION BLENDING
+// ============================================================================
+struct BlendTree1DChild {
+    std::string clipName;
+    float       threshold = 0.0f;
+    float       speed     = 1.0f;
+};
+
+struct BlendTree1D {
+    std::string                   paramName = "Speed";
+    std::vector<BlendTree1DChild> children;
+
+    struct WeightedSample {
+        std::string clipName;
+        float       weight = 0.0f;
+        float       speed  = 1.0f;
+    };
+
+    std::vector<WeightedSample> evaluateWeights(float paramValue) const {
+        std::vector<WeightedSample> out;
+        if (children.empty()) return out;
+        if (children.size() == 1) {
+            out.push_back({ children[0].clipName, 1.0f, children[0].speed });
+            return out;
+        }
+        // Sort indices by threshold ascending
+        std::vector<size_t> order(children.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return children[a].threshold < children[b].threshold;
+        });
+
+        const auto& first = children[order.front()];
+        const auto& last  = children[order.back()];
+        if (paramValue <= first.threshold) {
+            out.push_back({ first.clipName, 1.0f, first.speed });
+            return out;
+        }
+        if (paramValue >= last.threshold) {
+            out.push_back({ last.clipName, 1.0f, last.speed });
+            return out;
+        }
+        for (size_t i = 0; i + 1 < order.size(); ++i) {
+            const auto& lo = children[order[i]];
+            const auto& hi = children[order[i + 1]];
+            if (paramValue >= lo.threshold && paramValue <= hi.threshold) {
+                float span = hi.threshold - lo.threshold;
+                float t = (span > 1e-6f) ? std::clamp((paramValue - lo.threshold) / span, 0.0f, 1.0f) : 0.0f;
+                if (1.0f - t > 1e-5f) out.push_back({ lo.clipName, 1.0f - t, lo.speed });
+                if (t > 1e-5f)        out.push_back({ hi.clipName, t,        hi.speed });
+                return out;
+            }
+        }
+        out.push_back({ last.clipName, 1.0f, last.speed });
+        return out;
+    }
+};
+
+struct BlendTree2DChild {
+    std::string clipName;
+    float       posX  = 0.0f;
+    float       posY  = 0.0f;
+    float       speed = 1.0f;
+};
+
+struct BlendTree2D {
+    std::string                   paramX = "MoveX";
+    std::string                   paramY = "MoveY";
+    int                           mode   = 0; // 0=Freeform Cartesian (Johansen 2009), 1=Freeform Directional
+    std::vector<BlendTree2DChild> children;
+
+    // Rune Skovbo Johansen (2009) Gradient Band Interpolation — exact partition of unity, C0 continuous, 0 NaN
+    std::vector<BlendTree1D::WeightedSample> evaluateWeights(float px, float py) const {
+        std::vector<BlendTree1D::WeightedSample> out;
+        const size_t n = children.size();
+        if (n == 0) return out;
+        if (n == 1) {
+            out.push_back({ children[0].clipName, 1.0f, children[0].speed });
+            return out;
+        }
+
+        std::vector<float> rawW(n, 1.0f);
+        float sumW = 0.0f;
+        const float pMag = std::sqrt(px * px + py * py);
+
+        for (size_t i = 0; i < n; ++i) {
+            float minH = 1.0f;
+            const float pix = children[i].posX;
+            const float piy = children[i].posY;
+            const float piMag = std::sqrt(pix * pix + piy * piy);
+            for (size_t j = 0; j < n; ++j) {
+                if (i == j) continue;
+                const float pjx = children[j].posX;
+                const float pjy = children[j].posY;
+                float h = 1.0f;
+                if (mode == 1) {
+                    // Freeform Directional (polar angle + magnitude)
+                    const float pjMag = std::sqrt(pjx * pjx + pjy * pjy);
+                    const float avgMag = (piMag + pjMag) * 0.5f;
+                    const float denomMag = (avgMag > 1e-4f) ? avgMag : 1.0f;
+                    const float dMagIJ = (pjMag - piMag) / denomMag;
+                    const float dMagIP = (pMag - piMag) / denomMag;
+                    float angIJ = 0.0f, angIP = 0.0f;
+                    if (piMag > 1e-4f && pjMag > 1e-4f) {
+                        float dotIJ = std::clamp((pix * pjx + piy * pjy) / (piMag * pjMag), -1.0f, 1.0f);
+                        angIJ = std::acos(dotIJ);
+                    }
+                    if (piMag > 1e-4f && pMag > 1e-4f) {
+                        float dotIP = std::clamp((pix * px + piy * py) / (piMag * pMag), -1.0f, 1.0f);
+                        angIP = std::acos(dotIP);
+                    }
+                    const float v2 = dMagIJ * dMagIJ + angIJ * angIJ;
+                    if (v2 > 1e-6f) {
+                        h = 1.0f - (dMagIP * dMagIJ + angIP * angIJ) / v2;
+                    }
+                } else {
+                    // Freeform Cartesian (Johansen 2009 Eq. 6.2)
+                    const float dxIJ = pjx - pix;
+                    const float dyIJ = pjy - piy;
+                    const float d2 = dxIJ * dxIJ + dyIJ * dyIJ;
+                    if (d2 > 1e-6f) {
+                        const float dxIP = px - pix;
+                        const float dyIP = py - piy;
+                        h = 1.0f - (dxIP * dxIJ + dyIP * dyIJ) / d2;
+                    }
+                }
+                if (h < minH) minH = h;
+            }
+            rawW[i] = std::max(0.0f, minH);
+            sumW += rawW[i];
+        }
+
+        if (sumW < 1e-6f) {
+            // Fallback to nearest sample point if query lies outside degenerate hull
+            size_t bestIdx = 0;
+            float bestD2 = 1e30f;
+            for (size_t i = 0; i < n; ++i) {
+                float dx = px - children[i].posX;
+                float dy = py - children[i].posY;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestD2) { bestD2 = d2; bestIdx = i; }
+            }
+            out.push_back({ children[bestIdx].clipName, 1.0f, children[bestIdx].speed });
+            return out;
+        }
+
+        for (size_t i = 0; i < n; ++i) {
+            float nw = rawW[i] / sumW;
+            if (nw > 1e-5f) {
+                out.push_back({ children[i].clipName, nw, children[i].speed });
+            }
+        }
+        return out;
+    }
+};
+
+struct AvatarMask {
+    std::string name             = "UpperBodyMask";
+    bool        enableHipsRoot   = true;
+    bool        enableLowerBody  = true;
+    bool        enableSpineChest = true;
+    bool        enableHead       = true;
+    bool        enableLeftArm    = true;
+    bool        enableRightArm   = true;
+    bool        enableHands      = true;
+
+    static AvatarMask FullBody() {
+        AvatarMask m{};
+        m.name = "FullBody";
+        return m;
+    }
+    static AvatarMask UpperBodyOnly() {
+        AvatarMask m{};
+        m.name = "UpperBodyOnly";
+        m.enableHipsRoot  = false;
+        m.enableLowerBody = false;
+        return m;
+    }
+    static AvatarMask LowerBodyOnly() {
+        AvatarMask m{};
+        m.name = "LowerBodyOnly";
+        m.enableSpineChest = false;
+        m.enableHead       = false;
+        m.enableLeftArm    = false;
+        m.enableRightArm   = false;
+        m.enableHands      = false;
+        return m;
+    }
+
+    bool isHumanoidSlotEnabled(int slotIdx) const {
+        // Matches HumanoidBoneSlot in Core/Types.hpp (0=Hips, 1..3=Spine/Chest, 4..5=Neck/Head, 6..9=LArm, 10..13=RArm, 14..21=Legs, 22..24=HeadExtras, 25..54=Fingers)
+        if (slotIdx == 0) return enableHipsRoot;
+        if (slotIdx >= 1 && slotIdx <= 3) return enableSpineChest;
+        if (slotIdx == 4 || slotIdx == 5 || (slotIdx >= 22 && slotIdx <= 24)) return enableHead;
+        if (slotIdx >= 6 && slotIdx <= 9) return enableLeftArm;
+        if (slotIdx >= 10 && slotIdx <= 13) return enableRightArm;
+        if (slotIdx >= 14 && slotIdx <= 21) return enableLowerBody;
+        if (slotIdx >= 25 && slotIdx <= 39) return enableLeftArm && enableHands;
+        if (slotIdx >= 40 && slotIdx <= 54) return enableRightArm && enableHands;
+        return true;
+    }
+};
+
+struct AnimatorLayer {
+    std::string name         = "UpperBodyLayer";
+    float       weight       = 0.0f;
+    bool        additive     = false;
+    AvatarMask  mask         = AvatarMask::UpperBodyOnly();
+    std::string clipName;
+    float       speed        = 1.0f;
+    float       playbackTime = 0.0f;
+};
+
 struct AnimatorState {
     uint32_t    id            = 0;
     std::string name          = "State";
     std::string clipName;           // Bound clip in shared AnimationController::getClips()
+    int         motionType    = 0;  // [FIX-57] 0=SingleClip, 1=BlendTree1D, 2=BlendTree2D
+    BlendTree1D blendTree1D{};      // [FIX-57] 1D Speed Blend Tree (Idle -> Walk -> Run)
+    BlendTree2D blendTree2D{};      // [FIX-57] 2D Strafe Blend Space (MoveX, MoveY)
     float       speed         = 1.0f;
     int         loopOverride  = 0;  // 0=Clip Default, 1=Force Loop, 2=Force Once
     bool        mirror        = false;
@@ -358,6 +576,7 @@ struct AnimatorControllerAsset {
     std::vector<AnimatorParameter>  parameters;
     std::vector<AnimatorState>      states;
     std::vector<AnimatorTransition> transitions;
+    std::vector<AnimatorLayer>      layers;  // [FIX-57] Multi-layer Avatar-Masked & Additive animation layers!
     CustomBTGraph                   btGraph; // [FIX-33] Interactive Behavior Tree sharing parameters & clips!
 
     // [FIX-33] Shared Typed Parameter Bridge API (Luau self:setFloat/Int/Bool/Trigger, Blueprints, BT & Animator!)

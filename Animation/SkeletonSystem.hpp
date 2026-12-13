@@ -16,6 +16,7 @@
 namespace Cogent::Animation {
 
 struct AnimationClip; // Forward decl for [FIX-42] direct skeletal clip evaluation
+struct AvatarMask;    // Forward decl for [FIX-57] per-body-part masked animation layering
 
 // [FIX-42] Retarget telemetry returned by SkeletonSystem::EvaluateBoneClip
 struct BoneRetargetStats {
@@ -106,6 +107,32 @@ public:
         bool lockRootMotion = true,
         float blendWeight = 1.0f,
         BoneRetargetStats* outStats = nullptr
+    );
+
+    // [FIX-57] Build per-bone mask weights (0.0 or 1.0) from AvatarMask using HumanoidAvatarConfig (propagates down unmapped children!)
+    static std::vector<float> BuildAvatarMaskWeights(
+        const SkeletonRootComponent& skel,
+        const AvatarMask& mask
+    );
+
+    // [FIX-57] Avatar-Masked & Additive Animation Layer Evaluator (bones with mask<=0.001 stay 100% untouched!)
+    static int EvaluateBoneClipMasked(
+        GameObject& actor,
+        const AnimationClip& clip,
+        float timeSec,
+        const std::vector<float>& boneMaskWeights,
+        bool additive = false,
+        bool lockRootMotion = true,
+        float layerWeight = 1.0f,
+        BoneRetargetStats* outStats = nullptr
+    );
+
+    // [FIX-57] Multi-Clip 1D / 2D Blend Tree Evaluator (blends N weighted clips smoothly onto actor.skeleton)
+    static int EvaluateBlendTree(
+        GameObject& actor,
+        const std::vector<std::pair<const AnimationClip*, float>>& weightedClips,
+        float normalizedTime,
+        bool lockRootMotion = true
     );
 
     // [FIX-50] Unity-Style Universal Humanoid Avatar Mapping & Locked T-Pose Calibration Suite

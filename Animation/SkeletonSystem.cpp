@@ -4,6 +4,8 @@
 
 #include "SkeletonSystem.hpp"
 #include "AnimationClip.hpp"
+#include "AnimatorController.hpp"
+#include "IKSolver.hpp"
 #include "../Core/Logger.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -1341,6 +1343,38 @@ void SkeletonSystem::update(
             child.updateWorldAABB(glm::vec3(-0.5f), glm::vec3(0.5f));
         }
 
+        // [FIX-57] Animation IK Suite (Foot IK, Look-At IK, Right-Hand Two-Bone IK, FABRIK Chain)
+        // Strictly respects Fix-48 Edit-Mode isolation: runs only in Play Mode or when user enables previewIKInEdit!
+        bool ikSolvedAny = false;
+        const bool ikActiveNow = (isPlaying || skel.ikConfig.previewIKInEdit) && !skel.bones.empty();
+        if (ikActiveNow) {
+            const auto& ik = skel.ikConfig;
+            if (ik.enableFootIK && ik.footIKWeight > 0.001f) {
+                ikSolvedAny |= IKSolver::SolveFootIK(root, objects, m_time, ik.maxPelvisDrop, ik.footHeightOffset, ik.footIKWeight);
+            }
+            if (ik.enableLookAtIK && ik.lookAtWeight > 0.001f) {
+                ikSolvedAny |= IKSolver::SolveLookAtIK(root, ik.lookAtTarget, ik.lookAtMaxYawDeg, ik.lookAtMaxPitchDeg, ik.lookAtWeight, ik.lookAtChestShare);
+            }
+            if (ik.enableHandIK && ik.rightHandWeight > 0.001f) {
+                if (!skel.humanoidAvatar.configured) AutoMapHumanoidAvatar(skel);
+                int rUp   = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperArm);
+                int rLow  = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightLowerArm);
+                int rHand = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+                if (rUp >= 0 && rLow >= 0 && rHand >= 0) {
+                    ikSolvedAny |= IKSolver::ApplyTwoBoneIKToSkeleton(root, rUp, rLow, rHand, ik.rightHandTarget, ik.rightHandPole, ik.rightHandWeight);
+                }
+            }
+            if (ik.enableFabrik && ik.fabrikWeight > 0.001f && ik.fabrikRootBone >= 0 && ik.fabrikTipBone >= 0) {
+                auto chain = IKSolver::BuildBoneChain(skel, ik.fabrikRootBone, ik.fabrikTipBone);
+                if (chain.size() >= 2) {
+                    ikSolvedAny |= IKSolver::ApplyFABRIKToSkeleton(root, chain, ik.fabrikTarget, ik.fabrikWeight, ik.fabrikConeDeg);
+                }
+            }
+            if (ikSolvedAny) {
+                for (auto& b : skel.bones) b.basePoseLocalMatrix = b.currentLocalMatrix;
+            }
+        }
+
         // [FIX-44] Fixed-Timestep (120 Hz) VRM SpringBone + XPBD Length-Preserving + Body Collider Solver!
         bool physicsActiveNow = skel.enableBonePhysics &&
             (isPlaying || skel.previewPhysicsInEdit || (windSystem && windSystem->GetConfig().animateInEditMode));
@@ -1366,7 +1400,7 @@ void SkeletonSystem::update(
             if (skel.skinMatrices.size() != nBones) {
                 skel.skinMatrices.assign(nBones, glm::mat4(1.0f));
             }
-            if (skel.hasActivePoseOverride || physBonesSolved > 0) {
+            if (skel.hasActivePoseOverride || physBonesSolved > 0 || ikSolvedAny) {
                 for (size_t bi = 0; bi < nBones; ++bi) {
                     skel.skinMatrices[bi] = skel.bones[bi].currentLocalMatrix * skel.bones[bi].inverseBindMatrix;
                 }
@@ -2299,6 +2333,183 @@ int SkeletonSystem::EvaluateBoneClip(
     }
     skel.hasActivePoseOverride = true;
     return matchedCount;
+}
+
+// ============================================================================
+// [FIX-57] AVATAR MASK WEIGHTS, MASKED / ADDITIVE LAYERING & 1D/2D BLEND TREE
+// ============================================================================
+std::vector<float> SkeletonSystem::BuildAvatarMaskWeights(
+    const SkeletonRootComponent& skel,
+    const AvatarMask& mask
+) {
+    const size_t n = skel.bones.size();
+    std::vector<float> weights(n, 1.0f);
+    if (n == 0) return weights;
+
+    // Direct slot mapping from HumanoidAvatarConfig
+    std::vector<int> boneSlots(n, -1);
+    for (int s = 0; s < kHumanoidSlotCount; ++s) {
+        int bi = skel.humanoidAvatar.boneIndices[s];
+        if (bi >= 0 && bi < static_cast<int>(n)) {
+            boneSlots[static_cast<size_t>(bi)] = s;
+        }
+    }
+
+    // Resolve each bone: if mapped directly use mask; otherwise walk up ancestors to inherit limb mask!
+    for (size_t bi = 0; bi < n; ++bi) {
+        int cur = static_cast<int>(bi);
+        int foundSlot = -1;
+        int guard = 0;
+        while (cur >= 0 && cur < static_cast<int>(n) && guard < static_cast<int>(n)) {
+            if (boneSlots[static_cast<size_t>(cur)] >= 0) {
+                foundSlot = boneSlots[static_cast<size_t>(cur)];
+                break;
+            }
+            cur = skel.bones[static_cast<size_t>(cur)].parentBoneIndex;
+            ++guard;
+        }
+        if (foundSlot >= 0) {
+            weights[bi] = mask.isHumanoidSlotEnabled(foundSlot) ? 1.0f : 0.0f;
+        } else {
+            weights[bi] = mask.enableHipsRoot ? 1.0f : 0.0f;
+        }
+    }
+    return weights;
+}
+
+int SkeletonSystem::EvaluateBoneClipMasked(
+    GameObject& actor,
+    const AnimationClip& clip,
+    float timeSec,
+    const std::vector<float>& boneMaskWeights,
+    bool additive,
+    bool lockRootMotion,
+    float layerWeight,
+    BoneRetargetStats* outStats
+) {
+    auto& skel = actor.skeleton;
+    const size_t nBones = skel.bones.size();
+    const float lw = std::clamp(layerWeight, 0.0f, 1.0f);
+    if (!skel.enabled || nBones == 0 || clip.boneTracks.empty() || lw <= 1e-5f) return 0;
+
+    // 1. Snapshot exact pre-layer pose (so masked-out bones remain 100.000% untouched!)
+    std::vector<glm::mat4> baseWorld(nBones, glm::mat4(1.0f));
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        baseWorld[bi] = skel.bones[bi].currentLocalMatrix;
+    }
+
+    // 2. Evaluate target layer clip cleanly at full weight onto a temporary actor copy of bone transforms
+    int matched = EvaluateBoneClip(actor, clip, timeSec, lockRootMotion, 1.0f, outStats);
+    if (matched <= 0) {
+        for (size_t bi = 0; bi < nBones; ++bi) skel.bones[bi].currentLocalMatrix = baseWorld[bi];
+        IKSolver::RefreshSkinPalette(actor);
+        return 0;
+    }
+
+    std::vector<glm::mat4> layerWorld(nBones, glm::mat4(1.0f));
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        layerWorld[bi] = skel.bones[bi].currentLocalMatrix;
+    }
+
+    // 3. Reconstruct hierarchy top-down: masked-out bones preserve exact local/world transform; masked-in bones blend!
+    std::vector<glm::mat4> blendedWorld(nBones, glm::mat4(1.0f));
+    std::vector<uint8_t> done(nBones, 0u);
+
+    std::function<void(size_t)> blendBone = [&](size_t bi) {
+        if (done[bi]) return;
+        done[bi] = 1u;
+        const auto& b = skel.bones[bi];
+        const int p = b.parentBoneIndex;
+        glm::mat4 parentOut = glm::mat4(1.0f);
+        if (p >= 0 && p < static_cast<int>(nBones)) {
+            blendBone(static_cast<size_t>(p));
+            parentOut = blendedWorld[static_cast<size_t>(p)];
+        }
+
+        const float mW = (bi < boneMaskWeights.size()) ? std::clamp(boneMaskWeights[bi], 0.0f, 1.0f) : 1.0f;
+        const float effW = mW * lw;
+
+        if (effW <= 1e-5f) {
+            // Exact preservation: if parent was also untouched, keep exact baseWorld[bi] bit-for-bit; else preserve local TRS
+            if (p < 0 || (p < static_cast<int>(nBones) && baseWorld[static_cast<size_t>(p)] == parentOut)) {
+                blendedWorld[bi] = baseWorld[bi];
+            } else {
+                glm::mat4 baseLocal = glm::inverse(baseWorld[static_cast<size_t>(p)]) * baseWorld[bi];
+                blendedWorld[bi] = parentOut * baseLocal;
+            }
+            return;
+        }
+
+        glm::mat4 baseLocal = (p >= 0 && p < static_cast<int>(nBones))
+            ? (glm::inverse(baseWorld[static_cast<size_t>(p)]) * baseWorld[bi])
+            : baseWorld[bi];
+        glm::mat4 layerLocal = (p >= 0 && p < static_cast<int>(nBones))
+            ? (glm::inverse(layerWorld[static_cast<size_t>(p)]) * layerWorld[bi])
+            : layerWorld[bi];
+
+        glm::vec3 bP, bS, lP, lS;
+        glm::quat bR, lR;
+        DecomposeLocalMatTRS(baseLocal, bP, bR, bS);
+        DecomposeLocalMatTRS(layerLocal, lP, lR, lS);
+
+        glm::vec3 outP = bP;
+        glm::quat outR = bR;
+        glm::vec3 outS = bS;
+
+        if (additive) {
+            glm::mat4 bindLocal = (p >= 0 && p < static_cast<int>(nBones))
+                ? (skel.bones[static_cast<size_t>(p)].inverseBindMatrix * b.bindWorldMatrix)
+                : b.bindWorldMatrix;
+            glm::vec3 refP, refS;
+            glm::quat refR;
+            DecomposeLocalMatTRS(bindLocal, refP, refR, refS);
+            glm::quat deltaR = lR * glm::inverse(refR);
+            if (deltaR.w < 0.0f) deltaR = -deltaR;
+            glm::quat scaledDelta = glm::normalize(glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), deltaR, effW));
+            outP = bP + (lP - refP) * effW;
+            outR = glm::normalize(scaledDelta * bR);
+            outS = bS * glm::mix(glm::vec3(1.0f), glm::max(lS / glm::max(refS, glm::vec3(1e-4f)), glm::vec3(0.01f)), effW);
+        } else {
+            outP = glm::mix(bP, lP, effW);
+            if (glm::dot(bR, lR) < 0.0f) lR = -lR;
+            outR = glm::normalize(glm::slerp(bR, lR, effW));
+            outS = glm::mix(bS, lS, effW);
+        }
+
+        glm::mat4 outLocal = glm::translate(glm::mat4(1.0f), outP)
+                           * glm::mat4_cast(outR)
+                           * glm::scale(glm::mat4(1.0f), outS);
+        blendedWorld[bi] = parentOut * outLocal;
+    };
+
+    for (size_t bi = 0; bi < nBones; ++bi) blendBone(bi);
+    for (size_t bi = 0; bi < nBones; ++bi) {
+        skel.bones[bi].basePoseLocalMatrix = blendedWorld[bi];
+        skel.bones[bi].currentLocalMatrix  = blendedWorld[bi];
+    }
+    IKSolver::RefreshSkinPalette(actor);
+    return matched;
+}
+
+int SkeletonSystem::EvaluateBlendTree(
+    GameObject& actor,
+    const std::vector<std::pair<const AnimationClip*, float>>& weightedClips,
+    float normalizedTime,
+    bool lockRootMotion
+) {
+    if (!actor.skeleton.enabled || actor.skeleton.bones.empty() || weightedClips.empty()) return 0;
+    float accumW = 0.0f;
+    int totalMatched = 0;
+    for (const auto& kv : weightedClips) {
+        const AnimationClip* clip = kv.first;
+        const float w = std::max(0.0f, kv.second);
+        if (!clip || w <= 1e-5f) continue;
+        float tSec = std::clamp(normalizedTime, 0.0f, 1.0f) * std::max(clip->duration, 0.01f);
+        float blendW = (accumW <= 1e-5f) ? 1.0f : (w / (accumW + w));
+        totalMatched = std::max(totalMatched, EvaluateBoneClip(actor, *clip, tSec, lockRootMotion, blendW, nullptr));
+        accumW += w;
+    }
+    return totalMatched;
 }
 
 void SkeletonSystem::ResetToBindPose(GameObject& actor) {

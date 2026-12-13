@@ -987,6 +987,96 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     if (Cogent::UI::SecondaryButton("Auto-Partition", ImVec2(-FLT_MIN, 24.0f))) {
                         pendingSkeletonActions.autoPartitionRootIdx = selectedIndex;
                     }
+
+                    // [FIX-57] Animation IK Suite (Foot IK, Look-At IK, Right-Hand Two-Bone IK, FABRIK Chain)
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    auto& ik = curObj.skeleton.ikConfig;
+                    const bool anyIK = ik.enableFootIK || ik.enableLookAtIK || ik.enableHandIK || ik.enableFabrik;
+                    if (ImGui::CollapsingHeader("Animation IK Suite (Fix-57)##Fix57IK", anyIK ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                        if (Cogent::UI::BeginPropertyTable("##IKTbl")) {
+                            Cogent::UI::PropertyRow("Edit Preview");
+                            if (Cogent::UI::ToggleSwitch("##IKPrev", &ik.previewIKInEdit)) sceneDirty = true;
+
+                            Cogent::UI::PropertyRow("Foot IK");
+                            if (Cogent::UI::ToggleSwitch("##IKFoot", &ik.enableFootIK)) sceneDirty = true;
+                            if (ik.enableFootIK) {
+                                Cogent::UI::PropertyRow("Foot Weight");
+                                if (Cogent::UI::GoldSliderFloat("##IKFtW", &ik.footIKWeight, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Pelvis Drop");
+                                if (Cogent::UI::GoldSliderFloat("##IKPvD", &ik.maxPelvisDrop, 0.05f, 0.8f, "%.2f m")) sceneDirty = true;
+                            }
+
+                            Cogent::UI::PropertyRow("Look-At IK");
+                            if (Cogent::UI::ToggleSwitch("##IKLook", &ik.enableLookAtIK)) sceneDirty = true;
+                            if (ik.enableLookAtIK) {
+                                Cogent::UI::PropertyRow("Look Weight");
+                                if (Cogent::UI::GoldSliderFloat("##IKLkW", &ik.lookAtWeight, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Look Target");
+                                if (ImGui::DragFloat3("##IKLkT", glm::value_ptr(ik.lookAtTarget), 0.05f)) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Yaw Limit");
+                                if (Cogent::UI::GoldSliderFloat("##IKLkY", &ik.lookAtMaxYawDeg, 10.0f, 100.0f, "%.0f deg")) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Pitch Limit");
+                                if (Cogent::UI::GoldSliderFloat("##IKLkP", &ik.lookAtMaxPitchDeg, 10.0f, 70.0f, "%.0f deg")) sceneDirty = true;
+                            }
+
+                            Cogent::UI::PropertyRow("Hand 2-Bone IK");
+                            if (Cogent::UI::ToggleSwitch("##IKHand", &ik.enableHandIK)) sceneDirty = true;
+                            if (ik.enableHandIK) {
+                                Cogent::UI::PropertyRow("Hand Weight");
+                                if (Cogent::UI::GoldSliderFloat("##IKHdW", &ik.rightHandWeight, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Hand Target");
+                                if (ImGui::DragFloat3("##IKHdT", glm::value_ptr(ik.rightHandTarget), 0.02f)) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Elbow Pole");
+                                if (ImGui::DragFloat3("##IKHdP", glm::value_ptr(ik.rightHandPole), 0.02f)) sceneDirty = true;
+                            }
+
+                            Cogent::UI::PropertyRow("FABRIK Chain");
+                            if (Cogent::UI::ToggleSwitch("##IKFab", &ik.enableFabrik)) sceneDirty = true;
+                            if (ik.enableFabrik) {
+                                int maxB = static_cast<int>(curObj.skeleton.bones.size()) - 1;
+                                Cogent::UI::PropertyRow("Root Bone #");
+                                if (ImGui::DragInt("##IKFbR", &ik.fabrikRootBone, 1, -1, std::max(0, maxB))) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Tip Bone #");
+                                if (ImGui::DragInt("##IKFbE", &ik.fabrikTipBone, 1, -1, std::max(0, maxB))) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Chain Target");
+                                if (ImGui::DragFloat3("##IKFbT", glm::value_ptr(ik.fabrikTarget), 0.02f)) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Cone Limit");
+                                if (Cogent::UI::GoldSliderFloat("##IKFbC", &ik.fabrikConeDeg, 0.0f, 120.0f, "%.0f deg")) sceneDirty = true;
+                            }
+                            Cogent::UI::EndPropertyTable();
+                        }
+                    }
+
+                    // [FIX-57] Morph Targets / Blendshapes (Facial Expressions & Lip-Sync)
+                    if (sceneMeshes && curObj.meshID >= 0 && curObj.meshID < static_cast<int>(sceneMeshes->size())) {
+                        const auto& morphs = (*sceneMeshes)[curObj.meshID].getMorphTargets();
+                        if (!morphs.empty()) {
+                            if (curObj.skeleton.morphWeights.size() != morphs.size()) {
+                                curObj.skeleton.morphWeights.assign(morphs.size(), 0.0f);
+                                curObj.skeleton.morphNames.clear();
+                                for (const auto& mt : morphs) curObj.skeleton.morphNames.push_back(mt.name);
+                            }
+                            char mHdr[72];
+                            snprintf(mHdr, sizeof(mHdr), "Morph Targets / Blendshapes (%zu)##Fix57Morph", morphs.size());
+                            if (ImGui::CollapsingHeader(mHdr)) {
+                                if (Cogent::UI::BeginPropertyTable("##MorphTbl")) {
+                                    for (size_t mi = 0; mi < morphs.size(); ++mi) {
+                                        ImGui::PushID(static_cast<int>(5700 + mi));
+                                        Cogent::UI::PropertyRow(morphs[mi].name.c_str());
+                                        if (Cogent::UI::GoldSliderFloat("##MW", &curObj.skeleton.morphWeights[mi], 0.0f, 1.0f, "%.2f")) {
+                                            sceneDirty = true;
+                                        }
+                                        ImGui::PopID();
+                                    }
+                                    Cogent::UI::EndPropertyTable();
+                                }
+                                if (Cogent::UI::SecondaryButton("Reset All Morphs", ImVec2(-FLT_MIN, 20.0f))) {
+                                    std::fill(curObj.skeleton.morphWeights.begin(), curObj.skeleton.morphWeights.end(), 0.0f);
+                                    sceneDirty = true;
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Cogent::UI::ComponentCardEnd();
