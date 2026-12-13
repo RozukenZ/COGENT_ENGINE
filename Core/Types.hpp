@@ -12,6 +12,7 @@
 #include <chrono>
 #include <memory>
 #include "UIWidgetTypes.hpp"
+#include "../Renderer/PostProcessVolume.hpp"
 
 namespace Cogent::Animation {
     struct AnimatorControllerAsset;
@@ -245,7 +246,9 @@ enum EditorSpawnPresetID : int {
     SPAWN_UI_BUTTON         = -112,
     SPAWN_UI_SHAPE          = -113,
     SPAWN_UI_IMAGE          = -114,
-    SPAWN_UI_PROGRESS       = -115
+    SPAWN_UI_PROGRESS       = -115,
+    // [FIX-55] Post-Process Volume Actor Spawn ID
+    SPAWN_POST_PROCESS_VOL  = -116
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -969,6 +972,9 @@ struct GameObject {
     // [FIX-53] In-Game UI Designer & Runtime UI Tester Component (Canvas/Text/Button/Shape/Image/ProgressBar)
     bool hasUIWidget = false;
     Cogent::UIWidgetComponent uiWidget{};
+
+    // [FIX-55] AAA Post-Process Volume Component (Global or Local Box with smooth Blend Distance!)
+    Cogent::Renderer::PostProcessVolumeComponent postProcessVolume{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

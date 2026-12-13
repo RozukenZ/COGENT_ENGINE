@@ -596,7 +596,8 @@ void EditorUI::RenderViewportPanel(
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Environment")) {
-                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME); sceneDirty = true; }
+                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)"))    { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME);     sceneDirty = true; }
+                if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(gameObjects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {

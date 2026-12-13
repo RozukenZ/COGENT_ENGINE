@@ -274,7 +274,8 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Environment")) {
-                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) onSpawn(SPAWN_WATER_VOLUME);
+                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)"))    onSpawn(SPAWN_WATER_VOLUME);
+                if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) onSpawn(SPAWN_POST_PROCESS_VOL);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {

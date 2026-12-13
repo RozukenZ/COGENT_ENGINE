@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <array>
 #include <algorithm>
+#include <cstring>
 
 namespace Cogent {
 namespace Renderer {
@@ -46,6 +47,10 @@ void HDRPipeline::cleanupResources() {
     if (bloomImage) { vmaDestroyImage(alloc, bloomImage, bloomAlloc); bloomImage = VK_NULL_HANDLE; bloomAlloc = VK_NULL_HANDLE; }
 
     if (linearSampler) { vkDestroySampler(dev, linearSampler, nullptr); linearSampler = VK_NULL_HANDLE; }
+    if (m_ppUboBuffer) { vmaDestroyBuffer(alloc, m_ppUboBuffer, m_ppUboAlloc); m_ppUboBuffer = VK_NULL_HANDLE; m_ppUboAlloc = VK_NULL_HANDLE; m_ppUboMapped = nullptr; }
+    // [FIX-55] Clear non-owning GBuffer auxiliary views so resize() never writes destroyed views before updateAuxiliaryViews()!
+    m_velocityView = VK_NULL_HANDLE;
+    m_positionView = VK_NULL_HANDLE;
 
     if (descriptorPool) { vkDestroyDescriptorPool(dev, descriptorPool, nullptr); descriptorPool = VK_NULL_HANDLE; }
     if (bloomDescriptorLayout) { vkDestroyDescriptorSetLayout(dev, bloomDescriptorLayout, nullptr); bloomDescriptorLayout = VK_NULL_HANDLE; }
@@ -57,6 +62,7 @@ void HDRPipeline::cleanupResources() {
     m_pipelineCache.invalidate("BloomDownsample");
     m_pipelineCache.invalidate("BloomUpsample");
     m_pipelineCache.invalidate("Tonemap");
+    m_pipelineCache.invalidate("TonemapPipeline");
     bloomDownsamplePipeline = VK_NULL_HANDLE;
     bloomUpsamplePipeline = VK_NULL_HANDLE;
     tonemapPipeline = VK_NULL_HANDLE;
@@ -398,7 +404,7 @@ void HDRPipeline::createPipelines() {
     upStageInfo.module = m_shaderSystem.getShaderModule("Shaders/bloom_upsample.comp");
     bloomUpsamplePipeline = m_pipelineCache.buildComputePipeline("BloomUpsample", upStageInfo, bloomPipelineLayout);
 
-    // 2. Tonemap Graphics Layout
+    // 2. Tonemap Graphics Layout (Fix-55: HDR + Bloom + Velocity + Position + PostProcessUBO)
     VkDescriptorSetLayoutBinding hdrTexBinding{};
     hdrTexBinding.binding = 0;
     hdrTexBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -411,7 +417,27 @@ void HDRPipeline::createPipelines() {
     bloomTexBinding.descriptorCount = 1;
     bloomTexBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
-    std::array<VkDescriptorSetLayoutBinding, 2> tonemapBindings = {hdrTexBinding, bloomTexBinding};
+    VkDescriptorSetLayoutBinding velTexBinding{};
+    velTexBinding.binding = 2;
+    velTexBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    velTexBinding.descriptorCount = 1;
+    velTexBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    VkDescriptorSetLayoutBinding posTexBinding{};
+    posTexBinding.binding = 3;
+    posTexBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    posTexBinding.descriptorCount = 1;
+    posTexBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    VkDescriptorSetLayoutBinding ppUboBinding{};
+    ppUboBinding.binding = 4;
+    ppUboBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    ppUboBinding.descriptorCount = 1;
+    ppUboBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    std::array<VkDescriptorSetLayoutBinding, 5> tonemapBindings = {
+        hdrTexBinding, bloomTexBinding, velTexBinding, posTexBinding, ppUboBinding
+    };
     VkDescriptorSetLayoutCreateInfo toneLayoutInfo{};
     toneLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     toneLayoutInfo.bindingCount = static_cast<uint32_t>(tonemapBindings.size());
@@ -476,9 +502,31 @@ void HDRPipeline::createPipelines() {
 }
 
 void HDRPipeline::createDescriptorSets() {
+    // [FIX-55] Create persistently mapped host-visible PostProcessUBO buffer (144 bytes)
+    if (m_ppUboBuffer == VK_NULL_HANDLE) {
+        VkBufferCreateInfo bufInfo{};
+        bufInfo.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufInfo.size        = sizeof(PostProcessUBOData);
+        bufInfo.usage       = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo vmaInfo{};
+        vmaInfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+        vmaInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+        VmaAllocationInfo allocOut{};
+        if (vmaCreateBuffer(m_device.getAllocator(), &bufInfo, &vmaInfo, &m_ppUboBuffer, &m_ppUboAlloc, &allocOut) != VK_SUCCESS) {
+            throw std::runtime_error("HDRPipeline: Failed to create PostProcessUBO buffer");
+        }
+        m_ppUboMapped = allocOut.pMappedData;
+        PostProcessUBOData initData = PostProcessUBOData::Pack(m_activePP, glm::vec3(0.0f), 0.0f, m_extent.width, m_extent.height, false);
+        if (m_ppUboMapped) std::memcpy(m_ppUboMapped, &initData, sizeof(initData));
+    }
+
     std::vector<VkDescriptorPoolSize> poolSizes = {
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 100}
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 100},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16}
     };
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -495,7 +543,7 @@ void HDRPipeline::createDescriptorSets() {
     toneAllocInfo.pSetLayouts = &tonemapDescriptorLayout;
     vkAllocateDescriptorSets(m_device.getDevice(), &toneAllocInfo, &tonemapDescriptorSet);
 
-    // Update Tonemap
+    // Update Tonemap (Bindings 0..4)
     VkDescriptorImageInfo hdrImageInfo{};
     hdrImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     hdrImageInfo.imageView = hdrView;
@@ -506,11 +554,25 @@ void HDRPipeline::createDescriptorSets() {
     bloomImageInfo.imageView = bloomView;
     bloomImageInfo.sampler = linearSampler;
 
-    std::array<VkWriteDescriptorSet, 2> toneWrites{};
+    VkDescriptorImageInfo velImageInfo{};
+    velImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    velImageInfo.imageView = (m_velocityView != VK_NULL_HANDLE) ? m_velocityView : hdrView;
+    velImageInfo.sampler = linearSampler;
+
+    VkDescriptorImageInfo posImageInfo{};
+    posImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    posImageInfo.imageView = (m_positionView != VK_NULL_HANDLE) ? m_positionView : hdrView;
+    posImageInfo.sampler = linearSampler;
+
+    VkDescriptorBufferInfo ppUboInfo{};
+    ppUboInfo.buffer = m_ppUboBuffer;
+    ppUboInfo.offset = 0;
+    ppUboInfo.range  = sizeof(PostProcessUBOData);
+
+    std::array<VkWriteDescriptorSet, 5> toneWrites{};
     toneWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     toneWrites[0].dstSet = tonemapDescriptorSet;
     toneWrites[0].dstBinding = 0;
-    toneWrites[0].dstArrayElement = 0;
     toneWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     toneWrites[0].descriptorCount = 1;
     toneWrites[0].pImageInfo = &hdrImageInfo;
@@ -518,10 +580,30 @@ void HDRPipeline::createDescriptorSets() {
     toneWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     toneWrites[1].dstSet = tonemapDescriptorSet;
     toneWrites[1].dstBinding = 1;
-    toneWrites[1].dstArrayElement = 0;
     toneWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     toneWrites[1].descriptorCount = 1;
     toneWrites[1].pImageInfo = &bloomImageInfo;
+
+    toneWrites[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    toneWrites[2].dstSet = tonemapDescriptorSet;
+    toneWrites[2].dstBinding = 2;
+    toneWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    toneWrites[2].descriptorCount = 1;
+    toneWrites[2].pImageInfo = &velImageInfo;
+
+    toneWrites[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    toneWrites[3].dstSet = tonemapDescriptorSet;
+    toneWrites[3].dstBinding = 3;
+    toneWrites[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    toneWrites[3].descriptorCount = 1;
+    toneWrites[3].pImageInfo = &posImageInfo;
+
+    toneWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    toneWrites[4].dstSet = tonemapDescriptorSet;
+    toneWrites[4].dstBinding = 4;
+    toneWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    toneWrites[4].descriptorCount = 1;
+    toneWrites[4].pBufferInfo = &ppUboInfo;
     vkUpdateDescriptorSets(m_device.getDevice(), static_cast<uint32_t>(toneWrites.size()), toneWrites.data(), 0, nullptr);
 
     // Allocate Bloom sets
@@ -646,7 +728,7 @@ void HDRPipeline::executeBloom(VkCommandBuffer cmd) {
         float invRes[4] = {1.0f / static_cast<float>(srcWidth), 1.0f / static_cast<float>(srcHeight), 0.0f, 0.0f};
         // [OLD BUG] Threshold 1.0 caused normal sunlit diffuse/specular surfaces to trigger bloom glare:
         // if (i == 0) invRes[2] = 1.0f; // threshold for pass 0
-        if (i == 0) invRes[2] = m_bloomEnabled ? 1.6f : 1e9f; // 1e9 disables bloom cleanly with all layout barriers intact
+        if (i == 0) invRes[2] = m_bloomEnabled ? m_bloomThreshold : 1e9f; // 1e9 disables bloom cleanly with all layout barriers intact
         vkCmdPushConstants(cmd, bloomPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float)*4, invRes);
         
         vkCmdDispatch(cmd, (mipWidth + 7)/8, (mipHeight + 7)/8, 1);
@@ -724,6 +806,51 @@ void HDRPipeline::executeTonemap(VkCommandBuffer cmd, VkExtent2D extent) {
     vkCmdDraw(cmd, 3, 1, 0, 0); // Triangle for fullscreen quad
     
     vkCmdEndRenderPass(cmd);
+}
+
+void HDRPipeline::updateAuxiliaryViews(VkImageView velocityView, VkImageView positionView) {
+    m_velocityView = velocityView;
+    m_positionView = positionView;
+    if (tonemapDescriptorSet == VK_NULL_HANDLE || linearSampler == VK_NULL_HANDLE) return;
+
+    VkDescriptorImageInfo velInfo{};
+    velInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    velInfo.imageView   = (m_velocityView != VK_NULL_HANDLE) ? m_velocityView : hdrView;
+    velInfo.sampler     = linearSampler;
+
+    VkDescriptorImageInfo posInfo{};
+    posInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    posInfo.imageView   = (m_positionView != VK_NULL_HANDLE) ? m_positionView : hdrView;
+    posInfo.sampler     = linearSampler;
+
+    std::array<VkWriteDescriptorSet, 2> writes{};
+    writes[0].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet          = tonemapDescriptorSet;
+    writes[0].dstBinding      = 2;
+    writes[0].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[0].descriptorCount = 1;
+    writes[0].pImageInfo      = &velInfo;
+
+    writes[1].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[1].dstSet          = tonemapDescriptorSet;
+    writes[1].dstBinding      = 3;
+    writes[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].descriptorCount = 1;
+    writes[1].pImageInfo      = &posInfo;
+
+    vkUpdateDescriptorSets(m_device.getDevice(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+}
+
+void HDRPipeline::updatePostProcessSettings(const PostProcessSettings& settings, const glm::vec3& cameraPos, float timeSec) {
+    m_activePP       = settings;
+    m_exposure       = settings.exposure;
+    m_bloomThreshold = std::max(0.1f, settings.bloomThreshold);
+    if (!m_ppUboMapped) return;
+    const bool hasAux = (m_velocityView != VK_NULL_HANDLE && m_positionView != VK_NULL_HANDLE);
+    PostProcessSettings eff = settings;
+    if (!m_bloomEnabled) eff.bloomIntensity = 0.0f;
+    PostProcessUBOData ubo = PostProcessUBOData::Pack(eff, cameraPos, timeSec, m_extent.width, m_extent.height, hasAux);
+    std::memcpy(m_ppUboMapped, &ubo, sizeof(ubo));
 }
 
 } // namespace Renderer

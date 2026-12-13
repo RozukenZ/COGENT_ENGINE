@@ -5,6 +5,7 @@
 #include "../Core/Graphics/GraphicsDevice.hpp"
 #include "../Core/Graphics/ShaderSystem.hpp"
 #include "../Core/Graphics/PipelineCache.hpp"
+#include "PostProcessVolume.hpp"
 
 namespace Cogent {
 namespace Renderer {
@@ -39,6 +40,11 @@ public:
     // Live Graphics Settings hooks
     void setExposure(float e) { m_exposure = e; }
     void setBloomEnabled(bool enabled) { m_bloomEnabled = enabled; }
+
+    // [FIX-55] AAA Post-Process Stack & Volume Blending Hooks
+    void updateAuxiliaryViews(VkImageView velocityView, VkImageView positionView);
+    void updatePostProcessSettings(const PostProcessSettings& settings, const glm::vec3& cameraPos, float timeSec);
+    const PostProcessSettings& getActivePostProcessSettings() const { return m_activePP; }
 
 private:
     void createHDRTarget(VkExtent2D extent);
@@ -94,6 +100,15 @@ private:
     VkSampler linearSampler = VK_NULL_HANDLE;
     float m_exposure = 1.0f;
     bool  m_bloomEnabled = true;
+
+    // [FIX-55] Post-Process UBO & Auxiliary G-Buffer Views (Velocity + Position)
+    VkBuffer      m_ppUboBuffer   = VK_NULL_HANDLE;
+    VmaAllocation m_ppUboAlloc    = VK_NULL_HANDLE;
+    void*         m_ppUboMapped   = nullptr;
+    VkImageView   m_velocityView  = VK_NULL_HANDLE;
+    VkImageView   m_positionView  = VK_NULL_HANDLE;
+    PostProcessSettings m_activePP{};
+    float         m_bloomThreshold = 1.6f;
 };
 
 } // namespace Renderer

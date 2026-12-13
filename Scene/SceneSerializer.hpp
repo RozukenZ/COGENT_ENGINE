@@ -221,6 +221,21 @@ public:
                 if (!w.onClickParam.empty()) out << "UI_ONCLICK " << w.onClickParam << "\n";
                 if (!w.imagePath.empty())    out << "UI_IMAGE " << w.imagePath << "\n";
             }
+            // [FIX-55] Post-Process Volume Serialization
+            if (obj.postProcessVolume.enabled) {
+                const auto& v = obj.postProcessVolume;
+                const auto& s = v.settings;
+                out << "POST_PROCESS_VOL "
+                    << (v.isGlobal ? 1 : 0) << " " << v.priority << " " << v.weight << " " << v.blendDistance << " "
+                    << v.boxHalfExtents.x << " " << v.boxHalfExtents.y << " " << v.boxHalfExtents.z << " "
+                    << static_cast<int>(s.tonemapper) << " " << s.exposure << " " << s.bloomIntensity << " "
+                    << s.bloomThreshold << " " << s.whitePoint << " "
+                    << (s.dofEnabled ? 1 : 0) << " " << s.dofFocusDistance << " " << s.dofFocalLengthMm << " " << s.dofAperture << " "
+                    << (s.motionBlurEnabled ? 1 : 0) << " " << s.motionBlurStrength << " "
+                    << (s.rcasEnabled ? 1 : 0) << " " << s.rcasSharpness << " "
+                    << s.temperature << " " << s.tint << " " << s.saturation << " " << s.contrast << " "
+                    << s.chromaticAberration << " " << s.vignetteIntensity << " " << s.filmGrainIntensity << "\n";
+            }
         }
 
         out.close();
@@ -459,6 +474,24 @@ public:
                 std::string s;
                 std::getline(ss >> std::ws, s);
                 current.uiWidget.imagePath = s;
+            } else if (tag == "POST_PROCESS_VOL" && hasCurrent) {
+                int isGlob = 1, tm = 0, dofOn = 0, mbOn = 0, rcasOn = 1;
+                auto& v = current.postProcessVolume;
+                auto& s = v.settings;
+                ss >> isGlob >> v.priority >> v.weight >> v.blendDistance
+                   >> v.boxHalfExtents.x >> v.boxHalfExtents.y >> v.boxHalfExtents.z
+                   >> tm >> s.exposure >> s.bloomIntensity >> s.bloomThreshold >> s.whitePoint
+                   >> dofOn >> s.dofFocusDistance >> s.dofFocalLengthMm >> s.dofAperture
+                   >> mbOn >> s.motionBlurStrength
+                   >> rcasOn >> s.rcasSharpness
+                   >> s.temperature >> s.tint >> s.saturation >> s.contrast
+                   >> s.chromaticAberration >> s.vignetteIntensity >> s.filmGrainIntensity;
+                v.enabled          = true;
+                v.isGlobal         = (isGlob != 0);
+                s.tonemapper       = static_cast<Cogent::Renderer::TonemapperMode>(std::clamp(tm, 0, 4));
+                s.dofEnabled       = (dofOn != 0);
+                s.motionBlurEnabled = (mbOn != 0);
+                s.rcasEnabled      = (rcasOn != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

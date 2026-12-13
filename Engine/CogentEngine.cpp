@@ -278,6 +278,8 @@ void CogentEngine::initResources() {
     // Initialize HDRPipeline
     hdrPipeline = std::make_unique<Cogent::Renderer::HDRPipeline>(graphicsDevice, *shaderSystem, *pipelineCache);
     hdrPipeline->init(swapchainExtent, lightingRenderPass);
+    // [FIX-55] Bind GBuffer_Velocity + GBuffer_Position for Bokeh DoF & Per-Pixel Motion Blur
+    hdrPipeline->updateAuxiliaryViews(gBuffer.getVelocityImageView(), gBuffer.getPositionImageView());
 
     // [FIX-24] Initialize Infinite Analytical Transparent Grid Pipeline on HDR Render Pass (Depth-Tested vs GBuffer_Depth)
     gridPipeline.init(graphicsDevice.getDevice(), hdrPipeline->getHDRRenderPass(), swapchainExtent, { descriptorSetLayout });
@@ -1097,6 +1099,69 @@ void CogentEngine::initResources() {
                 dumpOk ? "OK" : "FAIL",
                 static_cast<unsigned long long>(dmpBytes));
             LOG_INFO(std::string(f54Buf));
+        }
+
+        // [FIX-55] Targeted Self-Test: AAA Post-Process Stack (5 Tonemappers [0..1] 0-NaN, 2-Volume Smooth Blending, 144B UBO)
+        {
+            using namespace Cogent::Renderer;
+            // 1. Test all 5 tonemappers across extreme HDR range [0..100] -> finite, [0..1], monotonic!
+            bool tmOk = true;
+            const float probes[5] = { 0.0f, 0.18f, 1.0f, 10.0f, 100.0f };
+            for (int mi = 0; mi < 5; ++mi) {
+                float prevLuma = -1.0f;
+                for (float p : probes) {
+                    glm::vec3 out = PostProcessSettings::EvaluateTonemapperCPU(static_cast<TonemapperMode>(mi), glm::vec3(p, p * 0.8f, p * 0.6f), 4.0f);
+                    if (!std::isfinite(out.r) || !std::isfinite(out.g) || !std::isfinite(out.b) ||
+                        out.r < -1e-4f || out.g < -1e-4f || out.b < -1e-4f ||
+                        out.r > 1.0001f || out.g > 1.0001f || out.b > 1.0001f) {
+                        tmOk = false;
+                    }
+                    float luma = glm::dot(out, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+                    if (luma + 1e-4f < prevLuma) tmOk = false;
+                    prevLuma = luma;
+                }
+            }
+
+            // 2. Test 2 Post-Process Volumes (Global base + Local Box at origin, halfExtents=(2,2,2), blendDistance=2m)
+            GameObject volGlobal{}, volLocal{};
+            volGlobal.id = 995501; volGlobal.visible = true;
+            volGlobal.postProcessVolume.enabled  = true;
+            volGlobal.postProcessVolume.isGlobal = true;
+            volGlobal.postProcessVolume.priority = 0.0f;
+            volGlobal.postProcessVolume.settings.exposure = 1.0f;
+
+            volLocal.id = 995502; volLocal.visible = true;
+            volLocal.model = glm::mat4(1.0f);
+            volLocal.postProcessVolume.enabled        = true;
+            volLocal.postProcessVolume.isGlobal       = false;
+            volLocal.postProcessVolume.priority       = 10.0f;
+            volLocal.postProcessVolume.blendDistance  = 2.0f;
+            volLocal.postProcessVolume.boxHalfExtents = glm::vec3(2.0f, 2.0f, 2.0f);
+            volLocal.postProcessVolume.settings.exposure = 2.0f;
+            volLocal.postProcessVolume.settings.tonemapper = TonemapperMode::AgX;
+
+            float wInside  = ComputePostProcessVolumeWeight(volLocal.postProcessVolume, volLocal.model, glm::vec3(0.0f, 0.0f, 0.0f));
+            float wHalf    = ComputePostProcessVolumeWeight(volLocal.postProcessVolume, volLocal.model, glm::vec3(3.0f, 0.0f, 0.0f)); // 1m outside box (half of 2m blend)
+            float wOutside = ComputePostProcessVolumeWeight(volLocal.postProcessVolume, volLocal.model, glm::vec3(8.0f, 0.0f, 0.0f));
+            auto blendedHalf = PostProcessSettings::Lerp(volGlobal.postProcessVolume.settings, volLocal.postProcessVolume.settings, wHalf);
+
+            const bool volBlendOk = (std::abs(wInside - 1.0f) < 1e-4f &&
+                                     std::abs(wHalf - 0.5f) < 1e-4f &&
+                                     std::abs(wOutside - 0.0f) < 1e-4f &&
+                                     std::abs(blendedHalf.exposure - 1.5f) < 1e-4f &&
+                                     blendedHalf.tonemapper == TonemapperMode::AgX);
+            const bool uboSizeOk = (sizeof(PostProcessUBOData) == 144);
+            const bool f55Pass = (tmOk && volBlendOk && uboSizeOk);
+
+            char f55Buf[320];
+            snprintf(f55Buf, sizeof(f55Buf),
+                "[TEST-UI] FIX-55 POST-PROCESS-AAA %s: UBO=%zuB | Tonemappers=5/5(%s) | VolBlend(In=%.2f,Mid=%.2f,Out=%.2f,Exp=%.2f)=%s",
+                f55Pass ? "PASS" : "FAIL",
+                sizeof(PostProcessUBOData),
+                tmOk ? "0-NaN" : "FAIL",
+                wInside, wHalf, wOutside, blendedHalf.exposure,
+                volBlendOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f55Buf));
         }
     }
 }
@@ -4410,6 +4475,29 @@ void CogentEngine::mainLoop() {
         if (hdrPipeline) {
             hdrPipeline->setExposure(cfg.exposure);
             hdrPipeline->setBloomEnabled(cfg.enableBloom);
+
+            // [FIX-55] Evaluate & Smoothly Blend All Scene Post-Process Volumes (Global + Local Box) by Priority!
+            Cogent::Renderer::PostProcessSettings blendedPP{};
+            blendedPP.exposure = cfg.exposure;
+            std::vector<int> volIndices;
+            for (int vi = 0; vi < static_cast<int>(gameObjects.size()); ++vi) {
+                if (gameObjects[vi].visible && gameObjects[vi].postProcessVolume.enabled) {
+                    volIndices.push_back(vi);
+                }
+            }
+            if (!volIndices.empty()) {
+                std::stable_sort(volIndices.begin(), volIndices.end(), [&](int a, int b) {
+                    return gameObjects[a].postProcessVolume.priority < gameObjects[b].postProcessVolume.priority;
+                });
+                for (int vi : volIndices) {
+                    const auto& vo = gameObjects[vi];
+                    float w = Cogent::Renderer::ComputePostProcessVolumeWeight(vo.postProcessVolume, vo.model, mainCamera.position);
+                    if (w > 0.0001f) {
+                        blendedPP = Cogent::Renderer::PostProcessSettings::Lerp(blendedPP, vo.postProcessVolume.settings, w);
+                    }
+                }
+            }
+            hdrPipeline->updatePostProcessSettings(blendedPP, mainCamera.position, static_cast<float>(glfwGetTime()));
         }
         if (cfg.pendingDisplayUpdate) {
             cfg.pendingDisplayUpdate = false;
@@ -5667,6 +5755,21 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex   = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject        = uiObj.getPushConstant();
                 editorUI.NotifyToast("UI Widget Spawned", uiObj.name + " (Drag/Resize in Viewport or click Play to test)", 0);
+            } else if (meshID == SPAWN_POST_PROCESS_VOL) {
+                // [FIX-55] Spawn AAA Post-Process Volume Actor (Global by default, toggleable to Local Box!)
+                spawnObject(MESH_EMPTY, spPos);
+                auto& ppv = gameObjects.back();
+                ppv.name                       = "Post-Process Volume " + std::to_string(ppv.id);
+                ppv.castShadows                = false;
+                ppv.physics.enabled            = false;
+                ppv.postProcessVolume.enabled  = true;
+                ppv.postProcessVolume.isGlobal = true;
+                ppv.postProcessVolume.priority = 1.0f;
+                ppv.postProcessVolume.weight   = 1.0f;
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = ppv.getPushConstant();
+                editorUI.NotifyToast("Post-Process Volume Spawned", ppv.name + " (ACES / AgX / Khronos / DoF / RCAS in Inspector)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }
@@ -6082,6 +6185,8 @@ void CogentEngine::recreateSwapchain() {
 
     if (hdrPipeline) {
         hdrPipeline->resize(swapchainExtent);
+        // [FIX-55] Re-bind resized GBuffer Velocity & Position views for DoF & Motion Blur
+        hdrPipeline->updateAuxiliaryViews(gBuffer.getVelocityImageView(), gBuffer.getPositionImageView());
         gridPipeline.recreatePipeline(graphicsDevice.getDevice(), hdrPipeline->getHDRRenderPass(), swapchainExtent, descriptorSetLayout);
         gridPipeline.updateDepthDescriptor(graphicsDevice.getDevice(), gBuffer.getDepthImageView(), textureSampler);
         if (vfxSystem) {
@@ -7063,7 +7168,9 @@ void CogentEngine::buildRenderGraph() {
     RenderPassNode tonemapPass{};
     tonemapPass.name = "Tonemap & UI Pass";
     tonemapPass.inputs = {
-        {"HDR_Color", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT}
+        {"HDR_Color",        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
+        {"GBuffer_Velocity", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT},
+        {"GBuffer_Position", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT}
     };
     // [OLD BUG] Placed Tonemap_Output in pre-pass outputs with SHADER_READ_ONLY_OPTIMAL before tonemapRenderPass ran!
     // tonemapPass.outputs = {

@@ -108,7 +108,8 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Environment")) {
-                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)")) { PushUndoState(objects); onSpawn(SPAWN_WATER_VOLUME); sceneDirty = true; }
+                if (ImGui::MenuItem("Water Volume (Buoyancy + RT)"))   { PushUndoState(objects); onSpawn(SPAWN_WATER_VOLUME);     sceneDirty = true; }
+                if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(objects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {

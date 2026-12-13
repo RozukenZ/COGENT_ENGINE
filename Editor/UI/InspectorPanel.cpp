@@ -1424,6 +1424,112 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 sceneDirty = true;
             }
         }
+
+        // --- 15. [FIX-55] POST-PROCESS VOLUME (AAA STACK) INSPECTOR CARD ---
+        if (curObj.postProcessVolume.enabled) {
+            bool ppOn = curObj.postProcessVolume.enabled;
+            if (Cogent::UI::ComponentCardBegin("CompPostProcVol", Icons::Light, "Post-Process Volume (AAA)", &ppOn, nullptr, true)) {
+                auto& vol = curObj.postProcessVolume;
+                auto& ps  = vol.settings;
+
+                if (Cogent::UI::BeginPropertyTable("##PPVolScopeTbl")) {
+                    Cogent::UI::PropertyRow("Is Global");
+                    if (Cogent::UI::ToggleSwitch("##PPGlobal", &vol.isGlobal)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Priority");
+                    if (ImGui::DragFloat("##PPPrio", &vol.priority, 0.5f, -100.0f, 100.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Weight");
+                    if (Cogent::UI::GoldSliderFloat("##PPWt", &vol.weight, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    if (!vol.isGlobal) {
+                        Cogent::UI::PropertyRow("Blend Radius");
+                        if (Cogent::UI::GoldSliderFloat("##PPBlend", &vol.blendDistance, 0.0f, 25.0f, "%.1f m")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Box Extents");
+                        if (ImGui::DragFloat3("##PPExt", &vol.boxHalfExtents.x, 0.1f, 0.2f, 200.0f, "%.1f m")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                ImGui::Separator();
+                ImGui::TextColored(C::GoldPrimary, "Tonemapper & Bloom");
+                if (Cogent::UI::BeginPropertyTable("##PPTmTbl")) {
+                    int tmIdx = static_cast<int>(ps.tonemapper);
+                    const char* tmOpts[5] = {
+                        "ACES Filmic", "AgX (Filmic Modern)", "Khronos PBR Neutral",
+                        "Reinhard Extended", "Uncharted 2 / Hable"
+                    };
+                    Cogent::UI::PropertyRow("Tonemapper");
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::Combo("##PPTmCmb", &tmIdx, tmOpts, 5)) {
+                        ps.tonemapper = static_cast<Cogent::Renderer::TonemapperMode>(tmIdx);
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Exposure");
+                    if (Cogent::UI::GoldSliderFloat("##PPExp", &ps.exposure, 0.1f, 4.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Bloom Str");
+                    if (Cogent::UI::GoldSliderFloat("##PPBlmS", &ps.bloomIntensity, 0.0f, 0.50f, "%.3f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Bloom Thresh");
+                    if (Cogent::UI::GoldSliderFloat("##PPBlmT", &ps.bloomThreshold, 0.4f, 6.0f, "%.2f")) sceneDirty = true;
+                    if (tmIdx == 3 || tmIdx == 4) {
+                        Cogent::UI::PropertyRow("White Point");
+                        if (Cogent::UI::GoldSliderFloat("##PPWp", &ps.whitePoint, 1.5f, 16.0f, "%.1f")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                ImGui::Separator();
+                ImGui::TextColored(C::GoldPrimary, "Bokeh Depth of Field & Motion Blur");
+                if (Cogent::UI::BeginPropertyTable("##PPDofTbl")) {
+                    Cogent::UI::PropertyRow("Bokeh DoF");
+                    if (Cogent::UI::ToggleSwitch("##PPDofOn", &ps.dofEnabled)) sceneDirty = true;
+                    if (ps.dofEnabled) {
+                        Cogent::UI::PropertyRow("Focus Dist");
+                        if (Cogent::UI::GoldSliderFloat("##PPFocD", &ps.dofFocusDistance, 0.5f, 60.0f, "%.1f m")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Focal Len");
+                        if (Cogent::UI::GoldSliderFloat("##PPFocL", &ps.dofFocalLengthMm, 18.0f, 150.0f, "%.0f mm")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Aperture");
+                        if (Cogent::UI::GoldSliderFloat("##PPApr", &ps.dofAperture, 1.2f, 16.0f, "f/%.1f")) sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Motion Blur");
+                    if (Cogent::UI::ToggleSwitch("##PPMbOn", &ps.motionBlurEnabled)) sceneDirty = true;
+                    if (ps.motionBlurEnabled) {
+                        Cogent::UI::PropertyRow("MB Strength");
+                        if (Cogent::UI::GoldSliderFloat("##PPMbS", &ps.motionBlurStrength, 0.0f, 1.5f, "%.2f")) sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("AMD RCAS");
+                    if (Cogent::UI::ToggleSwitch("##PPRcasOn", &ps.rcasEnabled)) sceneDirty = true;
+                    if (ps.rcasEnabled) {
+                        Cogent::UI::PropertyRow("Sharpness");
+                        if (Cogent::UI::GoldSliderFloat("##PPRcasS", &ps.rcasSharpness, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                ImGui::Separator();
+                ImGui::TextColored(C::GoldPrimary, "Color Grading & Lens FX");
+                if (Cogent::UI::BeginPropertyTable("##PPGrdTbl")) {
+                    Cogent::UI::PropertyRow("Temperature");
+                    if (Cogent::UI::GoldSliderFloat("##PPTemp", &ps.temperature, -1.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Tint");
+                    if (Cogent::UI::GoldSliderFloat("##PPTint", &ps.tint, -1.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Saturation");
+                    if (Cogent::UI::GoldSliderFloat("##PPSat", &ps.saturation, 0.0f, 2.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Contrast");
+                    if (Cogent::UI::GoldSliderFloat("##PPCon", &ps.contrast, 0.5f, 1.8f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Chrom. Aberr");
+                    if (Cogent::UI::GoldSliderFloat("##PPCA", &ps.chromaticAberration, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Vignette");
+                    if (Cogent::UI::GoldSliderFloat("##PPVig", &ps.vignetteIntensity, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Film Grain");
+                    if (Cogent::UI::GoldSliderFloat("##PPGrn", &ps.filmGrainIntensity, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+            if (!ppOn) {
+                PushUndoState(gameObjects);
+                curObj.postProcessVolume.enabled = false;
+                sceneDirty = true;
+            }
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -1566,6 +1672,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Smart Surface Tag (Ground/Wall)")) {
                     curObj.surface.tag = SurfaceTagType::Ground;
                     curObj.surface.autoStitch = true;
+                }
+                if (compItem("Post-Process Volume (AAA Stack)")) {
+                    curObj.postProcessVolume.enabled = true;
+                    curObj.postProcessVolume.isGlobal = true;
                 }
 
                 drawCat(Icons::Audio, "Audio");
