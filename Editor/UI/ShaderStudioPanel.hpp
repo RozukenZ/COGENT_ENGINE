@@ -11,9 +11,9 @@
 namespace Cogent::Editor::UI {
 
 // ============================================================================
-// [FIX-46] Unity-Style Scene Shader & LookDev Studio
+// [FIX-46 / FIX-52] Global Universal Scene Shader & LookDev Studio
 // 2-Pane Responsive Studio: Interactive Visual Node-Flow Graph | LookDev Presets & Live Controls
-// Supports 5 Live Shader Styles (PBR / HSR Anime Cel / MatCap / Painterly / Retro) + Edge Outlines + .cshader Save/Load
+// Supports 6 Global Shader Models (Realistic PBR / Super Realistic / Animation Toon / Studio Clay / Painterly / Retro) + Edge Outlines + .cshader Save/Load
 // ============================================================================
 class ShaderStudioPanel {
 public:

@@ -1,17 +1,19 @@
-# COGENT Engine Scene Shader Style (.cshader v1)
-styleName=HSR Anime Cel
+# COGENT Engine Scene Shader Style (.cshader v2)
+styleName=Super Realistic (Cinematic)
 shaderPreset=1
-celBands=4
-celThreshold=0.04
-celSmoothness=0.032
-shadowTint=0.48,0.44,0.66
-rimStrength=0.65
-rimPower=3.4
+celBands=3
+celThreshold=0.05
+celSmoothness=0.04
+shadowTint=0.45,0.43,0.6
+rimStrength=0.14
+rimPower=4.6
 rimColor=0.94,0.96,1
-hairSpecStrength=0.78
-faceShadowSmooth=0.72
-outlineEnabled=1
-outlineWidth=1.45
-outlineColor=0.09,0.07,0.14
-colorSaturation=1.18
-colorContrast=1.04
+hairSpecStrength=0
+faceShadowSmooth=0
+clearCoatStrength=0.85
+sssWrapStrength=0.42
+outlineEnabled=0
+outlineWidth=1.15
+outlineColor=0.08,0.06,0.11
+colorSaturation=1.12
+colorContrast=1.08

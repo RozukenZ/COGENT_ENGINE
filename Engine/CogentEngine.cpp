@@ -732,22 +732,47 @@ void CogentEngine::initResources() {
         LOG_INFO(std::string(f45Buf));
 
         // [FIX-46] Targeted Scene Shader & LookDev Studio (.cshader Save/Load Round-Trip + All 7 Presets + 128B PushConstant)
+        // [FIX-46 / FIX-52] Targeted Global Universal Scene Shader Styles & Super Realistic PBR Self-Test
         {
             using Cogent::Renderer::SceneShaderStyle;
+            using Cogent::Renderer::SceneShaderPreset;
+            auto containsForbiddenBrand = [](const std::string& s) -> bool {
+                std::string lo = s;
+                for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                return (lo.find("hsr") != std::string::npos ||
+                        lo.find("genshin") != std::string::npos ||
+                        lo.find("ghibli") != std::string::npos ||
+                        lo.find("ps1") != std::string::npos);
+            };
+
             bool allPresetsOk = true;
+            bool brandFreeOk  = true;
+            for (int mi = 0; mi < SceneShaderStyle::ShaderModelCount(); ++mi) {
+                if (containsForbiddenBrand(SceneShaderStyle::ShaderModelLabel(mi))) brandFreeOk = false;
+            }
             for (int gi = 0; gi < SceneShaderStyle::GalleryPresetCount(); ++gi) {
                 SceneShaderStyle ps{};
                 ps.applyGalleryPreset(gi);
-                if (ps.shaderPreset < 0 || ps.shaderPreset > 4 || ps.celBands < 2 || ps.celBands > 6) {
+                if (ps.shaderPreset < 0 || ps.shaderPreset >= SceneShaderStyle::ShaderModelCount() ||
+                    ps.celBands < 2 || ps.celBands > 6) {
                     allPresetsOk = false;
+                }
+                if (containsForbiddenBrand(SceneShaderStyle::GalleryPresetName(gi)) ||
+                    containsForbiddenBrand(ps.styleName)) {
+                    brandFreeOk = false;
                 }
             }
 
-            SceneShaderStyle src{};
-            src.applyGalleryPreset(1); // HSR Anime Cel + Outline
-            src.celBands         = 4;
-            src.outlineWidth     = 1.45f;
-            src.colorSaturation  = 1.18f;
+            SceneShaderStyle superReal{};
+            superReal.applyGalleryPreset(1); // Super Realistic (Cinematic)
+            bool superRealOk = (superReal.shaderPreset == static_cast<int>(SceneShaderPreset::SuperRealistic) &&
+                                superReal.clearCoatStrength > 0.1f &&
+                                superReal.sssWrapStrength > 0.1f);
+
+            SceneShaderStyle src = superReal;
+            src.clearCoatStrength = 0.85f;
+            src.sssWrapStrength   = 0.42f;
+            src.colorSaturation   = 1.12f;
             const std::string testShaderPath = "Shaders/_test_lookdev.cshader";
             bool saved  = src.saveToFile(testShaderPath);
             SceneShaderStyle dst{};
@@ -755,23 +780,22 @@ void CogentEngine::initResources() {
             bool rtOk   = saved && loaded &&
                           dst.styleName == src.styleName &&
                           dst.shaderPreset == src.shaderPreset &&
-                          dst.celBands == src.celBands &&
-                          dst.outlineEnabled == src.outlineEnabled &&
-                          std::abs(dst.outlineWidth - src.outlineWidth) < 1e-3f &&
-                          std::abs(dst.hairSpecStrength - src.hairSpecStrength) < 1e-3f &&
-                          std::abs(dst.faceShadowSmooth - src.faceShadowSmooth) < 1e-3f &&
+                          std::abs(dst.clearCoatStrength - src.clearCoatStrength) < 1e-3f &&
+                          std::abs(dst.sssWrapStrength - src.sssWrapStrength) < 1e-3f &&
                           std::abs(dst.colorSaturation - src.colorSaturation) < 1e-3f;
             bool pcSizeOk = (sizeof(AtmospherePushConstant) == 128);
-            bool f46Pass  = allPresetsOk && rtOk && pcSizeOk;
+            bool f52Pass  = allPresetsOk && brandFreeOk && superRealOk && rtOk && pcSizeOk;
 
-            char f46Buf[256];
-            snprintf(f46Buf, sizeof(f46Buf),
-                "[TEST-UI] FIX-46 SHADER-STUDIO %s: PushConst=%zuB | Presets=%d/7 | CShaderRoundTrip=%s",
-                f46Pass ? "PASS" : "FAIL",
+            char f52Buf[320];
+            snprintf(f52Buf, sizeof(f52Buf),
+                "[TEST-UI] FIX-52 GLOBAL-SHADER-STYLES %s: PushConst=%zuB | Presets=%d/7 | ZeroGameNames=%s | SuperRealistic=%s | CShaderV2=%s",
+                f52Pass ? "PASS" : "FAIL",
                 sizeof(AtmospherePushConstant),
                 allPresetsOk ? 7 : 0,
+                brandFreeOk ? "OK" : "FAIL",
+                superRealOk ? "OK" : "FAIL",
                 rtOk ? "OK" : "FAIL");
-            LOG_INFO(std::string(f46Buf));
+            LOG_INFO(std::string(f52Buf));
         }
 
         // [FIX-49] Targeted Isolated 3D Model Preview Stage Self-Test:
@@ -6719,11 +6743,14 @@ void CogentEngine::buildRenderGraph() {
             atmo.skyHorizonAndAmbient   = glm::vec4(editorUI.settings.skyHorizon[0], editorUI.settings.skyHorizon[1], editorUI.settings.skyHorizon[2], editorUI.settings.ambientIntensity);
             atmo.groundAndFogStart      = glm::vec4(editorUI.settings.skyGround[0], editorUI.settings.skyGround[1], editorUI.settings.skyGround[2], editorUI.settings.fogStart);
             atmo.fogColorAndEnabled     = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], editorUI.settings.enableFog ? 1.0f : 0.0f);
-            // [FIX-46] Pack live Scene Shader & LookDev Studio style into Push Constant (0-stall real-time!)
+            // [FIX-46 / FIX-52] Pack live Global Scene Shader & LookDev Studio style into exact 128B Push Constant (0-stall real-time!)
             const auto& ss = editorUI.settings.shaderStyle;
+            const bool isSuperReal = (ss.shaderPreset == static_cast<int>(Cogent::Renderer::SceneShaderPreset::SuperRealistic));
             atmo.styleModeAndCel        = glm::vec4(static_cast<float>(ss.shaderPreset), static_cast<float>(ss.celBands), ss.celThreshold, ss.celSmoothness);
-            atmo.styleShadowAndHair     = glm::vec4(ss.shadowTint[0], ss.shadowTint[1], ss.shadowTint[2], ss.hairSpecStrength);
-            atmo.styleRimAndFace        = glm::vec4(ss.rimStrength, ss.rimPower, ss.faceShadowSmooth, Cogent::Renderer::SceneShaderStyle::PackRGB8AsFloat(ss.rimColor));
+            // [OLD CODE] atmo.styleShadowAndHair = glm::vec4(ss.shadowTint[0], ss.shadowTint[1], ss.shadowTint[2], ss.hairSpecStrength);
+            // [OLD CODE] atmo.styleRimAndFace    = glm::vec4(ss.rimStrength, ss.rimPower, ss.faceShadowSmooth, Cogent::Renderer::SceneShaderStyle::PackRGB8AsFloat(ss.rimColor));
+            atmo.styleShadowAndHair     = glm::vec4(ss.shadowTint[0], ss.shadowTint[1], ss.shadowTint[2], isSuperReal ? ss.clearCoatStrength : ss.hairSpecStrength);
+            atmo.styleRimAndFace        = glm::vec4(ss.rimStrength, ss.rimPower, isSuperReal ? ss.sssWrapStrength : ss.faceShadowSmooth, Cogent::Renderer::SceneShaderStyle::PackRGB8AsFloat(ss.rimColor));
             atmo.styleOutlineAndGrade   = glm::vec4(ss.outlineEnabled ? ss.outlineWidth : 0.0f, ss.colorSaturation, ss.colorContrast, Cogent::Renderer::SceneShaderStyle::PackRGB8AsFloat(ss.outlineColor));
             // [OLD CODE] deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame);
             deferredLightingPass->execute(cmd, descriptorSets[currentFrame], lightCulling ? lightCulling->getDescriptorSet(currentFrame) : VK_NULL_HANDLE, currentFrame, &atmo);

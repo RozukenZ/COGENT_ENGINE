@@ -99,8 +99,10 @@ void ShaderStudioPanel::RenderImGui(
 
         char litSub[64];
         snprintf(litSub, sizeof(litSub), "%s", Cogent::Renderer::SceneShaderStyle::ShaderModelLabel(style.shaderPreset));
+        const bool isSuperReal = (style.shaderPreset == static_cast<int>(Cogent::Renderer::SceneShaderPreset::SuperRealistic));
         char rimSub[64];
-        snprintf(rimSub, sizeof(rimSub), "Rim %.2f | Hair %.2f", style.rimStrength, style.hairSpecStrength);
+        if (isSuperReal) snprintf(rimSub, sizeof(rimSub), "Coat %.2f | SSS %.2f", style.clearCoatStrength, style.sssWrapStrength);
+        else             snprintf(rimSub, sizeof(rimSub), "Rim %.2f | Spec %.2f", style.rimStrength, style.hairSpecStrength);
         char outSub[64];
         if (style.outlineEnabled) snprintf(outSub, sizeof(outSub), "ACTIVE (%.2f px)", style.outlineWidth);
         else                      snprintf(outSub, sizeof(outSub), "BYPASSED (Off)");
@@ -110,7 +112,9 @@ void ShaderStudioPanel::RenderImGui(
         GraphNode nodes[5] = {
             { "1. GBuffer Inputs",      "Albedo / Normal / Depth / SSAO", ImVec2( 16.0f, 110.0f), ImVec2(172.0f,  98.0f), C::InfoCyan,    true },
             { "2. Lighting Model",      litSub,                           ImVec2(226.0f,  52.0f), ImVec2(188.0f, 126.0f), C::GoldPrimary, true },
-            { "3. Rim & Hair Spec",     rimSub,                           ImVec2(226.0f, 212.0f), ImVec2(188.0f,  94.0f), C::Hex(0xE879F9), (style.rimStrength > 0.01f || style.hairSpecStrength > 0.01f) },
+            { isSuperReal ? "3. Clear Coat & SSS" : "3. Rim & Highlights",
+              rimSub, ImVec2(226.0f, 212.0f), ImVec2(188.0f,  94.0f),
+              C::Hex(0xE879F9), isSuperReal ? (style.clearCoatStrength > 0.01f || style.sssWrapStrength > 0.01f) : (style.rimStrength > 0.01f || style.hairSpecStrength > 0.01f) },
             { "4. Edge Outline Pass",   outSub,                           ImVec2(458.0f, 110.0f), ImVec2(178.0f,  98.0f), style.outlineEnabled ? C::Success : C::TextMuted, style.outlineEnabled },
             { "5. Grade & HDR Output",  grdSub,                           ImVec2(674.0f, 110.0f), ImVec2(174.0f,  98.0f), C::GoldHover,   true }
         };
@@ -180,7 +184,7 @@ void ShaderStudioPanel::RenderImGui(
                 for (int s = 0; s < segs; ++s) {
                     float t = static_cast<float>(s) / static_cast<float>(segs - 1);
                     float ramp = t;
-                    if (style.shaderPreset == 1 || style.shaderPreset == 3 || style.shaderPreset == 4) {
+                    if (style.shaderPreset == 2 || style.shaderPreset == 4 || style.shaderPreset == 5) {
                         float sc = std::clamp(t - style.celThreshold, 0.0f, 1.0f) * static_cast<float>(style.celBands);
                         float bi = std::floor(sc);
                         float fr = sc - bi;
@@ -289,20 +293,36 @@ void ShaderStudioPanel::RenderImGui(
             // 2. Core Lighting Model
             if (UI::StudioGroupBegin("ShdModel", "Lighting Model", true)) {
                 if (UI::BeginPropertyTable("##ShdModTbl")) {
+                    /* [OLD CODE - Fix-46 used game-specific model names]
                     const char* modelOpts[5] = {
-                        "Realistic AAA PBR",
-                        "Anime Cel-Toon (HSR)",
-                        "Studio MatCap",
-                        "Ghibli Painterly",
-                        "Retro PS1 Dither"
+                        "Realistic AAA PBR", "Anime Cel-Toon (HSR)", "Studio MatCap", "Ghibli Painterly", "Retro PS1 Dither"
+                    };
+                    */
+                    const char* modelOpts[6] = {
+                        "Realistic (Standard PBR)",
+                        "Super Realistic (Cinematic)",
+                        "Animation / Toon",
+                        "Studio Clay / MatCap",
+                        "Painterly / Illustration",
+                        "Retro / Low-Bit"
                     };
                     UI::PropertyRow("Model");
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::Combo("##ShdModCmb", &style.shaderPreset, modelOpts, 5)) {
-                        style.styleName = std::string("Custom ") + modelOpts[std::clamp(style.shaderPreset, 0, 4)];
+                    if (ImGui::Combo("##ShdModCmb", &style.shaderPreset, modelOpts, 6)) {
+                        style.styleName = std::string("Custom ") + modelOpts[std::clamp(style.shaderPreset, 0, 5)];
+                        if (style.shaderPreset == 1 && style.clearCoatStrength < 0.01f && style.sssWrapStrength < 0.01f) {
+                            style.clearCoatStrength = 0.65f;
+                            style.sssWrapStrength   = 0.30f;
+                        }
                         if (viewportShadingMode && *viewportShadingMode != 2) *viewportShadingMode = 2;
                     }
-                    if (style.shaderPreset == 1 || style.shaderPreset == 3 || style.shaderPreset == 4) {
+                    if (style.shaderPreset == 1) {
+                        // [FIX-52] Super Realistic Cinematic PBR controls (Disney Clear Coat + Dielectric SSS Wrap)
+                        UI::PropertyRow("Clear Coat");
+                        UI::GoldSliderFloat("ShdCC", &style.clearCoatStrength, 0.0f, 1.5f, "%.2f");
+                        UI::PropertyRow("SSS Wrap");
+                        UI::GoldSliderFloat("ShdSSS", &style.sssWrapStrength, 0.0f, 1.0f, "%.2f");
+                    } else if (style.shaderPreset == 2 || style.shaderPreset == 4 || style.shaderPreset == 5) {
                         UI::PropertyRow("Cel Bands");
                         UI::GoldSliderInt("ShdBands", &style.celBands, 2, 6, "%d bands");
                         UI::PropertyRow("Threshold");
@@ -310,20 +330,24 @@ void ShaderStudioPanel::RenderImGui(
                         UI::PropertyRow("Smoothness");
                         UI::GoldSliderFloat("ShdSm", &style.celSmoothness, 0.005f, 0.35f, "%.3f");
                     }
-                    UI::PropertyRow("Shadow Tint");
-                    ImGui::ColorEdit3("##ShdTint", style.shadowTint, ImGuiColorEditFlags_NoInputs);
+                    if (style.shaderPreset >= 2) {
+                        UI::PropertyRow("Shadow Tint");
+                        ImGui::ColorEdit3("##ShdTint", style.shadowTint, ImGuiColorEditFlags_NoInputs);
+                    }
                     UI::EndPropertyTable();
                 }
             }
             UI::StudioGroupEnd();
 
-            // 3. Rim Light, Hair Angel-Ring & Face Shadow Smoothing
-            if (UI::StudioGroupBegin("ShdRimHair", "Rim & Anime Highlights", m_selectedNodeIdx == 2 || style.shaderPreset == 1)) {
+            // 3. Rim Light & Stylized Highlights
+            if (UI::StudioGroupBegin("ShdRimHair", "Rim & Stylized Highlights", m_selectedNodeIdx == 2 || style.shaderPreset == 2)) {
                 if (UI::BeginPropertyTable("##ShdRimTbl")) {
-                    UI::PropertyRow("Face Smooth");
-                    UI::GoldSliderFloat("ShdFaceSm", &style.faceShadowSmooth, 0.0f, 1.0f, "%.2f");
-                    UI::PropertyRow("Hair Ring");
-                    UI::GoldSliderFloat("ShdHairSp", &style.hairSpecStrength, 0.0f, 2.0f, "%.2f");
+                    if (style.shaderPreset != 1) {
+                        UI::PropertyRow("Soft Shadow");
+                        UI::GoldSliderFloat("ShdFaceSm", &style.faceShadowSmooth, 0.0f, 1.0f, "%.2f");
+                        UI::PropertyRow("Spec Ring");
+                        UI::GoldSliderFloat("ShdHairSp", &style.hairSpecStrength, 0.0f, 2.0f, "%.2f");
+                    }
                     UI::PropertyRow("Rim Power");
                     UI::GoldSliderFloat("ShdRimPow", &style.rimPower, 1.0f, 10.0f, "%.1f");
                     UI::PropertyRow("Rim Strength");
@@ -369,7 +393,7 @@ void ShaderStudioPanel::RenderImGui(
         if (UI::StudioStickyFooterCTA("Reset to Realistic PBR")) {
             style.applyGalleryPreset(0);
             m_selectedGalleryIdx = 0;
-            if (onToast) onToast("Shader Reset", "Restored Realistic AAA PBR", 0);
+            if (onToast) onToast("Shader Reset", "Restored Realistic (Standard PBR)", 0);
         }
     }
     ImGui::EndChild();

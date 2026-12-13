@@ -664,10 +664,11 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             workspaceLayoutDirty = true;
             showBuildExportModal = true;
             LOG_INFO("[TEST-UI] Stage 6/7: Workspace=Audio & VFX (4-Bus Mixer + Timeline + VFX Studio + Build Modal)");
-            // [FIX-46] Exercise Shader & LookDev Studio live rendering with HSR Anime Cel + Outline!
+            // [OLD CODE - Fix-46] settings.shaderStyle.applyGalleryPreset(1); // HSR Anime Cel
+            // [FIX-52] Exercise Shader & LookDev Studio live rendering with Super Realistic (Cinematic) PBR!
             settings.panelShaderStudio = true;
-            settings.shaderStyle.applyGalleryPreset(1); // HSR Anime Cel + Outline
-            LOG_INFO("[TEST-UI] FIX-46 Shader & LookDev Studio live render ACTIVE (HSR Anime Cel + Edge Outline)");
+            settings.shaderStyle.applyGalleryPreset(1); // Super Realistic (Cinematic)
+            LOG_INFO("[TEST-UI] FIX-52 Shader & LookDev Studio live render ACTIVE (Super Realistic Cinematic PBR)");
         } else if (uiStressStage == 6) {
             showBuildExportModal = false;
             showSettings = true;

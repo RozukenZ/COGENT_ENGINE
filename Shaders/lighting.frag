@@ -53,10 +53,10 @@ layout(push_constant) uniform AtmospherePC {
     vec4 skyHorizonAndAmbient;   // rgb=horizon, w=ambientStrength
     vec4 groundAndFogStart;      // rgb=ground, w=fogStart
     vec4 fogColorAndEnabled;     // rgb=fogColor, w=fogEnabled
-    vec4 styleModeAndCel;        // [FIX-46] x=preset(0..4), y=celBands, z=celThreshold, w=celSmoothness
-    vec4 styleShadowAndHair;     // [FIX-46] rgb=shadowTint, w=hairSpecStrength
-    vec4 styleRimAndFace;        // [FIX-46] x=rimStrength, y=rimPower, z=faceShadowSmooth, w=packedRimRGB8
-    vec4 styleOutlineAndGrade;   // [FIX-46] x=outlineWidth(0=off), y=saturation, z=contrast, w=packedOutlineRGB8
+    vec4 styleModeAndCel;        // [FIX-52] x=preset(0..5), y=celBands, z=celThreshold, w=celSmoothness
+    vec4 styleShadowAndHair;     // [FIX-52] rgb=shadowTint, w=clearCoatStrength(preset=1) or hairSpecStrength
+    vec4 styleRimAndFace;        // [FIX-52] x=rimStrength, y=rimPower, z=sssWrapStrength(preset=1) or faceShadowSmooth, w=packedRimRGB8
+    vec4 styleOutlineAndGrade;   // [FIX-52] x=outlineWidth(0=off), y=saturation, z=contrast, w=packedOutlineRGB8
 } atmo;
 
 struct LightGrid {
@@ -589,7 +589,13 @@ void main() {
     vec3 color = ambient + Lo + emissive;
 
     // =========================================================================
-    // [FIX-46] UNITY-STYLE SCENE SHADER & LOOKDEV STUDIO (5 Live Styles + Outline)
+    // [FIX-46 / FIX-52] GLOBAL UNIVERSAL SCENE SHADER & LOOKDEV STUDIO (6 Models + Outline)
+    //   0 = Realistic (Standard PBR)
+    //   1 = Super Realistic (Cinematic: Disney Clear Coat + SSS Wrap + Horizon Specular Occlusion + Micro-AO)
+    //   2 = Animation / Toon (Multi-Band Cel Ramp + Soft Face Shadow + Dual Specular Ring + Rim)
+    //   3 = Studio Clay / MatCap (Sculpt & Silhouette Inspection)
+    //   4 = Painterly / Illustration (Soft Brush Modulation + Warm-Cool Chromatic Shift)
+    //   5 = Retro / Low-Bit (Ordered 4x4 Bayer Dither + Color Quantization)
     // =========================================================================
     int   shaderPreset     = int(atmo.styleModeAndCel.x + 0.5);
     float celBands         = clamp(atmo.styleModeAndCel.y, 2.0, 6.0);
@@ -612,7 +618,49 @@ void main() {
         : 1.0;
 
     if (shaderPreset == 1) {
-        // --- STYLE 1: ANIME CEL-TOON (HSR / Genshin Stylized) ---
+        // --- STYLE 1: SUPER REALISTIC (CINEMATIC PBR) ---
+        // Ref: Disney Clear Coat (Burley SIGGRAPH 2012/2015) + Pre-Integrated Subsurface Wrap
+        //      + Lagarde Horizon Specular Occlusion (Frostbite SIGGRAPH 2014) + Micro-AO Contrast
+        float ccStrength = clamp(atmo.styleShadowAndHair.w, 0.0, 1.5);
+        float sssWrap    = clamp(atmo.styleRimAndFace.z,    0.0, 1.0);
+
+        // 1. Micro-AO Contrast Boost + Lagarde Specular Occlusion (prevents cavity specular leaks!)
+        float baseAO     = clamp(ao * ssao, 0.0, 1.0);
+        float microAO    = pow(baseAO, 1.35);
+        float specAO     = clamp(pow(NdotV + baseAO, exp2(-16.0 * roughness - 1.0)) - 1.0 + baseAO, 0.0, 1.0);
+        float horizFade  = clamp(1.0 + dot(R, N), 0.0, 1.0);
+        horizFade       *= horizFade;
+
+        vec3 cinAmbDiff  = kD_amb * skyFill * Albedo * microAO;
+        vec3 cinAmbSpec  = specTint * finalEnvRefl * (1.0 - roughness * 0.68) * specAO * horizFade;
+
+        // 2. Disney PBR Clear Coat Lobe (fixed IOR=1.5 -> F0=0.04, ultra-smooth roughness=0.06)
+        float ccRough    = 0.06;
+        float ccNDF      = DistributionGGX(N, H, ccRough);
+        float ccG        = GeometrySmith(N, V, L, ccRough);
+        vec3  ccF        = fresnelSchlick(max(dot(H, V), 0.0), vec3(0.04));
+        float ccDenom    = 4.0 * max(NdotV, 0.001) * max(NdotL, 0.001) + 0.0001;
+        vec3  ccSpecDir  = (ccNDF * ccG * ccF) / ccDenom;
+        vec3  ccFView    = fresnelSchlick(NdotV, vec3(0.04));
+        vec3  ccDirect   = (ubo.lightIntensity > 0.0001) ? (ccSpecDir * radiance * NdotL * dirShadowVis * ccStrength) : vec3(0.0);
+        vec3  ccEnv      = ccFView * finalEnvRefl * ccStrength * 0.48 * specAO * horizFade;
+        float baseAtten  = 1.0 - clamp(0.25 * ccStrength * ccFView.r, 0.0, 0.35);
+
+        // 3. Pre-Integrated Subsurface Wrap Diffuse for dielectric materials (skin, fabric, foliage, wax)
+        float rawNDL     = dot(N, L);
+        float wrapNDL    = clamp((rawNDL + sssWrap) / (1.0 + sssWrap), 0.0, 1.0);
+        float sssBand    = max(wrapNDL - NdotL, 0.0) * (1.0 - metallic) * sssWrap;
+        vec3  sssTint    = mix(Albedo, Albedo * vec3(1.15, 0.52, 0.36), 0.65);
+        vec3  sssContrib = (ubo.lightIntensity > 0.0001)
+            ? (sssTint / PI) * radiance * sssBand * mix(0.35, 1.0, dirShadowVis) * 0.85
+            : vec3(0.0);
+
+        // 4. Subtle Cinematic Rim Accent
+        vec3 cinRim      = (rimStrength > 0.001) ? (rimColor * pow(1.0 - NdotV, rimPower) * rimStrength * specAO) : vec3(0.0);
+
+        color = (cinAmbDiff + cinAmbSpec + Lo) * baseAtten + ccDirect + ccEnv + sssContrib + cinRim + emissive;
+    } else if (shaderPreset == 2) {
+        // --- STYLE 2: ANIMATION / TOON (Multi-Band Cel Ramp + Soft Face Shadow + Specular Ring + Rim) ---
         // Soft half-Lambert wrap controlled by faceShadowSmooth eliminates harsh face terminators!
         float rawNDL   = dot(N, L);
         float wrapNDL  = mix(max(rawNDL, 0.0), rawNDL * 0.5 + 0.5, faceSmooth * 0.72);
@@ -627,7 +675,7 @@ void main() {
         vec3 litCol    = Albedo * sunTone * (0.94 + 0.14 * hemi);
         vec3 celBase   = mix(shadowCol, litCol, celRamp);
 
-        // Anime Hair Angel-Ring Specular Highlight (Kajiya-Kay inspired dual band)
+        // Dual-Band Stylized Specular Highlight Ring (Kajiya-Kay inspired)
         float ndh = max(dot(N, H), 0.0);
         float ringMain = smoothstep(0.92 - roughness * 0.14, 0.97 - roughness * 0.08, ndh);
         float ringSoft = smoothstep(0.72, 0.88, ndh) * (1.0 - ringMain) * 0.28;
@@ -641,8 +689,8 @@ void main() {
         // Preserve local Point/Spot/Area lights as soft quantized accents + emissive + RT reflection
         vec3 localAccent = clamp(Lo - (kD * Albedo / PI + specular) * radiance * NdotL * dirShadowVis, vec3(0.0), vec3(4.0)) * 0.55;
         color = celBase + hairSpec + rimGlow + localAccent + ambientSpec * 0.35 + emissive;
-    } else if (shaderPreset == 2) {
-        // --- STYLE 2: STUDIO MATCAP (Ceramic / Sculpt LookDev) ---
+    } else if (shaderPreset == 3) {
+        // --- STYLE 3: STUDIO CLAY / MATCAP (Ceramic / Sculpt LookDev) ---
         vec3 viewN = normalize(mat3(ubo.view) * N);
         vec2 mUV = clamp(viewN.xy * 0.5 + 0.5, 0.0, 1.0);
         float keyLobe  = smoothstep(0.05, 0.95, 1.0 - length(mUV - vec2(0.36, 0.68)) * 1.15);
@@ -653,8 +701,8 @@ void main() {
                        + vec3(0.95, 0.94, 0.90) * specDot * (1.0 - roughness * 0.6) * 0.75;
         vec3 rimGlow = rimColor * pow(1.0 - NdotV, rimPower) * rimStrength;
         color = mix(matCapCol, matCapCol * Albedo * 1.35, 0.45) * mix(0.65, 1.0, ssao) + rimGlow + emissive;
-    } else if (shaderPreset == 3) {
-        // --- STYLE 3: GHIBLI PAINTERLY (Soft Cel + Brushstroke Grain + Warm-Cool Shift) ---
+    } else if (shaderPreset == 4) {
+        // --- STYLE 4: PAINTERLY / ILLUSTRATION (Soft Cel + Brushstroke Grain + Warm-Cool Shift) ---
         float brush1 = sin(WorldPos.x * 11.0 + WorldPos.z * 7.0) * cos(WorldPos.y * 9.0 - WorldPos.z * 13.0);
         float brush2 = sin(WorldPos.y * 23.0 + WorldPos.x * 19.0) * 0.5;
         float paintNoise = (brush1 + brush2) * 0.055;
@@ -666,8 +714,8 @@ void main() {
         vec3 warmLit  = Albedo * mix(vec3(1.04, 1.01, 0.93), ubo.lightColor, 0.45) * clamp(ubo.lightIntensity * 0.52, 0.5, 1.65);
         vec3 rimGlow  = rimColor * pow(1.0 - NdotV, rimPower) * rimStrength * 0.85;
         color = mix(coolShad, warmLit, ramp) * (1.0 + paintNoise * 0.45) + rimGlow + emissive;
-    } else if (shaderPreset == 4) {
-        // --- STYLE 4: RETRO PS1 (Ordered 4x4 Bayer Dither + Quantized Color & Faceted Light) ---
+    } else if (shaderPreset == 5) {
+        // --- STYLE 5: RETRO / LOW-BIT (Ordered 4x4 Bayer Dither + Quantized Color & Faceted Light) ---
         const float bayer4[16] = float[](
              0.0/16.0,  8.0/16.0,  2.0/16.0, 10.0/16.0,
             12.0/16.0,  4.0/16.0, 14.0/16.0,  6.0/16.0,
@@ -681,7 +729,7 @@ void main() {
         float colorLevels = 20.0;
         color = floor(max(retroCol, vec3(0.0)) * colorLevels + dither * 0.65) / colorLevels;
     } else if (rimStrength > 0.001) {
-        // --- STYLE 0: REALISTIC AAA PBR + Optional Stylized Rim Accent (e.g. Dark Fantasy) ---
+        // --- STYLE 0: REALISTIC (STANDARD PBR) + Optional Stylized Rim Accent ---
         color += rimColor * pow(1.0 - NdotV, rimPower) * rimStrength;
     }
 
