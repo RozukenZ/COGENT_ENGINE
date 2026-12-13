@@ -690,6 +690,79 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         }
                     }
                 }
+                // [FIX-56] Per-Material Advanced PBR (Clear Coat, Charlie Sheen, Iridescence, POM, Triplanar) & Special FX
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                ImGuiTreeNodeFlags advFlags = curObj.advMaterial.isAnyAdvancedActive() ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                if (ImGui::CollapsingHeader("Advanced PBR & Special FX##Fix56Adv", advFlags)) {
+                    auto& adv = curObj.advMaterial;
+                    if (Cogent::UI::BeginPropertyTable("##AdvPbrTbl")) {
+                        Cogent::UI::PropertyRow("Clear Coat");
+                        if (Cogent::UI::GoldSliderFloat("##AdvCC", &adv.clearCoat, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Charlie Sheen");
+                        if (Cogent::UI::GoldSliderFloat("##AdvShn", &adv.sheenStrength, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Iridescence");
+                        if (Cogent::UI::GoldSliderFloat("##AdvIrd", &adv.iridescenceStrength, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+
+                        Cogent::UI::PropertyRow("Triplanar Map");
+                        if (Cogent::UI::ToggleSwitch("##AdvTri", &adv.triplanarEnabled)) sceneDirty = true;
+                        if (adv.triplanarEnabled) {
+                            Cogent::UI::PropertyRow("Triplanar Scale");
+                            if (Cogent::UI::GoldSliderFloat("##AdvTriS", &adv.triplanarScale, 0.05f, 4.0f, "%.2f")) sceneDirty = true;
+                        }
+
+                        Cogent::UI::PropertyRow("Parallax (POM)");
+                        if (Cogent::UI::ToggleSwitch("##AdvPom", &adv.pomEnabled)) sceneDirty = true;
+                        if (adv.pomEnabled) {
+                            Cogent::UI::PropertyRow("POM Depth");
+                            if (Cogent::UI::GoldSliderFloat("##AdvPomS", &adv.pomScale, 0.005f, 0.12f, "%.3f")) sceneDirty = true;
+                        }
+
+                        Cogent::UI::PropertyRow("Special FX");
+                        const char* fxNames[6] = {
+                            "None (Standard)",
+                            "Dissolve / Burn",
+                            "Hologram / Scanline",
+                            "Force Field / Shield",
+                            "X-Ray Silhouette",
+                            "Glass / Dispersion"
+                        };
+                        int fxIdx = static_cast<int>(adv.specialFxMode);
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##AdvFxMode", &fxIdx, fxNames, 6)) {
+                            adv.specialFxMode = static_cast<SpecialFxMode>(std::clamp(fxIdx, 0, 5));
+                            sceneDirty = true;
+                        }
+
+                        if (adv.specialFxMode != SpecialFxMode::None) {
+                            const char* p0Label = "FX Param 0";
+                            const char* p1Label = "FX Intensity";
+                            switch (adv.specialFxMode) {
+                                case SpecialFxMode::Dissolve:        p0Label = "Burn Threshold"; p1Label = "Edge Width"; break;
+                                case SpecialFxMode::Hologram:        p0Label = "Scanline Freq";  p1Label = "Glow Boost"; break;
+                                case SpecialFxMode::ForceField:      p0Label = "Hex Scale";      p1Label = "Shield Boost"; break;
+                                case SpecialFxMode::XRay:            p0Label = "Rim Power";      p1Label = "Glow Boost"; break;
+                                case SpecialFxMode::GlassRefraction: p0Label = "Index (IOR)";    p1Label = "Dispersion"; break;
+                                default: break;
+                            }
+                            Cogent::UI::PropertyRow(p0Label);
+                            if (Cogent::UI::GoldSliderFloat("##AdvFxP0", &adv.fxParam0, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                            Cogent::UI::PropertyRow(p1Label);
+                            if (Cogent::UI::GoldSliderFloat("##AdvFxP1", &adv.fxParam1, 0.01f, 1.0f, "%.2f")) sceneDirty = true;
+                            Cogent::UI::PropertyRow("FX Speed");
+                            if (Cogent::UI::GoldSliderFloat("##AdvFxSpd", &adv.fxParam2, 0.0f, 5.0f, "%.2f")) sceneDirty = true;
+                            Cogent::UI::PropertyRow("FX Color");
+                            if (ImGui::ColorEdit3("##AdvFxCol", glm::value_ptr(adv.fxColor), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                        }
+                        Cogent::UI::EndPropertyTable();
+                    }
+                    if (adv.isAnyAdvancedActive()) {
+                        if (Cogent::UI::SecondaryButton("Reset Advanced PBR / FX", ImVec2(-FLT_MIN, 20.0f))) {
+                            adv = AdvancedMaterialComponent{};
+                            sceneDirty = true;
+                        }
+                    }
+                }
+
                 ImGui::Dummy(ImVec2(0.0f, 3.0f));
                 if (Cogent::UI::SecondaryButton("Remove Mesh Component", ImVec2(-FLT_MIN, 22.0f))) {
                     PushUndoState(gameObjects);

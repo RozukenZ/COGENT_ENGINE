@@ -18,6 +18,8 @@ layout(location = 5) out vec4 prevClipPos;
 layout(location = 6) out vec4 fragPbrParams;
 layout(location = 7) flat out uint fragAlbedoTexIdx;
 layout(location = 8) flat out uint fragReflFlags;
+layout(location = 9) flat out vec4 fragAdvPbr;    // [FIX-56] x=clearCoat, y=sheen, z=iridescence, w=triplanarScale
+layout(location = 10) flat out vec4 fragSpecialFx; // [FIX-56] x=fxParam0, y=fxParam1, z=pomScale/speed, w=packedFxRGB8
 
 // UBO Camera (Set 0) - Must match C++ CameraUBO struct exactly
 layout(set = 0, binding = 0) uniform CameraUBO {
@@ -33,13 +35,15 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     float _pad3;
 } ubo;
 
-// [PHASE 1] GPU Instancing SSBO (Set 1, Binding 1) - Must match C++ GPUInstanceData (176 bytes)
+// [PHASE 1 / FIX-56] GPU Instancing SSBO (Set 1, Binding 1) - Must match C++ GPUInstanceData (208 bytes)
 struct GPUInstanceData {
     mat4  model;
     mat4  prevModel;
     vec4  color;
-    vec4  pbrParams;    // x=metallic, y=roughness, z=emissive, w=objectId
-    uvec4 materialData; // x=materialId, y=albedoTexIdx, z=normalTexIdx, w=flags
+    vec4  pbrParams;       // x=metallic, y=roughness, z=emissive, w=objectId
+    uvec4 materialData;    // x=materialId, y=albedoTexIdx, z=(skinSlot<<16)|normalTexIdx, w=flags
+    vec4  advPbrParams;    // [FIX-56] x=clearCoat, y=sheenStr, z=iridStr, w=triplanarScale
+    vec4  specialFxParams; // [FIX-56] x=fxParam0, y=fxParam1, z=pomScale/fxSpeed, w=packedFxRGB8
 };
 
 layout(std430, set = 1, binding = 1) readonly buffer InstanceSSBO {
@@ -99,6 +103,8 @@ void main() {
     fragPbrParams = inst.pbrParams;
     fragAlbedoTexIdx = inst.materialData.y;
     fragReflFlags = inst.materialData.w;
+    fragAdvPbr = inst.advPbrParams;
+    fragSpecialFx = inst.specialFxParams;
 
     // [OLD BUG] currClipPos used jittered ubo.proj while prevClipPos used unjittered ubo.prevProj,
     // causing non-zero motion vectors on stationary objects and TAA smearing!

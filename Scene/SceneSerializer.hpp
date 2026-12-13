@@ -236,6 +236,19 @@ public:
                     << s.temperature << " " << s.tint << " " << s.saturation << " " << s.contrast << " "
                     << s.chromaticAberration << " " << s.vignetteIntensity << " " << s.filmGrainIntensity << "\n";
             }
+            // [FIX-56] Advanced PBR & Special FX Material Serialization
+            if (obj.advMaterial.isAnyAdvancedActive()) {
+                const auto& a = obj.advMaterial;
+                out << "ADV_MATERIAL "
+                    << a.clearCoat << " " << a.clearCoatRoughness << " "
+                    << a.sheenStrength << " " << a.sheenRoughness << " "
+                    << a.iridescenceStrength << " " << a.iridescenceThicknessNm << " " << a.iridescenceIOR << " "
+                    << (a.pomEnabled ? 1 : 0) << " " << a.pomScale << " "
+                    << (a.triplanarEnabled ? 1 : 0) << " " << a.triplanarScale << " "
+                    << static_cast<int>(a.specialFxMode) << " "
+                    << a.fxParam0 << " " << a.fxParam1 << " " << a.fxParam2 << " "
+                    << a.fxColor.r << " " << a.fxColor.g << " " << a.fxColor.b << "\n";
+            }
         }
 
         out.close();
@@ -492,6 +505,20 @@ public:
                 s.dofEnabled       = (dofOn != 0);
                 s.motionBlurEnabled = (mbOn != 0);
                 s.rcasEnabled      = (rcasOn != 0);
+            } else if (tag == "ADV_MATERIAL" && hasCurrent) {
+                int pomOn = 0, triOn = 0, fxMode = 0;
+                auto& a = current.advMaterial;
+                ss >> a.clearCoat >> a.clearCoatRoughness
+                   >> a.sheenStrength >> a.sheenRoughness
+                   >> a.iridescenceStrength >> a.iridescenceThicknessNm >> a.iridescenceIOR
+                   >> pomOn >> a.pomScale
+                   >> triOn >> a.triplanarScale
+                   >> fxMode
+                   >> a.fxParam0 >> a.fxParam1 >> a.fxParam2
+                   >> a.fxColor.r >> a.fxColor.g >> a.fxColor.b;
+                a.pomEnabled       = (pomOn != 0);
+                a.triplanarEnabled = (triOn != 0);
+                a.specialFxMode    = static_cast<SpecialFxMode>(std::clamp(fxMode, 0, 5));
             }
         }
         if (hasCurrent) loaded.push_back(current);

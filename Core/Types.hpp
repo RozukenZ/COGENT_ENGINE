@@ -53,18 +53,109 @@ enum class ProjectMode {
 #include <glm/gtc/type_ptr.hpp> // [FIX] Required for glm::value_ptr
 #include <glm/gtx/hash.hpp> // Automatically handles hash for vec2, vec3, etc.
 
+/* [OLD CODE - Phase 1..Fix-55 176-byte GPUInstanceData]
 struct alignas(16) GPUInstanceData {
-    glm::mat4  model        = glm::mat4(1.0f); //   0..63
-    glm::mat4  prevModel    = glm::mat4(1.0f); //  64..127
-    glm::vec4  color        = glm::vec4(1.0f); // 128..143
-    glm::vec4  pbrParams    = glm::vec4(0.0f, 0.5f, 0.0f, 0.0f); // 144..159: x=metallic, y=roughness, z=emissive, w=float(objectId)
-    glm::uvec4 materialData = glm::uvec4(0u);  // 160..175: x=materialId, y=albedoTexIdx, z=normalTexIdx, w=flags
+    glm::mat4  model        = glm::mat4(1.0f);
+    glm::mat4  prevModel    = glm::mat4(1.0f);
+    glm::vec4  color        = glm::vec4(1.0f);
+    glm::vec4  pbrParams    = glm::vec4(0.0f, 0.5f, 0.0f, 0.0f);
+    glm::uvec4 materialData = glm::uvec4(0u);
 };
 static_assert(sizeof(GPUInstanceData) == 176, "GPUInstanceData must match GLSL std430 layout (176 bytes)");
+*/
+// [FIX-56] 208-byte GPUInstanceData carrying per-material Advanced PBR & Special FX parameters (0 shader permutations!)
+struct alignas(16) GPUInstanceData {
+    glm::mat4  model           = glm::mat4(1.0f); //   0..63
+    glm::mat4  prevModel       = glm::mat4(1.0f); //  64..127
+    glm::vec4  color           = glm::vec4(1.0f); // 128..143
+    glm::vec4  pbrParams       = glm::vec4(0.0f, 0.5f, 0.0f, 0.0f); // 144..159: x=metallic, y=roughness, z=emissive, w=float(objectId)
+    glm::uvec4 materialData    = glm::uvec4(0u);  // 160..175: x=materialId, y=albedoTexIdx, z=(skinSlot<<16)|normalTexIdx, w=flags
+    glm::vec4  advPbrParams    = glm::vec4(0.0f); // 176..191: x=clearCoat, y=sheenStr, z=iridStr, w=triplanarScale
+    glm::vec4  specialFxParams = glm::vec4(0.0f); // 192..207: x=fxParam0, y=fxParam1, z=pomScale/fxSpeed, w=packedFxRGB8
+};
+static_assert(sizeof(GPUInstanceData) == 208, "GPUInstanceData must match GLSL std430 layout (208 bytes)");
 
-// [FIX-36] Material Render Mode bitflags packed into GPUInstanceData::materialData.w (Bits 0..7 = reflectionStrength)
-static constexpr uint32_t MAT_FLAG_ALPHA_CUTOUT = (1u << 8); // Bit 8: Explicit alpha-clip (eyelash/lace/foliage); 0 = Opaque (protects HSR Face_D!)
-static constexpr uint32_t MAT_FLAG_DOUBLE_SIDED = (1u << 9); // Bit 9: Double-sided thin cloth/skirt/hair (VK_CULL_MODE_NONE + gl_FrontFacing normal flip)
+// [FIX-36 / FIX-56] Material Render Mode bitflags packed into GPUInstanceData::materialData.w
+// Bits 0..7 = reflectionStrength, Bits 16..23 = alphaCutoff, Bits 24..27 = SpecialFxMode (0..15)
+static constexpr uint32_t MAT_FLAG_ALPHA_CUTOUT  = (1u << 8);  // Bit 8: Explicit alpha-clip
+static constexpr uint32_t MAT_FLAG_DOUBLE_SIDED  = (1u << 9);  // Bit 9: Double-sided thin cloth/skirt/hair
+static constexpr uint32_t MAT_FLAG_CLEAR_COAT    = (1u << 10); // Bit 10: Disney Clear Coat lobe
+static constexpr uint32_t MAT_FLAG_CHARLIE_SHEEN = (1u << 11); // Bit 11: Charlie Sheen cloth/velvet BRDF
+static constexpr uint32_t MAT_FLAG_IRIDESCENCE   = (1u << 12); // Bit 12: Belcour-Barla thin-film iridescence
+static constexpr uint32_t MAT_FLAG_TRIPLANAR     = (1u << 13); // Bit 13: World-space Triplanar + Whiteout Normal
+static constexpr uint32_t MAT_FLAG_POM           = (1u << 14); // Bit 14: Adaptive Parallax Occlusion Mapping
+static constexpr uint32_t MAT_FLAG_FX_SHIFT      = 24u;        // Bits 24..27: SpecialFxMode (0..5)
+
+enum class SpecialFxMode : int {
+    None            = 0,
+    Dissolve        = 1, // 3D fBM noise burn-away + molten emissive rim
+    Hologram        = 2, // Fresnel rim + animated scanlines + glitch pulse
+    ForceField      = 3, // Voronoi hex energy shield + Fresnel edge glow
+    XRay            = 4, // View-angle Fresnel silhouette highlight
+    GlassRefraction = 5  // High clear-coat + Snell dispersion Fresnel edge tint
+};
+
+struct AdvancedMaterialComponent {
+    float         clearCoat              = 0.0f;  // 0..1 (Disney Clear Coat)
+    float         clearCoatRoughness     = 0.08f; // 0.02..0.6
+    float         sheenStrength          = 0.0f;  // 0..1 (Charlie Sheen cloth/velvet)
+    float         sheenRoughness         = 0.45f; // 0.05..1.0
+    glm::vec3     sheenColor             = glm::vec3(0.95f, 0.90f, 1.00f);
+    float         iridescenceStrength    = 0.0f;  // 0..1 (Belcour-Barla thin-film)
+    float         iridescenceThicknessNm = 420.0f;// 100..1200 nm
+    float         iridescenceIOR         = 1.35f; // 1.0..2.4
+    bool          pomEnabled             = false; // Tatarchuk 8-16 layer Parallax Occlusion Mapping
+    float         pomScale               = 0.04f; // 0.005..0.15
+    bool          triplanarEnabled       = false; // Ben Golus world-space triplanar + Whiteout normal
+    float         triplanarScale         = 0.50f; // World UV tiling scale
+    SpecialFxMode specialFxMode          = SpecialFxMode::None;
+    float         fxParam0               = 0.35f; // Dissolve threshold / Hologram freq / Shield hex scale / XRay power / Glass IOR
+    float         fxParam1               = 0.08f; // Dissolve edge width / FX intensity
+    float         fxParam2               = 1.50f; // FX animation speed
+    glm::vec3     fxColor                = glm::vec3(0.22f, 0.85f, 1.00f);
+
+    bool isAnyAdvancedActive() const {
+        return clearCoat > 0.005f || sheenStrength > 0.005f || iridescenceStrength > 0.005f ||
+               pomEnabled || triplanarEnabled || specialFxMode != SpecialFxMode::None;
+    }
+
+    static const char* SpecialFxName(SpecialFxMode m) {
+        switch (m) {
+            case SpecialFxMode::Dissolve:        return "Dissolve / Burn";
+            case SpecialFxMode::Hologram:        return "Hologram / Scanline";
+            case SpecialFxMode::ForceField:      return "Force Field / Shield";
+            case SpecialFxMode::XRay:            return "X-Ray Silhouette";
+            case SpecialFxMode::GlassRefraction: return "Glass / Dispersion";
+            default:                             return "None (Standard)";
+        }
+    }
+
+    // CPU reference parity helpers for Fix-56 BRDF stability & energy conservation tests
+    static float EvaluateCharlieSheenCPU(float ndoth, float ndotv, float ndotl, float roughness) {
+        constexpr float kPi = 3.14159265359f;
+        float r = (roughness < 0.05f) ? 0.05f : ((roughness > 1.0f) ? 1.0f : roughness);
+        float invA = 1.0f / (r * r);
+        float sin2h = std::max(1.0f - ndoth * ndoth, 0.0078125f);
+        float D = (2.0f + invA) * std::pow(sin2h, invA * 0.5f) / (2.0f * kPi);
+        float denom = 4.0f * (ndotl + ndotv - ndotl * ndotv) + 1e-4f;
+        float V = 1.0f / std::max(denom, 1e-4f);
+        return std::min(D * V, 64.0f);
+    }
+
+    static float EvaluateClearCoatCPU(float ndoth, float ndotv, float ndotl, float ccRoughness) {
+        constexpr float kPi = 3.14159265359f;
+        float a = std::max(ccRoughness * ccRoughness, 0.001f);
+        float a2 = a * a;
+        float d = (ndoth * ndoth * (a2 - 1.0f) + 1.0f);
+        float D = a2 / std::max(kPi * d * d, 1e-6f);
+        float k = (ccRoughness + 1.0f) * (ccRoughness + 1.0f) / 8.0f;
+        float gV = ndotv / std::max(ndotv * (1.0f - k) + k, 1e-4f);
+        float gL = ndotl / std::max(ndotl * (1.0f - k) + k, 1e-4f);
+        float F = 0.04f + 0.96f * std::pow(1.0f - std::clamp(ndoth, 0.0f, 1.0f), 5.0f);
+        float denom = 4.0f * std::max(ndotv, 1e-3f) * std::max(ndotl, 1e-3f) + 1e-4f;
+        return std::min((D * gV * gL * F) / denom, 64.0f);
+    }
+};
 
 struct DrawBatch {
     int      meshID        = 0;
@@ -975,6 +1066,9 @@ struct GameObject {
 
     // [FIX-55] AAA Post-Process Volume Component (Global or Local Box with smooth Blend Distance!)
     Cogent::Renderer::PostProcessVolumeComponent postProcessVolume{};
+
+    // [FIX-56] Per-Actor Advanced PBR (Clear Coat, Charlie Sheen, Iridescence, POM, Triplanar) & Special FX
+    AdvancedMaterialComponent advMaterial{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

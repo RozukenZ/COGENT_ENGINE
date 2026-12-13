@@ -1163,6 +1163,126 @@ void CogentEngine::initResources() {
                 volBlendOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f55Buf));
         }
+
+        // [FIX-56] Targeted Self-Test: Advanced PBR (Clear Coat, Charlie Sheen, Iridescence, POM, Triplanar) & 5 Special FX Modes
+        {
+            const bool instSizeOk = (sizeof(GPUInstanceData) == 208);
+
+            // 1. Grazing-angle BRDF stability (0 NaN, 0 Inf, non-negative, bounded <= 64.0)
+            bool brdfStable = true;
+            const float angles[5] = { 0.0001f, 0.05f, 0.25f, 0.7f, 1.0f };
+            const float roughs[4] = { 0.05f, 0.25f, 0.6f, 1.0f };
+            for (float nv : angles) {
+                for (float nl : angles) {
+                    for (float nh : angles) {
+                        for (float r : roughs) {
+                            float sh = AdvancedMaterialComponent::EvaluateCharlieSheenCPU(nh, nv, nl, r);
+                            float cc = AdvancedMaterialComponent::EvaluateClearCoatCPU(nh, nv, nl, r);
+                            if (!std::isfinite(sh) || sh < 0.0f || sh > 64.0f ||
+                                !std::isfinite(cc) || cc < 0.0f || cc > 64.0f) {
+                                brdfStable = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Zero bit-collision verification across reflection(0..7), cutout(8), doubleSided(9), advPbr(10..14), alphaCutoff(16..23), SpecialFx(24..27)
+            bool bitPackOk = true;
+            for (int fx = 0; fx <= 5; ++fx) {
+                uint32_t reflByte   = 185u;
+                uint32_t cutoffByte = 128u;
+                uint32_t flags = reflByte
+                               | MAT_FLAG_ALPHA_CUTOUT
+                               | MAT_FLAG_DOUBLE_SIDED
+                               | MAT_FLAG_CLEAR_COAT
+                               | MAT_FLAG_CHARLIE_SHEEN
+                               | MAT_FLAG_IRIDESCENCE
+                               | MAT_FLAG_TRIPLANAR
+                               | MAT_FLAG_POM
+                               | (cutoffByte << 16u)
+                               | (static_cast<uint32_t>(fx) << MAT_FLAG_FX_SHIFT);
+                if ((flags & 0xFFu) != reflByte ||
+                    ((flags >> 16u) & 0xFFu) != cutoffByte ||
+                    ((flags >> MAT_FLAG_FX_SHIFT) & 0xFu) != static_cast<uint32_t>(fx) ||
+                    (flags & MAT_FLAG_CLEAR_COAT) == 0u ||
+                    (flags & MAT_FLAG_CHARLIE_SHEEN) == 0u ||
+                    (flags & MAT_FLAG_IRIDESCENCE) == 0u ||
+                    (flags & MAT_FLAG_TRIPLANAR) == 0u ||
+                    (flags & MAT_FLAG_POM) == 0u) {
+                    bitPackOk = false;
+                }
+            }
+
+            // 3. IEEE-754 finite RGB8-in-float packing parity check (0 NaN / 0 Subnormal across 0..255 extremes)
+            bool rgbFloatOk = true;
+            const uint32_t testCols[4] = { 0x000000u, 0xFFFFFFu, 0xFF8000u, 0x38D9FFu };
+            for (uint32_t c24 : testCols) {
+                uint32_t u32 = c24 | (0x3Fu << 24u);
+                float f32 = 0.0f;
+                std::memcpy(&f32, &u32, sizeof(float));
+                uint32_t back = 0u;
+                std::memcpy(&back, &f32, sizeof(uint32_t));
+                if (!std::isfinite(f32) || (back & 0xFFFFFFu) != c24) {
+                    rgbFloatOk = false;
+                }
+            }
+
+            // 4. SceneSerializer ADV_MATERIAL round-trip check
+            bool serOk = false;
+            {
+                std::vector<GameObject> tmpSave;
+                GameObject matObj;
+                matObj.id = 7756;
+                matObj.name = "Fix56_MatProbe";
+                matObj.meshID = MESH_SPHERE;
+                matObj.advMaterial.clearCoat           = 0.85f;
+                matObj.advMaterial.sheenStrength       = 0.65f;
+                matObj.advMaterial.iridescenceStrength = 0.45f;
+                matObj.advMaterial.pomEnabled          = true;
+                matObj.advMaterial.pomScale            = 0.055f;
+                matObj.advMaterial.triplanarEnabled    = true;
+                matObj.advMaterial.triplanarScale      = 1.25f;
+                matObj.advMaterial.specialFxMode       = SpecialFxMode::ForceField;
+                matObj.advMaterial.fxParam0            = 0.42f;
+                matObj.advMaterial.fxParam1            = 0.14f;
+                matObj.advMaterial.fxParam2            = 2.10f;
+                matObj.advMaterial.fxColor             = glm::vec3(0.15f, 0.90f, 1.00f);
+                tmpSave.push_back(matObj);
+
+                const std::string probePath = (Cogent::Core::RuntimePaths::Get().GetTempDir() / "fix56_mat_probe.cogent").string();
+                Camera dummyCam{};
+                glm::vec4 dummyBg(0.1f);
+                if (Cogent::SceneIO::SceneSerializer::Save(probePath, tmpSave, dummyCam, dummyBg)) {
+                    std::vector<GameObject> tmpLoad;
+                    if (Cogent::SceneIO::SceneSerializer::Load(probePath, tmpLoad, dummyCam, dummyBg) && tmpLoad.size() == 1) {
+                        const auto& a = tmpLoad[0].advMaterial;
+                        serOk = (std::abs(a.clearCoat - 0.85f) < 1e-3f &&
+                                 std::abs(a.sheenStrength - 0.65f) < 1e-3f &&
+                                 std::abs(a.iridescenceStrength - 0.45f) < 1e-3f &&
+                                 a.pomEnabled && std::abs(a.pomScale - 0.055f) < 1e-3f &&
+                                 a.triplanarEnabled && std::abs(a.triplanarScale - 1.25f) < 1e-3f &&
+                                 a.specialFxMode == SpecialFxMode::ForceField &&
+                                 std::abs(a.fxParam0 - 0.42f) < 1e-3f &&
+                                 std::abs(a.fxColor.g - 0.90f) < 1e-3f);
+                    }
+                    std::error_code ec;
+                    std::filesystem::remove(probePath, ec);
+                }
+            }
+
+            const bool f56Pass = (instSizeOk && brdfStable && bitPackOk && rgbFloatOk && serOk);
+            char f56Buf[320];
+            snprintf(f56Buf, sizeof(f56Buf),
+                "[TEST-UI] FIX-56 ADVANCED-PBR-FX %s: GPUInst=%zuB | BRDF=%s | BitMask(5FX+5PBR)=%s | RGBFloat=%s | Serialize=%s",
+                f56Pass ? "PASS" : "FAIL",
+                sizeof(GPUInstanceData),
+                brdfStable ? "0-NaN" : "FAIL",
+                bitPackOk ? "0-Collision" : "FAIL",
+                rgbFloatOk ? "Finite" : "FAIL",
+                serOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f56Buf));
+        }
     }
 }
 
@@ -4181,7 +4301,35 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
         if (mat.doubleSided) {
             f |= MAT_FLAG_DOUBLE_SIDED;
         }
+        // [FIX-56] Pack Advanced PBR (Bits 10..14) & Special FX Mode (Bits 24..27) — zero shader permutations!
+        const auto& adv = o->advMaterial;
+        if (adv.clearCoat > 0.005f)           f |= MAT_FLAG_CLEAR_COAT;
+        if (adv.sheenStrength > 0.005f)       f |= MAT_FLAG_CHARLIE_SHEEN;
+        if (adv.iridescenceStrength > 0.005f) f |= MAT_FLAG_IRIDESCENCE;
+        if (adv.triplanarEnabled)             f |= MAT_FLAG_TRIPLANAR;
+        if (adv.pomEnabled)                   f |= MAT_FLAG_POM;
+        if (adv.specialFxMode != SpecialFxMode::None) {
+            f |= (static_cast<uint32_t>(adv.specialFxMode) & 0xFu) << MAT_FLAG_FX_SHIFT;
+        }
         return f;
+    };
+
+    auto packAdvParams = [&](const GameObject* o, GPUInstanceData& inst) {
+        const auto& adv = o->advMaterial;
+        inst.advPbrParams = glm::vec4(
+            std::clamp(adv.clearCoat, 0.0f, 1.0f),
+            std::clamp(adv.sheenStrength, 0.0f, 1.0f),
+            std::clamp(adv.iridescenceStrength, 0.0f, 1.0f),
+            std::clamp(adv.triplanarScale, 0.05f, 8.0f));
+        const uint32_t r8 = static_cast<uint32_t>(std::clamp(adv.fxColor.r, 0.0f, 1.0f) * 255.0f + 0.5f) & 0xFFu;
+        const uint32_t g8 = static_cast<uint32_t>(std::clamp(adv.fxColor.g, 0.0f, 1.0f) * 255.0f + 0.5f) & 0xFFu;
+        const uint32_t b8 = static_cast<uint32_t>(std::clamp(adv.fxColor.b, 0.0f, 1.0f) * 255.0f + 0.5f) & 0xFFu;
+        // Byte 3 = 0x3F guarantees finite normal IEEE-754 float in [0.5, 2.0) across all 24-bit RGB combinations (0 NaN/denormal risk)
+        const uint32_t packedRgb = r8 | (g8 << 8u) | (b8 << 16u) | (0x3Fu << 24u);
+        float packedRgbFloat = 0.0f;
+        std::memcpy(&packedRgbFloat, &packedRgb, sizeof(float));
+        const float zParam = (adv.specialFxMode != SpecialFxMode::None) ? adv.fxParam2 : adv.pomScale;
+        inst.specialFxParams = glm::vec4(adv.fxParam0, adv.fxParam1, zParam, packedRgbFloat);
     };
 
     auto appendBuckets = [&](const std::vector<std::vector<const GameObject*>>& buckets, std::vector<DrawBatch>& outBatches, bool splitSubMeshes) {
@@ -4233,6 +4381,7 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                         inst.pbrParams    = glm::vec4(sub.metallic, sub.roughness, o->emissive, static_cast<float>(o->id));
                         // [OLD CODE] inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
                         inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, packNormalAndSkin(o, mat.normalTexIndex), packMaterialFlags(o, mat));
+                        packAdvParams(o, inst);
                         frameInstanceScratch.push_back(inst);
                         ++added;
                     }
@@ -4266,6 +4415,7 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
                     inst.pbrParams    = glm::vec4(o->metallic, o->roughness, o->emissive, static_cast<float>(o->id));
                     // [OLD CODE] inst.materialData = glm::uvec4(o->materialID, mat.albedoTexIndex, mat.normalTexIndex, packMaterialFlags(o, mat));
                     inst.materialData = glm::uvec4(useMatId, mat.albedoTexIndex, packNormalAndSkin(o, mat.normalTexIndex), packMaterialFlags(o, mat));
+                    packAdvParams(o, inst);
                     frameInstanceScratch.push_back(inst);
                     ++added;
                 }

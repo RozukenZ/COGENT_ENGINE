@@ -308,7 +308,9 @@ float computeLocalShadow(uint lightIndex, vec3 worldPos, vec3 N, vec3 L) {
 }
 
 void main() {
-    vec3 WorldPos = texture(samplerPosition, inUV).rgb;
+    vec4 posSample = texture(samplerPosition, inUV);
+    vec3 WorldPos = posSample.rgb;
+    float posAdvW = posSample.a; // [FIX-56] Exact FP16 packed ClearCoat(4b) | CharlieSheen(3b) | Iridescence(3b)
     vec3 Normal = texture(samplerNormal, inUV).rgb;
     vec3 Albedo = texture(samplerAlbedo, inUV).rgb;
     vec4 Material = texture(samplerMaterial, inUV);
@@ -587,6 +589,65 @@ void main() {
     vec3 emissive = Albedo * emissiveStrength;
     
     vec3 color = ambient + Lo + emissive;
+
+    // =========================================================================
+    // [FIX-56] PER-MATERIAL ADVANCED PBR (Disney Clear Coat, Charlie Sheen, Thin-Film Iridescence)
+    // Zero-cost when advCode == 0 (standard materials); exact FP16 unpacking from GBuffer Position.w!
+    // =========================================================================
+    uint advCode = (posAdvW > 1.5) ? uint(posAdvW - 1.0 + 0.5) : 0u;
+    if (advCode != 0u) {
+        float matClearCoat = float(advCode & 0xFu) / 15.0;
+        float matSheen     = float((advCode >> 4u) & 0x7u) / 7.0;
+        float matIrid      = float((advCode >> 7u) & 0x7u) / 7.0;
+        float advNdotV     = max(dot(N, V), 0.001);
+        float advNdotH     = max(dot(N, H), 0.0);
+        float advDirVis    = (ubo.lightIntensity > 0.0001)
+            ? min(computeCSMShadow(WorldPos, N, L, viewDepth), mix(1.0, texture(samplerSSS, inUV).r, 0.15))
+            : 1.0;
+
+        // 1. Per-Material Disney Clear Coat (Burley SIGGRAPH 2012/2015)
+        if (matClearCoat > 0.01) {
+            float ccRough = 0.06;
+            float ccD     = DistributionGGX(N, H, ccRough);
+            float ccG     = GeometrySmith(N, V, L, ccRough);
+            vec3  ccF     = fresnelSchlick(max(dot(H, V), 0.0), vec3(0.04));
+            float ccDen   = 4.0 * advNdotV * max(NdotL, 0.001) + 0.0001;
+            vec3  ccSpec  = min((ccD * ccG * ccF) / ccDen, vec3(32.0));
+            vec3  ccFView = fresnelSchlick(advNdotV, vec3(0.04));
+            float baseAtt = 1.0 - clamp(0.25 * matClearCoat * ccFView.r, 0.0, 0.35);
+            vec3  ccDir   = (ubo.lightIntensity > 0.0001) ? (ccSpec * radiance * NdotL * advDirVis * matClearCoat) : vec3(0.0);
+            vec3  ccIBL   = ccFView * finalEnvRefl * matClearCoat * 0.55 * ao * ssao;
+            color = color * baseAtt + ccDir + ccIBL;
+        }
+
+        // 2. Charlie Sheen Cloth / Velvet BRDF (Estevez & Kulla, SIGGRAPH 2017)
+        if (matSheen > 0.01) {
+            float sRough = clamp(max(roughness, 0.25), 0.12, 1.0);
+            float invA   = 1.0 / (sRough * sRough);
+            float sin2h  = max(1.0 - advNdotH * advNdotH, 0.0078125);
+            float D_charlie = (2.0 + invA) * pow(sin2h, invA * 0.5) / (2.0 * PI);
+            float V_ashikhmin = 1.0 / max(4.0 * (NdotL + advNdotV - NdotL * advNdotV), 0.001);
+            float sheenBRDF = min(D_charlie * V_ashikhmin, 16.0);
+            vec3  sheenTint = mix(vec3(1.0), Albedo + vec3(0.35), 0.45);
+            vec3  sheenDir  = (ubo.lightIntensity > 0.0001) ? (sheenTint * sheenBRDF * radiance * NdotL * advDirVis * matSheen * 0.65) : vec3(0.0);
+            vec3  sheenRim  = sheenTint * pow(1.0 - advNdotV, 2.5) * skyFill * matSheen * 0.55 * ao * ssao;
+            color += sheenDir + sheenRim;
+        }
+
+        // 3. Thin-Film Iridescence (Belcour & Barla, SIGGRAPH 2017 — Optical Path Difference RGB phase)
+        if (matIrid > 0.01) {
+            float filmIOR = 1.38;
+            float sin2t1  = max(1.0 - advNdotV * advNdotV, 0.0);
+            float cosTheta2 = sqrt(max(1.0 - sin2t1 / (filmIOR * filmIOR), 0.01));
+            // OPD mapped to spectral RGB wavelengths (R=650nm, G=510nm, B=475nm)
+            float opd = 2.0 * filmIOR * 440.0 * cosTheta2;
+            vec3 phase = (2.0 * PI * opd) / vec3(650.0, 510.0, 475.0);
+            vec3 iridShift = 0.5 + 0.5 * cos(phase);
+            float iridFres = pow(1.0 - advNdotV, 2.2) * 0.75 + 0.25;
+            vec3 iridSpec  = iridShift * (specular * radiance * NdotL * advDirVis + finalEnvRefl * 0.45) * matIrid * iridFres;
+            color += iridSpec;
+        }
+    }
 
     // =========================================================================
     // [FIX-46 / FIX-52] GLOBAL UNIVERSAL SCENE SHADER & LOOKDEV STUDIO (6 Models + Outline)

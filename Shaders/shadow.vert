@@ -13,6 +13,8 @@ struct GPUInstanceData {
     vec4  color;
     vec4  pbrParams;
     uvec4 materialData;
+    vec4  advPbrParams;    // [FIX-56] 208-byte std430 stride parity
+    vec4  specialFxParams; // [FIX-56]
 };
 
 // Bound from CogentEngine's shared Instance/Material descriptor set (binding 1 = InstanceSSBO, binding 2 = BonePaletteSSBO)
