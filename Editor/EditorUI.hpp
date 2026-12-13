@@ -32,6 +32,7 @@
 #include "UI/AIPanel.hpp"
 #include "UI/NAIPanel.hpp"
 #include "UI/SkeletonImportDock.hpp"
+#include "UI/AvatarMappingScene.hpp"
 #include "UI/AeroWaterDock.hpp"
 #include "UI/NavMeshDock.hpp"
 #include "UI/AnimStateMachineScene.hpp"
@@ -199,13 +200,17 @@ public:
             }
         }
     }
-    // [FIX-49] Dedicated Isolated 3D Model Preview Texture & Request Builder
+    // [FIX-49 / FIX-50] Dedicated Isolated 3D Model Preview Texture & Request Builder
+    // When Avatar & T-Pose tab is active, locks strictly to T-Pose Calibration Pose (0 animation clips!)
     VkDescriptorSet modelPreviewTexture = VK_NULL_HANDLE;
     Cogent::Renderer::ModelPreviewRequest BuildModelPreviewRequest(
         const std::vector<GameObject>& gameObjects,
         int selectedIndex,
         const std::vector<Model>& meshes) const
     {
+        if (avatarMappingScene.IsVisibleLastFrame()) {
+            return avatarMappingScene.BuildLockedTPosePreviewRequest(gameObjects, selectedIndex, meshes);
+        }
         return skeletonImportDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
     }
 
@@ -392,6 +397,7 @@ private:
     Cogent::Editor::UI::AIPanel aiPanel;
     Cogent::Editor::UI::NAIPanel naiPanel;
     Cogent::Editor::UI::SkeletonImportDock skeletonImportDock;
+    Cogent::Editor::UI::AvatarMappingScene avatarMappingScene; // [FIX-50] Unity-Style Avatar Mapping & Locked T-Pose Scene
     Cogent::Editor::UI::AeroWaterDock aeroWaterDock;
     Cogent::Editor::UI::NavMeshDock navMeshDock;
     Cogent::Editor::UI::AnimStateMachineScene animStateMachineScene;

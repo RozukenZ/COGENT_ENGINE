@@ -1767,6 +1767,87 @@ void CogentEngine::runAnimationPhase7SelfTest() {
             importNoAutoPlay ? "OK" : "FAIL",
             editModeErr, postStopErr);
         LOG_INFO(std::string(f48Buf));
+
+        // [FIX-50] Targeted Unity-Style Universal Avatar Mapping & Locked T-Pose Calibration Self-Test:
+        // 1) Universal Auto-Map on Standard Humanoid (23 bones), Custom Suffix Rig, AND 100% Anonymous Topology Rig (Bone_00..Bone_18)!
+        // 2) Enforce T-Pose on a 45-degree A-Pose character -> final arm elevation error < 1.0 deg!
+        // 3) EvaluateAvatarCalibrationPose produces finite skin matrices (0 NaN)!
+        {
+            // Test A: Standard procedural Humanoid rig
+            SkeletonRootComponent stdSkel{};
+            stdSkel.enabled = true;
+            stdSkel.archetype = RigArchetype::Humanoid;
+            SkeletonSystem::BuildBoneHierarchy(stdSkel);
+            SkeletonSystem::AutoMapHumanoidAvatar(stdSkel);
+            int stdReq = 0, stdTot = 0;
+            bool stdOk = SkeletonSystem::ValidateHumanoidAvatar(stdSkel, &stdReq, &stdTot);
+
+            // Test B: 100% Anonymous 45-degree A-Pose Rig (Bone_00..Bone_18 — ZERO anatomical names, pure topology!)
+            GameObject anonActor{};
+            anonActor.name = "Universal_APose_Anon";
+            anonActor.skeleton.enabled = true;
+            anonActor.skeleton.heightMeters = 1.80f;
+            auto addAnonBone = [&](int idx, int parent, const glm::vec3& wp) {
+                SkeletonBoneRuntime b{};
+                b.name               = "Bone_" + std::to_string(idx);
+                b.parentBoneIndex    = parent;
+                b.localRestPos       = wp;
+                b.worldPos           = wp;
+                b.bindWorldMatrix    = glm::translate(glm::mat4(1.0f), wp);
+                b.inverseBindMatrix  = glm::inverse(b.bindWorldMatrix);
+                b.currentLocalMatrix = b.bindWorldMatrix;
+                anonActor.skeleton.bones.push_back(std::move(b));
+            };
+            addAnonBone( 0, -1, {  0.00f, 0.0f, 0.95f }); // Hips
+            addAnonBone( 1,  0, {  0.00f, 0.0f, 1.15f }); // Spine
+            addAnonBone( 2,  1, {  0.00f, 0.0f, 1.38f }); // Chest
+            addAnonBone( 3,  2, {  0.00f, 0.0f, 1.54f }); // Neck
+            addAnonBone( 4,  3, {  0.00f, 0.0f, 1.72f }); // Head
+            // 45-degree A-Pose Left Arm (angled downward at -45 deg!)
+            addAnonBone( 5,  2, { -0.18f, 0.0f, 1.42f }); // L_UpperArm
+            addAnonBone( 6,  5, { -0.39f, 0.0f, 1.21f }); // L_LowerArm (-45 deg!)
+            addAnonBone( 7,  6, { -0.57f, 0.0f, 1.03f }); // L_Hand (-45 deg!)
+            // 45-degree A-Pose Right Arm (angled downward at -45 deg!)
+            addAnonBone( 8,  2, {  0.18f, 0.0f, 1.42f }); // R_UpperArm
+            addAnonBone( 9,  8, {  0.39f, 0.0f, 1.21f }); // R_LowerArm (-45 deg!)
+            addAnonBone(10,  9, {  0.57f, 0.0f, 1.03f }); // R_Hand (-45 deg!)
+            // Left Leg
+            addAnonBone(11,  0, { -0.11f, 0.0f, 0.88f }); // L_UpperLeg
+            addAnonBone(12, 11, { -0.11f, 0.0f, 0.46f }); // L_LowerLeg
+            addAnonBone(13, 12, { -0.11f, 0.0f, 0.06f }); // L_Foot
+            // Right Leg
+            addAnonBone(14,  0, {  0.11f, 0.0f, 0.88f }); // R_UpperLeg
+            addAnonBone(15, 14, {  0.11f, 0.0f, 0.46f }); // R_LowerLeg
+            addAnonBone(16, 15, {  0.11f, 0.0f, 0.06f }); // R_Foot
+
+            SkeletonSystem::AutoMapHumanoidAvatar(anonActor.skeleton);
+            int anonReq = 0, anonTot = 0;
+            bool anonOk = SkeletonSystem::ValidateHumanoidAvatar(anonActor.skeleton, &anonReq, &anonTot);
+
+            float tposeErrDeg = 999.0f;
+            bool enforceOk = SkeletonSystem::EnforceTPose(anonActor.skeleton, &tposeErrDeg);
+
+            std::vector<glm::mat4> calibSkin;
+            std::vector<glm::vec3> calibPos;
+            SkeletonSystem::EvaluateAvatarCalibrationPose(anonActor, false, calibSkin, calibPos);
+            int calibNaN = 0;
+            for (const auto& sm : calibSkin) {
+                for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+                    if (!std::isfinite(sm[c][r])) ++calibNaN;
+                }
+            }
+
+            // Test C: Retarget animation clip directly onto the 100% Anonymous Topology Rig using Avatar Mapping!
+            BoneRetargetStats anonRetStats{};
+            int anonMatched = SkeletonSystem::EvaluateBoneClip(anonActor, mixamoClip, 0.5f, true, 1.0f, &anonRetStats);
+
+            bool f50Pass = (stdOk && anonOk && enforceOk && tposeErrDeg < 1.0f && calibNaN == 0 && anonMatched >= 8);
+            char f50Buf[256];
+            snprintf(f50Buf, sizeof(f50Buf),
+                "[TEST-ANIM] FIX-50 AVATAR-TPOSE %s: StdReq=%d/15 | AnonTopoReq=%d/15 | EnforceTPoseErr=%.3fdeg | AnonRetarget=%d | CalibNaN=%d",
+                f50Pass ? "PASS" : "FAIL", stdReq, anonReq, tposeErrDeg, anonMatched, calibNaN);
+            LOG_INFO(std::string(f50Buf));
+        }
     }
 
     animationController.getActiveClip() = std::move(reloaded);

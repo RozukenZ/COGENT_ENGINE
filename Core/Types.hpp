@@ -47,6 +47,7 @@ enum class ProjectMode {
 #define GLM_ENABLE_EXPERIMENTAL // Required for gtx/hash
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp> // [FIX] Required for glm::value_ptr
 #include <glm/gtx/hash.hpp> // Automatically handles hash for vec2, vec3, etc.
 
@@ -412,6 +413,128 @@ struct SkeletonBoneRuntime {
     bool           physInitialized   = false;
 };
 
+// [FIX-50] Universal 55-Slot Humanoid Avatar Configuration (Unity-Style Global Standard — Zero Game-Specific Hardcoding!)
+enum class HumanoidBoneSlot : int {
+    // Body (0..21) — 15 Required + 7 Optional
+    Hips = 0,
+    Spine,
+    Chest,           // Optional
+    UpperChest,      // Optional
+    Neck,            // Optional
+    Head,
+    LeftShoulder,    // Optional
+    LeftUpperArm,
+    LeftLowerArm,
+    LeftHand,
+    RightShoulder,   // Optional
+    RightUpperArm,
+    RightLowerArm,
+    RightHand,
+    LeftUpperLeg,
+    LeftLowerLeg,
+    LeftFoot,
+    LeftToes,        // Optional
+    RightUpperLeg,
+    RightLowerLeg,
+    RightFoot,
+    RightToes,       // Optional
+    // Head Extras (22..24) — Optional
+    Jaw,
+    LeftEye,
+    RightEye,
+    // Left Hand Fingers (25..39) — Optional
+    LeftThumbProximal,  LeftThumbIntermediate,  LeftThumbDistal,
+    LeftIndexProximal,  LeftIndexIntermediate,  LeftIndexDistal,
+    LeftMiddleProximal, LeftMiddleIntermediate, LeftMiddleDistal,
+    LeftRingProximal,   LeftRingIntermediate,   LeftRingDistal,
+    LeftLittleProximal, LeftLittleIntermediate, LeftLittleDistal,
+    // Right Hand Fingers (40..54) — Optional
+    RightThumbProximal,  RightThumbIntermediate,  RightThumbDistal,
+    RightIndexProximal,  RightIndexIntermediate,  RightIndexDistal,
+    RightMiddleProximal, RightMiddleIntermediate, RightMiddleDistal,
+    RightRingProximal,   RightRingIntermediate,   RightRingDistal,
+    RightLittleProximal, RightLittleIntermediate, RightLittleDistal,
+    Count
+};
+
+constexpr int kHumanoidSlotCount = static_cast<int>(HumanoidBoneSlot::Count);
+
+inline bool IsRequiredHumanoidSlot(HumanoidBoneSlot slot) {
+    switch (slot) {
+        case HumanoidBoneSlot::Hips:
+        case HumanoidBoneSlot::Spine:
+        case HumanoidBoneSlot::Head:
+        case HumanoidBoneSlot::LeftUpperArm:
+        case HumanoidBoneSlot::LeftLowerArm:
+        case HumanoidBoneSlot::LeftHand:
+        case HumanoidBoneSlot::RightUpperArm:
+        case HumanoidBoneSlot::RightLowerArm:
+        case HumanoidBoneSlot::RightHand:
+        case HumanoidBoneSlot::LeftUpperLeg:
+        case HumanoidBoneSlot::LeftLowerLeg:
+        case HumanoidBoneSlot::LeftFoot:
+        case HumanoidBoneSlot::RightUpperLeg:
+        case HumanoidBoneSlot::RightLowerLeg:
+        case HumanoidBoneSlot::RightFoot:
+            return true;
+        default:
+            return false;
+    }
+}
+
+inline const char* HumanoidSlotName(HumanoidBoneSlot slot) {
+    static const char* kNames[kHumanoidSlotCount] = {
+        "Hips", "Spine", "Chest", "Upper Chest", "Neck", "Head",
+        "Left Shoulder", "Left Upper Arm", "Left Lower Arm", "Left Hand",
+        "Right Shoulder", "Right Upper Arm", "Right Lower Arm", "Right Hand",
+        "Left Upper Leg", "Left Lower Leg", "Left Foot", "Left Toes",
+        "Right Upper Leg", "Right Lower Leg", "Right Foot", "Right Toes",
+        "Jaw", "Left Eye", "Right Eye",
+        "L Thumb Proximal", "L Thumb Interm.", "L Thumb Distal",
+        "L Index Proximal", "L Index Interm.", "L Index Distal",
+        "L Middle Proximal", "L Middle Interm.", "L Middle Distal",
+        "L Ring Proximal", "L Ring Interm.", "L Ring Distal",
+        "L Little Proximal", "L Little Interm.", "L Little Distal",
+        "R Thumb Proximal", "R Thumb Interm.", "R Thumb Distal",
+        "R Index Proximal", "R Index Interm.", "R Index Distal",
+        "R Middle Proximal", "R Middle Interm.", "R Middle Distal",
+        "R Ring Proximal", "R Ring Interm.", "R Ring Distal",
+        "R Little Proximal", "R Little Interm.", "R Little Distal"
+    };
+    int idx = static_cast<int>(slot);
+    return (idx >= 0 && idx < kHumanoidSlotCount) ? kNames[idx] : "Unknown";
+}
+
+// 0=Body, 1=Head, 2=Left Hand, 3=Right Hand
+inline int HumanoidSlotViewSection(HumanoidBoneSlot slot) {
+    int idx = static_cast<int>(slot);
+    if (idx <= static_cast<int>(HumanoidBoneSlot::RightToes)) return 0;
+    if (idx <= static_cast<int>(HumanoidBoneSlot::RightEye))  return 1;
+    if (idx <= static_cast<int>(HumanoidBoneSlot::LeftLittleDistal)) return 2;
+    return 3;
+}
+
+struct HumanoidAvatarConfig {
+    bool configured = false;
+    bool tposeEnforced = false;
+    std::array<int, kHumanoidSlotCount>       boneIndices{};
+    std::array<glm::vec3, kHumanoidSlotCount> tposeEulerOffsetsDeg{};
+    std::array<glm::quat, kHumanoidSlotCount> tposeCorrectionQuat{};
+
+    // Muscles & Settings interactive test sliders (-1..+1)
+    float muscleSpineFrontBack = 0.0f;
+    float muscleHeadNodTurn    = 0.0f;
+    float muscleArmsDownUp     = 0.0f;
+    float muscleLegsOpenClose  = 0.0f;
+    float muscleFingersCurl    = 0.0f;
+
+    HumanoidAvatarConfig() {
+        boneIndices.fill(-1);
+        tposeEulerOffsetsDeg.fill(glm::vec3(0.0f));
+        tposeCorrectionQuat.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    }
+};
+
 struct SkeletonRootComponent {
     bool              enabled          = false;
     RigArchetype      archetype        = RigArchetype::Humanoid;
@@ -434,6 +557,7 @@ struct SkeletonRootComponent {
     float             physAccumSec          = 0.0f;  // [FIX-44] Fixed-step 120Hz accumulator
     std::vector<SkeletonBoneRuntime> bones;
     std::vector<glm::mat4>           skinMatrices;   // [FIX-41] GPU LBS palette (currentLocalMatrix * inverseBindMatrix)
+    HumanoidAvatarConfig             humanoidAvatar; // [FIX-50] Universal Unity-Style Avatar Mapping & T-Pose Calibration
 };
 
 struct FootContactComponent {

@@ -1,120 +1,77 @@
-[2026-12-13 10:00:33] [INFO] COGENT ENGINE STARTED
-[2026-12-13 10:00:33] [INFO] Bootstrapping System...
-[2026-12-13 10:00:33] [INFO] Bootstrapping System...
-[2026-12-13 10:00:33] [INFO] Creating CogentEngine instance...
-[2026-12-13 10:00:33] [INFO] GraphicsDevice constructor called.
-[2026-12-13 10:00:33] [INFO] Calling vkCreateInstance...
-[2026-12-13 10:00:33] [INFO] vkCreateInstance returned successfully.
-[2026-12-13 10:00:33] [INFO] Vulkan Instance Created.
-[2026-12-13 10:00:33] [INFO] CogentEngine constructor executed.
-[2026-12-13 10:00:33] [INFO] CogentEngine instance created. Running app...
-[2026-12-13 10:00:33] [INFO] Job System Initialized
-[2026-12-13 10:00:33] [INFO] Checking GPU: Intel(R) UHD Graphics
-[2026-12-13 10:00:33] [INFO]   - Suitable!
-[2026-12-13 10:00:33] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
-[2026-12-13 10:00:33] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
-[2026-12-13 10:00:33] [INFO]   - Suitable!
-[2026-12-13 10:00:33] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
-[2026-12-13 10:00:33] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU | Type=Discrete | HW_RayQuery=Capable
-[2026-12-13 10:00:34] [INFO] Initializing G-Buffer...
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 17694720
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1920x1061
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 8847360
-[2026-12-13 10:00:34] [INFO] ResourceManager initialized.
-[2026-12-13 10:00:34] [INFO] Creating Procedural 1x1 Pure White Default Texture (Zero External File / Zero Watermark)...
-[2026-12-13 10:00:34] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
-[2026-12-13 10:00:34] [INFO] Building Graphics Pipeline...
-[2026-12-13 10:00:34] [INFO] Generating Primitive Meshes...
-[2026-12-13 10:00:34] [INFO] Phase C Universal RT ReflectionPass initialized (960x531 Half-Res Hybrid SSR->Compute LBVH + Temporal Denoiser | HW_RayQuery=Capable).
-[2026-12-13 10:00:34] [INFO] Resources Initialized Successfully!
-[2026-12-13 10:00:34] [INFO] Initializing ImGui Editor UI...
-[2026-12-13 10:00:34] [INFO] [TEST-UI] Automated UI Stress Test Protocol ARMED (v0.5.0-alpha — 6 Modes, 13 Ref Templates, Multi-Res)
-[2026-12-13 10:00:34] [INFO] ModelPreviewPass [FIX-49]: Initialized isolated 768x768 offscreen Vulkan Studio stage (3-Point Lit + GPU LBS).
-[2026-12-13 10:00:34] [INFO] Initializing Ray Tracer...
-[2026-12-13 10:00:34] [INFO] Spawning Demo Scene...
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: 3
-[2026-12-13 10:00:34] [INFO] Spawned Object: Plane 0
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: 0
-[2026-12-13 10:00:34] [INFO] Spawned Object: Cube 1
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-13 10:00:34] [INFO] Spawned Object: Sphere 2
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-13 10:00:34] [INFO] Spawned Object: Sphere 3
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-13 10:00:34] [INFO] Spawned Object: Sphere 4
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: 1
-[2026-12-13 10:00:34] [INFO] Spawned Object: Sphere 5
-[2026-12-13 10:00:34] [INFO] Attempting to Spawn Object with MeshID: -1
-[2026-12-13 10:00:34] [INFO] Spawned Object: Empty Actor 6
-[2026-12-13 10:00:34] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
-[2026-12-13 10:00:34] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
-[2026-12-13 10:00:34] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 5 Mixing Buses, 4 Event Cues).
-[2026-12-13 10:00:34] [INFO] GPU VFX System initialized (Vulkan Compute + Dual Additive/AlphaBlend Depth-Tested Billboards, capacity: 65536 particles, 5.24 MB VRAM).
-[2026-12-13 10:00:34] [INFO] Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: 192.168.100.43).
-[2026-12-13 10:00:34] [INFO] [TEST-UI] FIX-45 HIERARCHY-SUBMESH PASS: SubMeshVis=OK | MatOverride=OK | DrawBatchSkip=OK (GBuf=1->2 Shad=1) | BoneSocketSync=OK
-[2026-12-13 10:00:34] [INFO] [TEST-UI] FIX-46 SHADER-STUDIO PASS: PushConst=128B | Presets=7/7 | CShaderRoundTrip=OK
-[2026-12-13 10:00:34] [INFO] [TEST-UI] FIX-49 ISOLATED-PREVIEW PASS: Offscreen=768x768 | ImGuiTex=OK | ClosedActive=0 | OpenSingleActor=1 | MainCamUntouched=OK
-[2026-12-13 10:00:34] [INFO] --- DIAGNOSTIC CHECK ---
-[2026-12-13 10:00:34] [INFO] --- ALL SYSTEMS GO ---
-[2026-12-13 10:00:34] [INFO] [TEST-UI] Stage 1/7: 1280x720 Workspace=Scene (Core Panels + Stacked Toasts)
-[2026-12-13 10:00:34] [INFO] ReflectionPass [FIX-27]: Synced Triangle BLAS for 7 meshes (2630 triangles, 1755 BLAS nodes).
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:34] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:34] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:34] [INFO] [TEST-UI] Stage 2/7: Workspace=World (Terrain/Wind/Water + Dock #10 AeroWater + CommandPalette)
-[2026-12-13 10:00:35] [INFO] [TEST-UI] FIX-43 Character Studio Tab 4 'Aero & Water Physics' embedded render ACTIVE
-[2026-12-13 10:00:35] [INFO] [TEST-UI] Stage 3/7: 1600x900 Workspace=Rig & Anim (Dock #9 SkeletonImport + Scene #12 ASM + Scene #13 Sync)
-[2026-12-13 10:00:35] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-13 10:00:35] [INFO] GBuffer: Image created. MemReqs Size: 13107200
-[2026-12-13 10:00:35] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-13 10:00:35] [INFO] GBuffer: Image created. MemReqs Size: 13107200
-[2026-12-13 10:00:35] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-13 10:00:35] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-13 10:00:35] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-13 10:00:35] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-13 10:00:35] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-13 10:00:35] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-13 10:00:35] [INFO] GBuffer: Creating Attachment with size 1600x900
-[2026-12-13 10:00:35] [INFO] GBuffer: Image created. MemReqs Size: 6553600
-[2026-12-13 10:00:36] [INFO] [TEST-UI] Stage 4/7: Workspace=Blueprint & Code (NodeGraphPanel BP + BT Live Debugger + Minimap)
-[2026-12-13 10:00:36] [INFO] [TEST-UI] Stage 5/7: Workspace=AI & ML (Dock #11 NavMesh + Scene #13 Sync + NAI Pure ML Studio)
-[2026-12-13 10:00:37] [INFO] [TEST-UI] Stage 6/7: Workspace=Audio & VFX (4-Bus Mixer + Timeline + VFX Studio + Build Modal)
-[2026-12-13 10:00:37] [INFO] [TEST-UI] FIX-46 Shader & LookDev Studio live render ACTIVE (HSR Anime Cel + Edge Outline)
-[2026-12-13 10:00:38] [INFO] [TEST-UI] Stage 7/7: Rapid Resize 1600x900->1280x720 + Engine Settings Modal + Scene #13 Sync (WorkSize=1600x875)
-[2026-12-13 10:00:38] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:38] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-13 10:00:38] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:38] [INFO] GBuffer: Image created. MemReqs Size: 7864320
-[2026-12-13 10:00:38] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:38] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:38] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:38] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:38] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:38] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:38] [INFO] GBuffer: Creating Attachment with size 1280x720
-[2026-12-13 10:00:38] [INFO] GBuffer: Image created. MemReqs Size: 3932160
-[2026-12-13 10:00:38] [INFO] [TEST-UI] SUMMARY PASS | Frames=641 | AvgFPS=326.7 | MinFPS=13.0 | Workspaces=6/6 | DocksScenes=5/5 | Modals=OK | Version=v0.5.0-alpha
-[2026-12-13 10:00:38] [INFO] Cleaning up resources...
-[2026-12-13 10:00:38] [INFO] miniaudio Audio Engine shutdown cleanly.
-[2026-12-13 10:00:38] [INFO] Luau VM shutdown cleanly.
-[2026-12-13 10:00:38] [INFO] Jolt Physics shutdown cleanly.
-[2026-12-13 10:00:38] [INFO] Real-Time Collaboration shutdown cleanly.
-[2026-12-13 10:00:39] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY
+[2026-12-13 10:15:12] [INFO] COGENT ENGINE STARTED
+[2026-12-13 10:15:12] [INFO] Bootstrapping System...
+[2026-12-13 10:15:12] [INFO] Bootstrapping System...
+[2026-12-13 10:15:12] [INFO] Creating CogentEngine instance...
+[2026-12-13 10:15:12] [INFO] GraphicsDevice constructor called.
+[2026-12-13 10:15:12] [INFO] Calling vkCreateInstance...
+[2026-12-13 10:15:13] [INFO] vkCreateInstance returned successfully.
+[2026-12-13 10:15:13] [INFO] Vulkan Instance Created.
+[2026-12-13 10:15:13] [INFO] CogentEngine constructor executed.
+[2026-12-13 10:15:13] [INFO] CogentEngine instance created. Running app...
+[2026-12-13 10:15:13] [INFO] Job System Initialized
+[2026-12-13 10:15:13] [INFO] Checking GPU: Intel(R) UHD Graphics
+[2026-12-13 10:15:13] [INFO]   - Suitable!
+[2026-12-13 10:15:13] [INFO] Found GPU: Intel(R) UHD Graphics (Score: 16384)
+[2026-12-13 10:15:13] [INFO] Checking GPU: NVIDIA GeForce RTX 3050 Laptop GPU
+[2026-12-13 10:15:13] [INFO]   - Suitable!
+[2026-12-13 10:15:13] [INFO] Found GPU: NVIDIA GeForce RTX 3050 Laptop GPU (Score: 33768)
+[2026-12-13 10:15:13] [INFO] RHI: Selected Best GPU: NVIDIA GeForce RTX 3050 Laptop GPU | Type=Discrete | HW_RayQuery=Capable
+[2026-12-13 10:15:13] [INFO] Initializing G-Buffer...
+[2026-12-13 10:15:13] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-13 10:15:13] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-13 10:15:13] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-13 10:15:13] [INFO] GBuffer: Image created. MemReqs Size: 17694720
+[2026-12-13 10:15:13] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-13 10:15:13] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-13 10:15:13] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-13 10:15:13] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-13 10:15:13] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-13 10:15:13] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-13 10:15:13] [INFO] GBuffer: Creating Attachment with size 1920x1061
+[2026-12-13 10:15:13] [INFO] GBuffer: Image created. MemReqs Size: 8847360
+[2026-12-13 10:15:13] [INFO] ResourceManager initialized.
+[2026-12-13 10:15:13] [INFO] Creating Procedural 1x1 Pure White Default Texture (Zero External File / Zero Watermark)...
+[2026-12-13 10:15:13] [INFO] AssetRegistry initialized (Bindless slots: 64, Default Material ID: 0).
+[2026-12-13 10:15:13] [INFO] Building Graphics Pipeline...
+[2026-12-13 10:15:13] [INFO] Generating Primitive Meshes...
+[2026-12-13 10:15:13] [INFO] Phase C Universal RT ReflectionPass initialized (960x531 Half-Res Hybrid SSR->Compute LBVH + Temporal Denoiser | HW_RayQuery=Capable).
+[2026-12-13 10:15:13] [INFO] Resources Initialized Successfully!
+[2026-12-13 10:15:13] [INFO] Initializing ImGui Editor UI...
+[2026-12-13 10:15:13] [INFO] ModelPreviewPass [FIX-49]: Initialized isolated 768x768 offscreen Vulkan Studio stage (3-Point Lit + GPU LBS).
+[2026-12-13 10:15:13] [INFO] Initializing Ray Tracer...
+[2026-12-13 10:15:13] [INFO] Spawning Demo Scene...
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: 3
+[2026-12-13 10:15:13] [INFO] Spawned Object: Plane 0
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: 0
+[2026-12-13 10:15:13] [INFO] Spawned Object: Cube 1
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-13 10:15:13] [INFO] Spawned Object: Sphere 2
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-13 10:15:13] [INFO] Spawned Object: Sphere 3
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-13 10:15:13] [INFO] Spawned Object: Sphere 4
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: 1
+[2026-12-13 10:15:13] [INFO] Spawned Object: Sphere 5
+[2026-12-13 10:15:13] [INFO] Attempting to Spawn Object with MeshID: -1
+[2026-12-13 10:15:13] [INFO] Spawned Object: Empty Actor 6
+[2026-12-13 10:15:13] [INFO] Jolt Physics v5.2.0 initialized (11 worker threads, max 8192 bodies).
+[2026-12-13 10:15:13] [INFO] Luau Sandboxed Bytecode VM initialized (O2 compiler + Engine API bindings).
+[2026-12-13 10:15:13] [INFO] miniaudio 3D Spatial Audio Engine initialized (WASAPI, 48000 Hz, 5 Mixing Buses, 4 Event Cues).
+[2026-12-13 10:15:13] [INFO] GPU VFX System initialized (Vulkan Compute + Dual Additive/AlphaBlend Depth-Tested Billboards, capacity: 65536 particles, 5.24 MB VRAM).
+[2026-12-13 10:15:13] [INFO] Real-Time Collaboration initialized (LAN P2P + Internet Relay Server, Local IP: 192.168.100.43).
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] ROUNDTRIP & CURVE PASS: 4 Tracks (Step/Linear/EaseInOut/CubicBezier) | Trim+SubClip=PASS at Animations/_test_anim.canim
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] BT FIX-40 PASS: DefaultEntryIdle=OK | IdleZeroPulse=OK | CondFailNoPulse=OK | CondPassPulse=OK | FiniteStop=OK
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] SKELETAL FIX-42 PASS: SlerpErr=0.00000 | MixamoToHSR=9/9 | LockRootXY=OK | Retarget45Err=0.00000 | ResetTPose=OK
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] FIX-47 DEFORM-GUARD PASS: CMeshV4=OK (MaxErr=0.000000) | CmHipZ=1.000m | ArmStretchErr=0.000000 | NaN=0
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] FIX-48 EDIT-ISOLATION PASS: DefaultOff=OK | ImportNoAutoPlay=OK | EditBindErr=0.000000 | ExitResetErr=0.000000
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] FIX-50 AVATAR-TPOSE PASS: StdReq=15/15 | AnonTopoReq=15/15 | EnforceTPoseErr=0.000deg | AnonRetarget=8 | CalibNaN=0
+[2026-12-13 10:15:13] [INFO] --- DIAGNOSTIC CHECK ---
+[2026-12-13 10:15:13] [INFO] --- ALL SYSTEMS GO ---
+[2026-12-13 10:15:13] [INFO] [TEST-ANIM] LIVE PLAY PASS: Time=0.82s | CubeZ=2.322 | CamFOV=45.0 | Tracks=4
+[2026-12-13 10:15:13] [INFO] ReflectionPass [FIX-27]: Synced Triangle BLAS for 7 meshes (2630 triangles, 1755 BLAS nodes).
+[2026-12-13 10:15:15] [INFO] Cleaning up resources...
+[2026-12-13 10:15:15] [INFO] miniaudio Audio Engine shutdown cleanly.
+[2026-12-13 10:15:15] [INFO] Luau VM shutdown cleanly.
+[2026-12-13 10:15:15] [INFO] Jolt Physics shutdown cleanly.
+[2026-12-13 10:15:15] [INFO] Real-Time Collaboration shutdown cleanly.
+[2026-12-13 10:15:15] [INFO] COGENT ENGINE SHUTDOWN GRACEFULLY

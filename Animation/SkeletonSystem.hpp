@@ -97,8 +97,8 @@ public:
         const glm::vec3& localMax
     );
 
-    // [FIX-42] Direct Skeletal Animation Evaluator with 3-Pass Bone Name Auto-Remapper
-    // (Exact -> Stripped Prefix -> Canonical Humanoid/Mixamo/UE/HSR AdvancedSkeleton) + Space-Normalized Retargeting!
+    // [FIX-42 / FIX-50] Universal Avatar-Driven Skeletal Animation Evaluator & Space-Normalized Retargeter
+    // Zero game-specific hardcoding — reads HumanoidAvatarConfig (auto-mapped via 2-Stage Anatomy + Pure Topology Solver)!
     static int EvaluateBoneClip(
         GameObject& actor,
         const AnimationClip& clip,
@@ -106,6 +106,19 @@ public:
         bool lockRootMotion = true,
         float blendWeight = 1.0f,
         BoneRetargetStats* outStats = nullptr
+    );
+
+    // [FIX-50] Unity-Style Universal Humanoid Avatar Mapping & Locked T-Pose Calibration Suite
+    // Stage 1: Generic international anatomical token matching | Stage 2: Pure Skeleton Topology Graph Solver (works on anonymous Bone_00..Bone_N!)
+    static int  AutoMapHumanoidAvatar(SkeletonRootComponent& skel);
+    static bool ValidateHumanoidAvatar(const SkeletonRootComponent& skel, int* outMappedRequired = nullptr, int* outTotalMapped = nullptr);
+    static bool EnforceTPose(SkeletonRootComponent& skel, float* outMaxArmHorizErrDeg = nullptr);
+    static void ResetAvatarCalibrationPose(SkeletonRootComponent& skel);
+    static void EvaluateAvatarCalibrationPose(
+        const GameObject& actor,
+        bool applyMusclePreview,
+        std::vector<glm::mat4>& outSkinMatrices,
+        std::vector<glm::vec3>& outBoneLocalPos
     );
 
     // [FIX-42] Restores a rigged actor cleanly back to its exact T/A-Pose Bind Pose (Identity skin matrices)

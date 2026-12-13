@@ -1349,7 +1349,8 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
 
             if (UI::StudioGroupBegin("ImpRetarget", "Retargeting", false)) {
                 if (UI::BeginPropertyTable("##ImpRetTbl")) {
-                    const char* retProfiles[] = { "COGENT Humanoid", "Mixamo", "UE Mannequin", "Quadruped" };
+                    // [OLD CODE] const char* retProfiles[] = { "COGENT Humanoid", "Mixamo", "UE Mannequin", "Quadruped" };
+                    const char* retProfiles[] = { "Universal Humanoid (Auto)", "Generic Biped", "Quadruped", "Custom Avatar" };
                     UI::PropertyRow("Profile");
                     ImGui::Combo("##RetProf", &m_retargetProfile, retProfiles, 4);
                     UI::PropertyRow("150-Bone Stress");

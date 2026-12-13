@@ -4560,17 +4560,18 @@ void EditorUI::RenderFolderBrowserModal() {
                 hdl->AddLine(ImVec2(hMin.x, hMin.y + topBarH - 1.0f), ImVec2(hMin.x + totalW, hMin.y + topBarH - 1.0f), C::ToU32(C::BorderDefault), 1.0f);
 
                 ImGui::SetCursorPos(ImVec2(8.0f, 6.0f));
-                // [FIX-43] 4 tabs: + Aero & Water Physics (merged Aero & Water Interaction Lab)
-                const bool compact = (totalW < 780.0f);
-                const char* tabLbls[4] = {
+                // [FIX-43 / FIX-50] 5 tabs: + Avatar & T-Pose (Unity-Style Humanoid Mapping & Locked T-Pose Calibration!)
+                const bool compact = (totalW < 920.0f);
+                const char* tabLbls[5] = {
                     compact ? "Rig"      : "Skeleton & Auto-Rig",
                     compact ? "Animator" : "Animator State Machine",
                     compact ? "BT Sync"  : "Behavior Tree & Sync",
-                    compact ? "Physics"  : "Aero & Water Physics"
+                    compact ? "Physics"  : "Aero & Water Physics",
+                    compact ? "Avatar"   : "Avatar & T-Pose"
                 };
-                for (int ti = 0; ti < 4; ++ti) {
-                    if (ti > 0) ImGui::SameLine(0.0f, 5.0f);
-                    float w = compact ? 70.0f : 138.0f;
+                for (int ti = 0; ti < 5; ++ti) {
+                    if (ti > 0) ImGui::SameLine(0.0f, 4.0f);
+                    float w = compact ? 64.0f : 124.0f;
                     if (characterStudioTab == ti) {
                         if (UI::PrimaryButton(tabLbls[ti], ImVec2(w, 24.0f))) characterStudioTab = ti;
                     } else {
@@ -4667,6 +4668,12 @@ void EditorUI::RenderFolderBrowserModal() {
                         isPaused  = false;
                         PushToast("Physics Test Started", obj.name + " live with Gravity, Wind & Water Buoyancy!", 0);
                     }
+                } else if (characterStudioTab == 4) {
+                    // [FIX-50] Unity-Style Humanoid Avatar Mapping & Strictly Locked T-Pose Calibration Scene
+                    avatarMappingScene.RenderImGui(
+                        &dummyOpen, gameObjects, selectedIndex,
+                        modelPreviewTexture, sceneMeshes,
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
                 } else {
                     animBehaviorSyncScene.RenderImGui(
                         &dummyOpen, deltaTime, animationController, sceneMeshes,
@@ -4714,9 +4721,9 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
-    // [FIX-48] Strict Edit-Mode Isolation: if Skeleton & Animation Studio was NOT visible this frame
-    // (or Play Mode took over), immediately stop Studio preview & restore clean Bind Pose!
+    // [FIX-48 / FIX-50] Strict Edit-Mode Isolation & Locked T-Pose visibility tracking
     skeletonImportDock.EnforceEditModeIsolation(isPlaying, gameObjects);
+    avatarMappingScene.EndFrameVisibilityCheck();
     // [FIX-46] Unity-Style Scene Shader & LookDev Studio
     if (settings.panelShaderStudio) {
         shaderStudioPanel.RenderImGui(
