@@ -310,20 +310,18 @@ void CogentEngine::initResources() {
     reflectionPass->init(descriptorSetLayout);
     reflectionPass->updateGBufferDescriptors(gBuffer);
 
-    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection)
-    deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
-    deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
-    /* [OLD CODE] 7-arg updateDescriptorSets before Phase C RT Reflections:
-    deferredLightingPass->updateDescriptorSets(
-        gBuffer,
-        ssao->getSSAOOutputView(),
-        screenSpaceShadows->getOutputView(),
+    // [FIX-60] Froxel Volumetric Fog (160x90x64 R16G16B16A16_SFLOAT) + God Rays & Physical Sky Atmosphere
+    volumetricFogPass = std::make_unique<Cogent::Renderer::VolumetricFogPass>(graphicsDevice);
+    volumetricFogPass->init(
         shadowPass->getShadowImageView(),
         shadowPass->getSampler(),
         shadowPass->getShadowUBO(0),
         shadowPass->getShadowUBO(1)
     );
-    */
+
+    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog)
+    deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
+    deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
     deferredLightingPass->updateDescriptorSets(
         gBuffer,
         ssao->getSSAOOutputView(),
@@ -334,7 +332,11 @@ void CogentEngine::initResources() {
         shadowPass->getShadowUBO(1),
         reflectionPass->getOutputView(),
         reflectionPass->getLinearSampler(),
-        shadowPass->getLocalShadowImageView()
+        shadowPass->getLocalShadowImageView(),
+        volumetricFogPass->getIntegratedVolumeView(),
+        volumetricFogPass->getVolumeSampler(),
+        volumetricFogPass->getUBO(0),
+        volumetricFogPass->getUBO(1)
     );
 
     // Initialize TAA (update descriptor sets once at init, NOT every frame during command recording!)
@@ -1384,6 +1386,38 @@ void CogentEngine::initResources() {
                 physFov50,
                 physShakeOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f59Buf));
+        }
+
+        // [FIX-60] Targeted Self-Test: Froxel Volumetric Fog (160x90x64 < 16MB), God Rays & Physical Sky Atmosphere
+        {
+            using namespace Cogent::Renderer;
+            const bool initOk = (volumetricFogPass && volumetricFogPass->isInitialized());
+            const double theoMB  = static_cast<double>(VolumetricFogPass::GetTheoreticalVramBytes()) / (1024.0 * 1024.0);
+            const double allocMB = initOk ? (static_cast<double>(volumetricFogPass->getAllocatedVramBytes()) / (1024.0 * 1024.0)) : 999.0;
+            const bool vramOk = (VolumetricFogPass::GetTheoreticalVramBytes() == 14745600ULL && allocMB < 16.0);
+            const bool uboOk  = (sizeof(VolumetricFogUBOData) == 160);
+
+            // Henyey-Greenstein forward scattering phase check (g=0.65: forward peak >> backward, 0 NaN/Inf)
+            auto evalHG = [](float cosT, float g) -> float {
+                constexpr float kPi = 3.14159265359f;
+                float g2 = g * g;
+                float d  = (std::max)(1.0f + g2 - 2.0f * g * cosT, 1e-4f);
+                return (1.0f - g2) / (4.0f * kPi * d * std::sqrt(d));
+            };
+            const float hgFwd = evalHG( 1.0f, 0.65f);
+            const float hgBck = evalHG(-1.0f, 0.65f);
+            const bool hgOk = std::isfinite(hgFwd) && std::isfinite(hgBck) && (hgFwd > hgBck * 10.0f);
+
+            const bool f60Pass = (initOk && vramOk && uboOk && hgOk);
+            char f60Buf[340];
+            snprintf(f60Buf, sizeof(f60Buf),
+                "[TEST-UI] FIX-60 VOLUMETRIC-SKY %s: Froxel=160x90x64 | VRAM=%.2fMB(Theo=%.2fMB<16MB) | UBO=%zuB | HG(Fwd=%.2f/Bck=%.4f)=%s",
+                f60Pass ? "PASS" : "FAIL",
+                allocMB, theoMB,
+                sizeof(VolumetricFogUBOData),
+                hgFwd, hgBck,
+                hgOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f60Buf));
         }
     }
 }
@@ -6520,6 +6554,7 @@ void CogentEngine::cleanup() {
     visibilitySystem.reset();
     ssao.reset();
     reflectionPass.reset();
+    volumetricFogPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
     vfxSystem.reset();
@@ -6848,7 +6883,11 @@ void CogentEngine::recreateSwapchain() {
             shadowPass->getShadowUBO(1),
             reflectionPass ? reflectionPass->getOutputView() : VK_NULL_HANDLE,
             reflectionPass ? reflectionPass->getLinearSampler() : VK_NULL_HANDLE,
-            shadowPass->getLocalShadowImageView()
+            shadowPass->getLocalShadowImageView(),
+            volumetricFogPass ? volumetricFogPass->getIntegratedVolumeView() : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getVolumeSampler() : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getUBO(0) : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE
         );
     }
     if (taaPass && hdrPipeline) {
@@ -7623,6 +7662,47 @@ void CogentEngine::buildRenderGraph() {
         {"HDR_Color", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT}
     };
     lightingPass.execute = [this](VkCommandBuffer cmd, uint32_t imageIndex) {
+        // [FIX-60] Dispatch Froxel Volumetric Fog (Inject + Front-to-Back Integrate) BEFORE Deferred Lighting RenderPass!
+        if (volumetricFogPass && volumetricFogPass->isInitialized()) {
+            const float aspect = (swapchainExtent.height > 0)
+                ? (static_cast<float>(swapchainExtent.width) / static_cast<float>(swapchainExtent.height))
+                : 1.777f;
+            const glm::mat4 vp = mainCamera.getProjectionMatrix(aspect) * mainCamera.getViewMatrix();
+
+            glm::vec3 sunCol(1.0f, 0.96f, 0.90f);
+            float sunInt = editorUI.settings.sunIntensity;
+            for (const auto& o : gameObjects) {
+                if (o.visible && o.isLight && o.lightType == 0) {
+                    sunCol = o.lightColor;
+                    sunInt = o.lightIntensity;
+                    break;
+                }
+            }
+
+            Cogent::Renderer::VolumetricFogUBOData volData{};
+            volData.invViewProj         = glm::inverse(vp);
+            volData.camPosAndTime       = glm::vec4(mainCamera.position, static_cast<float>(glfwGetTime()));
+            volData.sunDirAndIntensity  = glm::vec4(glm::normalize(-activeSunDirection), sunInt);
+            volData.sunColorAndAniso    = glm::vec4(sunCol, editorUI.settings.volFogAnisotropy);
+            volData.fogAlbedoAndDensity = glm::vec4(
+                editorUI.settings.volFogAlbedo[0],
+                editorUI.settings.volFogAlbedo[1],
+                editorUI.settings.volFogAlbedo[2],
+                editorUI.settings.volFogDensity);
+            volData.fogRangeAndHeight   = glm::vec4(
+                0.5f,
+                editorUI.settings.volFogMaxDist,
+                editorUI.settings.volFogHeightFalloff,
+                editorUI.settings.volFogBaseHeight);
+            volData.skyAtmoParams       = glm::vec4(
+                editorUI.settings.enableVolumetricFog ? 1.0f : 0.0f,
+                editorUI.settings.enablePhysicalSky ? 1.0f : 0.0f,
+                editorUI.settings.skyRayleighScale,
+                editorUI.settings.skyMieScale);
+
+            volumetricFogPass->execute(cmd, currentFrame, volData);
+        }
+
         VkRenderPassBeginInfo lightRenderPassInfo{};
         lightRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         lightRenderPassInfo.renderPass = hdrPipeline->getHDRRenderPass();

@@ -1,0 +1,62 @@
+#version 450
+
+// ============================================================================
+// [FIX-60] FROXEL VOLUMETRIC FOG + GOD RAYS — PASS 2 (FRONT-TO-BACK INTEGRATION)
+// Bart Wronski (SIGGRAPH 2014): Analytical Beer-Lambert slice integration
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform VolumetricFogUBO {
+    mat4  invViewProj;
+    vec4  camPosAndTime;
+    vec4  sunDirAndIntensity;
+    vec4  sunColorAndAniso;
+    vec4  fogAlbedoAndDensity;
+    vec4  fogRangeAndHeight;
+    vec4  skyAtmoParams;
+} volUbo;
+
+layout(set = 0, binding = 1, rgba16f) readonly  uniform image3D imgScatter;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image3D imgIntegrated;
+
+void main() {
+    ivec2 xy  = ivec2(gl_GlobalInvocationID.xy);
+    ivec3 dim = imageSize(imgIntegrated);
+    if (xy.x >= dim.x || xy.y >= dim.y) return;
+
+    if (volUbo.skyAtmoParams.x < 0.5 || volUbo.fogAlbedoAndDensity.w <= 1e-5) {
+        for (int z = 0; z < dim.z; ++z) {
+            imageStore(imgIntegrated, ivec3(xy, z), vec4(0.0, 0.0, 0.0, 1.0));
+        }
+        return;
+    }
+
+    float volNear = max(volUbo.fogRangeAndHeight.x, 0.1);
+    float volFar  = max(volUbo.fogRangeAndHeight.y, volNear + 1.0);
+    float ratio   = volFar / volNear;
+
+    vec3  accumScatter = vec3(0.0);
+    float transmittance = 1.0;
+    float prevDepth = volNear;
+
+    for (int z = 0; z < dim.z; ++z) {
+        float nextDepth = volNear * pow(ratio, float(z + 1) / float(dim.z));
+        float sliceThickness = max(nextDepth - prevDepth, 1e-4);
+        prevDepth = nextDepth;
+
+        vec4 sData = imageLoad(imgScatter, ivec3(xy, z));
+        vec3  scatter   = sData.rgb;
+        float sigmaT    = max(sData.a, 0.0);
+
+        float sliceTrans = exp(-sigmaT * sliceThickness);
+        // Exact analytical integration over slice thickness (eliminates depth banding!)
+        vec3 sliceInt = (sigmaT > 1e-5)
+            ? (scatter * (1.0 - sliceTrans) / sigmaT)
+            : (scatter * sliceThickness);
+
+        accumScatter  += transmittance * sliceInt;
+        transmittance *= sliceTrans;
+
+        imageStore(imgIntegrated, ivec3(xy, z), vec4(accumScatter, clamp(transmittance, 0.0, 1.0)));
+    }
+}

@@ -40,8 +40,10 @@ void DeferredLightingPass::createDescriptorSetLayout() {
     // std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
     // [OLD CODE] 9 bindings before Fix-09 Local Light Shadow Array:
     // std::array<VkDescriptorSetLayoutBinding, 9> bindings{};
-    // Bindings: 0=Pos, 1=Norm, 2=Albedo, 3=Material, 4=SSS, 5=SSAO, 6=CSM ShadowMap, 7=ShadowUBO, 8=RT Reflection, 9=Local Light ShadowMap Array
-    std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
+    // [OLD CODE] 10 bindings before Fix-60 Volumetric Fog 3D + VolumetricAtmoUBO:
+    // std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
+    // Bindings: 0..6=GBuf/SSS/SSAO/CSM, 7=ShadowUBO, 8=RT Refl, 9=LocalShadow, 10=VolumetricFog3D, 11=VolumetricAtmoUBO
+    std::array<VkDescriptorSetLayoutBinding, 12> bindings{};
     for (uint32_t i = 0; i < 7; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorCount = 1;
@@ -63,6 +65,16 @@ void DeferredLightingPass::createDescriptorSetLayout() {
     bindings[9].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[9].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
+    bindings[10].binding = 10;
+    bindings[10].descriptorCount = 1;
+    bindings[10].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[10].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    bindings[11].binding = 11;
+    bindings[11].descriptorCount = 1;
+    bindings[11].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    bindings[11].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
@@ -76,10 +88,11 @@ void DeferredLightingPass::createDescriptorSetLayout() {
 void DeferredLightingPass::createDescriptorPool() {
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    // [OLD CODE] poolSizes[0].descriptorCount = 8 * MAX_FRAMES;
-    poolSizes[0].descriptorCount = 9 * MAX_FRAMES;
+    // [OLD CODE] poolSizes[0].descriptorCount = 9 * MAX_FRAMES;
+    poolSizes[0].descriptorCount = 10 * MAX_FRAMES;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    poolSizes[1].descriptorCount = 1 * MAX_FRAMES;
+    // [OLD CODE] poolSizes[1].descriptorCount = 1 * MAX_FRAMES;
+    poolSizes[1].descriptorCount = 2 * MAX_FRAMES;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -98,7 +111,11 @@ void DeferredLightingPass::updateDescriptorSets(const GBuffer& gbuffer, VkImageV
                                                 VkBuffer shadowUbo0, VkBuffer shadowUbo1,
                                                 VkImageView rtReflectionView,
                                                 VkSampler rtReflectionSampler,
-                                                VkImageView localShadowMapView) {
+                                                VkImageView localShadowMapView,
+                                                VkImageView volFogView,
+                                                VkSampler volFogSampler,
+                                                VkBuffer volUbo0,
+                                                VkBuffer volUbo1) {
     if (descriptorSets[0] == VK_NULL_HANDLE) {
         std::array<VkDescriptorSetLayout, MAX_FRAMES> layouts = { descriptorSetLayout, descriptorSetLayout };
         VkDescriptorSetAllocateInfo allocInfo{};
@@ -128,7 +145,7 @@ void DeferredLightingPass::updateDescriptorSets(const GBuffer& gbuffer, VkImageV
         }
     }
 
-    std::array<VkDescriptorImageInfo, 9> imageInfos{};
+    std::array<VkDescriptorImageInfo, 10> imageInfos{};
     imageInfos[0] = { sampler, gbuffer.getPositionImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     imageInfos[1] = { sampler, gbuffer.getNormalImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     imageInfos[2] = { sampler, gbuffer.getAlbedoImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -146,16 +163,30 @@ void DeferredLightingPass::updateDescriptorSets(const GBuffer& gbuffer, VkImageV
         (localShadowMapView != VK_NULL_HANDLE) ? localShadowMapView : shadowMapView,
         VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
     };
+    imageInfos[9] = {
+        (volFogSampler != VK_NULL_HANDLE) ? volFogSampler : sampler,
+        (volFogView    != VK_NULL_HANDLE) ? volFogView    : ssaoMask,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    };
 
     VkBuffer shadowUbos[MAX_FRAMES] = { shadowUbo0, shadowUbo1 };
+    VkBuffer volUbos[MAX_FRAMES]    = {
+        (volUbo0 != VK_NULL_HANDLE) ? volUbo0 : shadowUbo0,
+        (volUbo1 != VK_NULL_HANDLE) ? volUbo1 : shadowUbo1
+    };
     for (uint32_t f = 0; f < MAX_FRAMES; ++f) {
         VkDescriptorBufferInfo shadowUboInfo{};
         shadowUboInfo.buffer = shadowUbos[f];
         shadowUboInfo.offset = 0;
         shadowUboInfo.range = VK_WHOLE_SIZE;
 
-        // [OLD CODE] std::array<VkWriteDescriptorSet, 9> descriptorWrites{};
-        std::array<VkWriteDescriptorSet, 10> descriptorWrites{};
+        VkDescriptorBufferInfo volUboInfo{};
+        volUboInfo.buffer = volUbos[f];
+        volUboInfo.offset = 0;
+        volUboInfo.range = VK_WHOLE_SIZE;
+
+        // [OLD CODE] std::array<VkWriteDescriptorSet, 10> descriptorWrites{};
+        std::array<VkWriteDescriptorSet, 12> descriptorWrites{};
         for (uint32_t i = 0; i < 7; ++i) {
             descriptorWrites[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             descriptorWrites[i].dstSet = descriptorSets[f];
@@ -184,6 +215,20 @@ void DeferredLightingPass::updateDescriptorSets(const GBuffer& gbuffer, VkImageV
         descriptorWrites[9].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         descriptorWrites[9].descriptorCount = 1;
         descriptorWrites[9].pImageInfo = &imageInfos[8];
+
+        descriptorWrites[10].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        descriptorWrites[10].dstSet = descriptorSets[f];
+        descriptorWrites[10].dstBinding = 10;
+        descriptorWrites[10].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        descriptorWrites[10].descriptorCount = 1;
+        descriptorWrites[10].pImageInfo = &imageInfos[9];
+
+        descriptorWrites[11].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        descriptorWrites[11].dstSet = descriptorSets[f];
+        descriptorWrites[11].dstBinding = 11;
+        descriptorWrites[11].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        descriptorWrites[11].descriptorCount = 1;
+        descriptorWrites[11].pBufferInfo = &volUboInfo;
 
         vkUpdateDescriptorSets(device.getDevice(), static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(), 0, nullptr);
     }

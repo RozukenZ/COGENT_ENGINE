@@ -1904,6 +1904,29 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     Cogent::UI::PropertyRow("Fog Density");
                     Cogent::UI::GoldSliderFloat("##FogD", &settings.fogDensity, 0.001f, 0.12f, "%.3f");
                 }
+                // [FIX-60] Physical Sky Atmosphere (Rayleigh / Mie) & Froxel Volumetric Fog + God Rays
+                Cogent::UI::PropertyRow("Physical Sky");
+                Cogent::UI::ToggleSwitch("##PhysSkyT", &settings.enablePhysicalSky);
+                if (settings.enablePhysicalSky) {
+                    Cogent::UI::PropertyRow("Rayleigh");
+                    Cogent::UI::GoldSliderFloat("##SkyRay", &settings.skyRayleighScale, 0.1f, 3.0f, "%.2fx");
+                    Cogent::UI::PropertyRow("Mie Halo");
+                    Cogent::UI::GoldSliderFloat("##SkyMie", &settings.skyMieScale, 0.1f, 3.0f, "%.2fx");
+                }
+                Cogent::UI::PropertyRow("Volumetric Fog");
+                Cogent::UI::ToggleSwitch("##VolFogT", &settings.enableVolumetricFog);
+                if (settings.enableVolumetricFog) {
+                    Cogent::UI::PropertyRow("Vol. Density");
+                    Cogent::UI::GoldSliderFloat("##VolFD", &settings.volFogDensity, 0.0f, 0.12f, "%.3f");
+                    Cogent::UI::PropertyRow("Anisotropy (g)");
+                    Cogent::UI::GoldSliderFloat("##VolFG", &settings.volFogAnisotropy, -0.8f, 0.9f, "%.2f");
+                    Cogent::UI::PropertyRow("Height Falloff");
+                    Cogent::UI::GoldSliderFloat("##VolFH", &settings.volFogHeightFalloff, 0.0f, 0.8f, "%.2f");
+                    Cogent::UI::PropertyRow("Max Distance");
+                    Cogent::UI::GoldSliderFloat("##VolFDist", &settings.volFogMaxDist, 15.0f, 150.0f, "%.0f m");
+                    Cogent::UI::PropertyRow("Scatter Albedo");
+                    ImGui::ColorEdit3("##VolFAlb", settings.volFogAlbedo, ImGuiColorEditFlags_NoInputs);
+                }
                 Cogent::UI::EndPropertyTable();
             }
         }

@@ -47,6 +47,7 @@
 #include "../Renderer/ScreenSpaceShadows.hpp"
 #include "../Renderer/HDRPipeline.hpp"
 #include "../Renderer/ModelPreviewPass.hpp"
+#include "../Renderer/VolumetricFogPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
 #include "../Resources/AssetRegistry.hpp"
@@ -245,6 +246,7 @@ private:
     GridPipeline gridPipeline;
     RayTracer rayTracer;
     std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> reflectionPass;
+    std::unique_ptr<Cogent::Renderer::VolumetricFogPass> volumetricFogPass; // [FIX-60] 160x90x64 Froxel Volumetric Fog & Physical Sky
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
     std::unique_ptr<ShadowPass> shadowPass;
     std::unique_ptr<ScreenSpaceShadows> screenSpaceShadows;

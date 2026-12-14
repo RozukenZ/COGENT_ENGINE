@@ -71,6 +71,18 @@ struct EngineSettings {
     float fogDensity       = 0.016f;
     float fogStart         = 10.0f;
 
+    // [FIX-60] Froxel Volumetric Fog (160x90x64) + God Rays & Physical Sky Atmosphere (Rayleigh/Mie)
+    bool  enableVolumetricFog = true;
+    float volFogDensity       = 0.012f;
+    float volFogAnisotropy    = 0.65f;  // Henyey-Greenstein g (-0.85..+0.90)
+    float volFogHeightFalloff = 0.14f;  // Exponential height decay
+    float volFogBaseHeight    = 0.0f;   // Base altitude Z (m)
+    float volFogMaxDist       = 75.0f;  // Far froxel slice distance (m)
+    float volFogAlbedo[3]     = { 0.78f, 0.85f, 0.96f };
+    bool  enablePhysicalSky   = true;   // Hillaire 2020 Rayleigh + Mie scattering
+    float skyRayleighScale    = 1.0f;
+    float skyMieScale         = 1.0f;
+
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
     float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity

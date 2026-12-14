@@ -1,0 +1,134 @@
+#version 450
+
+// ============================================================================
+// [FIX-60] FROXEL VOLUMETRIC FOG + GOD RAYS — PASS 1 (INJECT SCATTERING)
+// Bart Wronski (SIGGRAPH 2014): 160x90x64 exponential-Z frustum volume
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+
+layout(set = 0, binding = 0) uniform VolumetricFogUBO {
+    mat4  invViewProj;        // 0..63
+    vec4  camPosAndTime;      // 64..79:  xyz = camera world pos, w = elapsed time
+    vec4  sunDirAndIntensity; // 80..95:  xyz = direction TOWARD sun, w = sun intensity
+    vec4  sunColorAndAniso;   // 96..111: rgb = sun color, w = Henyey-Greenstein g (-0.9..+0.9)
+    vec4  fogAlbedoAndDensity;// 112..127: rgb = scattering albedo, w = base fog density
+    vec4  fogRangeAndHeight;  // 128..143: x = volNear, y = volFar, z = heightFalloff, w = baseHeightZ
+    vec4  skyAtmoParams;      // 144..159: x = volFogEnabled(0/1), y = physicalSkyEnabled(0/1), z = rayleighScale, w = mieScale
+} volUbo;
+
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow samplerShadowMap;
+
+layout(set = 0, binding = 2) uniform ShadowUBO {
+    mat4  cascadeViewProj[3];
+    vec4  cascadeSplits;
+    vec4  cascadeTexelSizes;
+    mat4  localLightVP[24];
+    vec4  localLightMeta[12];
+    ivec4 localLightInfo[12];
+    ivec4 localCounts;
+} shadowUbo;
+
+layout(set = 0, binding = 3, rgba16f) writeonly uniform image3D imgScatter;
+
+const float PI = 3.14159265359;
+
+// Henyey-Greenstein Phase Function: p_HG(cosTheta, g) = (1 - g^2) / (4*pi*(1 + g^2 - 2*g*cosTheta)^1.5)
+float HenyeyGreenstein(float cosTheta, float g) {
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
+}
+
+// Fast 3D hash noise for subtle volumetric air wisps
+float Hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float ValueNoise3D(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = Hash31(i + vec3(0,0,0));
+    float n100 = Hash31(i + vec3(1,0,0));
+    float n010 = Hash31(i + vec3(0,1,0));
+    float n110 = Hash31(i + vec3(1,1,0));
+    float n001 = Hash31(i + vec3(0,0,1));
+    float n101 = Hash31(i + vec3(1,0,1));
+    float n011 = Hash31(i + vec3(0,1,1));
+    float n111 = Hash31(i + vec3(1,1,1));
+    return mix(
+        mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+        mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+        f.z
+    );
+}
+
+float SampleVolumetricCSM(vec3 worldPos, float viewDepth) {
+    if (shadowUbo.localCounts.z == 0) return 1.0;
+    int cIdx = 0;
+    if (viewDepth > shadowUbo.cascadeSplits.y) cIdx = 2;
+    else if (viewDepth > shadowUbo.cascadeSplits.x) cIdx = 1;
+
+    vec4 clip = shadowUbo.cascadeViewProj[cIdx] * vec4(worldPos, 1.0);
+    if (clip.w <= 1e-5) return 1.0;
+    vec3 proj = clip.xyz / clip.w;
+    vec2 uv = proj.xy * 0.5 + 0.5;
+    if (uv.x <= 0.001 || uv.x >= 0.999 || uv.y <= 0.001 || uv.y >= 0.999 || proj.z <= 0.0 || proj.z >= 1.0) {
+        return 1.0;
+    }
+    return texture(samplerShadowMap, vec4(uv, float(cIdx), proj.z - 0.002));
+}
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID);
+    ivec3 dim = imageSize(imgScatter);
+    if (gid.x >= dim.x || gid.y >= dim.y || gid.z >= dim.z) return;
+
+    if (volUbo.skyAtmoParams.x < 0.5 || volUbo.fogAlbedoAndDensity.w <= 1e-5) {
+        imageStore(imgScatter, gid, vec4(0.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    vec2 uv = (vec2(gid.xy) + 0.5) / vec2(dim.xy);
+    vec2 ndc = uv * 2.0 - 1.0;
+
+    // Reconstruct world-space ray from camera through froxel pixel
+    vec4 nearW = volUbo.invViewProj * vec4(ndc, 0.0, 1.0);
+    vec4 farW  = volUbo.invViewProj * vec4(ndc, 1.0, 1.0);
+    vec3 pNear = nearW.xyz / max(nearW.w, 1e-5);
+    vec3 pFar  = farW.xyz  / max(farW.w, 1e-5);
+    vec3 rayDir = normalize(pFar - pNear);
+
+    // Exponential Z slice depth: z_i = near * (far / near)^((i + 0.5) / N)
+    float volNear = max(volUbo.fogRangeAndHeight.x, 0.1);
+    float volFar  = max(volUbo.fogRangeAndHeight.y, volNear + 1.0);
+    float zFrac   = (float(gid.z) + 0.5) / float(dim.z);
+    float viewDist = volNear * pow(volFar / volNear, zFrac);
+    vec3 worldPos = volUbo.camPosAndTime.xyz + rayDir * viewDist;
+
+    // Exponential height-falloff density + subtle animated 3D wind noise
+    float hFalloff = max(volUbo.fogRangeAndHeight.z, 0.0);
+    float hBase    = volUbo.fogRangeAndHeight.w;
+    float hDelta   = max(worldPos.z - hBase, 0.0);
+    float heightAtten = exp(-hDelta * hFalloff);
+
+    float wisp = 0.78 + 0.44 * ValueNoise3D(worldPos * 0.14 + vec3(volUbo.camPosAndTime.w * 0.18, 0.0, 0.0));
+    float density = volUbo.fogAlbedoAndDensity.w * heightAtten * wisp;
+
+    // Sample CSM Shadow Map for Volumetric Light Shafts (God Rays!)
+    float sunVis = SampleVolumetricCSM(worldPos, viewDist);
+
+    // Henyey-Greenstein anisotropic forward scattering toward sun + soft isotropic sky ambient
+    vec3 sunDir   = normalize(volUbo.sunDirAndIntensity.xyz);
+    float cosTheta = dot(rayDir, sunDir);
+    float g       = clamp(volUbo.sunColorAndAniso.w, -0.88, 0.90);
+    float phase   = mix(1.0 / (4.0 * PI), HenyeyGreenstein(cosTheta, g), 0.85);
+
+    vec3 sunLight = volUbo.sunColorAndAniso.rgb * volUbo.sunDirAndIntensity.w;
+    vec3 ambLight = mix(vec3(0.10, 0.14, 0.22), volUbo.sunColorAndAniso.rgb * 0.18, clamp(sunDir.z * 0.5 + 0.5, 0.0, 1.0));
+    vec3 inScatter = volUbo.fogAlbedoAndDensity.rgb * (sunLight * sunVis * phase * 4.0 + ambLight * 0.28) * density;
+
+    imageStore(imgScatter, gid, vec4(max(inScatter, vec3(0.0)), max(density, 0.0)));
+}

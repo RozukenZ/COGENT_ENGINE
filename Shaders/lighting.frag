@@ -24,6 +24,17 @@ layout(set = 1, binding = 7) uniform ShadowUBO {
 layout(set = 1, binding = 8) uniform sampler2D samplerReflection;
 // [FIX-09] 16-Layer 512x512 Local Light Depth Shadow Array (Hardware PCF!)
 layout(set = 1, binding = 9) uniform sampler2DArrayShadow samplerLocalShadowMap;
+// [FIX-60] Froxel Volumetric Fog 3D Integrated Volume (160x90x64 R16G16B16A16_SFLOAT) + Physical Sky Atmosphere UBO
+layout(set = 1, binding = 10) uniform sampler3D samplerVolumetricFog;
+layout(set = 1, binding = 11) uniform VolumetricAtmoUBO {
+    mat4 invViewProj;
+    vec4 camPosAndTime;
+    vec4 sunDirAndIntensity;
+    vec4 sunColorAndAniso;
+    vec4 fogAlbedoAndDensity;
+    vec4 fogRangeAndHeight;
+    vec4 skyAtmoParams; // x=volFogEnabled, y=physicalSkyEnabled, z=rayleighScale, w=mieScale
+} volAtmo;
 
 // Clustered Lighting SSBOs (Set 2 from LightCulling)
 // [OLD CODE] 32-byte Point-only light struct:
@@ -330,11 +341,7 @@ void main() {
         vec4 worldFar = invVP * vec4(ndc, 1.0, 1.0);
         vec3 rayDir = normalize(worldFar.xyz / worldFar.w - ubo.viewPos);
 
-        // [OLD CODE] Hardcoded sky gradient colors:
-        // vec3 zenithCol  = vec3(0.06, 0.11, 0.22);
-        // vec3 horizonCol = vec3(0.24, 0.30, 0.38);
-        // vec3 groundCol  = vec3(0.05, 0.055, 0.065);
-        // Z-up procedural atmospheric sky gradient driven live by Atmosphere Push Constant
+        // [OLD CODE] Procedural studio sky gradient only (preserved as fallback when physicalSkyEnabled == 0):
         float up = clamp(rayDir.z, -1.0, 1.0);
         vec3 zenithCol  = atmo.skyZenithAndFogDensity.rgb;
         vec3 horizonCol = atmo.skyHorizonAndAmbient.rgb;
@@ -343,10 +350,56 @@ void main() {
             ? mix(horizonCol, zenithCol, pow(up, 0.55))
             : mix(horizonCol * 0.45, groundCol, clamp(-up * 4.0, 0.0, 1.0));
 
-        // Subtle warm directional sun halo in sky
         vec3 sunDir = normalize(-ubo.lightDirection);
         float sunDot = max(dot(rayDir, sunDir), 0.0);
-        skyCol += ubo.lightColor * (pow(sunDot, 128.0) * 1.4 + pow(sunDot, 12.0) * 0.12) * clamp(ubo.lightIntensity * 0.4, 0.0, 2.0);
+
+        // [FIX-60] Physical Sky Atmosphere (Hillaire SIGGRAPH 2020 Rayleigh + Mie Scattering responding to Directional Sun!)
+        if (volAtmo.skyAtmoParams.y > 0.5) {
+            float rayleighScale = max(volAtmo.skyAtmoParams.z, 0.1);
+            float mieScale      = max(volAtmo.skyAtmoParams.w, 0.05);
+            float sunElev       = clamp(sunDir.z, -0.25, 1.0);
+            float dayFactor     = smoothstep(-0.14, 0.22, sunElev);
+            float sunsetFactor  = smoothstep(-0.12, 0.16, sunElev) * (1.0 - smoothstep(0.10, 0.52, sunElev));
+
+            // Optical airmass approximation along view ray (Kasten-Young inspired)
+            float viewMu = max(up, 0.015);
+            float optDepthView = 1.0 / (viewMu + 0.15 * pow(max(viewMu * 90.0 + 3.885, 0.1), -1.253));
+            float sunMu = max(sunElev, 0.02);
+            float optDepthSun = 1.0 / (sunMu + 0.15 * pow(max(sunMu * 90.0 + 3.885, 0.1), -1.253));
+
+            // Rayleigh wavelength coefficients (blue scatters ~5.7x stronger than red)
+            vec3 betaR = vec3(5.8e-3, 13.5e-3, 33.1e-3) * rayleighScale * 38.0;
+            vec3 betaM = vec3(21.0e-3) * mieScale * 18.0;
+            vec3 sunTrans = exp(-(betaR * 0.45 + betaM * 0.25) * optDepthSun);
+            vec3 viewScatter = 1.0 - exp(-betaR * optDepthView * 0.32);
+
+            float cosT = dot(rayDir, sunDir);
+            float phaseR = 0.75 * (1.0 + cosT * cosT);
+            float gM = 0.76;
+            float gM2 = gM * gM;
+            float phaseM = (1.0 - gM2) / max(4.0 * PI * pow(1.0 + gM2 - 2.0 * gM * cosT, 1.5), 1e-4);
+
+            vec3 rayleighSky = viewScatter * phaseR * mix(vec3(0.55, 0.72, 1.0), sunTrans, 0.55) * dayFactor;
+            vec3 sunsetGlow  = vec3(1.15, 0.42, 0.14) * sunsetFactor * pow(1.0 - max(up, 0.0), 3.2) * (0.45 + 0.55 * max(cosT, 0.0));
+            vec3 mieAureole  = sunTrans * phaseM * mieScale * 0.22 * dayFactor;
+            vec3 sunDisk     = sunTrans * smoothstep(0.99935, 0.99975, cosT) * 14.0 * dayFactor;
+            vec3 nightSky    = vec3(0.008, 0.014, 0.032) * (1.0 - dayFactor);
+
+            vec3 physSky = (rayleighSky + sunsetGlow + mieAureole + sunDisk) * max(ubo.lightIntensity * 0.42, 0.15) + nightSky;
+            if (up < 0.0) {
+                physSky = mix(physSky * 0.42, groundCol * max(dayFactor, 0.15), clamp(-up * 4.5, 0.0, 1.0));
+            }
+            skyCol = physSky;
+        } else {
+            // Subtle warm directional sun halo in studio gradient sky
+            skyCol += ubo.lightColor * (pow(sunDot, 128.0) * 1.4 + pow(sunDot, 12.0) * 0.12) * clamp(ubo.lightIntensity * 0.4, 0.0, 2.0);
+        }
+
+        // Composite Volumetric Fog into sky background at far slice (w = 1.0)
+        if (volAtmo.skyAtmoParams.x > 0.5) {
+            vec4 volSky = texture(samplerVolumetricFog, vec3(inUV, 1.0));
+            skyCol = skyCol * volSky.a + volSky.rgb;
+        }
 
         outColor = vec4(skyCol, 1.0);
         return;
@@ -826,10 +879,20 @@ void main() {
     }
 
     // [PHASE B - v0.4.2] Optional Exponential Distance Fog
-    if (atmo.fogColorAndEnabled.w > 0.5) {
+    if (atmo.fogColorAndEnabled.w > 0.5 && volAtmo.skyAtmoParams.x < 0.5) {
         float camDist = max(length(WorldPos - ubo.viewPos) - atmo.groundAndFogStart.w, 0.0);
         float fogFactor = 1.0 - exp(-camDist * atmo.skyZenithAndFogDensity.w);
         color = mix(color, atmo.fogColorAndEnabled.rgb, clamp(fogFactor, 0.0, 0.96));
+    }
+
+    // [FIX-60] Froxel Volumetric Fog + God Rays 3D Trilinear Composite!
+    if (volAtmo.skyAtmoParams.x > 0.5) {
+        float volNear = max(volAtmo.fogRangeAndHeight.x, 0.1);
+        float volFar  = max(volAtmo.fogRangeAndHeight.y, volNear + 1.0);
+        float camDist = clamp(length(WorldPos - ubo.viewPos), volNear, volFar);
+        float sliceW  = clamp(log(camDist / volNear) / log(volFar / volNear), 0.0, 1.0);
+        vec4 volFog   = texture(samplerVolumetricFog, vec3(inUV, sliceW));
+        color = color * volFog.a + volFog.rgb;
     }
     
     outColor = vec4(color, 1.0);

@@ -63,6 +63,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/LightingPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ModelPreviewPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ModelPreviewPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VolumetricFogPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VolumetricFogPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
