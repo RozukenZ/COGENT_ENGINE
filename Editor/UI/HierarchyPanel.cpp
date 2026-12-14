@@ -298,6 +298,11 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
             if (ImGui::MenuItem("Save as Prefab (.cprefab)...")) {
                 pendingSavePrefabActorIdx = index;
             }
+            if (obj.meshID >= 0 || obj.skeleton.enabled) {
+                if (ImGui::MenuItem("Cook Binary Asset (.cmesh / .crig / .canim)")) {
+                    pendingCookBinaryAssetActorIdx = index;
+                }
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Focus Camera")) {
                 glm::vec3 pos = glm::vec3(obj.model[3]);

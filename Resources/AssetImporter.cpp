@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "AssetImporter.hpp"
+#include "BinaryAssetFormat.hpp"
 #include "../Core/Logger.hpp"
 #include "../Core/RuntimePaths.hpp"
 
@@ -230,12 +231,9 @@ namespace {
 
     std::string GetCacheFilePath(const std::string& sourcePath, float importScale) {
         std::hash<std::string> hasher;
-        // [OLD CODE] size_t h = hasher(sourcePath + "@v2@" + std::to_string(static_cast<int>(importScale * 100.0f)));
-        size_t h = hasher(sourcePath + "@v4@" + std::to_string(static_cast<int>(importScale * 100.0f)));
+        // [OLD CODE] size_t h = hasher(sourcePath + "@v4@" + std::to_string(static_cast<int>(importScale * 100.0f)));
+        size_t h = hasher(sourcePath + "@v5bin@" + std::to_string(static_cast<int>(importScale * 100.0f)));
         char buf[64];
-        // [OLD CODE - Fix-54 moved .cmesh cache from .cogent_cache/ into managed cache/meshes/]
-        // snprintf(buf, sizeof(buf), ".cogent_cache/%016llx.cmesh", static_cast<unsigned long long>(h));
-        // return buf;
         snprintf(buf, sizeof(buf), "%016llx.cmesh", static_cast<unsigned long long>(h));
         return (Cogent::Core::RuntimePaths::Get().GetMeshCacheDir() / buf).string();
     }
@@ -248,6 +246,24 @@ namespace {
         try {
             if (!fs::exists(cachePath)) return false;
 
+            // [FIX-65] Fast Zero-Copy Memory-Mapped Binary Container (.cmesh v5: TLV + Octahedral Normals + Quantized Pos + CRC32!)
+            {
+                CMeshBinaryData bin{};
+                BinaryAssetStats st{};
+                if (LoadCMeshBinaryMapped(cachePath, bin, expectedSize, expectedMtime, checkSourceMeta, &st)) {
+                    outVerts     = std::move(bin.vertices);
+                    outIndices   = std::move(bin.indices);
+                    outSubMeshes = std::move(bin.subMeshes);
+                    outBones     = std::move(bin.bones);
+                    outColor     = bin.baseColor;
+                    outMetal     = bin.metallic;
+                    outRough     = bin.roughness;
+                    outTexPath   = std::move(bin.defaultTexPath);
+                    return true;
+                }
+            }
+
+            // Legacy v4 fallback for older cached files on disk
             std::ifstream in(cachePath, std::ios::binary);
             if (!in.is_open()) return false;
 
@@ -330,6 +346,7 @@ namespace {
                            std::vector<Model::SubMesh>& outSubMeshes,
                            std::vector<Model::ImportedBone>& outBones,
                            glm::vec4& outColor, float& outMetal, float& outRough, std::string& outTexPath) {
+        if (!BinaryAssetCacheEnabled()) return false;
         try {
             if (!fs::exists(sourcePath)) return false;
             std::string cachePath = GetCacheFilePath(sourcePath, importScale);
@@ -348,66 +365,20 @@ namespace {
                               const std::vector<Model::SubMesh>& subMeshes,
                               const std::vector<Model::ImportedBone>& bones,
                               const glm::vec4& color, float metal, float rough, const std::string& texPath) {
-        try {
-            if (verts.empty() || indices.empty()) return false;
-            fs::path cp(cachePath);
-            if (cp.has_parent_path()) fs::create_directories(cp.parent_path());
-            std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
-            if (!out.is_open()) return false;
-
-            CMeshCacheHeader hdr{};
-            // [OLD CODE] hdr.version = 2;
-            hdr.version      = 4;
-            hdr.sourceSize   = sourceSize;
-            hdr.sourceMtime  = sourceMtime;
-            hdr.vertexCount  = static_cast<uint32_t>(verts.size());
-            hdr.indexCount   = static_cast<uint32_t>(indices.size());
-            hdr.subMeshCount = static_cast<uint32_t>(subMeshes.size());
-            hdr.boneCount    = static_cast<uint32_t>(bones.size());
-            hdr.baseColor[0] = color.r; hdr.baseColor[1] = color.g; hdr.baseColor[2] = color.b; hdr.baseColor[3] = color.a;
-            hdr.metallic     = metal;
-            hdr.roughness    = rough;
-            hdr.texPathLen   = static_cast<uint32_t>(texPath.size());
-
-            out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
-            out.write(reinterpret_cast<const char*>(verts.data()), sizeof(Vertex) * verts.size());
-            out.write(reinterpret_cast<const char*>(indices.data()), sizeof(uint32_t) * indices.size());
-            if (!texPath.empty()) {
-                out.write(texPath.data(), texPath.size());
-            }
-            for (const auto& sm : subMeshes) {
-                CMeshSubMeshDisk sd{};
-                sd.firstIndex   = sm.firstIndex;
-                sd.indexCount   = sm.indexCount;
-                sd.baseColor[0] = sm.baseColor.r; sd.baseColor[1] = sm.baseColor.g;
-                sd.baseColor[2] = sm.baseColor.b; sd.baseColor[3] = sm.baseColor.a;
-                sd.metallic     = sm.metallic;
-                sd.roughness    = sm.roughness;
-                sd.alphaMode    = sm.alphaMode;
-                sd.doubleSided  = sm.doubleSided ? 1u : 0u;
-                sd.alphaCutoff  = sm.alphaCutoff;
-                sd.nameLen      = static_cast<uint32_t>(sm.name.size());
-                sd.texPathLen   = static_cast<uint32_t>(sm.albedoTexPath.size());
-                out.write(reinterpret_cast<const char*>(&sd), sizeof(sd));
-                if (!sm.name.empty()) out.write(sm.name.data(), sm.name.size());
-                if (!sm.albedoTexPath.empty()) out.write(sm.albedoTexPath.data(), sm.albedoTexPath.size());
-            }
-            for (const auto& b : bones) {
-                CMeshBoneDisk bd{};
-                bd.parentIndex     = b.parentIndex;
-                bd.localRestPos[0] = b.localRestPos.x;
-                bd.localRestPos[1] = b.localRestPos.y;
-                bd.localRestPos[2] = b.localRestPos.z;
-                std::memcpy(bd.bindWorldMatrix,   &b.bindWorldMatrix[0][0],   sizeof(float) * 16);
-                std::memcpy(bd.inverseBindMatrix, &b.inverseBindMatrix[0][0], sizeof(float) * 16);
-                bd.nameLen         = static_cast<uint32_t>(b.name.size());
-                out.write(reinterpret_cast<const char*>(&bd), sizeof(bd));
-                if (!b.name.empty()) out.write(b.name.data(), b.name.size());
-            }
-            return static_cast<bool>(out);
-        } catch (...) {
-            return false;
-        }
+        if (verts.empty() || indices.empty()) return false;
+        // [FIX-65] Write compressed TLV + Octahedral + Quantized + CRC32 binary container (.cmesh)!
+        CMeshBinaryData bin{};
+        bin.vertices       = verts;
+        bin.indices        = indices;
+        bin.subMeshes      = subMeshes;
+        bin.bones          = bones;
+        bin.baseColor      = color;
+        bin.metallic       = metal;
+        bin.roughness      = rough;
+        bin.defaultTexPath = texPath;
+        bin.sourceSize     = sourceSize;
+        bin.sourceMtime    = sourceMtime;
+        return SaveCMeshBinary(cachePath, bin, nullptr);
     }
 
     void SaveCMeshCache(const std::string& sourcePath, float importScale,
@@ -415,6 +386,7 @@ namespace {
                         const std::vector<Model::SubMesh>& subMeshes,
                         const std::vector<Model::ImportedBone>& bones,
                         const glm::vec4& color, float metal, float rough, const std::string& texPath) {
+        if (!BinaryAssetCacheEnabled()) return;
         try {
             if (verts.empty() || indices.empty() || !fs::exists(sourcePath)) return;
             std::string cachePath = GetCacheFilePath(sourcePath, importScale);

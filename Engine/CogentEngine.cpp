@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include "../Resources/ResourceManager.hpp"
+#include "../Resources/BinaryAssetFormat.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Animation/AnimatorController.hpp"
 #include "../Animation/IKSolver.hpp"
@@ -420,6 +421,11 @@ void CogentEngine::initResources() {
     cvarSystem.registerBool("physics.debug", editorUI.settings.showPhysicsBounds, "Toggle Jolt Physics Collider Wireframe (0/1)",
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.showPhysicsBounds = e.boolVal;
+        });
+    cvarSystem.registerBool("asset.binary_cache", Cogent::Resources::BinaryAssetCacheEnabled(),
+        "Toggle Binary Cooked Asset Cache (.cmesh/.canim/.crig mmap + CRC32) (0/1)",
+        [](const Cogent::Core::CVarEntry& e) {
+            Cogent::Resources::BinaryAssetCacheEnabled() = e.boolVal;
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -1849,6 +1855,164 @@ void CogentEngine::initResources() {
                 wirePsoOk ? 1 : 0, (wirePsoOk && viewModesOk) ? "OK" : "FAIL",
                 cvarSystem.count(), comps.size(), cvarOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f64Buf));
+        }
+
+        // [FIX-65] Targeted Self-Test: Custom Binary Asset Format (.cmesh, .canim, .crig — mmap + Smallest-Three + Octahedral + CRC32!)
+        {
+            const auto tmpDir = Cogent::Core::RuntimePaths::Get().GetTempDir();
+            const std::string cmeshPath = (tmpDir / "test_fix65_sphere.cmesh").string();
+            const std::string canimPath = (tmpDir / "test_fix65_clip.canim").string();
+            const std::string crigPath  = (tmpDir / "test_fix65_rig.crig").string();
+
+            // 1. 10K-Triangle UV-Sphere -> .cmesh -> mmap reload (compression <= 45%, octahedral normal err < 0.05 deg, CRC32 match!)
+            PrimitiveMesh hiSphere;
+            hiSphere.createSphere(1.0f, 72, 72); // 10,224 tris
+            Cogent::Resources::CMeshBinaryData srcMesh{};
+            srcMesh.vertices = hiSphere.vertices;
+            srcMesh.indices  = hiSphere.indices;
+            srcMesh.baseColor = glm::vec4(0.8f, 0.7f, 0.5f, 1.0f);
+            srcMesh.metallic  = 0.25f;
+            srcMesh.roughness = 0.35f;
+            srcMesh.defaultTexPath = "textures/test_albedo.png";
+            Model::SubMesh sm0{};
+            sm0.name = "BodyMain"; sm0.firstIndex = 0; sm0.indexCount = static_cast<uint32_t>(hiSphere.indices.size());
+            sm0.albedoTexPath = "textures/test_albedo.png";
+            srcMesh.subMeshes.push_back(sm0);
+
+            Cogent::Resources::BinaryAssetStats meshSaveSt{}, meshLoadSt{};
+            bool meshSaveOk = Cogent::Resources::SaveCMeshBinary(cmeshPath, srcMesh, &meshSaveSt);
+            Cogent::Resources::CMeshBinaryData dstMesh{};
+            bool meshLoadOk = Cogent::Resources::LoadCMeshBinaryMapped(cmeshPath, dstMesh, 0, 0, false, &meshLoadSt);
+
+            float maxNrmErrDeg = 0.0f;
+            if (meshLoadOk && dstMesh.vertices.size() == srcMesh.vertices.size()) {
+                for (size_t vi = 0; vi < srcMesh.vertices.size(); ++vi) {
+                    glm::vec3 a = glm::normalize(srcMesh.vertices[vi].normal);
+                    glm::vec3 b = glm::normalize(dstMesh.vertices[vi].normal);
+                    float ang = glm::degrees(std::acos(std::clamp(glm::dot(a, b), -1.0f, 1.0f)));
+                    if (ang > maxNrmErrDeg) maxNrmErrDeg = ang;
+                }
+            }
+            const bool meshOk = meshSaveOk && meshLoadOk && meshLoadSt.usedMmap &&
+                                (dstMesh.vertices.size() == srcMesh.vertices.size()) &&
+                                (dstMesh.indices.size() == srcMesh.indices.size()) &&
+                                (meshSaveSt.crc32 == meshLoadSt.crc32) &&
+                                (meshSaveSt.compressionRatio <= 0.45f) &&
+                                (maxNrmErrDeg < 0.05f);
+
+            // 2. 1-Byte Bitflip Corruption Detection (must strictly reject with false!)
+            bool corruptRejected = false;
+            if (meshSaveOk) {
+                std::fstream cf(cmeshPath, std::ios::in | std::ios::out | std::ios::binary);
+                if (cf.is_open()) {
+                    cf.seekg(static_cast<std::streamoff>(sizeof(Cogent::Resources::BinaryAssetHeader) + 16), std::ios::beg);
+                    char byteVal = 0;
+                    cf.read(&byteVal, 1);
+                    byteVal ^= 0x01;
+                    cf.seekp(static_cast<std::streamoff>(sizeof(Cogent::Resources::BinaryAssetHeader) + 16), std::ios::beg);
+                    cf.write(&byteVal, 1);
+                    cf.close();
+                    Cogent::Resources::CMeshBinaryData badMesh{};
+                    corruptRejected = !Cogent::Resources::LoadCMeshBinaryMapped(cmeshPath, badMesh);
+                }
+            }
+
+            // 3. 200-Frame Skeletal Clip -> .canim -> mmap reload (Smallest-Three quat err < 0.05 deg, constant-track strip > 0, ratio <= 45%!)
+            Cogent::Animation::AnimationClip srcClip{};
+            srcClip.name = "Fix65_200FrameBench";
+            srcClip.duration = 200.0f / 30.0f;
+            srcClip.fps = 30.0f;
+            srcClip.loop = true;
+            for (int bi = 0; bi < 12; ++bi) {
+                Cogent::Animation::BoneKeyTrack tr{};
+                tr.boneName = "Bone_" + std::to_string(bi);
+                tr.hasBindPose = true;
+                tr.bindLocalPos = glm::vec3(0.0f, 0.0f, 0.15f);
+                tr.bindLocalRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                tr.bindLocalScale = glm::vec3(1.0f);
+                for (int f = 0; f < 200; ++f) {
+                    float t = static_cast<float>(f) / 30.0f;
+                    tr.posKeys.push_back({ t, tr.bindLocalPos }); // Static constant -> stripped!
+                    tr.scaleKeys.push_back({ t, glm::vec3(1.0f) }); // Static constant -> stripped!
+                    float ang = (bi % 2 == 0) ? (0.85f * std::sin(t * 2.1f + bi * 0.4f)) : 0.0f;
+                    glm::vec3 ax = glm::normalize(glm::vec3(0.3f + 0.1f * bi, 0.7f, 0.2f));
+                    tr.rotKeys.push_back({ t, glm::angleAxis(ang, ax) });
+                }
+                srcClip.boneTracks.push_back(std::move(tr));
+            }
+            Cogent::Resources::BinaryAssetStats animSaveSt{}, animLoadSt{};
+            bool animSaveOk = Cogent::Resources::SaveCAnimBinary(canimPath, srcClip, true, &animSaveSt);
+            Cogent::Animation::AnimationClip dstClip{};
+            bool animLoadOk = Cogent::Resources::LoadCAnimBinaryMapped(canimPath, dstClip, &animLoadSt);
+
+            float maxQuatErrDeg = 0.0f;
+            if (animLoadOk && dstClip.boneTracks.size() == srcClip.boneTracks.size()) {
+                for (size_t bi = 0; bi < srcClip.boneTracks.size(); ++bi) {
+                    for (int s = 0; s < 40; ++s) {
+                        float t = (static_cast<float>(s) / 39.0f) * srcClip.duration;
+                        glm::quat qa = srcClip.boneTracks[bi].evaluateRot(t, srcClip.boneTracks[bi].bindLocalRot);
+                        glm::quat qb = dstClip.boneTracks[bi].evaluateRot(t, dstClip.boneTracks[bi].bindLocalRot);
+                        float d = std::clamp(std::abs(glm::dot(qa, qb)), 0.0f, 1.0f);
+                        float errDeg = glm::degrees(2.0f * std::acos(d));
+                        if (errDeg > maxQuatErrDeg) maxQuatErrDeg = errDeg;
+                    }
+                }
+            }
+            const bool animOk = animSaveOk && animLoadOk && animLoadSt.usedMmap &&
+                                (animSaveSt.crc32 == animLoadSt.crc32) &&
+                                (animSaveSt.compressionRatio <= 0.45f) &&
+                                (animSaveSt.strippedKeys > 0u) &&
+                                (maxQuatErrDeg < 0.05f);
+
+            // 4. .crig Skeleton + Humanoid Avatar + SpringBone Physics Round-Trip
+            SkeletonRootComponent srcRig{};
+            srcRig.enabled = true;
+            srcRig.heightMeters = 1.72f;
+            for (int i = 0; i < 6; ++i) {
+                SkeletonBoneRuntime sb{};
+                sb.name = "RigBone_" + std::to_string(i);
+                sb.parentBoneIndex = i - 1;
+                sb.localRestPos = glm::vec3(0.0f, 0.0f, 0.25f * i);
+                sb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), sb.localRestPos);
+                sb.inverseBindMatrix = glm::inverse(sb.bindWorldMatrix);
+                sb.physicsTag = (i == 5) ? BonePhysicsTag::Hair : BonePhysicsTag::None;
+                srcRig.bones.push_back(sb);
+            }
+            srcRig.humanoidAvatar.configured = true;
+            srcRig.humanoidAvatar.tposeEnforced = true;
+            srcRig.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::Hips)] = 0;
+            srcRig.humanoidAvatar.tposeCorrectionQuat[static_cast<int>(HumanoidBoneSlot::LeftUpperArm)] =
+                glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+            Cogent::Resources::BinaryAssetStats rigSaveSt{}, rigLoadSt{};
+            SkeletonRootComponent dstRig{};
+            bool rigOk = Cogent::Resources::SaveCRigBinary(crigPath, srcRig, &rigSaveSt) &&
+                         Cogent::Resources::LoadCRigBinaryMapped(crigPath, dstRig, &rigLoadSt) &&
+                         dstRig.bones.size() == srcRig.bones.size() &&
+                         dstRig.humanoidAvatar.tposeEnforced &&
+                         dstRig.bones[5].physicsTag == BonePhysicsTag::Hair;
+
+            // 5. CVar `asset.binary_cache` live toggle check
+            cvarSystem.executeCommand("asset.binary_cache 0");
+            bool cvarOff = !Cogent::Resources::BinaryAssetCacheEnabled();
+            cvarSystem.executeCommand("asset.binary_cache 1");
+            bool cvarOn  = Cogent::Resources::BinaryAssetCacheEnabled();
+            bool cvarBinOk = cvarOff && cvarOn;
+
+            std::error_code rmEc;
+            std::filesystem::remove(cmeshPath, rmEc);
+            std::filesystem::remove(canimPath, rmEc);
+            std::filesystem::remove(crigPath,  rmEc);
+
+            const bool f65Pass = (meshOk && corruptRejected && animOk && rigOk && cvarBinOk);
+            char f65Buf[420];
+            snprintf(f65Buf, sizeof(f65Buf),
+                "[TEST-UI] FIX-65 BINARY-ASSET %s: CMesh(Ratio=%.1f%%,NrmErr=%.4fdeg,Mmap=%d,CRC=OK,BitflipRej=%d)=%s | CAnim(Ratio=%.1f%%,QuatErr=%.4fdeg,Strip=%u,Mmap=%d)=%s | CRig=%s | CVar=%s",
+                f65Pass ? "PASS" : "FAIL",
+                meshSaveSt.compressionRatio * 100.0f, maxNrmErrDeg, meshLoadSt.usedMmap ? 1 : 0, corruptRejected ? 1 : 0, (meshOk && corruptRejected) ? "OK" : "FAIL",
+                animSaveSt.compressionRatio * 100.0f, maxQuatErrDeg, animSaveSt.strippedKeys, animLoadSt.usedMmap ? 1 : 0, animOk ? "OK" : "FAIL",
+                rigOk ? "OK" : "FAIL",
+                cvarBinOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f65Buf));
         }
     }
 }
@@ -5557,6 +5721,65 @@ void CogentEngine::mainLoop() {
                     }
                 }
                 editorUI.pendingSavePrefabActorIdx = -1;
+            }
+            // [FIX-65] Deferred Cook Binary Asset (.cmesh / .crig / .canim) from Hierarchy Right-Click Menu
+            if (editorUI.pendingCookBinaryAssetActorIdx >= 0 &&
+                editorUI.pendingCookBinaryAssetActorIdx < static_cast<int>(gameObjects.size())) {
+                const auto& act = gameObjects[static_cast<size_t>(editorUI.pendingCookBinaryAssetActorIdx)];
+                const auto cookDir = Cogent::Core::RuntimePaths::Get().GetMeshCacheDir().parent_path() / "cooked";
+                std::string safeNm = act.name;
+                for (char& c : safeNm) {
+                    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
+                }
+                if (safeNm.empty()) safeNm = "Asset";
+                std::string summary;
+                if (act.meshID >= 0 && act.meshID < static_cast<int>(meshes.size())) {
+                    const Model& m = meshes[static_cast<size_t>(act.meshID)];
+                    Cogent::Resources::CMeshBinaryData bin{};
+                    bin.vertices  = m.getVertices();
+                    bin.indices   = m.getIndices();
+                    bin.subMeshes = m.getSubMeshes();
+                    bin.bones     = m.getImportedBones();
+                    bin.baseColor = act.color;
+                    bin.metallic  = act.metallic;
+                    bin.roughness = act.roughness;
+                    std::string outPath = (cookDir / (safeNm + ".cmesh")).string();
+                    Cogent::Resources::BinaryAssetStats st{}, loadSt{};
+                    if (Cogent::Resources::SaveCMeshBinary(outPath, bin, &st)) {
+                        Cogent::Resources::CMeshBinaryData verify{};
+                        Cogent::Resources::LoadCMeshBinaryMapped(outPath, verify, 0, 0, false, &loadSt);
+                        char mbuf[220];
+                        snprintf(mbuf, sizeof(mbuf), ".cmesh %.1f%% (%.1fKB->%.1fKB, mmap %.2fms)",
+                            st.compressionRatio * 100.0f, st.rawBytes / 1024.0f, st.packedBytes / 1024.0f, loadSt.ioTimeMs);
+                        summary += mbuf;
+                        LOG_INFO("CookBinaryAsset [FIX-65]: Saved " + outPath + " | " + std::string(mbuf));
+                    }
+                }
+                if (act.skeleton.enabled && !act.skeleton.bones.empty()) {
+                    std::string rigPath = (cookDir / (safeNm + ".crig")).string();
+                    Cogent::Resources::BinaryAssetStats st{};
+                    if (Cogent::Resources::SaveCRigBinary(rigPath, act.skeleton, &st)) {
+                        if (!summary.empty()) summary += " | ";
+                        summary += ".crig (" + std::to_string(act.skeleton.bones.size()) + " bones)";
+                        LOG_INFO("CookBinaryAsset [FIX-65]: Saved " + rigPath);
+                    }
+                }
+                if (!animationController.getClips().empty()) {
+                    const auto& ac = animationController.getActiveClip();
+                    if (!ac.boneTracks.empty()) {
+                        std::string animPath = (cookDir / (safeNm + "_" + ac.name + ".canim")).string();
+                        Cogent::Resources::BinaryAssetStats st{};
+                        if (Cogent::Resources::SaveCAnimBinary(animPath, ac, true, &st)) {
+                            if (!summary.empty()) summary += " | ";
+                            char abuf[128];
+                            snprintf(abuf, sizeof(abuf), ".canim %.1f%% (-%u keys)", st.compressionRatio * 100.0f, st.strippedKeys);
+                            summary += abuf;
+                            LOG_INFO("CookBinaryAsset [FIX-65]: Saved " + animPath + " | " + std::string(abuf));
+                        }
+                    }
+                }
+                editorUI.NotifyToast("Cooked Binary Assets (cache/cooked)", summary.empty() ? "No cookable data" : summary, summary.empty() ? 2 : 0);
+                editorUI.pendingCookBinaryAssetActorIdx = -1;
             }
             if (editorUI.pendingInstantiatePrefab) {
                 std::string path = Cogent::Platform::PickPrefabFileNative(false);

@@ -228,6 +228,7 @@ public:
     Cogent::Core::InputActionSystem*           inputActions                = nullptr;
     Cogent::Core::CVarSystem*                  cvarSystem                  = nullptr; // [FIX-64] Live Console CVar Registry
     int                                        pendingSavePrefabActorIdx   = -1;
+    int                                        pendingCookBinaryAssetActorIdx = -1; // [FIX-65] Cook .cmesh/.crig/.canim binary asset
     int                                        pendingApplyPrefabActorIdx  = -1;
     int                                        pendingRevertPrefabActorIdx = -1;
     bool                                       pendingInstantiatePrefab    = false;

@@ -3,6 +3,7 @@
 #endif
 #include "AnimationClip.hpp"
 #include "SkeletonSystem.hpp"
+#include "../Resources/BinaryAssetFormat.hpp"
 #include "../Core/Logger.hpp"
 #include "../Vendor/ufbx/ufbx.h"
 #include "../Vendor/cgltf/cgltf.h"
@@ -843,13 +844,25 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
 
     if (ext == ".canim") {
         AnimationClip loaded{};
-        if (!loaded.loadFromFile(filepath)) return -1;
+        Cogent::Resources::BinaryAssetStats binStats{};
+        bool loadedBin = Cogent::Resources::LoadCAnimBinaryMapped(filepath, loaded, &binStats);
+        if (!loadedBin && !loaded.loadFromFile(filepath)) return -1;
         loaded.name = makeUniqueClipName(loaded.name.empty() ? stem : loaded.name);
         loaded.sourceFilePath = filepath;
         clips.push_back(std::move(loaded));
         int idx = static_cast<int>(clips.size()) - 1;
         if (outClipName) *outClipName = clips[idx].name;
-        LOG_INFO("AnimationController: Imported .canim clip '" + clips[idx].name + "' from " + filepath);
+        if (loadedBin) {
+            char lbuf[256];
+            snprintf(lbuf, sizeof(lbuf),
+                "AnimationController: Loaded binary .canim '%s' via mmap (%.2f ms, %llu B, CRC=0x%08X, tracks=%zu)",
+                clips[idx].name.c_str(), binStats.ioTimeMs,
+                static_cast<unsigned long long>(binStats.packedBytes), binStats.crc32,
+                clips[idx].boneTracks.size());
+            LOG_INFO(std::string(lbuf));
+        } else {
+            LOG_INFO("AnimationController: Imported text .canim clip '" + clips[idx].name + "' from " + filepath);
+        }
         return idx;
     }
 

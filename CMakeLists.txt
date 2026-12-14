@@ -73,6 +73,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetImporter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Streaming/Streamer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
