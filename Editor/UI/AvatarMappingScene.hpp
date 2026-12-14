@@ -51,7 +51,8 @@ public:
 
 private:
     int       m_subTab            = 0;     // 0=Mapping, 1=Muscles & Settings
-    int       m_silhouetteView    = 0;     // 0=Body, 1=Head, 2=Left Hand, 3=Right Hand
+    int       m_silhouetteView    = 0;     // 0=Body, 1=Head, 2=Left Hand, 3=Right Hand, 4=Legs & Feet
+    int       m_bodySlotFilter    = 0;     // 0=All, 1=Torso, 2=Arms, 3=Legs
     int       m_selectedSlot      = 0;     // Active HumanoidBoneSlot index (0..54)
     bool      m_visibleThisFrame  = false;
     bool      m_visibleLastFrame  = false;

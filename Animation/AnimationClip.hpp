@@ -115,6 +115,7 @@ struct BoneKeyTrack {
     glm::quat                bindLocalRot         = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     glm::vec3                bindLocalScale       = glm::vec3(1.0f);
     glm::quat                bindWorldRot         = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // For cross-rig space-normalized retargeting
+    glm::vec3                bindWorldPos         = glm::vec3(0.0f);                   // Source bind-pose world position (Z-up m) for auto T-Pose & facing alignment
     glm::vec3                bindParentWorldScale = glm::vec3(1.0f);                   // [FIX-47] Preserves ancestor Armature scale (e.g. 0.01 cm->m)
     bool                     hasBindPose          = false;
     std::vector<BoneVec3Key> posKeys;

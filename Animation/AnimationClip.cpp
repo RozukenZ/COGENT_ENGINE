@@ -937,6 +937,10 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
                             glm::vec3(static_cast<float>(node->node_to_world.m01), static_cast<float>(node->node_to_world.m11), static_cast<float>(node->node_to_world.m21)),
                             glm::vec3(static_cast<float>(node->node_to_world.m02), static_cast<float>(node->node_to_world.m12), static_cast<float>(node->node_to_world.m22)));
                         tr.bindWorldRot = ExtractUnitQuatFromMat3(wMat3);
+                        tr.bindWorldPos = glm::vec3(
+                            static_cast<float>(node->node_to_world.m03),
+                            static_cast<float>(node->node_to_world.m13),
+                            static_cast<float>(node->node_to_world.m23));
                         // [FIX-47] Capture ancestor parent world scale (e.g. Mixamo/Blender Armature 0.01 cm->m scale)
                         // so Hips translation delta is converted accurately to world meters!
                         glm::vec3 parentScale(1.0f);
@@ -1088,6 +1092,7 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
                     cgltf_node_transform_world(node, wm);
                     glm::mat4 zWorld = yUpToZUpMat * glm::make_mat4(wm) * zUpToYUpMat;
                     tr.bindWorldRot = ExtractUnitQuatFromMat3(glm::mat3(zWorld));
+                    tr.bindWorldPos = glm::vec3(zWorld[3]);
                     tr.hasBindPose  = true;
 
                     size_t idx = c.boneTracks.size();

@@ -1666,7 +1666,26 @@ int SkeletonSystem::AutoMapHumanoidAvatar(SkeletonRootComponent& skel) {
     std::vector<uint8_t> usedBone(static_cast<size_t>(n), 0);
     for (int i = 0; i < n; ++i) {
         int slot = ClassifyUniversalHumanoidSlot(skel.bones[i].name, hasSeparateClavicleAndElbow);
-        if (slot >= 0 && slot < kHumanoidSlotCount && av.boneIndices[slot] < 0) {
+        if (slot < 0 || slot >= kHumanoidSlotCount) continue;
+        // Handle 3-segment spine rigs (e.g. Spine1_M + Spine2_M + Chest_M, or Spine + Spine1 + Spine2):
+        // promote the higher torso bone to UpperChest when Chest is already occupied!
+        if (slot == static_cast<int>(HumanoidBoneSlot::Chest) && av.boneIndices[slot] >= 0) {
+            int ucSlot = static_cast<int>(HumanoidBoneSlot::UpperChest);
+            if (av.boneIndices[ucSlot] < 0) {
+                int existing = av.boneIndices[slot];
+                float zExist = skel.bones[existing].bindWorldMatrix[3].z;
+                float zCur   = skel.bones[i].bindWorldMatrix[3].z;
+                if (zCur >= zExist) {
+                    av.boneIndices[ucSlot] = i;
+                } else {
+                    av.boneIndices[ucSlot] = existing;
+                    av.boneIndices[slot]   = i;
+                }
+                usedBone[i] = 1;
+                continue;
+            }
+        }
+        if (av.boneIndices[slot] < 0) {
             av.boneIndices[slot] = i;
             usedBone[i] = 1;
         }
@@ -2113,6 +2132,19 @@ int SkeletonSystem::EvaluateBoneClip(
         std::string nrm = StripBoneNamespaceAndPunct(tr.boneName);
         if (!nrm.empty() && normMap.find(nrm) == normMap.end()) normMap[nrm] = ti;
         int slot = ClassifyUniversalHumanoidSlot(tr.boneName, clipHasClavicleElbow);
+        if (slot == static_cast<int>(HumanoidBoneSlot::Chest) && slotMap.find(slot) != slotMap.end()) {
+            int ucSlot = static_cast<int>(HumanoidBoneSlot::UpperChest);
+            if (slotMap.find(ucSlot) == slotMap.end()) {
+                int existing = slotMap[slot];
+                if (tr.bindWorldPos.z >= clip.boneTracks[static_cast<size_t>(existing)].bindWorldPos.z) {
+                    slotMap[ucSlot] = ti;
+                } else {
+                    slotMap[ucSlot] = existing;
+                    slotMap[slot]   = ti;
+                }
+                continue;
+            }
+        }
         if (slot >= 0 && slotMap.find(slot) == slotMap.end()) {
             slotMap[slot] = ti;
         }
@@ -2169,6 +2201,205 @@ int SkeletonSystem::EvaluateBoneClip(
         ? std::clamp(skel.heightMeters / clip.sourceSkeletonHeight, 0.35f, 3.0f)
         : 1.0f;
 
+    // =========================================================================
+    // [FIX-64b] UNIVERSAL FULL-FK CANONICAL T-POSE CROSS-RIG RETARGETING
+    // Automatically aligns A-Pose / T-Pose arm bind poses AND facing yaw between
+    // ANY source clip and ANY target skeleton with full hierarchical FK propagation!
+    // =========================================================================
+    std::array<glm::quat, kHumanoidSlotCount> effTargetTPoseCorr;
+    effTargetTPoseCorr.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    std::array<glm::quat, kHumanoidSlotCount> srcSlotWorldToTPose;
+    srcSlotWorldToTPose.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    glm::quat qFacingAlign(1.0f, 0.0f, 0.0f, 0.0f);
+
+    if (retargetCount > 0) {
+        auto tgtSlotBone = [&](HumanoidBoneSlot s) -> int {
+            int bi = skel.humanoidAvatar.boneIndices[static_cast<int>(s)];
+            return (bi >= 0 && bi < static_cast<int>(nBones)) ? bi : -1;
+        };
+        const int tLU = tgtSlotBone(HumanoidBoneSlot::LeftUpperArm);
+        const int tLL = tgtSlotBone(HumanoidBoneSlot::LeftLowerArm);
+        const int tLH = tgtSlotBone(HumanoidBoneSlot::LeftHand);
+        const int tRU = tgtSlotBone(HumanoidBoneSlot::RightUpperArm);
+        const int tRL = tgtSlotBone(HumanoidBoneSlot::RightLowerArm);
+        const int tRH = tgtSlotBone(HumanoidBoneSlot::RightHand);
+
+        glm::vec3 tgtLeftDir(1.0f, 0.0f, 0.0f);
+        bool hasTgtLat = false;
+        if (tLU >= 0 && tRU >= 0) {
+            glm::vec3 pL = glm::vec3(skel.bones[static_cast<size_t>(tLU)].bindWorldMatrix[3]);
+            glm::vec3 pR = glm::vec3(skel.bones[static_cast<size_t>(tRU)].bindWorldMatrix[3]);
+            glm::vec3 lat(pL.x - pR.x, pL.y - pR.y, 0.0f);
+            float ll = glm::length(lat);
+            if (ll > 1e-4f) {
+                tgtLeftDir = lat / ll;
+                hasTgtLat  = true;
+            }
+        }
+        const glm::vec3 tgtRightDir = -tgtLeftDir;
+
+        // 1. Target Canonical T-Pose Corrections (use user's calibrated offsets if set, otherwise auto-align A-Pose -> T-Pose!)
+        if (skel.humanoidAvatar.tposeEnforced) {
+            effTargetTPoseCorr = skel.humanoidAvatar.tposeCorrectionQuat;
+        } else if (hasTgtLat) {
+            std::vector<glm::mat4> tmpWorld(nBones, glm::mat4(1.0f));
+            auto recomputeTmpFK = [&]() {
+                std::vector<uint8_t> vis(nBones, 0);
+                std::function<void(size_t)> evalTmp = [&](size_t bi) {
+                    if (vis[bi]) return;
+                    vis[bi] = 1;
+                    const auto& b = skel.bones[bi];
+                    int p = b.parentBoneIndex;
+                    glm::mat4 pW(1.0f);
+                    glm::mat4 bLoc = b.bindWorldMatrix;
+                    if (p >= 0 && p < static_cast<int>(nBones) && static_cast<size_t>(p) != bi) {
+                        evalTmp(static_cast<size_t>(p));
+                        pW   = tmpWorld[static_cast<size_t>(p)];
+                        bLoc = skel.bones[static_cast<size_t>(p)].inverseBindMatrix * b.bindWorldMatrix;
+                    }
+                    int sl = boneSlots[bi];
+                    glm::mat4 corr = (sl >= 0) ? glm::mat4_cast(effTargetTPoseCorr[static_cast<size_t>(sl)]) : glm::mat4(1.0f);
+                    tmpWorld[bi] = pW * bLoc * corr;
+                };
+                for (size_t i = 0; i < nBones; ++i) evalTmp(i);
+            };
+            auto alignTgtArm = [&](HumanoidBoneSlot slot, int childBone, const glm::vec3& desiredDir) {
+                int bi = tgtSlotBone(slot);
+                if (bi < 0 || childBone < 0) return;
+                recomputeTmpFK();
+                glm::vec3 seg = glm::vec3(tmpWorld[static_cast<size_t>(childBone)][3])
+                              - glm::vec3(tmpWorld[static_cast<size_t>(bi)][3]);
+                float slen = glm::length(seg);
+                if (slen < 1e-4f) return;
+                glm::vec3 curDir = seg / slen;
+                // Only apply canonical alignment if bone deviates from horizontal T-Pose by > 2 deg
+                if (glm::dot(curDir, desiredDir) > 0.9994f) return;
+                glm::quat qWorldAlign = SafeQuatBetweenVecs(curDir, desiredDir);
+                glm::quat qBoneW      = ExtractBindWorldQuat(tmpWorld[static_cast<size_t>(bi)]);
+                glm::quat qLocalDelta = glm::normalize(glm::inverse(qBoneW) * qWorldAlign * qBoneW);
+                int sIdx = static_cast<int>(slot);
+                effTargetTPoseCorr[static_cast<size_t>(sIdx)] = glm::normalize(effTargetTPoseCorr[static_cast<size_t>(sIdx)] * qLocalDelta);
+            };
+            alignTgtArm(HumanoidBoneSlot::LeftUpperArm,  tLL, tgtLeftDir);
+            alignTgtArm(HumanoidBoneSlot::LeftLowerArm,  tLH, tgtLeftDir);
+            alignTgtArm(HumanoidBoneSlot::RightUpperArm, tRL, tgtRightDir);
+            alignTgtArm(HumanoidBoneSlot::RightLowerArm, tRH, tgtRightDir);
+        }
+
+        // 2. Source Clip Horizontal Facing & Source A-Pose -> Canonical T-Pose Detection
+        auto srcSlotTrack = [&](HumanoidBoneSlot s) -> int {
+            auto it = slotMap.find(static_cast<int>(s));
+            return (it != slotMap.end()) ? it->second : -1;
+        };
+        const int sLU = srcSlotTrack(HumanoidBoneSlot::LeftUpperArm);
+        const int sLL = srcSlotTrack(HumanoidBoneSlot::LeftLowerArm);
+        const int sLH = srcSlotTrack(HumanoidBoneSlot::LeftHand);
+        const int sRU = srcSlotTrack(HumanoidBoneSlot::RightUpperArm);
+        const int sRL = srcSlotTrack(HumanoidBoneSlot::RightLowerArm);
+        const int sRH = srcSlotTrack(HumanoidBoneSlot::RightHand);
+
+        if (sLU >= 0 && sRU >= 0 && hasTgtLat) {
+            const auto& trLU = clip.boneTracks[static_cast<size_t>(sLU)];
+            const auto& trRU = clip.boneTracks[static_cast<size_t>(sRU)];
+            glm::vec3 sLat(trLU.bindWorldPos.x - trRU.bindWorldPos.x,
+                           trLU.bindWorldPos.y - trRU.bindWorldPos.y, 0.0f);
+            float sLen = glm::length(sLat);
+            if (sLen > 1e-4f) {
+                glm::vec3 srcLeftDir  = sLat / sLen;
+                glm::vec3 srcRightDir = -srcLeftDir;
+                if (glm::dot(srcLeftDir, tgtLeftDir) < 0.999f) {
+                    qFacingAlign = SafeQuatBetweenVecs(srcLeftDir, tgtLeftDir);
+                }
+
+                // Measure if source clip itself was authored in an A-Pose (e.g. -45 deg arms) and normalize to canonical T-Pose
+                auto computeSrcArmChainToTPose = [&](int upTi, int loTi, int haTi,
+                                                     HumanoidBoneSlot upSlot, HumanoidBoneSlot loSlot, HumanoidBoneSlot haSlot,
+                                                     const glm::vec3& desiredDir) {
+                    if (upTi < 0 || loTi < 0) return;
+                    glm::vec3 dUp = clip.boneTracks[static_cast<size_t>(loTi)].bindWorldPos
+                                  - clip.boneTracks[static_cast<size_t>(upTi)].bindWorldPos;
+                    float lenUp = glm::length(dUp);
+                    if (lenUp < 1e-4f) return;
+                    glm::vec3 curUp = dUp / lenUp;
+                    glm::quat qUp(1.0f, 0.0f, 0.0f, 0.0f);
+                    if (glm::dot(curUp, desiredDir) < 0.9986f) { // > ~3 deg from horizontal T-Pose
+                        qUp = SafeQuatBetweenVecs(curUp, desiredDir);
+                    }
+                    srcSlotWorldToTPose[static_cast<size_t>(upSlot)] = qUp;
+
+                    glm::quat qLo = qUp;
+                    if (haTi >= 0) {
+                        glm::vec3 dLo = clip.boneTracks[static_cast<size_t>(haTi)].bindWorldPos
+                                      - clip.boneTracks[static_cast<size_t>(loTi)].bindWorldPos;
+                        float lenLo = glm::length(dLo);
+                        if (lenLo > 1e-4f) {
+                            glm::vec3 rotLo = glm::normalize(qUp * (dLo / lenLo));
+                            if (glm::dot(rotLo, desiredDir) < 0.9986f) {
+                                qLo = glm::normalize(SafeQuatBetweenVecs(rotLo, desiredDir) * qUp);
+                            }
+                        }
+                    }
+                    srcSlotWorldToTPose[static_cast<size_t>(loSlot)] = qLo;
+                    srcSlotWorldToTPose[static_cast<size_t>(haSlot)] = qLo;
+                };
+                computeSrcArmChainToTPose(sLU, sLL, sLH,
+                    HumanoidBoneSlot::LeftUpperArm, HumanoidBoneSlot::LeftLowerArm, HumanoidBoneSlot::LeftHand, srcLeftDir);
+                computeSrcArmChainToTPose(sRU, sRL, sRH,
+                    HumanoidBoneSlot::RightUpperArm, HumanoidBoneSlot::RightLowerArm, HumanoidBoneSlot::RightHand, srcRightDir);
+                // Propagate hand T-Pose orientation to source finger slots too
+                for (int f = static_cast<int>(HumanoidBoneSlot::LeftThumbProximal); f <= static_cast<int>(HumanoidBoneSlot::LeftLittleDistal); ++f) {
+                    srcSlotWorldToTPose[static_cast<size_t>(f)] = srcSlotWorldToTPose[static_cast<size_t>(HumanoidBoneSlot::LeftHand)];
+                }
+                for (int f = static_cast<int>(HumanoidBoneSlot::RightThumbProximal); f <= static_cast<int>(HumanoidBoneSlot::RightLittleDistal); ++f) {
+                    srcSlotWorldToTPose[static_cast<size_t>(f)] = srcSlotWorldToTPose[static_cast<size_t>(HumanoidBoneSlot::RightHand)];
+                }
+            }
+        }
+    }
+
+    // Full-FK Target Reference Pass: propagates every ancestor's T-Pose alignment down to elbows, wrists, and fingers!
+    std::vector<uint8_t>   refVisited(nBones, 0);
+    std::vector<glm::mat4> targetRefWorldM(nBones, glm::mat4(1.0f));
+    std::vector<glm::quat> targetRefWorldQ(nBones, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+
+    std::function<void(size_t)> evalTargetRef = [&](size_t bi) {
+        if (refVisited[bi]) return;
+        refVisited[bi] = 1;
+        const auto& b = skel.bones[bi];
+        int p = b.parentBoneIndex;
+        glm::mat4 pRefW(1.0f);
+        glm::mat4 bindLocal = b.bindWorldMatrix;
+        if (p >= 0 && p < static_cast<int>(nBones) && static_cast<size_t>(p) != bi) {
+            evalTargetRef(static_cast<size_t>(p));
+            pRefW     = targetRefWorldM[static_cast<size_t>(p)];
+            bindLocal = skel.bones[static_cast<size_t>(p)].inverseBindMatrix * b.bindWorldMatrix;
+        }
+        const int slotIdx = boneSlots[bi];
+        const glm::quat tposeCorr = (slotIdx >= 0 && !boneExact[bi])
+            ? effTargetTPoseCorr[static_cast<size_t>(slotIdx)]
+            : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        targetRefWorldM[bi] = pRefW * bindLocal * glm::mat4_cast(tposeCorr);
+        targetRefWorldQ[bi] = ExtractBindWorldQuat(targetRefWorldM[bi]);
+    };
+    for (size_t bi = 0; bi < nBones; ++bi) evalTargetRef(bi);
+
+    // Helper: anatomical parent slot for source canonical T-Pose chain cancellation
+    auto anatomicalParentSlot = [](int slot) -> int {
+        if (slot < 0) return -1;
+        auto s = static_cast<HumanoidBoneSlot>(slot);
+        if (s == HumanoidBoneSlot::LeftLowerArm)  return static_cast<int>(HumanoidBoneSlot::LeftUpperArm);
+        if (s == HumanoidBoneSlot::LeftHand)      return static_cast<int>(HumanoidBoneSlot::LeftLowerArm);
+        if (s == HumanoidBoneSlot::RightLowerArm) return static_cast<int>(HumanoidBoneSlot::RightUpperArm);
+        if (s == HumanoidBoneSlot::RightHand)     return static_cast<int>(HumanoidBoneSlot::RightLowerArm);
+        if (slot >= static_cast<int>(HumanoidBoneSlot::LeftThumbProximal) && slot <= static_cast<int>(HumanoidBoneSlot::LeftLittleDistal)) {
+            return static_cast<int>(HumanoidBoneSlot::LeftHand);
+        }
+        if (slot >= static_cast<int>(HumanoidBoneSlot::RightThumbProximal) && slot <= static_cast<int>(HumanoidBoneSlot::RightLittleDistal)) {
+            return static_cast<int>(HumanoidBoneSlot::RightHand);
+        }
+        return -1;
+    };
+
     // Memoized topological FK evaluator (handles arbitrary parent indices safely!)
     std::vector<uint8_t> evaluated(nBones, 0);
     std::vector<glm::mat4> newLocalWorld(nBones, glm::mat4(1.0f));
@@ -2191,10 +2422,16 @@ int SkeletonSystem::EvaluateBoneClip(
         glm::quat bindRot;
         DecomposeLocalMatTRS(bindLocal, bindPos, bindRot, bindScale);
 
-        // [FIX-50] Incorporate calibrated Avatar T-Pose offset for cross-rig retargeting!
+        /* [OLD CODE - Fix-50: ignored ancestor tposeCorr on child elbows/wrists AND skipped T-Pose alignment when !tposeEnforced, causing A-Pose + T-Pose double downward rotation!]
         const int slotIdx = boneSlots[bi];
         const glm::quat tposeCorr = (slotIdx >= 0 && !boneExact[bi] && skel.humanoidAvatar.tposeEnforced)
             ? skel.humanoidAvatar.tposeCorrectionQuat[slotIdx]
+            : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::quat refBindRot = glm::normalize(bindRot * tposeCorr);
+        */
+        const int slotIdx = boneSlots[bi];
+        const glm::quat tposeCorr = (slotIdx >= 0 && !boneExact[bi])
+            ? effTargetTPoseCorr[static_cast<size_t>(slotIdx)]
             : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         const glm::quat refBindRot = glm::normalize(bindRot * tposeCorr);
 
@@ -2210,14 +2447,29 @@ int SkeletonSystem::EvaluateBoneClip(
                                        b.role == BodyPartRole::Root ||
                                        p < 0);
 
-            // 1. Space-Normalized Universal Rotation Retargeting (relative to Avatar Reference T-Pose!)
+            // 1. Space-Normalized Universal Full-FK Canonical T-Pose Rotation Retargeting
             if (!tr.rotKeys.empty()) {
                 glm::quat animRot = tr.evaluateRot(timeSec, tr.bindLocalRot);
                 if (tr.hasBindPose) {
+                    /* [OLD CODE - Fix-50: used raw b.bindWorldMatrix instead of full-FK targetRefWorldQ, breaking Elbow/Wrist/Finger planes!]
                     glm::quat targetRefWorldQ = glm::normalize(ExtractBindWorldQuat(b.bindWorldMatrix) * tposeCorr);
                     glm::quat deltaWorld = tr.bindWorldRot * (glm::inverse(tr.bindLocalRot) * animRot) * glm::inverse(tr.bindWorldRot);
                     glm::quat retargeted = glm::normalize((refBindRot * glm::inverse(targetRefWorldQ)) * deltaWorld * targetRefWorldQ);
                     finalRot = retargeted;
+                    */
+                    glm::quat deltaSrcBindWorld = tr.bindWorldRot * (glm::inverse(tr.bindLocalRot) * animRot) * glm::inverse(tr.bindWorldRot);
+                    glm::quat deltaWorld = deltaSrcBindWorld;
+                    if (!boneExact[bi]) {
+                        glm::quat qSrcCur = (slotIdx >= 0) ? srcSlotWorldToTPose[static_cast<size_t>(slotIdx)] : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                        int pSlot = anatomicalParentSlot(slotIdx);
+                        glm::quat qSrcPar = (pSlot >= 0) ? srcSlotWorldToTPose[static_cast<size_t>(pSlot)] : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                        glm::quat deltaCanonical = qSrcPar * deltaSrcBindWorld * glm::inverse(qSrcCur);
+                        deltaWorld = qFacingAlign * deltaCanonical * glm::inverse(qFacingAlign);
+                    }
+                    glm::quat targetRefParentWorldQ = (p >= 0 && p < static_cast<int>(nBones))
+                        ? targetRefWorldQ[static_cast<size_t>(p)]
+                        : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                    finalRot = glm::normalize(glm::inverse(targetRefParentWorldQ) * deltaWorld * targetRefWorldQ[bi]);
                 } else {
                     finalRot = animRot;
                 }
@@ -2236,6 +2488,9 @@ int SkeletonSystem::EvaluateBoneClip(
                         : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
                     glm::quat srcParentWorldQ = tr.bindWorldRot * glm::inverse(tr.bindLocalRot);
                     glm::vec3 deltaWorld = (srcParentWorldQ * scaledDeltaLocal) * (boneExact[bi] ? 1.0f : heightRatio);
+                    if (!boneExact[bi]) {
+                        deltaWorld = qFacingAlign * deltaWorld;
+                    }
                     // [FIX-47] Guard against NaN or corrupt cm-scale FBX launching hips into orbit!
                     const float maxHipDelta = std::max(1.5f, skel.heightMeters * 1.25f);
                     if (!std::isfinite(deltaWorld.x) || !std::isfinite(deltaWorld.y) || !std::isfinite(deltaWorld.z)) {

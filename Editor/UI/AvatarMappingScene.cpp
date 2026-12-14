@@ -56,7 +56,7 @@ struct SilhouetteDotDef {
     float r;
 };
 
-// Draws crisp Unity-style green outline humanoid silhouette (Body / Head / Left Hand / Right Hand)
+// Draws crisp Unity-style green outline humanoid silhouette (Body / Head / Left Hand / Right Hand / Legs & Feet)
 void DrawSilhouetteArtwork(ImDrawList* dl, ImVec2 cMin, ImVec2 cSz, int viewMode, bool avatarValid) {
     ImU32 lineCol = avatarValid ? IM_COL32(42, 185, 78, 220) : IM_COL32(165, 92, 62, 220);
     ImU32 fillCol = avatarValid ? IM_COL32(26, 78, 42, 72)   : IM_COL32(82, 40, 32, 65);
@@ -65,32 +65,36 @@ void DrawSilhouetteArtwork(ImDrawList* dl, ImVec2 cMin, ImVec2 cSz, int viewMode
     };
 
     if (viewMode == 0) {
-        // Full Body Silhouette (Unity-style anatomical contour)
+        // Full Body Silhouette (Unity-style anatomical contour with full feet & generous bottom margin!)
         // Head oval
-        dl->AddCircleFilled(P(0.50f, 0.145f), cSz.y * 0.068f, fillCol, 28);
-        dl->AddCircle(P(0.50f, 0.145f), cSz.y * 0.068f, lineCol, 28, 1.8f);
+        dl->AddCircleFilled(P(0.50f, 0.115f), cSz.y * 0.062f, fillCol, 28);
+        dl->AddCircle(P(0.50f, 0.115f), cSz.y * 0.062f, lineCol, 28, 1.8f);
 
-        // Torso + Arms + Legs stylized polygon
+        // Torso polygon
         ImVec2 torso[8] = {
-            P(0.465f, 0.215f), P(0.535f, 0.215f),
-            P(0.585f, 0.255f), P(0.570f, 0.515f),
-            P(0.545f, 0.560f), P(0.455f, 0.560f),
-            P(0.430f, 0.515f), P(0.415f, 0.255f)
+            P(0.468f, 0.180f), P(0.532f, 0.180f),
+            P(0.580f, 0.220f), P(0.566f, 0.465f),
+            P(0.542f, 0.510f), P(0.458f, 0.510f),
+            P(0.434f, 0.465f), P(0.420f, 0.220f)
         };
         dl->AddConvexPolyFilled(torso, 8, fillCol);
         dl->AddPolyline(torso, 8, lineCol, ImDrawFlags_Closed, 1.6f);
 
         // Left & Right Arms (angled cleanly downward in reference posture)
-        ImVec2 lArm[4] = { P(0.415f, 0.255f), P(0.382f, 0.275f), P(0.285f, 0.575f), P(0.328f, 0.590f) };
-        ImVec2 rArm[4] = { P(0.585f, 0.255f), P(0.618f, 0.275f), P(0.715f, 0.575f), P(0.672f, 0.590f) };
+        ImVec2 lArm[4] = { P(0.420f, 0.220f), P(0.388f, 0.240f), P(0.295f, 0.525f), P(0.336f, 0.540f) };
+        ImVec2 rArm[4] = { P(0.580f, 0.220f), P(0.612f, 0.240f), P(0.705f, 0.525f), P(0.664f, 0.540f) };
         dl->AddConvexPolyFilled(lArm, 4, fillCol); dl->AddPolyline(lArm, 4, lineCol, ImDrawFlags_Closed, 1.5f);
         dl->AddConvexPolyFilled(rArm, 4, fillCol); dl->AddPolyline(rArm, 4, lineCol, ImDrawFlags_Closed, 1.5f);
 
-        // Left & Right Legs
-        ImVec2 lLeg[4] = { P(0.435f, 0.555f), P(0.492f, 0.560f), P(0.484f, 0.915f), P(0.422f, 0.915f) };
-        ImVec2 rLeg[4] = { P(0.508f, 0.560f), P(0.565f, 0.555f), P(0.578f, 0.915f), P(0.516f, 0.915f) };
-        dl->AddConvexPolyFilled(lLeg, 4, fillCol); dl->AddPolyline(lLeg, 4, lineCol, ImDrawFlags_Closed, 1.5f);
-        dl->AddConvexPolyFilled(rLeg, 4, fillCol); dl->AddPolyline(rLeg, 4, lineCol, ImDrawFlags_Closed, 1.5f);
+        // Left & Right Legs + Distinct Feet/Toes Outlines (zero bottom clipping!)
+        ImVec2 lLeg[4]  = { P(0.438f, 0.505f), P(0.492f, 0.510f), P(0.484f, 0.835f), P(0.426f, 0.835f) };
+        ImVec2 rLeg[4]  = { P(0.508f, 0.510f), P(0.562f, 0.505f), P(0.574f, 0.835f), P(0.516f, 0.835f) };
+        ImVec2 lFoot[4] = { P(0.426f, 0.835f), P(0.484f, 0.835f), P(0.480f, 0.918f), P(0.405f, 0.918f) };
+        ImVec2 rFoot[4] = { P(0.516f, 0.835f), P(0.574f, 0.835f), P(0.595f, 0.918f), P(0.520f, 0.918f) };
+        dl->AddConvexPolyFilled(lLeg,  4, fillCol); dl->AddPolyline(lLeg,  4, lineCol, ImDrawFlags_Closed, 1.5f);
+        dl->AddConvexPolyFilled(rLeg,  4, fillCol); dl->AddPolyline(rLeg,  4, lineCol, ImDrawFlags_Closed, 1.5f);
+        dl->AddConvexPolyFilled(lFoot, 4, fillCol); dl->AddPolyline(lFoot, 4, lineCol, ImDrawFlags_Closed, 1.5f);
+        dl->AddConvexPolyFilled(rFoot, 4, fillCol); dl->AddPolyline(rFoot, 4, lineCol, ImDrawFlags_Closed, 1.5f);
     } else if (viewMode == 1) {
         // Head close-up silhouette
         dl->AddCircleFilled(P(0.50f, 0.44f), cSz.y * 0.27f, fillCol, 36);
@@ -98,6 +102,32 @@ void DrawSilhouetteArtwork(ImDrawList* dl, ImVec2 cMin, ImVec2 cSz, int viewMode
         ImVec2 neck[4] = { P(0.41f, 0.68f), P(0.59f, 0.68f), P(0.63f, 0.88f), P(0.37f, 0.88f) };
         dl->AddConvexPolyFilled(neck, 4, fillCol);
         dl->AddPolyline(neck, 4, lineCol, ImDrawFlags_Closed, 1.8f);
+    } else if (viewMode == 4) {
+        // Dedicated Legs & Feet close-up silhouette (Pelvis + Thighs + Knees + Ankles + Feet/Toes)
+        ImVec2 pelvis[6] = {
+            P(0.38f, 0.08f), P(0.62f, 0.08f),
+            P(0.64f, 0.20f), P(0.54f, 0.26f),
+            P(0.46f, 0.26f), P(0.36f, 0.20f)
+        };
+        dl->AddConvexPolyFilled(pelvis, 6, fillCol);
+        dl->AddPolyline(pelvis, 6, lineCol, ImDrawFlags_Closed, 1.8f);
+
+        ImVec2 lThigh[4] = { P(0.37f, 0.21f), P(0.47f, 0.24f), P(0.46f, 0.51f), P(0.38f, 0.51f) };
+        ImVec2 rThigh[4] = { P(0.53f, 0.24f), P(0.63f, 0.21f), P(0.62f, 0.51f), P(0.54f, 0.51f) };
+        ImVec2 lShin[4]  = { P(0.38f, 0.51f), P(0.46f, 0.51f), P(0.45f, 0.77f), P(0.38f, 0.77f) };
+        ImVec2 rShin[4]  = { P(0.54f, 0.51f), P(0.62f, 0.51f), P(0.62f, 0.77f), P(0.55f, 0.77f) };
+        ImVec2 lFoot[4]  = { P(0.38f, 0.77f), P(0.45f, 0.77f), P(0.45f, 0.91f), P(0.32f, 0.91f) };
+        ImVec2 rFoot[4]  = { P(0.55f, 0.77f), P(0.62f, 0.77f), P(0.68f, 0.91f), P(0.55f, 0.91f) };
+        dl->AddConvexPolyFilled(lThigh, 4, fillCol); dl->AddPolyline(lThigh, 4, lineCol, ImDrawFlags_Closed, 1.6f);
+        dl->AddConvexPolyFilled(rThigh, 4, fillCol); dl->AddPolyline(rThigh, 4, lineCol, ImDrawFlags_Closed, 1.6f);
+        dl->AddConvexPolyFilled(lShin,  4, fillCol); dl->AddPolyline(lShin,  4, lineCol, ImDrawFlags_Closed, 1.6f);
+        dl->AddConvexPolyFilled(rShin,  4, fillCol); dl->AddPolyline(rShin,  4, lineCol, ImDrawFlags_Closed, 1.6f);
+        dl->AddConvexPolyFilled(lFoot,  4, fillCol); dl->AddPolyline(lFoot,  4, lineCol, ImDrawFlags_Closed, 1.6f);
+        dl->AddConvexPolyFilled(rFoot,  4, fillCol); dl->AddPolyline(rFoot,  4, lineCol, ImDrawFlags_Closed, 1.6f);
+
+        // Subtle Left / Right orientation cues on top corners
+        dl->AddText(P(0.28f, 0.08f), IM_COL32(140, 175, 150, 200), "L");
+        dl->AddText(P(0.70f, 0.08f), IM_COL32(140, 175, 150, 200), "R");
     } else {
         // Hand silhouette (mirrored for Left=2 vs Right=3)
         float dir = (viewMode == 2) ? 1.0f : -1.0f;
@@ -122,28 +152,28 @@ void DrawSilhouetteArtwork(ImDrawList* dl, ImVec2 cMin, ImVec2 cSz, int viewMode
 std::vector<SilhouetteDotDef> GetDotsForView(int viewMode) {
     if (viewMode == 0) {
         return {
-            { HumanoidBoneSlot::Head,          0.50f, 0.165f, 8.5f },
-            { HumanoidBoneSlot::Neck,          0.50f, 0.235f, 6.5f },
-            { HumanoidBoneSlot::UpperChest,    0.50f, 0.305f, 6.5f },
-            { HumanoidBoneSlot::Chest,         0.50f, 0.380f, 7.0f },
-            { HumanoidBoneSlot::Spine,         0.50f, 0.455f, 7.5f },
-            { HumanoidBoneSlot::Hips,          0.50f, 0.535f, 8.5f },
-            { HumanoidBoneSlot::LeftShoulder,  0.445f, 0.255f, 6.0f },
-            { HumanoidBoneSlot::LeftUpperArm,  0.395f, 0.280f, 7.5f },
-            { HumanoidBoneSlot::LeftLowerArm,  0.345f, 0.430f, 7.5f },
-            { HumanoidBoneSlot::LeftHand,      0.300f, 0.580f, 7.5f },
-            { HumanoidBoneSlot::RightShoulder, 0.555f, 0.255f, 6.0f },
-            { HumanoidBoneSlot::RightUpperArm, 0.605f, 0.280f, 7.5f },
-            { HumanoidBoneSlot::RightLowerArm, 0.655f, 0.430f, 7.5f },
-            { HumanoidBoneSlot::RightHand,     0.700f, 0.580f, 7.5f },
-            { HumanoidBoneSlot::LeftUpperLeg,  0.460f, 0.560f, 7.5f },
-            { HumanoidBoneSlot::LeftLowerLeg,  0.454f, 0.740f, 7.5f },
-            { HumanoidBoneSlot::LeftFoot,      0.450f, 0.895f, 7.5f },
-            { HumanoidBoneSlot::LeftToes,      0.435f, 0.945f, 5.5f },
-            { HumanoidBoneSlot::RightUpperLeg, 0.540f, 0.560f, 7.5f },
-            { HumanoidBoneSlot::RightLowerLeg, 0.546f, 0.740f, 7.5f },
-            { HumanoidBoneSlot::RightFoot,     0.550f, 0.895f, 7.5f },
-            { HumanoidBoneSlot::RightToes,     0.565f, 0.945f, 5.5f }
+            { HumanoidBoneSlot::Head,          0.50f, 0.130f, 8.0f },
+            { HumanoidBoneSlot::Neck,          0.50f, 0.198f, 6.2f },
+            { HumanoidBoneSlot::UpperChest,    0.50f, 0.268f, 6.2f },
+            { HumanoidBoneSlot::Chest,         0.50f, 0.340f, 6.8f },
+            { HumanoidBoneSlot::Spine,         0.50f, 0.412f, 7.2f },
+            { HumanoidBoneSlot::Hips,          0.50f, 0.488f, 8.0f },
+            { HumanoidBoneSlot::LeftShoulder,  0.448f, 0.222f, 5.8f },
+            { HumanoidBoneSlot::LeftUpperArm,  0.398f, 0.246f, 7.2f },
+            { HumanoidBoneSlot::LeftLowerArm,  0.350f, 0.388f, 7.2f },
+            { HumanoidBoneSlot::LeftHand,      0.308f, 0.530f, 7.2f },
+            { HumanoidBoneSlot::RightShoulder, 0.552f, 0.222f, 5.8f },
+            { HumanoidBoneSlot::RightUpperArm, 0.602f, 0.246f, 7.2f },
+            { HumanoidBoneSlot::RightLowerArm, 0.650f, 0.388f, 7.2f },
+            { HumanoidBoneSlot::RightHand,     0.692f, 0.530f, 7.2f },
+            { HumanoidBoneSlot::LeftUpperLeg,  0.460f, 0.522f, 7.2f },
+            { HumanoidBoneSlot::LeftLowerLeg,  0.455f, 0.680f, 7.2f },
+            { HumanoidBoneSlot::LeftFoot,      0.452f, 0.828f, 7.2f },
+            { HumanoidBoneSlot::LeftToes,      0.428f, 0.896f, 5.8f },
+            { HumanoidBoneSlot::RightUpperLeg, 0.540f, 0.522f, 7.2f },
+            { HumanoidBoneSlot::RightLowerLeg, 0.545f, 0.680f, 7.2f },
+            { HumanoidBoneSlot::RightFoot,     0.548f, 0.828f, 7.2f },
+            { HumanoidBoneSlot::RightToes,     0.572f, 0.896f, 5.8f }
         };
     }
     if (viewMode == 1) {
@@ -153,6 +183,19 @@ std::vector<SilhouetteDotDef> GetDotsForView(int viewMode) {
             { HumanoidBoneSlot::Jaw,      0.50f, 0.60f,  8.0f },
             { HumanoidBoneSlot::LeftEye,  0.40f, 0.37f,  8.0f },
             { HumanoidBoneSlot::RightEye, 0.60f, 0.37f,  8.0f }
+        };
+    }
+    if (viewMode == 4) {
+        return {
+            { HumanoidBoneSlot::Hips,          0.50f, 0.145f, 9.0f },
+            { HumanoidBoneSlot::LeftUpperLeg,  0.42f, 0.235f, 8.5f },
+            { HumanoidBoneSlot::RightUpperLeg, 0.58f, 0.235f, 8.5f },
+            { HumanoidBoneSlot::LeftLowerLeg,  0.42f, 0.505f, 8.5f },
+            { HumanoidBoneSlot::RightLowerLeg, 0.58f, 0.505f, 8.5f },
+            { HumanoidBoneSlot::LeftFoot,      0.415f, 0.765f, 8.5f },
+            { HumanoidBoneSlot::RightFoot,     0.585f, 0.765f, 8.5f },
+            { HumanoidBoneSlot::LeftToes,      0.365f, 0.880f, 7.5f },
+            { HumanoidBoneSlot::RightToes,     0.635f, 0.880f, 7.5f }
         };
     }
     const bool isLeft = (viewMode == 2);
@@ -518,17 +561,40 @@ void AvatarMappingScene::RenderImGui(
                         ImGui::SetTooltip("%s (%s)\nBone: %s", HumanoidSlotName(d.slot), req ? "Required" : "Optional", bNm);
                         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                             m_selectedSlot = sIdx;
+                            // Auto-reveal leg/arm/torso filter if user clicked a dot on Full Body view
+                            if (m_silhouetteView == 0) {
+                                if (sIdx >= static_cast<int>(HumanoidBoneSlot::LeftUpperLeg) &&
+                                    sIdx <= static_cast<int>(HumanoidBoneSlot::RightToes) &&
+                                    m_bodySlotFilter != 0 && m_bodySlotFilter != 3) {
+                                    m_bodySlotFilter = 3;
+                                } else if (sIdx >= static_cast<int>(HumanoidBoneSlot::LeftShoulder) &&
+                                           sIdx <= static_cast<int>(HumanoidBoneSlot::RightHand) &&
+                                           m_bodySlotFilter != 0 && m_bodySlotFilter != 2) {
+                                    m_bodySlotFilter = 2;
+                                }
+                            }
                         }
                     }
                 }
 
-                // Bottom-Left View Switcher Buttons: Body | Head | Left Hand | Right Hand (Exact Unity Layout!)
+                // Bottom-Left View Switcher Buttons: Body | Head | Left Hand | Right Hand | Legs & Feet
+                /* [OLD CODE - Fix-50: only 4 buttons without dedicated Legs & Feet view]
                 const char* viewBtns[4] = { "Body", "Head", "Left Hand", "Right Hand" };
                 for (int vb = 0; vb < 4; ++vb) {
                     ImGui::SetCursorScreenPos(ImVec2(sMin.x + 8.0f, sMax.y - (4 - vb) * 23.0f - 6.0f));
                     if (m_silhouetteView == vb
                         ? UI::PrimaryButton(viewBtns[vb], ImVec2(82.0f, 20.0f))
                         : UI::SecondaryButton(viewBtns[vb], ImVec2(82.0f, 20.0f))) {
+                        m_silhouetteView = vb;
+                    }
+                }
+                */
+                const char* viewBtns[5] = { "Body", "Head", "Left Hand", "Right Hand", "Legs & Feet" };
+                for (int vb = 0; vb < 5; ++vb) {
+                    ImGui::SetCursorScreenPos(ImVec2(sMin.x + 8.0f, sMax.y - (5 - vb) * 21.0f - 5.0f));
+                    if (m_silhouetteView == vb
+                        ? UI::PrimaryButton(viewBtns[vb], ImVec2(86.0f, 19.0f))
+                        : UI::SecondaryButton(viewBtns[vb], ImVec2(86.0f, 19.0f))) {
                         m_silhouetteView = vb;
                     }
                 }
@@ -593,8 +659,23 @@ void AvatarMappingScene::RenderImGui(
 
                 ImGui::Separator();
 
-                // --- D. SCROLLABLE SLOT MAPPING TABLE (Unity-style rows) ---
-                ImGui::BeginChild("##AvatarSlotList", ImVec2(0.0f, 0.0f), false);
+                // Quick section filter chips in Body View so Arms and Legs are 1-click accessible (never buried!)
+                if (m_silhouetteView == 0) {
+                    const char* filtLbls[4] = { "All", "Torso", "Arms", "Legs" };
+                    const float chipW = (ImGui::GetContentRegionAvail().x - 12.0f) * 0.25f;
+                    for (int fi = 0; fi < 4; ++fi) {
+                        if (fi > 0) ImGui::SameLine(0.0f, 4.0f);
+                        if (m_bodySlotFilter == fi
+                            ? UI::PrimaryButton(filtLbls[fi], ImVec2(chipW, 20.0f))
+                            : UI::SecondaryButton(filtLbls[fi], ImVec2(chipW, 20.0f))) {
+                            m_bodySlotFilter = fi;
+                        }
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                }
+
+                // --- D. SCROLLABLE SLOT MAPPING TABLE (Unity-style rows, always visible scrollbar!) ---
+                ImGui::BeginChild("##AvatarSlotList", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
                 auto drawSlotRow = [&](HumanoidBoneSlot slot) {
                     int sIdx = static_cast<int>(slot);
                     int curB = av.boneIndices[sIdx];
@@ -633,7 +714,8 @@ void AvatarMappingScene::RenderImGui(
                 };
 
                 if (m_silhouetteView == 0) {
-                    if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if ((m_bodySlotFilter == 0 || m_bodySlotFilter == 1) &&
+                        ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen)) {
                         drawSlotRow(HumanoidBoneSlot::Hips);
                         drawSlotRow(HumanoidBoneSlot::Spine);
                         drawSlotRow(HumanoidBoneSlot::Chest);
@@ -641,25 +723,29 @@ void AvatarMappingScene::RenderImGui(
                         drawSlotRow(HumanoidBoneSlot::Neck);
                         drawSlotRow(HumanoidBoneSlot::Head);
                     }
-                    if (ImGui::CollapsingHeader("Left Arm", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if ((m_bodySlotFilter == 0 || m_bodySlotFilter == 2) &&
+                        ImGui::CollapsingHeader("Left Arm", ImGuiTreeNodeFlags_DefaultOpen)) {
                         drawSlotRow(HumanoidBoneSlot::LeftShoulder);
                         drawSlotRow(HumanoidBoneSlot::LeftUpperArm);
                         drawSlotRow(HumanoidBoneSlot::LeftLowerArm);
                         drawSlotRow(HumanoidBoneSlot::LeftHand);
                     }
-                    if (ImGui::CollapsingHeader("Right Arm", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if ((m_bodySlotFilter == 0 || m_bodySlotFilter == 2) &&
+                        ImGui::CollapsingHeader("Right Arm", ImGuiTreeNodeFlags_DefaultOpen)) {
                         drawSlotRow(HumanoidBoneSlot::RightShoulder);
                         drawSlotRow(HumanoidBoneSlot::RightUpperArm);
                         drawSlotRow(HumanoidBoneSlot::RightLowerArm);
                         drawSlotRow(HumanoidBoneSlot::RightHand);
                     }
-                    if (ImGui::CollapsingHeader("Left Leg", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if ((m_bodySlotFilter == 0 || m_bodySlotFilter == 3) &&
+                        ImGui::CollapsingHeader("Left Leg", ImGuiTreeNodeFlags_DefaultOpen)) {
                         drawSlotRow(HumanoidBoneSlot::LeftUpperLeg);
                         drawSlotRow(HumanoidBoneSlot::LeftLowerLeg);
                         drawSlotRow(HumanoidBoneSlot::LeftFoot);
                         drawSlotRow(HumanoidBoneSlot::LeftToes);
                     }
-                    if (ImGui::CollapsingHeader("Right Leg", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if ((m_bodySlotFilter == 0 || m_bodySlotFilter == 3) &&
+                        ImGui::CollapsingHeader("Right Leg", ImGuiTreeNodeFlags_DefaultOpen)) {
                         drawSlotRow(HumanoidBoneSlot::RightUpperLeg);
                         drawSlotRow(HumanoidBoneSlot::RightLowerLeg);
                         drawSlotRow(HumanoidBoneSlot::RightFoot);
@@ -672,6 +758,22 @@ void AvatarMappingScene::RenderImGui(
                         drawSlotRow(HumanoidBoneSlot::Jaw);
                         drawSlotRow(HumanoidBoneSlot::LeftEye);
                         drawSlotRow(HumanoidBoneSlot::RightEye);
+                    }
+                } else if (m_silhouetteView == 4) {
+                    if (ImGui::CollapsingHeader("Left Leg & Foot", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        drawSlotRow(HumanoidBoneSlot::LeftUpperLeg);
+                        drawSlotRow(HumanoidBoneSlot::LeftLowerLeg);
+                        drawSlotRow(HumanoidBoneSlot::LeftFoot);
+                        drawSlotRow(HumanoidBoneSlot::LeftToes);
+                    }
+                    if (ImGui::CollapsingHeader("Right Leg & Foot", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        drawSlotRow(HumanoidBoneSlot::RightUpperLeg);
+                        drawSlotRow(HumanoidBoneSlot::RightLowerLeg);
+                        drawSlotRow(HumanoidBoneSlot::RightFoot);
+                        drawSlotRow(HumanoidBoneSlot::RightToes);
+                    }
+                    if (ImGui::CollapsingHeader("Pelvis Anchor", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        drawSlotRow(HumanoidBoneSlot::Hips);
                     }
                 } else {
                     const bool isL = (m_silhouetteView == 2);
