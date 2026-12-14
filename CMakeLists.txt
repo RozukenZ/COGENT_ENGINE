@@ -85,6 +85,9 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/ObjectPool.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/HashedString.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.hpp

@@ -1,9 +1,12 @@
 #include "CogentEngine.hpp"
 #include <set>
+#include <unordered_set>
 #include <algorithm>
 #include <fstream>
 #include "../Resources/ResourceManager.hpp"
 #include "../Resources/BinaryAssetFormat.hpp"
+#include "../Core/HashedString.hpp"
+#include "../Core/VirtualFileSystem.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Animation/AnimatorController.hpp"
 #include "../Animation/IKSolver.hpp"
@@ -426,6 +429,18 @@ void CogentEngine::initResources() {
         "Toggle Binary Cooked Asset Cache (.cmesh/.canim/.crig mmap + CRC32) (0/1)",
         [](const Cogent::Core::CVarEntry& e) {
             Cogent::Resources::BinaryAssetCacheEnabled() = e.boolVal;
+        });
+
+    // [FIX-66] Initialize Virtual File System (vfs://) default mounts + `vfs.mounts` console command
+    {
+        auto& rp = Cogent::Core::RuntimePaths::Get();
+        Cogent::Core::VirtualFileSystem::Get().initDefaultMounts(
+            std::filesystem::current_path().string(),
+            rp.GetMeshCacheDir().parent_path().string());
+    }
+    cvarSystem.registerCommand("vfs.mounts", "Print active Virtual File System (vfs://) priority mounts",
+        [](const std::vector<std::string>&) -> std::string {
+            return Cogent::Core::VirtualFileSystem::Get().formatMountsReport();
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2013,6 +2028,90 @@ void CogentEngine::initResources() {
                 rigOk ? "OK" : "FAIL",
                 cvarBinOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f65Buf));
+        }
+
+        // [FIX-66] Targeted Self-Test: Virtual File System (vfs://) & Hashed Interned Strings (FName / xxHash64)
+        {
+            // 1. Official Yann Collet xxHash64 reference test vector for empty input (seed 0)
+            const uint64_t emptyHash = Cogent::Core::Hash::XXHash64("", 0, 0ULL);
+            const bool xxRefOk = (emptyHash == 0xEF46DB3751D8E999ULL);
+
+            // 2. Intern 10,000 unique strings -> 0 hash collisions & exact O(1) FName equality
+            const uint64_t collBefore = Cogent::Core::StringInternPool::Get().collisionCount();
+            std::unordered_set<uint64_t> seenHashes;
+            seenHashes.reserve(10000);
+            for (int i = 0; i < 10000; ++i) {
+                char nm[32];
+                snprintf(nm, sizeof(nm), "Bone_%05d", i);
+                Cogent::Core::FName fn(nm);
+                seenHashes.insert(fn.hash());
+            }
+            const uint64_t collAfter = Cogent::Core::StringInternPool::Get().collisionCount();
+            Cogent::Core::FName fHipsA("Hips");
+            Cogent::Core::FName fHipsB("Hips");
+            Cogent::Core::FName fSpine("Spine");
+            const bool fnameOk = xxRefOk &&
+                                 (seenHashes.size() == 10000u) &&
+                                 (collAfter == collBefore) &&
+                                 (fHipsA == fHipsB) &&
+                                 (fHipsA != fSpine) &&
+                                 (std::string(fHipsA.c_str()) == "Hips");
+
+            // 3. 3-Layer VFS Priority Resolution Test: Disk (prio=0) < .cpak (prio=10) < Hotfix Overlay (prio=20)
+            const auto tmpDir   = Cogent::Core::RuntimePaths::Get().GetTempDir();
+            const auto diskRoot = tmpDir / "fix66_vfs_disk";
+            const auto cfgDir   = diskRoot / "config";
+            std::error_code fsEc;
+            std::filesystem::create_directories(cfgDir, fsEc);
+            {
+                std::ofstream f(cfgDir / "balance.json", std::ios::binary | std::ios::trunc);
+                f << "version=disk";
+            }
+            const std::string pakPath = (tmpDir / "fix66_test.cpak").string();
+            {
+                Cogent::Tools::CPakArchive pak;
+                pak.AddTextEntry("config/balance.json", "version=cpak", true);
+                pak.SaveToFile(pakPath);
+            }
+
+            auto& vfs = Cogent::Core::VirtualFileSystem::Get();
+            bool mDisk = vfs.mountDirectory("test_disk", diskRoot.string(), 0);
+            bool mPak  = vfs.mountCPak("test_cpak", pakPath, 10);
+            bool mHot  = vfs.mountMemoryOverlay("test_hotfix", 20);
+            vfs.putMemoryText("test_hotfix", "vfs://config/balance.json", "version=hotfix");
+
+            std::string txtHot, txtPak, txtDisk;
+            Cogent::Core::VfsResolvedFile metaHot{}, metaPak{}, metaDisk{};
+            bool r1 = vfs.readText("vfs://config/balance.json", txtHot, &metaHot);
+            vfs.unmount("test_hotfix");
+            bool r2 = vfs.readText("vfs://config/balance.json", txtPak, &metaPak);
+            vfs.unmount("test_cpak");
+            bool r3 = vfs.readText("vfs://config/balance.json", txtDisk, &metaDisk);
+            vfs.unmount("test_disk");
+
+            // Path traversal guard check (".." must be strictly rejected)
+            bool travBlocked = !vfs.exists("vfs://../CMakeLists.txt");
+            auto vfsCmdRes = cvarSystem.executeCommand("vfs.mounts");
+            bool cvarVfsOk = vfsCmdRes.ok && (vfsCmdRes.output.find("VFS Mounts") != std::string::npos);
+
+            std::filesystem::remove_all(diskRoot, fsEc);
+            std::filesystem::remove(pakPath, fsEc);
+
+            const bool vfsOk = mDisk && mPak && mHot &&
+                               r1 && (txtHot  == "version=hotfix") && (metaHot.priority  == 20) &&
+                               r2 && (txtPak  == "version=cpak")   && (metaPak.priority  == 10) &&
+                               r3 && (txtDisk == "version=disk")   && (metaDisk.priority == 0) &&
+                               travBlocked && cvarVfsOk;
+
+            const bool f66Pass = (fnameOk && vfsOk);
+            char f66Buf[380];
+            snprintf(f66Buf, sizeof(f66Buf),
+                "[TEST-UI] FIX-66 VFS-FNAME %s: xxHash64Ref=%s | FName(10K=%zu,Coll=%llu,O1Eq=OK)=%s | VFS(Hot20->Pak10->Disk0,TravBlk=%d,CVar=%d)=%s",
+                f66Pass ? "PASS" : "FAIL",
+                xxRefOk ? "OK" : "FAIL",
+                seenHashes.size(), static_cast<unsigned long long>(collAfter - collBefore), fnameOk ? "OK" : "FAIL",
+                travBlocked ? 1 : 0, cvarVfsOk ? 1 : 0, vfsOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f66Buf));
         }
     }
 }
