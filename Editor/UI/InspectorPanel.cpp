@@ -368,6 +368,22 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 
+        // [FIX-62] Reusable Prefab Instance Bar (Apply Overrides / Revert to .cprefab)
+        if (!curObj.prefabSourcePath.empty()) {
+            if (Cogent::UI::ComponentCardBegin("CompFix62Prefab", Icons::Cube, "Prefab Instance (.cprefab)", nullptr, nullptr, true)) {
+                ImGui::TextColored(C::GoldHover, "%s", curObj.prefabSourcePath.c_str());
+                const float hw = std::max(70.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                if (Cogent::UI::OutlineButton("Apply Overrides", ImVec2(hw, 22.0f), true)) {
+                    pendingApplyPrefabActorIdx = selectedIndex;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::SecondaryButton("Revert to Prefab", ImVec2(hw, 22.0f))) {
+                    pendingRevertPrefabActorIdx = selectedIndex;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
         // [FIX-45] FOCUSED SUBMESH MATERIAL INSPECTOR CARD (when user clicks Face / Hair / Body / Skirt in Hierarchy!)
         if (selectedSubMeshActorId == curObj.id && selectedSubMeshIndex >= 0 &&
             assetRegistry && sceneMeshes && curObj.meshID >= 0 && curObj.meshID < static_cast<int>(sceneMeshes->size())) {

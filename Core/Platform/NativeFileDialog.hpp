@@ -404,6 +404,69 @@ inline std::string PickShaderPresetFileNative(bool saveMode, const wchar_t* titl
     return result;
 }
 
+// [FIX-62] Native Windows File Dialog for Reusable Prefabs (.cprefab)
+inline std::string PickPrefabFileNative(bool saveMode, const wchar_t* title = nullptr) {
+    std::string result;
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrInit);
+
+    const COMDLG_FILTERSPEC filters[] = {
+        { L"COGENT Prefab (*.cprefab)", L"*.cprefab" },
+        { L"All Files (*.*)", L"*.*" }
+    };
+
+    if (saveMode) {
+        IFileSaveDialog* pDialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog))) && pDialog) {
+            DWORD opts = 0;
+            if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+                pDialog->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+            }
+            pDialog->SetTitle(title ? title : L"Save Actor as Reusable Prefab (.cprefab)");
+            pDialog->SetFileTypes(2, filters);
+            pDialog->SetDefaultExtension(L"cprefab");
+            pDialog->SetFileName(L"NewPrefab.cprefab");
+            if (SUCCEEDED(pDialog->Show(nullptr))) {
+                IShellItem* pItem = nullptr;
+                if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                    PWSTR pszPath = nullptr;
+                    if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                        result = WideToUtf8(pszPath);
+                        CoTaskMemFree(pszPath);
+                    }
+                    pItem->Release();
+                }
+            }
+            pDialog->Release();
+        }
+    } else {
+        IFileOpenDialog* pDialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pDialog))) && pDialog) {
+            DWORD opts = 0;
+            if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+                pDialog->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+            }
+            pDialog->SetTitle(title ? title : L"Instantiate Prefab (.cprefab)");
+            pDialog->SetFileTypes(2, filters);
+            if (SUCCEEDED(pDialog->Show(nullptr))) {
+                IShellItem* pItem = nullptr;
+                if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                    PWSTR pszPath = nullptr;
+                    if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                        result = WideToUtf8(pszPath);
+                        CoTaskMemFree(pszPath);
+                    }
+                    pItem->Release();
+                }
+            }
+            pDialog->Release();
+        }
+    }
+
+    if (shouldUninit) CoUninitialize();
+    return result;
+}
+
 // Native Windows Explorer Folder Picker (IFileOpenDialog with FOS_PICKFOLDERS)
 inline std::string PickFolderNative(const wchar_t* title = L"Select Asset Folder to Import") {
     std::string result;
@@ -444,6 +507,7 @@ inline std::string PickImageFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickVFXPresetFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickAnimationFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickShaderPresetFileNative(bool, const wchar_t* = nullptr) { return {}; }
+inline std::string PickPrefabFileNative(bool, const wchar_t* = nullptr) { return {}; }
 inline std::string PickFolderNative(const wchar_t* = nullptr) { return {}; }
 #endif
 

@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "name": "MoveX",
+      "type": 1,
+      "primaryKey": 68,
+      "secondaryKey": 65,
+      "mouseButton": -1,
+      "gamepadButton": -1,
+      "gamepadAxis": 0,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.0000
+    },
+    {
+      "name": "MoveY",
+      "type": 1,
+      "primaryKey": 87,
+      "secondaryKey": 83,
+      "mouseButton": -1,
+      "gamepadButton": -1,
+      "gamepadAxis": 1,
+      "invertGamepadAxis": true,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.0000
+    },
+    {
+      "name": "Jump",
+      "type": 0,
+      "primaryKey": 69,
+      "secondaryKey": -1,
+      "mouseButton": -1,
+      "gamepadButton": 0,
+      "gamepadAxis": -1,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.1450
+    },
+    {
+      "name": "Attack",
+      "type": 0,
+      "primaryKey": 74,
+      "secondaryKey": -1,
+      "mouseButton": 0,
+      "gamepadButton": 2,
+      "gamepadAxis": -1,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.1400
+    },
+    {
+      "name": "Interact",
+      "type": 0,
+      "primaryKey": 69,
+      "secondaryKey": 70,
+      "mouseButton": -1,
+      "gamepadButton": 3,
+      "gamepadAxis": -1,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.1200
+    },
+    {
+      "name": "Sprint",
+      "type": 0,
+      "primaryKey": 340,
+      "secondaryKey": -1,
+      "mouseButton": -1,
+      "gamepadButton": 4,
+      "gamepadAxis": -1,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.0600
+    },
+    {
+      "name": "Crouch",
+      "type": 0,
+      "primaryKey": 341,
+      "secondaryKey": 67,
+      "mouseButton": -1,
+      "gamepadButton": 1,
+      "gamepadAxis": -1,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.0600
+    },
+    {
+      "name": "Pause",
+      "type": 0,
+      "primaryKey": 256,
+      "secondaryKey": 80,
+      "mouseButton": -1,
+      "gamepadButton": 7,
+      "gamepadAxis": -1,
+      "invertGamepadAxis": false,
+      "deadzone": 0.1800,
+      "bufferWindowSec": 0.0000
+    }
+  ]
+}

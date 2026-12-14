@@ -25,6 +25,8 @@
 #include "../Resources/Model.hpp"
 #include "../Renderer/RenderPipeline.hpp"
 #include "../Core/Types.hpp"
+#include "../Core/InputActionSystem.hpp"
+#include "../Core/ObjectPool.hpp"
 #include "../Core/Version.hpp"
 #include "../Core/VulkanUtils.hpp"
 #include "../Renderer/SSAO.hpp"
@@ -332,6 +334,8 @@ private:
     bool physicsSimActive = false;
     Cogent::Core::CameraBrain cameraBrain; // [FIX-59] Cinemachine Virtual Camera Brain & Physical Camera Driver
     Cogent::Core::CameraPoseOutput lastVCamPose{};
+    Cogent::Core::InputActionSystem       inputActions;      // [FIX-62] Enhanced Input Actions + Gamepad + Input Buffer
+    Cogent::Core::ScriptObjectPoolManager scriptPoolManager; // [FIX-62] Zero-Allocation Object Pool (C++ & Luau)
 
     // [PHASE 5, 6, 7 & 8] Blueprint + Luau VM + Animation Controller + miniaudio 3D Spatial Audio
     Cogent::Scripting::BlueprintRuntime       blueprintRuntime;

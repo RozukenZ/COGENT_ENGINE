@@ -76,6 +76,11 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/ObjectPool.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp

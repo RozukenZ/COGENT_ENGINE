@@ -1219,6 +1219,10 @@ struct GameObject {
     MeshLODInfo                          lodInfo{};
     bool                                 isFoliageInstance = false;
 
+    // [FIX-62] Prefab Asset Link (.cprefab) for Instantiate / Apply Overrides / Revert
+    std::string                          prefabSourcePath;
+    uint64_t                             prefabRootUuid = 0;
+
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
     glm::vec3 aabbMax = glm::vec3(1.0f);

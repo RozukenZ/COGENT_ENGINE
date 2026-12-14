@@ -5354,7 +5354,7 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
 
     const char* tabs[] = {
         "Graphics", "Editor", "Workspace", "Audio", "Physics",
-        "AI Runtime", "Network", "Build", "Plugin", "Asset Pipeline"
+        "AI Runtime", "Network", "Build", "Plugin", "Asset Pipeline", "Input Mapping"
     };
 
     const float footerH = 50.0f;
@@ -5411,7 +5411,7 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
         };
 
         if (Theme::GetFonts().heading) ImGui::PushFont(Theme::GetFonts().heading);
-        ImGui::TextColored(C::TextPrimary, "%s Settings", tabs[std::clamp(selectedSettingsTab, 0, 9)]);
+        ImGui::TextColored(C::TextPrimary, "%s Settings", tabs[std::clamp(selectedSettingsTab, 0, IM_ARRAYSIZE(tabs) - 1)]);
         if (Theme::GetFonts().heading) ImGui::PopFont();
         ImGui::TextColored(C::TextMuted, "All core changes apply immediately at runtime. Click 'Apply & Save' to persist to engine_settings.cfg.");
         ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -6196,6 +6196,122 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
             if (settings.lastScannedShaders > 0 || settings.lastScannedTextures > 0) {
                 ImGui::SameLine(0.0f, 14.0f);
                 ImGui::TextColored(C::GoldHover, "Shaders: %d   |   Textures: %d", settings.lastScannedShaders, settings.lastScannedTextures);
+            }
+        }
+        // ====================================================================
+        // TAB 10: [FIX-62] ENHANCED INPUT MAPPING (Keyboard, Mouse, Gamepad, Deadzone, Input Buffer, JSON)
+        // ====================================================================
+        else if (selectedSettingsTab == 10) {
+            sectionHeader("ENHANCED INPUT ACTION SYSTEM (FIX-62)");
+            if (!inputActions) {
+                ImGui::TextColored(C::TextMuted, "InputActionSystem not attached.");
+            } else {
+                ImGui::TextColored(C::TextSecondary, "Gamepad Status:");
+                ImGui::SameLine(lblCol);
+                ImGui::TextColored(inputActions->isGamepadConnected() ? C::Success : C::TextMuted,
+                    "%s", inputActions->isGamepadConnected() ? inputActions->getConnectedGamepadName().c_str() : "No Gamepad Detected (XInput / GLFW Ready)");
+
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                auto& bindings = inputActions->getBindings();
+
+                // Capture next key press when user clicks any "Rebind" button
+                if (rebindingActionIdx >= 0 && rebindingActionIdx < static_cast<int>(bindings.size())) {
+                    ImGui::TextColored(C::GoldPrimary, "Press any Keyboard key to bind '%s' (ESC to cancel)...", bindings[rebindingActionIdx].name.c_str());
+                    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                        rebindingActionIdx = -1;
+                    } else {
+                        for (int k = ImGuiKey_A; k <= ImGuiKey_Z; ++k) {
+                            if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k))) {
+                                bindings[rebindingActionIdx].primaryKey = GLFW_KEY_A + (k - ImGuiKey_A);
+                                rebindingActionIdx = -1;
+                                break;
+                            }
+                        }
+                        if (rebindingActionIdx >= 0 && ImGui::IsKeyPressed(ImGuiKey_Space)) {
+                            bindings[rebindingActionIdx].primaryKey = GLFW_KEY_SPACE;
+                            rebindingActionIdx = -1;
+                        } else if (rebindingActionIdx >= 0 && ImGui::IsKeyPressed(ImGuiKey_LeftShift)) {
+                            bindings[rebindingActionIdx].primaryKey = GLFW_KEY_LEFT_SHIFT;
+                            rebindingActionIdx = -1;
+                        } else if (rebindingActionIdx >= 0 && ImGui::IsKeyPressed(ImGuiKey_LeftCtrl)) {
+                            bindings[rebindingActionIdx].primaryKey = GLFW_KEY_LEFT_CONTROL;
+                            rebindingActionIdx = -1;
+                        }
+                    }
+                }
+
+                if (ImGui::BeginTable("##InputBindTbl", 6, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("Action",   ImGuiTableColumnFlags_WidthFixed, 92.0f);
+                    ImGui::TableSetupColumn("Primary",  ImGuiTableColumnFlags_WidthFixed, 92.0f);
+                    ImGui::TableSetupColumn("Alt/Neg",  ImGuiTableColumnFlags_WidthFixed, 78.0f);
+                    ImGui::TableSetupColumn("Gamepad",  ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableSetupColumn("Buffer",   ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                    ImGui::TableSetupColumn("Deadzone", ImGuiTableColumnFlags_WidthFixed, 96.0f);
+                    ImGui::TableHeadersRow();
+
+                    for (size_t i = 0; i < bindings.size(); ++i) {
+                        auto& b = bindings[i];
+                        ImGui::PushID(static_cast<int>(6200 + i));
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextColored(C::TextPrimary, "%s", b.name.c_str());
+
+                        ImGui::TableSetColumnIndex(1);
+                        std::string kLbl = (rebindingActionIdx == static_cast<int>(i))
+                            ? "[Press Key]"
+                            : Cogent::Core::InputActionSystem::KeyCodeName(b.primaryKey);
+                        if (Theme::GoldOutlineButton(kLbl.c_str(), ImVec2(84.0f, 22.0f), rebindingActionIdx == static_cast<int>(i))) {
+                            rebindingActionIdx = static_cast<int>(i);
+                        }
+
+                        ImGui::TableSetColumnIndex(2);
+                        std::string secStr = (b.mouseButton >= 0)
+                            ? Cogent::Core::InputActionSystem::MouseButtonName(b.mouseButton)
+                            : Cogent::Core::InputActionSystem::KeyCodeName(b.secondaryKey);
+                        ImGui::TextColored(C::TextSecondary, "%s", secStr.c_str());
+
+                        ImGui::TableSetColumnIndex(3);
+                        std::string gpStr = (b.type == Cogent::Core::InputActionType::Axis1D)
+                            ? Cogent::Core::InputActionSystem::GamepadAxisName(b.gamepadAxis)
+                            : Cogent::Core::InputActionSystem::GamepadButtonName(b.gamepadButton);
+                        ImGui::TextColored(C::TextMuted, "%s", gpStr.c_str());
+
+                        ImGui::TableSetColumnIndex(4);
+                        float bufMs = b.bufferWindowSec * 1000.0f;
+                        ImGui::SetNextItemWidth(98.0f);
+                        if (ImGui::SliderFloat("##BufMs", &bufMs, 0.0f, 300.0f, "%.0f ms")) {
+                            b.bufferWindowSec = bufMs * 0.001f;
+                        }
+
+                        ImGui::TableSetColumnIndex(5);
+                        ImGui::SetNextItemWidth(88.0f);
+                        ImGui::SliderFloat("##DZ", &b.deadzone, 0.0f, 0.50f, "%.2f");
+                        ImGui::PopID();
+                    }
+                    ImGui::EndTable();
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                if (Theme::GoldOutlineButton("Save Input JSON (config/input_bindings.json)", ImVec2(280.0f, 28.0f), true)) {
+                    if (inputActions->saveToJson("config/input_bindings.json")) {
+                        PushToast("Input Bindings Saved", "config/input_bindings.json", 0);
+                    }
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                if (Theme::SecondaryButton("Load JSON", ImVec2(100.0f, 28.0f))) {
+                    if (inputActions->loadFromJson("config/input_bindings.json")) {
+                        PushToast("Input Bindings Loaded", "config/input_bindings.json", 0);
+                    } else {
+                        PushToast("Not Found", "No saved config/input_bindings.json yet", 2);
+                    }
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                if (Theme::SecondaryButton("Reset Bindings", ImVec2(120.0f, 28.0f))) {
+                    inputActions->resetToDefaults();
+                    rebindingActionIdx = -1;
+                    PushToast("Input Reset", "Restored default WASD + Gamepad bindings", 0);
+                }
             }
         }
 

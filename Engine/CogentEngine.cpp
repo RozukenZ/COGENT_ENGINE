@@ -7,6 +7,7 @@
 #include "../Animation/AnimatorController.hpp"
 #include "../Animation/IKSolver.hpp"
 #include "../Scene/SceneSerializer.hpp"
+#include "../Scene/PrefabSystem.hpp"
 #include "../Core/EmbeddedShaders.hpp"
 #include <filesystem>
 
@@ -371,6 +372,8 @@ void CogentEngine::initResources() {
                 indices.graphicsFamily.value(),
                 graphicsDevice.getGraphicsQueue(), lightingRenderPass, 2);
     editorUI.assetRegistry = &assetRegistry;
+    editorUI.inputActions  = &inputActions; // [FIX-62] Wire Enhanced Input Action System into Settings UI
+    inputActions.loadFromJson("config/input_bindings.json");
     if (startWithTestUI) {
         editorUI.EnableUIStressTest(window);
     }
@@ -1498,6 +1501,118 @@ void CogentEngine::initResources() {
                 splineOk ? "OK" : "FAIL",
                 decVert.size() + decFrag.size(), foliage.size());
             LOG_INFO(std::string(f61Buf));
+        }
+
+        // [FIX-62] Targeted Self-Test: Enhanced Input (120ms Buffer + Deadzone + JSON Rebind),
+        //          Reusable Prefabs (.cprefab -> 10 Independent Instances + Revert), & ObjectPool (1000 Cycles, 0 Leak)
+        {
+            using namespace Cogent::Core;
+            using namespace Cogent::SceneIO;
+
+            // 1. Input Buffering (120 ms window) + Radial Deadzone + JSON Rebind Round-Trip
+            InputActionSystem testIn;
+            testIn.injectSyntheticPress("Jump");
+            testIn.tick(0.080f, nullptr); // 80ms elapsed (< 120ms window -> still buffered!)
+            const bool bufHit = testIn.consumeBuffered("Jump");
+            const bool bufConsumedOnce = !testIn.consumeBuffered("Jump");
+            testIn.injectSyntheticPress("Jump");
+            testIn.tick(0.150f, nullptr); // 150ms elapsed (> 120ms window -> expired!)
+            const bool bufExpired = !testIn.consumeBuffered("Jump");
+            const float dzLow  = InputActionSystem::ApplyDeadzone(0.10f, 0.18f);
+            const float dzHigh = InputActionSystem::ApplyDeadzone(0.59f, 0.18f);
+            const bool dzOk = (dzLow == 0.0f && std::abs(dzHigh - 0.50f) < 0.01f);
+
+            const std::string jsonPath = (RuntimePaths::Get().GetTempDir() / "test_input_fix62.json").string();
+            testIn.rebindPrimaryKey("Jump", GLFW_KEY_E);
+            testIn.setBufferWindow("Jump", 0.145f);
+            const bool savedJson = testIn.saveToJson(jsonPath);
+            InputActionSystem reloadedIn;
+            const bool loadedJson = reloadedIn.loadFromJson(jsonPath);
+            int reloadedJumpKey = -1;
+            float reloadedJumpBuf = 0.0f;
+            for (const auto& b : reloadedIn.getBindings()) {
+                if (b.name == "Jump") { reloadedJumpKey = b.primaryKey; reloadedJumpBuf = b.bufferWindowSec; break; }
+            }
+            const bool inputOk = (bufHit && bufConsumedOnce && bufExpired && dzOk
+                && savedJson && loadedJson && reloadedJumpKey == GLFW_KEY_E
+                && std::abs(reloadedJumpBuf - 0.145f) < 0.002f);
+
+            // 2. Prefab (.cprefab) Save 2-Node Subtree -> Spawn 10 Independent Instances + Revert Override
+            std::vector<GameObject> prefWorld;
+            GameObject parentObj{};
+            parentObj.id = 10; parentObj.parentId = -1; parentObj.name = "TurretBase";
+            parentObj.color = glm::vec4(0.25f, 0.55f, 0.90f, 1.0f);
+            parentObj.model = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 3.0f, 0.0f));
+            GameObject childObj{};
+            childObj.id = 11; childObj.parentId = 10; childObj.name = "TurretBarrel";
+            childObj.color = glm::vec4(0.95f, 0.75f, 0.15f, 1.0f);
+            childObj.model = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 3.0f, 1.2f));
+            prefWorld.push_back(parentObj);
+            prefWorld.push_back(childObj);
+
+            const std::string prefPath = (RuntimePaths::Get().GetTempDir() / "test_turret_fix62.cprefab").string();
+            const bool prefSaved = PrefabSystem::SaveAsPrefab(0, prefWorld, prefPath);
+            int spawnedRoots = 0;
+            int firstInstIdx = -1;
+            std::set<int> uniqueIds;
+            std::set<uint64_t> uniqueUuids;
+            for (int k = 0; k < 10; ++k) {
+                std::vector<int> idxs;
+                int rIdx = PrefabSystem::InstantiatePrefab(prefPath, prefWorld, glm::vec3(static_cast<float>(k) * 3.0f, 0.0f, 0.0f), &idxs);
+                if (rIdx >= 0 && idxs.size() == 2u) {
+                    if (firstInstIdx < 0) firstInstIdx = rIdx;
+                    if (prefWorld[idxs[1]].parentId == prefWorld[idxs[0]].id) {
+                        ++spawnedRoots;
+                    }
+                    for (int idx : idxs) {
+                        uniqueIds.insert(prefWorld[idx].id);
+                        uniqueUuids.insert(prefWorld[idx].uuid);
+                    }
+                }
+            }
+            bool revertOk = false;
+            if (firstInstIdx >= 0) {
+                prefWorld[firstInstIdx].color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                if (PrefabSystem::RevertInstanceToPrefab(firstInstIdx, prefWorld)) {
+                    revertOk = (std::abs(prefWorld[firstInstIdx].color.b - 0.90f) < 0.01f);
+                }
+            }
+            const bool prefabOk = (prefSaved && spawnedRoots == 10 && uniqueIds.size() == 20u && uniqueUuids.size() == 20u && revertOk);
+
+            // 3. ObjectPool<T> Acquire/Release 1000 Cycles (0 Leak, 0 Mid-Run Reallocations)
+            struct TestProj { float x = 0.0f; float y = 0.0f; int dmg = 0; };
+            ObjectPool<TestProj> pool(64);
+            std::vector<PoolHandle> live;
+            live.reserve(64);
+            bool poolCycleOk = true;
+            for (int cyc = 0; cyc < 1000; ++cyc) {
+                auto h = pool.acquire(TestProj{ static_cast<float>(cyc), 1.0f, 25 });
+                if (!h.valid() || !pool.get(h)) { poolCycleOk = false; break; }
+                live.push_back(h);
+                if (live.size() >= 32 || cyc == 999) {
+                    for (auto lh : live) {
+                        if (!pool.release(lh)) poolCycleOk = false;
+                    }
+                    // Verify double-release rejected cleanly by generation counter
+                    if (!live.empty() && pool.release(live.front())) poolCycleOk = false;
+                    live.clear();
+                }
+            }
+            const bool poolOk = (poolCycleOk && pool.activeCount() == 0u && pool.freeCount() == 64u
+                && pool.totalAcquires() == 1000ULL && pool.totalReleases() == 1000ULL && pool.allocationCount() == 1u);
+
+            const bool f62Pass = (inputOk && prefabOk && poolOk);
+            char f62Buf[380];
+            snprintf(f62Buf, sizeof(f62Buf),
+                "[TEST-UI] FIX-62 INPUT-PREFAB-POOL %s: Input(Buf120ms=%d/%d,DZ=%.2f,JSONKey=%d)=%s | Prefab(Inst=10/%d,Uniq=%zu,Revert=%d)=%s | Pool(Cycles=%llu,Active=%zu,Allocs=%u)=%s",
+                f62Pass ? "PASS" : "FAIL",
+                bufHit ? 1 : 0, bufExpired ? 1 : 0, dzHigh, reloadedJumpKey,
+                inputOk ? "OK" : "FAIL",
+                spawnedRoots, uniqueUuids.size(), revertOk ? 1 : 0,
+                prefabOk ? "OK" : "FAIL",
+                static_cast<unsigned long long>(pool.totalAcquires()), pool.activeCount(), pool.allocationCount(),
+                poolOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f62Buf));
         }
     }
 }
@@ -5191,6 +5306,59 @@ void CogentEngine::mainLoop() {
                     }
                 }
             }
+            // [FIX-62] Tick Enhanced Input Action System (Keyboard + Mouse + Gamepad + 120ms Input Buffer)
+            inputActions.tick(deltaTime, window);
+
+            // [FIX-62] Process Deferred Prefab Actions (Save .cprefab / Instantiate / Apply Overrides / Revert)
+            if (editorUI.pendingSavePrefabActorIdx >= 0 &&
+                editorUI.pendingSavePrefabActorIdx < static_cast<int>(gameObjects.size())) {
+                int idx = editorUI.pendingSavePrefabActorIdx;
+                std::string path = Cogent::Platform::PickPrefabFileNative(true);
+                if (!path.empty()) {
+                    if (Cogent::SceneIO::PrefabSystem::SaveAsPrefab(idx, gameObjects, path)) {
+                        gameObjects[idx].prefabSourcePath = path;
+                        editorUI.NotifyToast("Prefab Saved (.cprefab)", path, 0);
+                    }
+                }
+                editorUI.pendingSavePrefabActorIdx = -1;
+            }
+            if (editorUI.pendingInstantiatePrefab) {
+                std::string path = Cogent::Platform::PickPrefabFileNative(false);
+                if (!path.empty()) {
+                    glm::vec3 spPos = mainCamera.position + mainCamera.front * 5.0f;
+                    spPos.z = (std::max)(0.0f, spPos.z);
+                    std::vector<int> spawned;
+                    int rIdx = Cogent::SceneIO::PrefabSystem::InstantiatePrefab(path, gameObjects, spPos, &spawned);
+                    if (rIdx >= 0) {
+                        updateSceneHierarchyAndAABBs();
+                        selectedObjectIndex = rIdx;
+                        selectedObject      = gameObjects[rIdx].getPushConstant();
+                        editorUI.NotifyToast("Prefab Instantiated",
+                            gameObjects[rIdx].name + " (" + std::to_string(spawned.size()) + " nodes)", 0);
+                    }
+                }
+                editorUI.pendingInstantiatePrefab = false;
+            }
+            if (editorUI.pendingApplyPrefabActorIdx >= 0 &&
+                editorUI.pendingApplyPrefabActorIdx < static_cast<int>(gameObjects.size())) {
+                int idx = editorUI.pendingApplyPrefabActorIdx;
+                if (Cogent::SceneIO::PrefabSystem::ApplyOverridesToPrefab(idx, gameObjects)) {
+                    updateSceneHierarchyAndAABBs();
+                    editorUI.NotifyToast("Prefab Overrides Applied", gameObjects[idx].prefabSourcePath, 0);
+                }
+                editorUI.pendingApplyPrefabActorIdx = -1;
+            }
+            if (editorUI.pendingRevertPrefabActorIdx >= 0 &&
+                editorUI.pendingRevertPrefabActorIdx < static_cast<int>(gameObjects.size())) {
+                int idx = editorUI.pendingRevertPrefabActorIdx;
+                if (Cogent::SceneIO::PrefabSystem::RevertInstanceToPrefab(idx, gameObjects)) {
+                    updateSceneHierarchyAndAABBs();
+                    selectedObject = gameObjects[idx].getPushConstant();
+                    editorUI.NotifyToast("Reverted to Prefab", gameObjects[idx].name, 0);
+                }
+                editorUI.pendingRevertPrefabActorIdx = -1;
+            }
+
             if (editorUI.pendingCameraShakeTrauma > 0.001f) {
                 cameraBrain.addShakeTrauma(editorUI.pendingCameraShakeTrauma);
                 editorUI.pendingCameraShakeTrauma = 0.0f;
@@ -6139,6 +6307,8 @@ void CogentEngine::mainLoop() {
         luauCtx.window       = window;
         luauCtx.gameObjects  = &gameObjects;
         luauCtx.physicsWorld = physicsWorld.get();
+        luauCtx.inputActions = &inputActions;      // [FIX-62]
+        luauCtx.objectPools  = &scriptPoolManager; // [FIX-62]
         luauCtx.deltaTime    = deltaTime;
         luauCtx.elapsedTime  = currentFrame;
         luauCtx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };

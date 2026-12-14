@@ -26,6 +26,15 @@ public:
             << camera.position.x << " " << camera.position.y << " " << camera.position.z << " "
             << camera.yaw << " " << camera.pitch << "\n";
         out << "BGCOLOR " << bgColor.x << " " << bgColor.y << " " << bgColor.z << " " << bgColor.w << "\n";
+        WriteObjects(out, objects);
+
+        out.close();
+        LOG_INFO("SceneSerializer: Saved " + std::to_string(objects.size()) + " objects to " + filepath);
+        return true;
+    }
+
+    // [FIX-62] Reusable object-list writer shared by .cogent Scenes & .cprefab Prefabs
+    static void WriteObjects(std::ostream& out, const std::vector<GameObject>& objects) {
         out << "OBJECT_COUNT " << objects.size() << "\n";
 
         for (const auto& obj : objects) {
@@ -300,11 +309,11 @@ public:
                 }
                 out << "\n";
             }
+            // [FIX-62] Prefab Asset Reference
+            if (!obj.prefabSourcePath.empty()) {
+                out << "PREFAB_SRC " << obj.prefabRootUuid << " " << obj.prefabSourcePath << "\n";
+            }
         }
-
-        out.close();
-        LOG_INFO("SceneSerializer: Saved " + std::to_string(objects.size()) + " objects to " + filepath);
-        return true;
     }
 
     static bool Load(const std::string& filepath,
@@ -324,6 +333,18 @@ public:
         }
 
         std::vector<GameObject> loaded;
+        ReadObjects(in, loaded, &camera, &bgColor);
+
+        objects = std::move(loaded);
+        LOG_INFO("SceneSerializer: Loaded " + std::to_string(objects.size()) + " objects from " + filepath);
+        return true;
+    }
+
+    // [FIX-62] Reusable object-list reader shared by .cogent Scenes & .cprefab Prefabs
+    static void ReadObjects(std::istream& in,
+                            std::vector<GameObject>& loaded,
+                            Camera* outCamera = nullptr,
+                            glm::vec4* outBgColor = nullptr) {
         GameObject current{};
         bool hasCurrent = false;
 
@@ -335,10 +356,18 @@ public:
             ss >> tag;
 
             if (tag == "CAMERA") {
-                ss >> camera.position.x >> camera.position.y >> camera.position.z >> camera.yaw >> camera.pitch;
-                camera.processMouseMovement(0.0f, 0.0f); // Refresh basis vectors
+                float px = 0.0f, py = 0.0f, pz = 0.0f, yaw = -90.0f, pitch = 0.0f;
+                ss >> px >> py >> pz >> yaw >> pitch;
+                if (outCamera) {
+                    outCamera->position = glm::vec3(px, py, pz);
+                    outCamera->yaw      = yaw;
+                    outCamera->pitch    = pitch;
+                    outCamera->processMouseMovement(0.0f, 0.0f); // Refresh basis vectors
+                }
             } else if (tag == "BGCOLOR") {
-                ss >> bgColor.x >> bgColor.y >> bgColor.z >> bgColor.w;
+                glm::vec4 bg(0.1f, 0.1f, 0.12f, 1.0f);
+                ss >> bg.x >> bg.y >> bg.z >> bg.w;
+                if (outBgColor) *outBgColor = bg;
             } else if (tag == "OBJECT") {
                 if (hasCurrent) loaded.push_back(current);
                 current = GameObject{};
@@ -630,13 +659,14 @@ public:
                     glm::vec3 pt(0.0f);
                     if (ss >> pt.x >> pt.y >> pt.z) sp.controlPoints.push_back(pt);
                 }
+            } else if (tag == "PREFAB_SRC" && hasCurrent) {
+                ss >> current.prefabRootUuid;
+                std::string p;
+                std::getline(ss >> std::ws, p);
+                current.prefabSourcePath = p;
             }
         }
         if (hasCurrent) loaded.push_back(current);
-
-        objects = std::move(loaded);
-        LOG_INFO("SceneSerializer: Loaded " + std::to_string(objects.size()) + " objects from " + filepath);
-        return true;
     }
 };
 

@@ -324,6 +324,74 @@ int l_input_getAxis(lua_State* L) {
     return 1;
 }
 
+// [FIX-62] Enhanced Input Action bindings for Luau
+int l_input_isActionDown(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    bool down = (ctx && ctx->inputActions) ? ctx->inputActions->isDown(name) : false;
+    lua_pushboolean(L, down ? 1 : 0);
+    return 1;
+}
+
+int l_input_wasActionPressed(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    bool pressed = (ctx && ctx->inputActions) ? ctx->inputActions->wasPressed(name) : false;
+    lua_pushboolean(L, pressed ? 1 : 0);
+    return 1;
+}
+
+int l_input_consumeBuffered(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    bool consumed = (ctx && ctx->inputActions) ? ctx->inputActions->consumeBuffered(name) : false;
+    lua_pushboolean(L, consumed ? 1 : 0);
+    return 1;
+}
+
+int l_input_getActionAxis(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    float val = (ctx && ctx->inputActions) ? ctx->inputActions->getAxis(name) : 0.0f;
+    lua_pushnumber(L, val);
+    return 1;
+}
+
+// [FIX-62] Generic ObjectPool bindings for Luau (Pool.create / acquire / release / activeCount)
+int l_pool_create(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    int cap = static_cast<int>(luaL_optinteger(L, 2, 64));
+    if (ctx && ctx->objectPools) ctx->objectPools->createPool(name, static_cast<size_t>(cap > 0 ? cap : 1));
+    return 0;
+}
+
+int l_pool_acquire(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    int actorIdx = static_cast<int>(luaL_optinteger(L, 2, -1));
+    int slot = (ctx && ctx->objectPools) ? ctx->objectPools->acquireSlot(name, actorIdx) : -1;
+    lua_pushinteger(L, slot);
+    return 1;
+}
+
+int l_pool_release(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    int slot = static_cast<int>(luaL_checkinteger(L, 2));
+    bool ok = (ctx && ctx->objectPools) ? ctx->objectPools->releaseSlot(name, slot) : false;
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_pool_activeCount(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* name = luaL_checkstring(L, 1);
+    int cnt = (ctx && ctx->objectPools) ? static_cast<int>(ctx->objectPools->activeCount(name)) : 0;
+    lua_pushinteger(L, cnt);
+    return 1;
+}
+
 int l_physics_raycast(lua_State* L) {
     LuauExecContext* ctx = GetActiveCtx(L);
     if (!ctx || !ctx->physicsWorld) {
@@ -737,13 +805,27 @@ void LuauRuntime::init() {
     lua_pushcfunction(L, l_debug_log, "print");
     lua_setglobal(L, "print");
 
-    // Register Global Libraries: Input, Physics, Scene, Debug, Audio, VFX
+    // Register Global Libraries: Input, Pool, Physics, Scene, Debug, Audio, VFX
     static const luaL_Reg inputLib[] = {
-        { "isKeyDown", l_input_isKeyDown },
-        { "getAxis",   l_input_getAxis },
-        { nullptr,     nullptr }
+        { "isKeyDown",        l_input_isKeyDown },
+        { "getAxis",          l_input_getAxis },
+        { "isActionDown",     l_input_isActionDown },
+        { "wasActionPressed", l_input_wasActionPressed },
+        { "consumeBuffered",  l_input_consumeBuffered },
+        { "getActionAxis",    l_input_getActionAxis },
+        { nullptr,            nullptr }
     };
     luaL_register(L, "Input", inputLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg poolLib[] = {
+        { "create",      l_pool_create },
+        { "acquire",     l_pool_acquire },
+        { "release",     l_pool_release },
+        { "activeCount", l_pool_activeCount },
+        { nullptr,       nullptr }
+    };
+    luaL_register(L, "Pool", poolLib);
     lua_pop(L, 1);
 
     static const luaL_Reg physicsLib[] = {

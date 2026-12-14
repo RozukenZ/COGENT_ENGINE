@@ -132,6 +132,10 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("UI Progress Bar")) { PushUndoState(objects); onSpawn(SPAWN_UI_PROGRESS); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Instantiate Prefab (.cprefab)...")) {
+                pendingInstantiatePrefab = true;
+            }
         }
         ImGui::EndPopup();
     }
@@ -285,6 +289,9 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
             if (ImGui::MenuItem("Rename (F2)")) {
                 hierarchyRenamingIndex = index;
                 snprintf(hierarchyRenameBuffer, sizeof(hierarchyRenameBuffer), "%s", obj.name.c_str());
+            }
+            if (ImGui::MenuItem("Save as Prefab (.cprefab)...")) {
+                pendingSavePrefabActorIdx = index;
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Focus Camera")) {
