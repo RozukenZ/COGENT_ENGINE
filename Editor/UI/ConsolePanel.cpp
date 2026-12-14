@@ -163,10 +163,11 @@ void EditorUI::RenderConsole() {
 
     if (selectedRowIdx >= static_cast<int>(rows.size())) selectedRowIdx = -1;
 
-    // 2. Log List + Optional Detail Pane
-    const float totalAvailH = ImGui::GetContentRegionAvail().y;
+    // 2. Log List + Optional Detail Pane + [FIX-64] Interactive CVar Command Bar
+    const float cmdBarH = 32.0f;
+    const float totalAvailH = ImGui::GetContentRegionAvail().y - cmdBarH;
     const float detailH = (selectedRowIdx >= 0 && totalAvailH > 110.0f) ? std::min(72.0f, totalAvailH * 0.34f) : 0.0f;
-    const float listH   = std::max(44.0f, totalAvailH - detailH - (detailH > 0.0f ? 6.0f : 0.0f));
+    const float listH   = std::max(40.0f, totalAvailH - detailH - (detailH > 0.0f ? 6.0f : 0.0f));
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
     ImGui::BeginChild("##ConsoleScroll", ImVec2(0.0f, listH), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
@@ -250,6 +251,66 @@ void EditorUI::RenderConsole() {
         if (Theme::GetFonts().mono) ImGui::PopFont();
         ImGui::EndChild();
         ImGui::PopStyleColor();
+    }
+
+    // 4. [FIX-64] Interactive Console Command & CVar Input Bar with Prefix Autocomplete
+    {
+        static char cvarInput[256] = "";
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(C::GoldPrimary, ">");
+        ImGui::SameLine(0.0f, 6.0f);
+
+        auto pushConsoleMsg = [&](const std::string& msg, uint8_t lvl) {
+            ConsoleEntry ce{};
+            ce.channel   = 1;
+            ce.level     = lvl;
+            ce.timestamp = "CVAR";
+            ce.message   = msg;
+            structuredConsoleLogs.push_back(std::move(ce));
+            if (structuredConsoleLogs.size() > 600) {
+                structuredConsoleLogs.erase(structuredConsoleLogs.begin(), structuredConsoleLogs.begin() + 100);
+            }
+        };
+
+        // Reserve room for autocomplete chips when user is typing a CVar prefix
+        std::vector<std::string> completions;
+        if (cvarSystem && cvarInput[0] != '\0' && std::strchr(cvarInput, ' ') == nullptr) {
+            completions = cvarSystem->findCompletions(cvarInput, 4);
+        }
+        float chipsW = completions.empty() ? 0.0f : std::min(320.0f, static_cast<float>(completions.size()) * 86.0f);
+        float inputW = std::max(140.0f, ImGui::GetContentRegionAvail().x - 58.0f - chipsW);
+        ImGui::SetNextItemWidth(inputW);
+        bool submitted = ImGui::InputTextWithHint("##CVarCmdIn",
+            "CVar command (e.g. r.wireframe 1, r.tonemapper 1, time.scale 0.5, stat.fps, help)...",
+            cvarInput, sizeof(cvarInput), ImGuiInputTextFlags_EnterReturnsTrue);
+
+        if (!completions.empty()) {
+            for (size_t ci = 0; ci < completions.size(); ++ci) {
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::PushID(static_cast<int>(6400 + ci));
+                if (Cogent::UI::PresetChip(completions[ci].c_str(), false)) {
+                    snprintf(cvarInput, sizeof(cvarInput), "%s ", completions[ci].c_str());
+                }
+                ImGui::PopID();
+            }
+        }
+
+        ImGui::SameLine(0.0f, 4.0f);
+        if (Cogent::UI::OutlineButton("Run", ImVec2(48.0f, 22.0f), false)) {
+            submitted = true;
+        }
+        if (submitted && cvarInput[0] != '\0') {
+            std::string cmdStr(cvarInput);
+            pushConsoleMsg("> " + cmdStr, 0);
+            if (cvarSystem) {
+                auto res = cvarSystem->executeCommand(cmdStr);
+                if (!res.output.empty()) {
+                    pushConsoleMsg(res.output, res.ok ? 0 : 1);
+                }
+            }
+            cvarInput[0] = '\0';
+        }
     }
 
     ImGui::End();

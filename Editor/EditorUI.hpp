@@ -12,6 +12,7 @@
 #include <filesystem>
 #include "../Core/Types.hpp"
 #include "../Core/InputActionSystem.hpp"
+#include "../Core/CVarSystem.hpp"
 #include "../Core/Version.hpp"
 #include "../Core/Camera.hpp"
 #include "../Core/EngineSettings.hpp"
@@ -225,6 +226,7 @@ public:
     bool                                       pendingPaintFoliagePatch   = false;// [FIX-61] Inspector Instanced Foliage cluster scatter trigger
     // [FIX-62] Enhanced Input Mapping & Reusable Prefab (.cprefab) Actions
     Cogent::Core::InputActionSystem*           inputActions                = nullptr;
+    Cogent::Core::CVarSystem*                  cvarSystem                  = nullptr; // [FIX-64] Live Console CVar Registry
     int                                        pendingSavePrefabActorIdx   = -1;
     int                                        pendingApplyPrefabActorIdx  = -1;
     int                                        pendingRevertPrefabActorIdx = -1;

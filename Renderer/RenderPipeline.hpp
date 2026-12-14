@@ -6,16 +6,18 @@
 
 class RenderPipeline {
 public:
-    void init(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, const std::vector<VkDescriptorSetLayout>& descriptorSetLayouts);
+    void init(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, const std::vector<VkDescriptorSetLayout>& descriptorSetLayouts, bool enableWireframe = true);
     void cleanup(VkDevice device);
 
     VkPipeline getPipeline() { return pipeline; }
     VkPipeline getDoubleSidedPipeline() { return doubleSidedPipeline; } // [FIX-36] VK_CULL_MODE_NONE + gl_FrontFacing normal flip
+    VkPipeline getWireframePipeline() { return wireframePipeline; }     // [FIX-64] VK_POLYGON_MODE_LINE wireframe debug view mode
     VkPipelineLayout getPipelineLayout() { return pipelineLayout; }
 
 private:
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipeline doubleSidedPipeline = VK_NULL_HANDLE; // [FIX-36] Double-sided cloth/dress/hair G-Buffer PSO
+    VkPipeline wireframePipeline   = VK_NULL_HANDLE; // [FIX-64] Wireframe debug view PSO
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 
     VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code);

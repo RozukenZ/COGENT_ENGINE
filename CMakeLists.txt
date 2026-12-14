@@ -67,6 +67,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VolumetricFogPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
@@ -79,6 +81,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/ObjectPool.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.hpp

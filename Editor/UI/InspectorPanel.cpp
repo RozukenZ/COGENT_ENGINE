@@ -2057,6 +2057,44 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 21. [FIX-64] 2D & 2.5D HD-2D SPRITE / FLIPBOOK RENDERER CARD ---
+        if (curObj.sprite2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompSprite2D", Icons::Cube, "2D Sprite & Flipbook Renderer", &curObj.sprite2D.enabled, nullptr, true)) {
+                auto& s = curObj.sprite2D;
+                if (Cogent::UI::BeginPropertyTable("##Spr2DTbl")) {
+                    Cogent::UI::PropertyRow("Tint Color");
+                    if (ImGui::ColorEdit4("##SprTint", glm::value_ptr(s.tint), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Size (W, H)");
+                    if (ImGui::DragFloat2("##SprSize", glm::value_ptr(s.size), 0.05f, 0.05f, 100.0f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Billboard 2.5D");
+                    if (Cogent::UI::ToggleSwitch("##SprBB", &s.billboard)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Sorting Layer");
+                    if (ImGui::DragInt("##SprSort", &s.sortingLayer, 1, -100, 100)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Alpha Cutoff");
+                    if (Cogent::UI::GoldSliderFloat("##SprCut", &s.alphaCutoff, 0.0f, 0.95f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Flipbook Cols");
+                    if (ImGui::DragInt("##SprCols", &s.flipbookCols, 1, 1, 32)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Flipbook Rows");
+                    if (ImGui::DragInt("##SprRows", &s.flipbookRows, 1, 1, 32)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Playback FPS");
+                    if (Cogent::UI::GoldSliderFloat("##SprFPS", &s.fps, 0.0f, 60.0f, "%.1f fps")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Play / Loop");
+                    if (Cogent::UI::ToggleSwitch("##SprPlay", &s.playing)) sceneDirty = true;
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (ImGui::Checkbox("Loop##SprLoop", &s.loop)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Flip X / Y");
+                    if (ImGui::Checkbox("X##SprFX", &s.flipX)) sceneDirty = true;
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (ImGui::Checkbox("Y##SprFY", &s.flipY)) sceneDirty = true;
+                    int totalF = std::max(1, s.flipbookCols * s.flipbookRows);
+                    Cogent::UI::PropertyRow("Frame");
+                    if (ImGui::SliderInt("##SprFrm", &s.currentFrame, 0, totalF - 1)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2259,6 +2297,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Spline Path & Extruded Mesh")) {
                     curObj.spline.enabled = true;
                     pendingRebuildSplineActorIdx = selectedIndex;
+                }
+                if (compItem("2D Sprite & Flipbook Renderer")) {
+                    curObj.sprite2D.enabled = true;
+                    curObj.castShadows = false;
                 }
 
                 drawCat(Icons::Audio, "Audio");

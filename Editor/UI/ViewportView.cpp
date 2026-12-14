@@ -160,10 +160,10 @@ void EditorUI::RenderViewportPanel(
             }
         }
 
-        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | Clay/Lit/Tex | Shader | RT | Rig | AI | Layers | Cam)
-        if (imgSize.x > 520.0f) {
-            // [OLD CODE] float pillW = 338.0f;
-            float pillW = 396.0f;
+        // Top-Right Compact Viewport Overlay Toggle Strip (Grid | Clay/Lit/Tex | ViewMode | Shader | RT | Rig | AI | Layers | Cam)
+        if (imgSize.x > 580.0f) {
+            // [OLD CODE] float pillW = 396.0f;
+            float pillW = 476.0f;
             float pillH = 28.0f;
             ImVec2 q0(imgMin.x + imgSize.x - pillW - 76.0f, imgMin.y + 12.0f);
             ImVec2 q1(q0.x + pillW, q0.y + pillH);
@@ -240,6 +240,51 @@ void EditorUI::RenderViewportPanel(
                     if (ImGui::Selectable("Open Shader & LookDev Studio...")) {
                         settings.panelShaderStudio = true;
                         ImGui::SetWindowFocus("Shader & LookDev Studio");
+                    }
+                    ImGui::EndPopup();
+                }
+            }
+            ImGui::SameLine();
+            // [FIX-64] Industry-Standard Viewport Debug View Modes (Lit / Unlit / Wireframe / Overdraw / Complexity / G-Buffer)
+            {
+                static const char* kViewModeShort[10] = {
+                    "View:Lit", "Unlit", "Wireframe", "Overdraw", "Complex",
+                    "Normals", "Roughness", "Metallic", "Depth", "SSAO"
+                };
+                static const char* kViewModeFull[10] = {
+                    "Lit (Default PBR + Shadows + GI)",
+                    "Unlit (Pure Albedo)",
+                    "Wireframe (VK_POLYGON_MODE_LINE)",
+                    "Overdraw Heatmap",
+                    "Shader Complexity Heatmap",
+                    "G-Buffer: World Normals",
+                    "G-Buffer: Roughness",
+                    "G-Buffer: Metallic",
+                    "G-Buffer: Linear Depth",
+                    "G-Buffer: Screen Space AO (SSAO)"
+                };
+                const int dvm = std::clamp(settings.debugViewMode, 0, 9);
+                const bool isDbg = (dvm != 0);
+                if (isDbg
+                    ? Cogent::UI::OutlineButton(kViewModeShort[dvm], ImVec2(74.0f, 22.0f), true)
+                    : Cogent::UI::SecondaryButton(kViewModeShort[dvm], ImVec2(74.0f, 22.0f))) {
+                    ImGui::OpenPopup("##VPDebugViewPop");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Viewport Debug View Mode (Active: %s)", kViewModeFull[dvm]);
+                }
+                if (ImGui::BeginPopup("##VPDebugViewPop")) {
+                    ImGui::TextColored(C::GoldPrimary, "Viewport Debug View Modes");
+                    ImGui::Separator();
+                    for (int vi = 0; vi < 10; ++vi) {
+                        if (vi == 5) ImGui::Separator();
+                        if (ImGui::Selectable(kViewModeFull[vi], dvm == vi)) {
+                            settings.debugViewMode = vi;
+                            if (cvarSystem) {
+                                cvarSystem->syncInt("r.viewmode", vi);
+                                cvarSystem->syncBool("r.wireframe", vi == 2);
+                            }
+                        }
                     }
                     ImGui::EndPopup();
                 }
@@ -614,6 +659,7 @@ void EditorUI::RenderViewportPanel(
             if (ImGui::MenuItem("Capsule"))  { PushUndoState(gameObjects); onSpawn(MESH_CAPSULE); sceneDirty = true; }
             if (ImGui::MenuItem("Cylinder")) { PushUndoState(gameObjects); onSpawn(MESH_CYLINDER); sceneDirty = true; }
             if (ImGui::MenuItem("Plane"))    { PushUndoState(gameObjects); onSpawn(MESH_PLANE); sceneDirty = true; }
+            if (ImGui::MenuItem("2D Sprite / Flipbook")) { PushUndoState(gameObjects); onSpawn(SPAWN_SPRITE_2D); sceneDirty = true; }
             if (ImGui::MenuItem("Empty Actor")) { PushUndoState(gameObjects); onSpawn(MESH_EMPTY); sceneDirty = true; }
             ImGui::Separator();
             if (ImGui::BeginMenu("Light")) {

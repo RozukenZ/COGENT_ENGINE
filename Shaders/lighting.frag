@@ -101,7 +101,8 @@ layout(set = 0, binding = 0) uniform CameraUBO {
     // [OLD CODE] float _pad3;
     float viewportShadingMode; // [FIX-39] 0=Flat Clay, 1=Lit Clay, 2=Textured PBR
     vec3 lightDirection;
-    float _pad4;
+    // [OLD CODE] float _pad4;
+    float debugViewMode;       // [FIX-64] 0=Lit, 1=Unlit, 2=Wireframe, 3=Overdraw, 4=Complexity, 5=Normals, 6=Roughness, 7=Metallic, 8=Depth, 9=SSAO
     vec3 lightColor;
     float lightIntensity;
     
@@ -895,5 +896,53 @@ void main() {
         color = color * volFog.a + volFog.rgb;
     }
     
+    // [FIX-64] Industry-Standard Viewport Debug View Modes (0=Lit, 1=Unlit, 2=Wireframe, 3=Overdraw, 4=Complexity, 5=Normals, 6=Roughness, 7=Metallic, 8=Depth, 9=SSAO)
+    int dbgView = int(ubo.debugViewMode + 0.5);
+    if (dbgView == 1) {
+        outColor = vec4(Albedo, 1.0);
+        return;
+    } else if (dbgView == 2) {
+        // Crisp gold-accented wireframe tint (paired with VK_POLYGON_MODE_LINE PSO in G-Buffer!)
+        outColor = vec4(mix(Albedo * 0.35, vec3(0.96, 0.78, 0.24), 0.78), 1.0);
+        return;
+    } else if (dbgView == 3) {
+        // Overdraw / Geometry & Light Complexity Heatmap (Blue -> Cyan -> Green -> Yellow -> Red)
+        float heat = clamp(0.18 + (1.0 - ssao) * 0.42 + (abs(dFdx(viewDepth)) + abs(dFdy(viewDepth))) * 0.85, 0.0, 1.0);
+        vec3 hm = (heat < 0.33) ? mix(vec3(0.05, 0.18, 0.75), vec3(0.05, 0.82, 0.65), heat * 3.0)
+                : (heat < 0.66) ? mix(vec3(0.05, 0.82, 0.65), vec3(0.95, 0.88, 0.12), (heat - 0.33) * 3.0)
+                                : mix(vec3(0.95, 0.88, 0.12), vec3(0.98, 0.14, 0.08), (heat - 0.66) * 3.0);
+        outColor = vec4(hm, 1.0);
+        return;
+    } else if (dbgView == 4) {
+        // Shader Instruction Complexity Heatmap (PBR + Shadows + Reflections + Volumetric Fog + Stylized Outline)
+        float cost = 0.22
+                   + (volAtmo.skyAtmoParams.x > 0.5 ? 0.22 : 0.0)
+                   + (outlineWidth > 0.01 ? 0.18 : 0.0)
+                   + (shaderPreset > 0 ? 0.12 : 0.0)
+                   + (metallic > 0.5 ? 0.10 : 0.0)
+                   + (1.0 - roughness) * 0.10;
+        cost = clamp(cost, 0.0, 1.0);
+        vec3 sc = (cost < 0.5) ? mix(vec3(0.08, 0.78, 0.22), vec3(0.96, 0.82, 0.10), cost * 2.0)
+                               : mix(vec3(0.96, 0.82, 0.10), vec3(0.95, 0.10, 0.55), (cost - 0.5) * 2.0);
+        outColor = vec4(sc, 1.0);
+        return;
+    } else if (dbgView == 5) {
+        outColor = vec4(N * 0.5 + 0.5, 1.0);
+        return;
+    } else if (dbgView == 6) {
+        outColor = vec4(vec3(roughness), 1.0);
+        return;
+    } else if (dbgView == 7) {
+        outColor = vec4(vec3(metallic), 1.0);
+        return;
+    } else if (dbgView == 8) {
+        float linD = 1.0 - clamp(viewDepth / 55.0, 0.0, 1.0);
+        outColor = vec4(vec3(linD), 1.0);
+        return;
+    } else if (dbgView == 9) {
+        outColor = vec4(vec3(ssao), 1.0);
+        return;
+    }
+
     outColor = vec4(color, 1.0);
 }

@@ -299,7 +299,7 @@ VkShaderModule RenderPipeline::createShaderModule(VkDevice device, const std::ve
     return shaderModule;
 }
 
-void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, const std::vector<VkDescriptorSetLayout>& descriptorSetLayouts) {
+void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D extent, const std::vector<VkDescriptorSetLayout>& descriptorSetLayouts, bool enableWireframe) {
     // 1. LOAD SHADERS
     auto vertShaderCode = EmbeddedShaders::GetShader("gbuffer.vert.spv");
     auto fragShaderCode = EmbeddedShaders::GetShader("gbuffer.frag.spv");
@@ -458,6 +458,15 @@ void RenderPipeline::init(VkDevice device, VkRenderPass renderPass, VkExtent2D e
         throw std::runtime_error("Gagal membuat double-sided G-Buffer graphics pipeline!");
     }
 
+    // [FIX-64] Create third G-Buffer PSO with VK_POLYGON_MODE_LINE for Wireframe Debug View Mode!
+    if (enableWireframe) {
+        rasterizer.polygonMode = VK_POLYGON_MODE_LINE;
+        rasterizer.cullMode    = VK_CULL_MODE_NONE;
+        if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &wireframePipeline) != VK_SUCCESS) {
+            wireframePipeline = VK_NULL_HANDLE;
+        }
+    }
+
     // Bersihkan module shader setelah pipeline jadi (sudah tidak butuh)
     vkDestroyShaderModule(device, fragShaderModule, nullptr);
     vkDestroyShaderModule(device, vertShaderModule, nullptr);
@@ -467,6 +476,10 @@ void RenderPipeline::cleanup(VkDevice device) {
     // [OLD BUG] Destroyed handles unconditionally without nulling them:
     // vkDestroyPipeline(device, pipeline, nullptr);
     // vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+    if (wireframePipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, wireframePipeline, nullptr);
+        wireframePipeline = VK_NULL_HANDLE;
+    }
     if (doubleSidedPipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, doubleSidedPipeline, nullptr);
         doubleSidedPipeline = VK_NULL_HANDLE;

@@ -270,7 +270,8 @@ struct CameraUBO {
 
     // 5. Global Light Data (Sun)
     glm::vec3 lightDirection;                          // 288 (direction the light travels)
-    float _pad4;                                       // 300
+    // [OLD CODE] float _pad4;                         // 300
+    float debugViewMode = 0.0f;                        // 300 [FIX-64] 0=Lit, 1=Unlit, 2=Wireframe, 3=Overdraw, 4=Complexity, 5=Normals, 6=Roughness, 7=Metallic, 8=Depth, 9=SSAO
     glm::vec3 lightColor;                              // 304
     float lightIntensity;                              // 316
     
@@ -347,7 +348,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_DEFERRED_DECAL    = -118,
     SPAWN_SPLINE_ACTOR      = -119,
     SPAWN_FOLIAGE_PATCH     = -120,
-    SPAWN_AUDIO_REVERB_ZONE = -121
+    SPAWN_AUDIO_REVERB_ZONE = -121,
+    SPAWN_SPRITE_2D         = -122
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -486,6 +488,45 @@ struct AIAdvancedComponent {
     bool        eqsPreferCover  = true;
     std::string lastPlanSummary = "Idle";
     std::string lastUtilityPick = "None";
+};
+
+// [FIX-64] 2D & 2.5D HD-2D Sprite & Flipbook Renderer Component
+struct SpriteRendererComponent {
+    bool        enabled      = false;
+    std::string texturePath;
+    glm::vec4   tint         = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    glm::vec2   size         = glm::vec2(1.5f, 1.5f); // World meters (W, H)
+    int         flipbookCols = 1;
+    int         flipbookRows = 1;
+    float       fps          = 12.0f;
+    int         currentFrame = 0;
+    bool        playing      = true;
+    bool        loop         = true;
+    bool        billboard    = true;  // true = 2.5D HD-2D camera-facing billboard; false = fixed world plane
+    int         sortingLayer = 0;
+    float       alphaCutoff  = 0.05f;
+    bool        flipX        = false;
+    bool        flipY        = false;
+    float       elapsedTime  = 0.0f;
+
+    void advanceFlipbook(float dt) {
+        if (!enabled || !playing || fps <= 0.0f) return;
+        int total = (std::max)(1, flipbookCols * flipbookRows);
+        if (total <= 1) { currentFrame = 0; return; }
+        elapsedTime += dt;
+        float frameDur = 1.0f / fps;
+        while (elapsedTime >= frameDur) {
+            elapsedTime -= frameDur;
+            if (currentFrame + 1 < total) {
+                ++currentFrame;
+            } else if (loop) {
+                currentFrame = 0;
+            } else {
+                playing = false;
+                break;
+            }
+        }
+    }
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1251,6 +1292,9 @@ struct GameObject {
     // [FIX-63] Audio DSP Reverb Zone & Advanced AI (GOAP / Utility AI / EQS)
     AudioReverbZoneComponent             reverbZone{};
     AIAdvancedComponent                  aiAdvanced{};
+
+    // [FIX-64] 2D Sprite & Flipbook Renderer Component
+    SpriteRendererComponent              sprite2D{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

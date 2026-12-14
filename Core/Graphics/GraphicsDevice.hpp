@@ -36,6 +36,7 @@ public:
     bool isHwRayQuerySupported() const { return hwRayQuerySupported; }
     bool isIntegratedGpu() const { return integratedGpu; }
     bool isDepthClampSupported() const { return depthClampSupported; }
+    bool isFillModeNonSolidSupported() const { return fillModeNonSolidSupported; }
     const std::string& getDeviceName() const { return physicalDeviceName; }
 
     // Helper functions
@@ -79,5 +80,6 @@ private:
     bool hwRayQuerySupported = false;
     bool integratedGpu = false;
     bool depthClampSupported = false; // [FIX-26] Hardware depth clamping for zoom-stable CSM shadow casters
+    bool fillModeNonSolidSupported = false; // [FIX-64] VK_POLYGON_MODE_LINE wireframe debug view mode
     std::string physicalDeviceName = "Vulkan GPU";
 };

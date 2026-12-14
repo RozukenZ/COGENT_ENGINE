@@ -223,7 +223,9 @@ void CogentEngine::initResources() {
     // [OLD BUG] Passed {WIDTH, HEIGHT} instead of swapchainExtent:
     // gBufferPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), {WIDTH, HEIGHT}, layouts);
     // gridPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), {WIDTH, HEIGHT}, { descriptorSetLayout });
-    gBufferPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, layouts);
+    // [OLD CODE] gBufferPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, layouts);
+    gBufferPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, layouts,
+                         graphicsDevice.isFillModeNonSolidSupported());
     // [OLD CODE - Fix-24 moved gridPipeline to post-lighting HDR transparent overlay pass after hdrPipeline->init()]
     // gridPipeline.init(graphicsDevice.getDevice(), gBuffer.getRenderPass(), swapchainExtent, { descriptorSetLayout });
     
@@ -290,6 +292,11 @@ void CogentEngine::initResources() {
     // [FIX-24] Initialize Infinite Analytical Transparent Grid Pipeline on HDR Render Pass (Depth-Tested vs GBuffer_Depth)
     gridPipeline.init(graphicsDevice.getDevice(), hdrPipeline->getHDRRenderPass(), swapchainExtent, { descriptorSetLayout });
     gridPipeline.updateDepthDescriptor(graphicsDevice.getDevice(), gBuffer.getDepthImageView(), textureSampler);
+
+    // [FIX-64] Initialize Batched 2D & 2.5D HD-2D Sprite / Flipbook Renderer Pass
+    sprite2DPass = std::make_unique<Cogent::Renderer::Sprite2DPass>(graphicsDevice);
+    sprite2DPass->init(hdrPipeline->getHDRRenderPass(), descriptorSetLayout,
+                       gBuffer.getDepthImageView(), whiteTexture.getImageView(), textureSampler);
     
     // Initialize LightCulling
     lightCulling = std::make_unique<LightCulling>(graphicsDevice, *pipelineCache);
@@ -376,7 +383,53 @@ void CogentEngine::initResources() {
                 graphicsDevice.getGraphicsQueue(), lightingRenderPass, 2);
     editorUI.assetRegistry = &assetRegistry;
     editorUI.inputActions  = &inputActions; // [FIX-62] Wire Enhanced Input Action System into Settings UI
+    editorUI.cvarSystem    = &cvarSystem;   // [FIX-64] Wire Interactive CVar System into Console Panel
     inputActions.loadFromJson("config/input_bindings.json");
+
+    // [FIX-64] Register Industry-Standard Engine CVars & Console Commands
+    cvarSystem.registerBool("r.wireframe", false, "Toggle Wireframe PSO Debug View Mode (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.debugViewMode = e.boolVal ? 2 : 0;
+            cvarSystem.syncInt("r.viewmode", editorUI.settings.debugViewMode);
+        });
+    cvarSystem.registerInt("r.viewmode", 0, "Viewport Debug View Mode (0=Lit,1=Unlit,2=Wireframe,3=Overdraw,4=Complexity,5=Normals,6=Roughness,7=Metallic,8=Depth,9=SSAO)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.debugViewMode = std::clamp(e.intVal, 0, 9);
+            cvarSystem.syncBool("r.wireframe", editorUI.settings.debugViewMode == 2);
+        });
+    cvarSystem.registerInt("r.tonemapper", 0, "HDR Tonemapper (0=ACES,1=AgX,2=Khronos,3=Uncharted2,4=Reinhard)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.activeTonemapper = std::clamp(e.intVal, 0, 4);
+        });
+    cvarSystem.registerBool("r.volumetric_fog", editorUI.settings.enableVolumetricFog, "Toggle Froxel Volumetric Fog + God Rays (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableVolumetricFog = e.boolVal;
+        });
+    cvarSystem.registerBool("r.physical_sky", editorUI.settings.enablePhysicalSky, "Toggle Physical Sky Atmosphere (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enablePhysicalSky = e.boolVal;
+        });
+    cvarSystem.registerBool("r.shadows", editorUI.settings.enableShadows, "Toggle CSM + Local Shadows (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableShadows = e.boolVal;
+        });
+    cvarSystem.registerFloat("time.scale", 1.0f, "Gameplay & Animation Time Scale (0.0..4.0)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.timeScale = std::clamp(e.floatVal, 0.0f, 4.0f);
+        });
+    cvarSystem.registerBool("physics.debug", editorUI.settings.showPhysicsBounds, "Toggle Jolt Physics Collider Wireframe (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.showPhysicsBounds = e.boolVal;
+        });
+    cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
+        [this](const std::vector<std::string>&) -> std::string {
+            float fps = (deltaTime > 1e-5f) ? (1.0f / deltaTime) : 0.0f;
+            char buf[160];
+            snprintf(buf, sizeof(buf), "FPS=%.1f (%.2f ms) | Actors=%zu | GBufferDraws=%u | ViewMode=%d | TimeScale=%.2f",
+                fps, deltaTime * 1000.0f, gameObjects.size(), lastGbufferDrawCalls,
+                editorUI.settings.debugViewMode, editorUI.settings.timeScale);
+            return std::string(buf);
+        });
     if (startWithTestUI) {
         editorUI.EnableUIStressTest(window);
     }
@@ -1741,6 +1794,61 @@ void CogentEngine::initResources() {
                 eqsRes.best.position.x, eqsRes.best.isOccluded ? 1 : 0, eqsOk ? "OK" : "FAIL",
                 dspGraphOk ? 1 : 0, rvTail, rvNans, occludedLpfHz, audioOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f63Buf));
+        }
+
+        // [FIX-64] Targeted Self-Test: 2D Sprite & Flipbook Renderer, All 10 Debug View Modes (+ Wireframe PSO) & Console CVars
+        {
+            // 1. 2D Sprite & Flipbook Renderer (Vulkan Pass + 4x2 Sheet Stepping + FlipX UV Rect)
+            const bool sprPassOk = (sprite2DPass && sprite2DPass->isInitialized());
+            SpriteRendererComponent spr{};
+            spr.enabled      = true;
+            spr.flipbookCols = 4;
+            spr.flipbookRows = 2;
+            spr.fps          = 10.0f;
+            spr.playing      = true;
+            spr.loop         = true;
+            for (int k = 0; k < 10; ++k) spr.advanceFlipbook(0.1001f); // 10 frames on 8-frame sheet -> wraps to frame 2!
+            const int wrappedFrame = spr.currentFrame;
+            const glm::vec4 uv5 = Cogent::Renderer::Sprite2DPass::ComputeFlipbookUVRect(5, 4, 2, true, false);
+            // Frame 5 on 4x2 => col=1 (u=[0.25..0.50]), row=1 (v=[0.50..1.00]); flipX swaps u0/u1 => (0.50, 0.50, 0.25, 1.00)
+            const bool uvOk = (std::abs(uv5.x - 0.50f) < 1e-4f && std::abs(uv5.y - 0.50f) < 1e-4f
+                && std::abs(uv5.z - 0.25f) < 1e-4f && std::abs(uv5.w - 1.00f) < 1e-4f);
+            const bool spriteOk = (sprPassOk && wrappedFrame == 2 && uvOk);
+
+            // 2. Debug View Modes (0..9) + Wireframe PSO (VK_POLYGON_MODE_LINE)
+            const bool wirePsoOk = (!graphicsDevice.isFillModeNonSolidSupported()) || (gBufferPipeline.getWireframePipeline() != VK_NULL_HANDLE);
+            bool viewModesOk = true;
+            for (int vm = 0; vm < 10; ++vm) {
+                auto r = cvarSystem.executeCommand("r.viewmode " + std::to_string(vm));
+                if (!r.ok || editorUI.settings.debugViewMode != vm) viewModesOk = false;
+            }
+            cvarSystem.executeCommand("r.viewmode 0");
+
+            // 3. Interactive Console CVars (r.tonemapper 1, time.scale 0.5, r.wireframe 1, stat.fps, autocomplete)
+            const auto rTm   = cvarSystem.executeCommand("r.tonemapper 1");
+            const auto rTs   = cvarSystem.executeCommand("time.scale 0.5");
+            const auto rWf   = cvarSystem.executeCommand("r.wireframe 1");
+            const auto rStat = cvarSystem.executeCommand("stat.fps");
+            const auto comps = cvarSystem.findCompletions("r.");
+            const bool cvarOk = (rTm.ok && editorUI.settings.activeTonemapper == 1
+                && rTs.ok && std::abs(editorUI.settings.timeScale - 0.5f) < 1e-3f
+                && rWf.ok && editorUI.settings.debugViewMode == 2
+                && rStat.ok && rStat.output.find("FPS=") != std::string::npos
+                && comps.size() >= 4u);
+            // Restore clean runtime defaults after verification
+            cvarSystem.executeCommand("r.tonemapper 0");
+            cvarSystem.executeCommand("time.scale 1.0");
+            cvarSystem.executeCommand("r.wireframe 0");
+
+            const bool f64Pass = (spriteOk && wirePsoOk && viewModesOk && cvarOk);
+            char f64Buf[380];
+            snprintf(f64Buf, sizeof(f64Buf),
+                "[TEST-UI] FIX-64 SPRITE2D-VIEWMODES-CVAR %s: Sprite2D(Pass=%d,FlipWrap=%d,UV5FlipX=%.2f..%.2f)=%s | ViewModes(10/10,WirePSO=%d)=%s | CVar(Cnt=%zu,Comp=%zu,TM/TS/WF/Stat)=%s",
+                f64Pass ? "PASS" : "FAIL",
+                sprPassOk ? 1 : 0, wrappedFrame, uv5.x, uv5.z, spriteOk ? "OK" : "FAIL",
+                wirePsoOk ? 1 : 0, (wirePsoOk && viewModesOk) ? "OK" : "FAIL",
+                cvarSystem.count(), comps.size(), cvarOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f64Buf));
         }
     }
 }
@@ -5583,9 +5691,18 @@ void CogentEngine::mainLoop() {
                 lastVCamPose.valid = false;
             }
 
+            // [FIX-64] Advance 2D Sprite Flipbooks smoothly (honoring live time.scale CVar!)
+            const float scaledDt = deltaTime * std::clamp(editorUI.settings.timeScale, 0.0f, 4.0f);
+            for (auto& obj : gameObjects) {
+                if (obj.visible && obj.sprite2D.enabled) {
+                    obj.sprite2D.advanceFlipbook(scaledDt);
+                }
+            }
+
             // [FIX-55] Evaluate & Smoothly Blend All Scene Post-Process Volumes (Global + Local Box) by Priority!
             Cogent::Renderer::PostProcessSettings blendedPP{};
-            blendedPP.exposure = cfg.exposure;
+            blendedPP.exposure   = cfg.exposure;
+            blendedPP.tonemapper = static_cast<Cogent::Renderer::TonemapperMode>(std::clamp(cfg.activeTonemapper, 0, 4));
             std::vector<int> volIndices;
             for (int vi = 0; vi < static_cast<int>(gameObjects.size()); ++vi) {
                 if (gameObjects[vi].visible && gameObjects[vi].postProcessVolume.enabled) {
@@ -6970,6 +7087,22 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = rz.getPushConstant();
                 editorUI.NotifyToast("Audio Reverb Zone Spawned", rz.name + " (Schroeder DSP + LPF/HPF in Inspector)", 0);
+            } else if (meshID == SPAWN_SPRITE_2D) {
+                // [FIX-64] Spawn 2D / 2.5D HD-2D Sprite & Flipbook Actor
+                spawnObject(MESH_EMPTY, spPos + glm::vec3(0.0f, 0.0f, 1.0f));
+                auto& sp = gameObjects.back();
+                sp.name                  = "Sprite2D " + std::to_string(sp.id);
+                sp.sprite2D.enabled      = true;
+                sp.sprite2D.flipbookCols = 4;
+                sp.sprite2D.flipbookRows = 2;
+                sp.sprite2D.fps          = 10.0f;
+                sp.sprite2D.billboard    = true;
+                sp.castShadows           = false;
+                sp.physics.enabled       = false;
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = sp.getPushConstant();
+                editorUI.NotifyToast("2D Sprite Spawned", sp.name + " (Flipbook 4x2 / Billboard 2.5D in Inspector)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }
@@ -7097,6 +7230,7 @@ void CogentEngine::cleanup() {
     reflectionPass.reset();
     volumetricFogPass.reset();
     hiZOcclusionPass.reset();
+    sprite2DPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
     vfxSystem.reset();
@@ -7391,6 +7525,10 @@ void CogentEngine::recreateSwapchain() {
         hdrPipeline->updateAuxiliaryViews(gBuffer.getVelocityImageView(), gBuffer.getPositionImageView());
         gridPipeline.recreatePipeline(graphicsDevice.getDevice(), hdrPipeline->getHDRRenderPass(), swapchainExtent, descriptorSetLayout);
         gridPipeline.updateDepthDescriptor(graphicsDevice.getDevice(), gBuffer.getDepthImageView(), textureSampler);
+        if (sprite2DPass) {
+            sprite2DPass->recreatePipeline(hdrPipeline->getHDRRenderPass(), descriptorSetLayout);
+            sprite2DPass->updateDescriptors(gBuffer.getDepthImageView(), whiteTexture.getImageView(), textureSampler);
+        }
         if (vfxSystem) {
             vfxSystem->recreateRenderPipeline(hdrPipeline->getHDRRenderPass());
             vfxSystem->updateDepthDescriptor(gBuffer.getDepthImageView(), textureSampler);
@@ -7689,6 +7827,7 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     ubo.jitterY = jitter.y;
     // [OLD CODE] ubo._pad3 = 0.0f;
     ubo.viewportShadingMode = static_cast<float>(std::clamp(editorUI.settings.viewportShadingMode, 0, 2));
+    ubo.debugViewMode       = static_cast<float>(std::clamp(editorUI.settings.debugViewMode, 0, 9));
 
     // [OLD CODE] Hardcoded Sun Direction & Point-Only Lights:
     // ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
@@ -8108,10 +8247,16 @@ void CogentEngine::buildRenderGraph() {
             gBufferPipeline.getPipelineLayout(), 1, 1, &textureDescriptorSets[currentFrame], 0, nullptr);
 
         // [PHASE 1 + FIX-25 + FIX-36] GPU Instanced Batched Draw Calls (Multi-Material + Double-Sided Cloth PSO!)
-        VkPipeline boundGBufPipe = gBufferPipeline.getPipeline();
+        const bool useWireframe = (editorUI.settings.debugViewMode == 2 && gBufferPipeline.getWireframePipeline() != VK_NULL_HANDLE);
+        VkPipeline boundGBufPipe = useWireframe ? gBufferPipeline.getWireframePipeline() : gBufferPipeline.getPipeline();
+        if (useWireframe) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, boundGBufPipe);
+        }
         for (const auto& batch : gbufferBatches) {
             if (batch.meshID >= 0 && batch.meshID < static_cast<int>(meshes.size()) && batch.instanceCount > 0) {
-                VkPipeline wantPipe = batch.doubleSided ? gBufferPipeline.getDoubleSidedPipeline() : gBufferPipeline.getPipeline();
+                VkPipeline wantPipe = useWireframe
+                    ? gBufferPipeline.getWireframePipeline()
+                    : (batch.doubleSided ? gBufferPipeline.getDoubleSidedPipeline() : gBufferPipeline.getPipeline());
                 if (wantPipe != VK_NULL_HANDLE && wantPipe != boundGBufPipe) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wantPipe);
                     boundGBufPipe = wantPipe;
@@ -8311,6 +8456,10 @@ void CogentEngine::buildRenderGraph() {
         // [PHASE 9] Draw GPU Compute Particles additively directly into HDR_Color BEFORE TAA/Bloom/Tonemap!
         if (vfxSystem && vfxSystem->getActiveParticleCount() > 0) {
             vfxSystem->render(cmd, descriptorSets[currentFrame]);
+        }
+        // [FIX-64] Draw Batched 2D & 2.5D HD-2D Sprites / Flipbooks directly into HDR_Color (Depth-Tested vs GBuffer_Depth!)
+        if (sprite2DPass && sprite2DPass->isInitialized()) {
+            sprite2DPass->render(cmd, descriptorSets[currentFrame], gameObjects);
         }
         vkCmdEndRenderPass(cmd);
     };

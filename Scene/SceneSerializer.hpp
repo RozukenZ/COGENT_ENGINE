@@ -326,6 +326,15 @@ public:
                     << (aa.enableEQS ? 1 : 0) << " " << aa.eqsSearchRadius << " " << aa.eqsPrefDist << " "
                     << (aa.eqsPreferCover ? 1 : 0) << "\n";
             }
+            // [FIX-64] 2D Sprite & Flipbook Renderer Serialization
+            if (obj.sprite2D.enabled) {
+                const auto& s = obj.sprite2D;
+                out << "SPRITE_2D " << s.tint.r << " " << s.tint.g << " " << s.tint.b << " " << s.tint.a << " "
+                    << s.size.x << " " << s.size.y << " " << s.flipbookCols << " " << s.flipbookRows << " "
+                    << s.fps << " " << (s.playing ? 1 : 0) << " " << (s.loop ? 1 : 0) << " "
+                    << (s.billboard ? 1 : 0) << " " << s.sortingLayer << " " << s.alphaCutoff << " "
+                    << (s.flipX ? 1 : 0) << " " << (s.flipY ? 1 : 0) << "\n";
+            }
         }
     }
 
@@ -691,6 +700,18 @@ public:
                 aa.enableUtilityAI = (u != 0);
                 aa.enableEQS       = (e != 0);
                 aa.eqsPreferCover  = (cov != 0);
+            } else if (tag == "SPRITE_2D" && hasCurrent) {
+                int pl = 1, lp = 1, bb = 1, fx = 0, fy = 0;
+                auto& s = current.sprite2D;
+                ss >> s.tint.r >> s.tint.g >> s.tint.b >> s.tint.a
+                   >> s.size.x >> s.size.y >> s.flipbookCols >> s.flipbookRows
+                   >> s.fps >> pl >> lp >> bb >> s.sortingLayer >> s.alphaCutoff >> fx >> fy;
+                s.enabled   = true;
+                s.playing   = (pl != 0);
+                s.loop      = (lp != 0);
+                s.billboard = (bb != 0);
+                s.flipX     = (fx != 0);
+                s.flipY     = (fy != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

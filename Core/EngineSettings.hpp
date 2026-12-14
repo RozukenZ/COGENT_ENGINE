@@ -92,6 +92,9 @@ struct EngineSettings {
     bool  showAxisCompass   = true;  // LIVE: toggles top-right XYZ compass
     bool  showInfiniteGrid  = true;  // LIVE: toggles gridPipeline draw in GBuffer pass
     int   viewportShadingMode = 2;   // [FIX-39] 0=Flat Clay (Unlit Grey), 1=Lit Clay (Grey + Lights), 2=Textured PBR
+    int   debugViewMode       = 0;   // [FIX-64] 0=Lit, 1=Unlit, 2=Wireframe, 3=Overdraw, 4=Complexity, 5=Normals, 6=Roughness, 7=Metallic, 8=Depth, 9=SSAO
+    float timeScale           = 1.0f;// [FIX-64] Live time.scale CVar multiplier (0.0..4.0)
+    int   activeTonemapper    = 0;   // [FIX-64] Live r.tonemapper CVar override (0=ACES, 1=AgX, 2=Khronos, 3=Uncharted2, 4=Reinhard)
     Cogent::Renderer::SceneShaderStyle shaderStyle{}; // [FIX-46] Live Scene Shader & LookDev Studio Config
     bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
     float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size

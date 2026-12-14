@@ -27,6 +27,7 @@
 #include "../Core/Types.hpp"
 #include "../Core/InputActionSystem.hpp"
 #include "../Core/ObjectPool.hpp"
+#include "../Core/CVarSystem.hpp"
 #include "../Core/Version.hpp"
 #include "../Core/VulkanUtils.hpp"
 #include "../Renderer/SSAO.hpp"
@@ -51,6 +52,7 @@
 #include "../Renderer/ModelPreviewPass.hpp"
 #include "../Renderer/VolumetricFogPass.hpp"
 #include "../Renderer/HiZOcclusionPass.hpp"
+#include "../Renderer/Sprite2DPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
 #include "../Resources/AssetRegistry.hpp"
@@ -253,6 +255,7 @@ private:
     std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> reflectionPass;
     std::unique_ptr<Cogent::Renderer::VolumetricFogPass> volumetricFogPass; // [FIX-60] 160x90x64 Froxel Volumetric Fog & Physical Sky
     std::unique_ptr<Cogent::Renderer::HiZOcclusionPass>  hiZOcclusionPass;  // [FIX-61] Conservative Max-Depth Hi-Z Pyramid
+    std::unique_ptr<Cogent::Renderer::Sprite2DPass>      sprite2DPass;      // [FIX-64] Batched 2D & 2.5D HD-2D Sprite/Flipbook Pass
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
     std::unique_ptr<ShadowPass> shadowPass;
     std::unique_ptr<ScreenSpaceShadows> screenSpaceShadows;
@@ -336,6 +339,7 @@ private:
     Cogent::Core::CameraPoseOutput lastVCamPose{};
     Cogent::Core::InputActionSystem       inputActions;      // [FIX-62] Enhanced Input Actions + Gamepad + Input Buffer
     Cogent::Core::ScriptObjectPoolManager scriptPoolManager; // [FIX-62] Zero-Allocation Object Pool (C++ & Luau)
+    Cogent::Core::CVarSystem              cvarSystem;        // [FIX-64] Interactive Console CVars & Commands
 
     // [PHASE 5, 6, 7 & 8] Blueprint + Luau VM + Animation Controller + miniaudio 3D Spatial Audio
     Cogent::Scripting::BlueprintRuntime       blueprintRuntime;

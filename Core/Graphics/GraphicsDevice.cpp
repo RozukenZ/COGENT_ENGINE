@@ -406,7 +406,9 @@ void GraphicsDevice::createLogicalDevice(VkSurfaceKHR surface) {
     VkPhysicalDeviceFeatures deviceFeatures{};
     deviceFeatures.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
     deviceFeatures.depthClamp        = supportedFeatures.depthClamp; // [FIX-26] Prevent shadow caster clipping on zoom-in
+    deviceFeatures.fillModeNonSolid  = supportedFeatures.fillModeNonSolid; // [FIX-64] Wireframe Debug View Mode PSO
     depthClampSupported              = (supportedFeatures.depthClamp == VK_TRUE);
+    fillModeNonSolidSupported        = (supportedFeatures.fillModeNonSolid == VK_TRUE);
 
     // [PHASE 1] Enable Vulkan 1.2 Descriptor Indexing for Bindless Material Texture Arrays
     VkPhysicalDeviceVulkan12Features supportedVk12{};
