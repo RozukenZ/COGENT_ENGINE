@@ -249,6 +249,27 @@ public:
                     << a.fxParam0 << " " << a.fxParam1 << " " << a.fxParam2 << " "
                     << a.fxColor.r << " " << a.fxColor.g << " " << a.fxColor.b << "\n";
             }
+            // [FIX-58] Jolt Physics Joint, Ragdoll & ForceField Serialization
+            if (obj.physicsJoint.enabled) {
+                const auto& j = obj.physicsJoint;
+                out << "PHYS_JOINT " << static_cast<int>(j.type) << " " << j.connectedActorId << " "
+                    << j.anchorLocal.x << " " << j.anchorLocal.y << " " << j.anchorLocal.z << " "
+                    << j.axis.x << " " << j.axis.y << " " << j.axis.z << " "
+                    << (j.enableLimits ? 1 : 0) << " " << j.minAngleDeg << " " << j.maxAngleDeg << " "
+                    << (j.enableMotor ? 1 : 0) << " " << j.motorTargetVelocity << " " << j.motorMaxTorque << " "
+                    << j.minDistance << " " << j.maxDistance << " " << j.springFrequencyHz << " " << j.springDamping << "\n";
+            }
+            if (obj.ragdoll.enabled) {
+                const auto& r = obj.ragdoll;
+                out << "RAGDOLL " << (r.activeInPlay ? 1 : 0) << " " << r.physicalAnimBlend << " "
+                    << r.totalMassKg << " " << r.linearDamping << " " << r.angularDamping << " " << r.impactTriggerSpeed << "\n";
+            }
+            if (obj.forceField.enabled) {
+                const auto& ff = obj.forceField;
+                out << "FORCE_FIELD " << static_cast<int>(ff.type) << " " << ff.radius << " " << ff.strength << " "
+                    << ff.upwardLift << " " << (ff.linearFalloff ? 1 : 0) << " " << (ff.oneShotPulse ? 1 : 0) << " "
+                    << ff.direction.x << " " << ff.direction.y << " " << ff.direction.z << "\n";
+            }
         }
 
         out.close();
@@ -519,6 +540,34 @@ public:
                 a.pomEnabled       = (pomOn != 0);
                 a.triplanarEnabled = (triOn != 0);
                 a.specialFxMode    = static_cast<SpecialFxMode>(std::clamp(fxMode, 0, 5));
+            } else if (tag == "PHYS_JOINT" && hasCurrent) {
+                int jType = 1, limOn = 1, motOn = 0;
+                auto& j = current.physicsJoint;
+                ss >> jType >> j.connectedActorId
+                   >> j.anchorLocal.x >> j.anchorLocal.y >> j.anchorLocal.z
+                   >> j.axis.x >> j.axis.y >> j.axis.z
+                   >> limOn >> j.minAngleDeg >> j.maxAngleDeg
+                   >> motOn >> j.motorTargetVelocity >> j.motorMaxTorque
+                   >> j.minDistance >> j.maxDistance >> j.springFrequencyHz >> j.springDamping;
+                j.enabled      = true;
+                j.type         = static_cast<PhysicsJointType>(std::clamp(jType, 0, 3));
+                j.enableLimits = (limOn != 0);
+                j.enableMotor  = (motOn != 0);
+            } else if (tag == "RAGDOLL" && hasCurrent) {
+                int act = 0;
+                auto& r = current.ragdoll;
+                ss >> act >> r.physicalAnimBlend >> r.totalMassKg >> r.linearDamping >> r.angularDamping >> r.impactTriggerSpeed;
+                r.enabled      = true;
+                r.activeInPlay = (act != 0);
+            } else if (tag == "FORCE_FIELD" && hasCurrent) {
+                int ft = 0, lin = 1, pulse = 0;
+                auto& ff = current.forceField;
+                ss >> ft >> ff.radius >> ff.strength >> ff.upwardLift >> lin >> pulse
+                   >> ff.direction.x >> ff.direction.y >> ff.direction.z;
+                ff.enabled       = true;
+                ff.type          = static_cast<ForceFieldType>(std::clamp(ft, 0, 3));
+                ff.linearFalloff = (lin != 0);
+                ff.oneShotPulse  = (pulse != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

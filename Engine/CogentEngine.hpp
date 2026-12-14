@@ -100,6 +100,7 @@ public:
     // [OLD CODE] CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false, bool testWater = false, bool testSkeleton = false, bool stressAI = false);
     CogentEngine(bool startInEditor = false, bool stressTest5k = false, std::vector<std::string> initialImports = {}, bool stressTestPhys = false, bool testBlueprint = false, bool stressTestLuau = false, bool testAnimation = false, bool testAudio = false, bool stressTestVFX = false, bool testCollab = false, bool testBuild = false, bool testLearn = false, bool testLights = false, bool testRT = false, bool testSurface = false, bool testTerrain = false, bool testWind = false, bool testWater = false, bool testSkeleton = false, bool stressAI = false, bool testNAI = false);
     void enableUIStressTest() { startWithTestUI = true; currentState = AppState::EDITOR; }
+    void enablePhysicsFix58Test() { startWithTestPhysics = true; currentState = AppState::EDITOR; }
     void run();
 
 private:
@@ -309,6 +310,8 @@ private:
     bool startWithStressAI = false;
     bool startWithTestNAI = false;
     bool startWithTestUI = false;
+    bool startWithTestPhysics = false;
+    void runPhysicsFix58SelfTest();
     Cogent::Geometry::SmartSurfaceStitcher surfaceStitcher;
     Cogent::Geometry::TerrainGenerator     terrainGenerator;
     Cogent::Physics::WindSystem            windSystem;

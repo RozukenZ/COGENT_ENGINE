@@ -649,6 +649,8 @@ void CogentEngine::initResources() {
         spawnStressTestAI();
     } else if (startWithTestNAI) {
         spawnStressTestNAI();
+    } else if (startWithTestPhysics) {
+        runPhysicsFix58SelfTest();
     }
     for (const auto& impPath : startupImportPaths) {
         importAssetFromFile(impPath, true);
@@ -1745,6 +1747,160 @@ void CogentEngine::spawnStressTestPhysics200() {
     // Auto-start Play mode so Jolt Physics simulates the 200-body tower collapse immediately!
     editorUI.isPlaying = true;
     LOG_INFO("Phase 4 Stress Test Spawned: 200 Dynamic RigidBodies + 2 Static Colliders (Jolt Physics v5.2.0).");
+}
+
+// ============================================================================
+// [FIX-58] TARGETED --testphysics SELF-TEST (JOLT JOINTS, RAGDOLL, IMPULSE, SPATIAL QUERIES)
+// ============================================================================
+void CogentEngine::runPhysicsFix58SelfTest() {
+    if (!physicsWorld) return;
+
+    std::vector<GameObject> testObjs;
+    testObjs.reserve(6);
+
+    auto makeMeshBounds = [&]() {
+        std::vector<Cogent::Physics::MeshLocalBounds> mb(meshes.size());
+        for (size_t m = 0; m < meshes.size(); ++m) {
+            mb[m].min = meshes[m].getLocalAabbMin();
+            mb[m].max = meshes[m].getLocalAabbMax();
+        }
+        return mb;
+    };
+
+    // [0] Static Floor at Z = 0
+    {
+        GameObject g{};
+        g.id = 1000; g.name = "TestFloor"; g.meshID = MESH_PLANE;
+        g.model = glm::scale(glm::mat4(1.0f), glm::vec3(4.0f, 4.0f, 1.0f));
+        g.physics.enabled = true; g.physics.motionType = PhysicsMotionType::Static; g.physics.shapeType = ColliderShapeType::Box;
+        testObjs.push_back(g);
+    }
+    // [1] Dynamic Hinge Pendulum Bar at (0.6, -10.0, 3.0) anchored to World at (0, -10.0, 3.0), Axis +Y, Limits [-45, +45] deg
+    // (Isolated from the 5m radial explosion at (0,0,1) so gravity alone drives the hinge swing!)
+    {
+        GameObject h{};
+        h.id = 1001; h.name = "HingePendulum"; h.meshID = MESH_CUBE;
+        h.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.6f, -10.0f, 3.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(1.2f, 0.2f, 0.2f));
+        h.physics.enabled = true; h.physics.motionType = PhysicsMotionType::Dynamic; h.physics.shapeType = ColliderShapeType::Box;
+        h.physics.mass = 2.0f; h.physics.angularDamping = 0.05f;
+        h.physicsJoint.enabled = true;
+        h.physicsJoint.type = PhysicsJointType::Hinge;
+        h.physicsJoint.connectedActorId = -1; // World pivot
+        h.physicsJoint.anchorLocal = glm::vec3(-0.5f, 0.0f, 0.0f); // World (0.0, -10.0, 3.0)
+        h.physicsJoint.axis = glm::vec3(0.0f, 1.0f, 0.0f);
+        h.physicsJoint.enableLimits = true;
+        h.physicsJoint.minAngleDeg = -45.0f;
+        h.physicsJoint.maxAngleDeg =  45.0f;
+        testObjs.push_back(h);
+    }
+    // [2] Dynamic Impulse Sphere at (2, 0, 1) (mass=1kg, gravity=0 for exact impulse law)
+    {
+        GameObject sp{};
+        sp.id = 1002; sp.name = "ImpulseSphere"; sp.meshID = MESH_SPHERE;
+        sp.model = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 1.0f));
+        sp.physics.enabled = true; sp.physics.motionType = PhysicsMotionType::Dynamic; sp.physics.shapeType = ColliderShapeType::Sphere;
+        sp.physics.mass = 1.0f; sp.physics.gravityFactor = 0.0f; sp.physics.linearDamping = 0.0f;
+        testObjs.push_back(sp);
+    }
+    // [3] Static Spatial Query Obstacle Box at (0, 6, 1)
+    {
+        GameObject ob{};
+        ob.id = 1003; ob.name = "QueryBox"; ob.meshID = MESH_CUBE;
+        ob.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 6.0f, 1.0f));
+        ob.physics.enabled = true; ob.physics.motionType = PhysicsMotionType::Static; ob.physics.shapeType = ColliderShapeType::Box;
+        testObjs.push_back(ob);
+    }
+    // [4] Rigged Humanoid Ragdoll Actor at (-3, 0, 2.2)
+    {
+        GameObject rag{};
+        rag.id = 1004; rag.name = "RagdollDummy"; rag.meshID = MESH_EMPTY;
+        rag.model = glm::translate(glm::mat4(1.0f), glm::vec3(-3.0f, 0.0f, 2.2f));
+        rag.skeleton.enabled = true;
+        rag.skeleton.archetype = RigArchetype::Humanoid;
+        rag.skeleton.heightMeters = 1.80f;
+        Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(rag.skeleton);
+        Cogent::Animation::SkeletonSystem::AutoMapHumanoidAvatar(rag.skeleton);
+        for (auto& b : rag.skeleton.bones) {
+            b.bindWorldMatrix     = glm::translate(glm::mat4(1.0f), b.localRestPos);
+            b.inverseBindMatrix   = glm::inverse(b.bindWorldMatrix);
+            b.currentLocalMatrix  = b.bindWorldMatrix;
+            b.basePoseLocalMatrix = b.bindWorldMatrix;
+        }
+        rag.ragdoll.enabled = true;
+        rag.ragdoll.activeInPlay = true;
+        rag.ragdoll.physicalAnimBlend = 0.0f;
+        testObjs.push_back(rag);
+    }
+
+    auto mb = makeMeshBounds();
+    Cogent::Core::EngineSettings testSettings = editorUI.settings;
+    testSettings.fixedStepPreset = 0; // 60 Hz
+    physicsWorld->beginSimulation(testObjs, mb, testSettings);
+
+    // 1. Spatial Queries (SphereCast, BoxCast, CapsuleCast, OverlapSphere, OverlapBox)
+    Cogent::Physics::RaycastHit scHit{}, bcHit{}, ccHit{};
+    bool sCastOk = physicsWorld->sphereCast(glm::vec3(0.0f, 2.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.35f, 10.0f, scHit)
+                && scHit.objIndex == 3 && std::abs(scHit.distance - 3.15f) < 0.15f;
+    bool bCastOk = physicsWorld->boxCast(glm::vec3(0.0f, 2.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.25f), 10.0f, bcHit)
+                && bcHit.objIndex == 3 && std::abs(bcHit.distance - 3.25f) < 0.15f;
+    bool cCastOk = physicsWorld->capsuleCast(glm::vec3(0.0f, 2.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.25f, 0.30f, 10.0f, ccHit)
+                && ccHit.objIndex == 3;
+    auto ovSphere = physicsWorld->overlapSphere(glm::vec3(0.0f, 6.0f, 1.0f), 1.2f);
+    auto ovBox    = physicsWorld->overlapBox(glm::vec3(2.0f, 0.0f, 1.0f), glm::vec3(0.8f));
+    bool overlapOk = (std::find(ovSphere.begin(), ovSphere.end(), 3) != ovSphere.end())
+                  && (std::find(ovBox.begin(), ovBox.end(), 2) != ovBox.end());
+    bool spatialOk = sCastOk && bCastOk && cCastOk && overlapOk;
+
+    // 2. Radial Impulse Law (r=5.0, str=20.0 -> sphere at dist=2m gets falloff=0.6 -> ~12 m/s along +X)
+    int impCount = physicsWorld->applyRadialImpulse(glm::vec3(0.0f, 0.0f, 1.0f), 5.0f, 20.0f, 0.0f, true);
+    glm::vec3 velAfterImp = physicsWorld->getLinearVelocity(2);
+    bool impulseOk = (impCount >= 1) && (velAfterImp.x > 8.0f && velAfterImp.x < 16.0f);
+
+    // 3. Humanoid Ragdoll + Hinge Swing/Limit 60-Tick Stability Verification
+    int ragLimbs = physicsWorld->buildHumanoidRagdoll(4, testObjs[4]);
+    int hipsIdx  = testObjs[4].skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Hips);
+    float hipsZStart = (hipsIdx >= 0)
+        ? (testObjs[4].model * testObjs[4].skeleton.bones[static_cast<size_t>(hipsIdx)].currentLocalMatrix)[3].z
+        : 2.2f;
+
+    float minHingeDeg = 0.0f, maxHingeDeg = 0.0f;
+    for (int tick = 0; tick < 60; ++tick) {
+        physicsWorld->step(1.0f / 60.0f, testObjs, testSettings);
+        float ang = physicsWorld->getHingeAngleDeg(1);
+        minHingeDeg = (std::min)(minHingeDeg, ang);
+        maxHingeDeg = (std::max)(maxHingeDeg, ang);
+    }
+
+    const float maxAbsHinge = (std::max)(std::abs(minHingeDeg), std::abs(maxHingeDeg));
+    bool hingeOk = (maxAbsHinge > 10.0f && maxAbsHinge <= 48.0f);
+
+    int ragNaN = 0;
+    for (const auto& sm : testObjs[4].skeleton.skinMatrices) {
+        for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) {
+            if (!std::isfinite(sm[c][r])) ++ragNaN;
+        }
+    }
+    float hipsZEnd = (hipsIdx >= 0)
+        ? (testObjs[4].model * testObjs[4].skeleton.bones[static_cast<size_t>(hipsIdx)].currentLocalMatrix)[3].z
+        : 2.2f;
+    bool ragdollOk = (ragLimbs >= 8) && (ragNaN == 0) && (hipsZEnd < hipsZStart - 0.15f);
+
+    physicsWorld->endSimulation();
+
+    const bool f58Pass = hingeOk && impulseOk && spatialOk && ragdollOk;
+    char f58Buf[360];
+    snprintf(f58Buf, sizeof(f58Buf),
+        "[TEST-PHYSICS] FIX-58 JOLT-AAA %s: HingeMax=%.1fdeg(Lim=45) | RadialImpVx=%.2fm/s(N=%d) | Spatial(SC=%d,BC=%d,CC=%d,OV=%d) | Ragdoll(Limbs=%d,Drop=%.2fm,NaN=%d)",
+        f58Pass ? "PASS" : "FAIL",
+        maxAbsHinge,
+        velAfterImp.x, impCount,
+        sCastOk ? 1 : 0, bCastOk ? 1 : 0, cCastOk ? 1 : 0, overlapOk ? 1 : 0,
+        ragLimbs, (hipsZStart - hipsZEnd), ragNaN);
+    LOG_INFO(std::string(f58Buf));
+
+    if (window) {
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
+    }
 }
 
 void CogentEngine::runBlueprintPhase5SelfTest() {

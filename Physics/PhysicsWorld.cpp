@@ -17,10 +17,22 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
 
 #include "PhysicsWorld.hpp"
+#include "../Animation/SkeletonSystem.hpp"
+#include "../Animation/IKSolver.hpp"
 #include "../Core/Logger.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -141,6 +153,35 @@ struct BodyRecord {
     glm::vec3      scale{1.0f};
     PhysicsMotionType motionType = PhysicsMotionType::Dynamic;
 };
+
+struct JointRecord {
+    int                             objIndexA = -1;
+    int                             objIndexB = -1;
+    PhysicsJointType                type      = PhysicsJointType::Hinge;
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
+};
+
+struct RagdollLimbRecord {
+    int         boneIndex        = -1;
+    int         parentLimbIdx    = -1;
+    JPH::BodyID bodyId{};
+    glm::vec3   localOffsetToBone{0.0f};
+    glm::quat   bodyToBoneRot{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+struct RagdollRuntime {
+    int                                          objIndex = -1;
+    JPH::Ref<JPH::GroupFilterTable>              groupFilter;
+    std::vector<RagdollLimbRecord>               limbs;
+    std::vector<JPH::Ref<JPH::TwoBodyConstraint>> constraints;
+};
+
+inline glm::vec3 MakePerpVec3(const glm::vec3& v) {
+    glm::vec3 ref = (std::abs(v.z) < 0.85f) ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+    glm::vec3 p = glm::cross(v, ref);
+    float l = glm::length(p);
+    return (l > 1e-5f) ? (p / l) : glm::vec3(1.0f, 0.0f, 0.0f);
+}
 
 class CogentContactListener final : public JPH::ContactListener {
 public:
@@ -374,6 +415,9 @@ struct PhysicsWorld::Impl {
 
     std::vector<BodyRecord>                     bodies;
     std::unordered_map<int, size_t>             objIndexToRecord;
+    std::vector<JointRecord>                    joints;
+    std::unordered_map<int, RagdollRuntime>     ragdolls;
+    JPH::CollisionGroup::GroupID                nextRagdollGroupId = 100u;
 
     std::mutex                                  eventMutex;
     std::vector<CollisionEvent>                 pendingEvents;
@@ -549,9 +593,27 @@ bool PhysicsWorld::beginSimulation(
     impl->physicsSystem->OptimizeBroadPhase();
     impl->simulating = true;
 
+    // [FIX-58] Automatically create configured Jolt Physics Joints on Play start
+    std::unordered_map<int, int> actorIdToObjIdx;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        actorIdToObjIdx[objects[i].id] = static_cast<int>(i);
+    }
+    for (size_t i = 0; i < objects.size(); ++i) {
+        const auto& obj = objects[i];
+        if (!obj.physicsJoint.enabled) continue;
+        int idxB = -1;
+        if (obj.physicsJoint.connectedActorId >= 0) {
+            auto it = actorIdToObjIdx.find(obj.physicsJoint.connectedActorId);
+            if (it != actorIdToObjIdx.end()) idxB = it->second;
+        }
+        glm::vec3 worldAnchor = glm::vec3(obj.model * glm::vec4(obj.physicsJoint.anchorLocal, 1.0f));
+        createJoint(static_cast<int>(i), idxB, obj.physicsJoint, worldAnchor);
+    }
+
     LOG_INFO("Jolt Physics Simulation Started: " + std::to_string(impl->bodies.size())
         + " bodies (" + std::to_string(impl->dynamicCount) + " dynamic, "
-        + std::to_string(impl->bodies.size() - impl->dynamicCount) + " static/kinematic).");
+        + std::to_string(impl->bodies.size() - impl->dynamicCount) + " static/kinematic, "
+        + std::to_string(impl->joints.size()) + " joints).");
     return true;
 }
 
@@ -589,6 +651,67 @@ void PhysicsWorld::step(
         );
     }
 
+    // [FIX-58] Evaluate active Force Fields (Radial Explosion, Local Gravity, Vortex, Directional Zone)
+    for (size_t fi = 0; fi < objects.size(); ++fi) {
+        auto& ffObj = objects[fi];
+        if (!ffObj.forceField.enabled) continue;
+        auto& ff = ffObj.forceField;
+        const glm::vec3 center = glm::vec3(ffObj.model[3]);
+        const float rad = std::max(0.1f, ff.radius);
+
+        if (ff.oneShotPulse) {
+            if (!ff.pulseFired) {
+                applyRadialImpulse(center, rad, ff.strength, ff.upwardLift, ff.linearFalloff);
+                ff.pulseFired = true;
+            }
+            continue;
+        }
+
+        glm::vec3 dirNorm = ff.direction;
+        float dLen = glm::length(dirNorm);
+        dirNorm = (dLen > 1e-4f) ? (dirNorm / dLen) : glm::vec3(0.0f, 0.0f, 1.0f);
+
+        for (const auto& rec : impl->bodies) {
+            if (rec.motionType != PhysicsMotionType::Dynamic) continue;
+            if (rec.objIndex == static_cast<int>(fi)) continue;
+            JPH::RVec3 jp = bodyInterface.GetCenterOfMassPosition(rec.bodyId);
+            glm::vec3 bp(static_cast<float>(jp.GetX()), static_cast<float>(jp.GetY()), static_cast<float>(jp.GetZ()));
+            glm::vec3 diff = bp - center;
+            float dist = glm::length(diff);
+            if (dist > rad) continue;
+            float falloff = ff.linearFalloff ? std::clamp(1.0f - dist / rad, 0.0f, 1.0f) : 1.0f;
+            glm::vec3 radial = (dist > 1e-4f) ? (diff / dist) : glm::vec3(0.0f, 0.0f, 1.0f);
+            glm::vec3 force(0.0f);
+            switch (ff.type) {
+                case ForceFieldType::RadialExplosion:
+                    force = (radial + glm::vec3(0.0f, 0.0f, ff.upwardLift)) * (ff.strength * falloff);
+                    break;
+                case ForceFieldType::LocalGravity:
+                    force = -radial * (ff.strength * falloff);
+                    break;
+                case ForceFieldType::Vortex: {
+                    glm::vec3 tang = glm::cross(dirNorm, radial);
+                    float tl = glm::length(tang);
+                    if (tl > 1e-4f) tang /= tl;
+                    force = (tang * 0.85f - radial * 0.35f + dirNorm * ff.upwardLift) * (ff.strength * falloff);
+                    break;
+                }
+                case ForceFieldType::DirectionalZone:
+                    force = dirNorm * (ff.strength * falloff);
+                    break;
+            }
+            bodyInterface.AddForce(rec.bodyId, JPH::Vec3(force.x, force.y, force.z));
+        }
+    }
+
+    // [FIX-58] Auto-spawn Ragdolls enabled with activeInPlay
+    for (size_t i = 0; i < objects.size(); ++i) {
+        auto& obj = objects[i];
+        if (obj.ragdoll.enabled && obj.ragdoll.activeInPlay && obj.skeleton.enabled && !hasActiveRagdoll(static_cast<int>(i))) {
+            buildHumanoidRagdoll(static_cast<int>(i), obj);
+        }
+    }
+
     auto t0 = std::chrono::high_resolution_clock::now();
     int steps = 0;
     constexpr int MAX_SUBSTEPS = 4;
@@ -606,6 +729,7 @@ void PhysicsWorld::step(
     for (const auto& rec : impl->bodies) {
         if (rec.motionType != PhysicsMotionType::Dynamic) continue;
         if (rec.objIndex < 0 || static_cast<size_t>(rec.objIndex) >= objects.size()) continue;
+        if (hasActiveRagdoll(rec.objIndex)) continue;
 
         JPH::RVec3 jPos;
         JPH::Quat  jRot;
@@ -622,12 +746,47 @@ void PhysicsWorld::step(
         obj.model      = mat;
         obj.localModel = mat;
     }
+
+    // [FIX-58] Sync active Jolt Ragdolls back to Skeleton bones & GPU LBS skin matrices!
+    for (auto& kv : impl->ragdolls) {
+        int rIdx = kv.first;
+        if (rIdx >= 0 && static_cast<size_t>(rIdx) < objects.size() && objects[static_cast<size_t>(rIdx)].ragdoll.activeInPlay) {
+            syncRagdollToSkeleton(rIdx, objects[static_cast<size_t>(rIdx)]);
+        }
+    }
 }
 
 void PhysicsWorld::endSimulation() {
     if (!impl->initialized || !impl->physicsSystem) {
         impl->simulating = false;
         return;
+    }
+
+    // [FIX-58] Remove all Jolt Constraints & Ragdolls BEFORE destroying bodies!
+    if (!impl->joints.empty()) {
+        for (auto& jr : impl->joints) {
+            if (jr.constraint) {
+                impl->physicsSystem->RemoveConstraint(jr.constraint.GetPtr());
+            }
+        }
+        impl->joints.clear();
+    }
+    if (!impl->ragdolls.empty()) {
+        JPH::BodyInterface& bi = impl->physicsSystem->GetBodyInterface();
+        for (auto& kv : impl->ragdolls) {
+            for (auto& c : kv.second.constraints) {
+                if (c) impl->physicsSystem->RemoveConstraint(c.GetPtr());
+            }
+            std::vector<JPH::BodyID> rIds;
+            for (const auto& l : kv.second.limbs) {
+                if (!l.bodyId.IsInvalid()) rIds.push_back(l.bodyId);
+            }
+            if (!rIds.empty()) {
+                bi.RemoveBodies(rIds.data(), static_cast<int>(rIds.size()));
+                bi.DestroyBodies(rIds.data(), static_cast<int>(rIds.size()));
+            }
+        }
+        impl->ragdolls.clear();
     }
 
     if (!impl->bodies.empty()) {
@@ -752,6 +911,531 @@ bool PhysicsWorld::raycast(const glm::vec3& origin, const glm::vec3& direction, 
         }
     }
     return true;
+}
+
+// ============================================================================
+// [FIX-58] JOLT CONSTRAINTS / JOINTS (FIXED, HINGE, SPRING/DISTANCE, 6-DOF)
+// ============================================================================
+bool PhysicsWorld::createJoint(int objIndexA, int objIndexB, const PhysicsJointComponent& cfg, const glm::vec3& worldAnchor) {
+    if (!impl->simulating || !impl->physicsSystem) return false;
+    auto itA = impl->objIndexToRecord.find(objIndexA);
+    if (itA == impl->objIndexToRecord.end()) return false;
+    JPH::BodyID idA = impl->bodies[itA->second].bodyId;
+
+    JPH::BodyID idB;
+    bool fixedToWorld = true;
+    if (objIndexB >= 0 && objIndexB != objIndexA) {
+        auto itB = impl->objIndexToRecord.find(objIndexB);
+        if (itB != impl->objIndexToRecord.end()) {
+            idB = impl->bodies[itB->second].bodyId;
+            fixedToWorld = false;
+        }
+    }
+
+    glm::vec3 axis = cfg.axis;
+    float aLen = glm::length(axis);
+    axis = (aLen > 1e-4f) ? (axis / aLen) : glm::vec3(0.0f, 1.0f, 0.0f);
+    glm::vec3 normAxis = MakePerpVec3(axis);
+
+    JPH::Ref<JPH::TwoBodyConstraint> created;
+    auto buildWithBodies = [&](JPH::Body& b1, JPH::Body& b2) {
+        const JPH::RVec3 anchor(worldAnchor.x, worldAnchor.y, worldAnchor.z);
+        const JPH::Vec3 jAxis(axis.x, axis.y, axis.z);
+        const JPH::Vec3 jNorm(normAxis.x, normAxis.y, normAxis.z);
+
+        switch (cfg.type) {
+            case PhysicsJointType::Fixed: {
+                JPH::FixedConstraintSettings s;
+                s.mSpace = JPH::EConstraintSpace::WorldSpace;
+                s.mAutoDetectPoint = true;
+                created = s.Create(b1, b2);
+                break;
+            }
+            case PhysicsJointType::Hinge: {
+                JPH::HingeConstraintSettings s;
+                s.mSpace       = JPH::EConstraintSpace::WorldSpace;
+                s.mPoint1      = anchor;
+                s.mPoint2      = anchor;
+                s.mHingeAxis1  = jAxis;
+                s.mHingeAxis2  = jAxis;
+                s.mNormalAxis1 = jNorm;
+                s.mNormalAxis2 = jNorm;
+                if (cfg.enableLimits) {
+                    float minR = glm::radians(std::clamp(cfg.minAngleDeg, -179.0f, 0.0f));
+                    float maxR = glm::radians(std::clamp(cfg.maxAngleDeg, 0.0f, 179.0f));
+                    s.mLimitsMin = minR;
+                    s.mLimitsMax = maxR;
+                }
+                s.mMotorSettings.SetTorqueLimit(std::max(0.1f, cfg.motorMaxTorque));
+                created = s.Create(b1, b2);
+                if (created && cfg.enableMotor) {
+                    auto* hc = static_cast<JPH::HingeConstraint*>(created.GetPtr());
+                    hc->SetMotorState(JPH::EMotorState::Velocity);
+                    hc->SetTargetAngularVelocity(cfg.motorTargetVelocity);
+                }
+                break;
+            }
+            case PhysicsJointType::SpringDistance: {
+                JPH::DistanceConstraintSettings s;
+                s.mSpace = JPH::EConstraintSpace::WorldSpace;
+                s.mPoint1 = anchor;
+                s.mPoint2 = fixedToWorld ? (anchor + JPH::RVec3(0.0f, 0.0f, std::max(0.2f, cfg.maxDistance))) : b2.GetCenterOfMassPosition();
+                s.mMinDistance = std::max(0.0f, cfg.minDistance);
+                s.mMaxDistance = std::max(s.mMinDistance + 0.01f, cfg.maxDistance);
+                s.mLimitsSpringSettings.mMode      = JPH::ESpringMode::FrequencyAndDamping;
+                s.mLimitsSpringSettings.mFrequency = std::max(0.1f, cfg.springFrequencyHz);
+                s.mLimitsSpringSettings.mDamping   = std::clamp(cfg.springDamping, 0.0f, 1.0f);
+                created = s.Create(b1, b2);
+                break;
+            }
+            case PhysicsJointType::Configurable6DOF: {
+                JPH::SixDOFConstraintSettings s;
+                s.mSpace     = JPH::EConstraintSpace::WorldSpace;
+                s.mPosition1 = anchor;
+                s.mPosition2 = anchor;
+                s.mAxisX1    = jAxis;
+                s.mAxisY1    = jNorm;
+                s.mAxisX2    = jAxis;
+                s.mAxisY2    = jNorm;
+                if (cfg.enableLimits) {
+                    s.SetLimitedAxis(JPH::SixDOFConstraintSettings::TranslationX, -std::abs(cfg.linearLimitHalf.x), std::abs(cfg.linearLimitHalf.x));
+                    s.SetLimitedAxis(JPH::SixDOFConstraintSettings::TranslationY, -std::abs(cfg.linearLimitHalf.y), std::abs(cfg.linearLimitHalf.y));
+                    s.SetLimitedAxis(JPH::SixDOFConstraintSettings::TranslationZ, -std::abs(cfg.linearLimitHalf.z), std::abs(cfg.linearLimitHalf.z));
+                    s.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationX, -glm::radians(std::clamp(cfg.angularLimitDeg.x, 1.0f, 179.0f)), glm::radians(std::clamp(cfg.angularLimitDeg.x, 1.0f, 179.0f)));
+                    s.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationY, -glm::radians(std::clamp(cfg.angularLimitDeg.y, 1.0f, 179.0f)), glm::radians(std::clamp(cfg.angularLimitDeg.y, 1.0f, 179.0f)));
+                    s.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationZ, -glm::radians(std::clamp(cfg.angularLimitDeg.z, 1.0f, 179.0f)), glm::radians(std::clamp(cfg.angularLimitDeg.z, 1.0f, 179.0f)));
+                }
+                created = s.Create(b1, b2);
+                break;
+            }
+        }
+    };
+
+    if (fixedToWorld) {
+        JPH::BodyLockWrite lockA(impl->physicsSystem->GetBodyLockInterface(), idA);
+        if (!lockA.Succeeded()) return false;
+        buildWithBodies(lockA.GetBody(), JPH::Body::sFixedToWorld);
+    } else {
+        JPH::BodyID pair[2] = { idA, idB };
+        JPH::BodyLockMultiWrite lock(impl->physicsSystem->GetBodyLockInterface(), pair, 2);
+        JPH::Body* bA = lock.GetBody(0);
+        JPH::Body* bB = lock.GetBody(1);
+        if (!bA || !bB) return false;
+        buildWithBodies(*bA, *bB);
+    }
+
+    if (!created) return false;
+    impl->physicsSystem->AddConstraint(created.GetPtr());
+    impl->joints.push_back({ objIndexA, objIndexB, cfg.type, created });
+    return true;
+}
+
+float PhysicsWorld::getHingeAngleDeg(int objIndex) const {
+    if (!impl->simulating) return 0.0f;
+    for (const auto& jr : impl->joints) {
+        if (jr.objIndexA == objIndex && jr.type == PhysicsJointType::Hinge && jr.constraint) {
+            auto* hc = static_cast<const JPH::HingeConstraint*>(jr.constraint.GetPtr());
+            return glm::degrees(hc->GetCurrentAngle());
+        }
+    }
+    return 0.0f;
+}
+
+int PhysicsWorld::getActiveJointCount() const {
+    return impl ? static_cast<int>(impl->joints.size()) : 0;
+}
+
+// ============================================================================
+// [FIX-58] AUTO-GENERATED HUMANOID RAGDOLL + PHYSICAL ANIMATION BLENDING
+// ============================================================================
+int PhysicsWorld::buildHumanoidRagdoll(int objIndex, GameObject& actor) {
+    if (!impl->simulating || !impl->physicsSystem || !actor.skeleton.enabled || actor.skeleton.bones.empty()) return 0;
+    destroyRagdoll(objIndex);
+
+    auto& skel = actor.skeleton;
+    if (!skel.humanoidAvatar.configured) {
+        Cogent::Animation::SkeletonSystem::AutoMapHumanoidAvatar(skel);
+    }
+    const auto& av = skel.humanoidAvatar;
+
+    struct LimbDef {
+        HumanoidBoneSlot slot;
+        HumanoidBoneSlot childSlot;
+        int              parentDefIdx;
+        float            radius;
+        float            defaultLen;
+        float            massFrac;
+        bool             isHinge;
+        float            swingConeDeg;
+    };
+
+    const LimbDef defs[10] = {
+        { HumanoidBoneSlot::Hips,          HumanoidBoneSlot::Spine,         -1, 0.14f, 0.24f, 0.22f, false, 30.0f },
+        { HumanoidBoneSlot::Spine,         HumanoidBoneSlot::Head,           0, 0.14f, 0.36f, 0.24f, false, 35.0f },
+        { HumanoidBoneSlot::Head,          HumanoidBoneSlot::Count,          1, 0.11f, 0.22f, 0.08f, false, 40.0f },
+        { HumanoidBoneSlot::LeftUpperArm,  HumanoidBoneSlot::LeftLowerArm,   1, 0.06f, 0.28f, 0.05f, false, 70.0f },
+        { HumanoidBoneSlot::LeftLowerArm,  HumanoidBoneSlot::LeftHand,       3, 0.05f, 0.26f, 0.04f, true,  65.0f },
+        { HumanoidBoneSlot::RightUpperArm, HumanoidBoneSlot::RightLowerArm,  1, 0.06f, 0.28f, 0.05f, false, 70.0f },
+        { HumanoidBoneSlot::RightLowerArm, HumanoidBoneSlot::RightHand,      5, 0.05f, 0.26f, 0.04f, true,  65.0f },
+        { HumanoidBoneSlot::LeftUpperLeg,  HumanoidBoneSlot::LeftLowerLeg,   0, 0.08f, 0.40f, 0.09f, false, 60.0f },
+        { HumanoidBoneSlot::LeftLowerLeg,  HumanoidBoneSlot::LeftFoot,       7, 0.06f, 0.38f, 0.05f, true,  65.0f },
+        { HumanoidBoneSlot::RightUpperLeg, HumanoidBoneSlot::RightLowerLeg,  0, 0.08f, 0.40f, 0.09f, false, 60.0f }
+    };
+
+    RagdollRuntime rt{};
+    rt.objIndex = objIndex;
+    rt.groupFilter = new JPH::GroupFilterTable(16);
+    const JPH::CollisionGroup::GroupID groupId = impl->nextRagdollGroupId++;
+    JPH::BodyInterface& bodyInterface = impl->physicsSystem->GetBodyInterface();
+
+    int defToLimb[10];
+    for (int k = 0; k < 10; ++k) defToLimb[k] = -1;
+
+    const float totalMass = std::max(10.0f, actor.ragdoll.totalMassKg);
+    const uint8_t objLayer = static_cast<uint8_t>(actor.layer & 31u);
+
+    for (int k = 0; k < 10; ++k) {
+        int bIdx = av.getBone(defs[k].slot);
+        if (bIdx < 0 || bIdx >= static_cast<int>(skel.bones.size())) continue;
+
+        const glm::mat4 boneWorldMat = actor.model * skel.bones[static_cast<size_t>(bIdx)].currentLocalMatrix;
+        glm::vec3 bPos, bScale;
+        glm::quat bRot;
+        DecomposeTRS(boneWorldMat, bPos, bRot, bScale);
+
+        glm::vec3 endPos = bPos + glm::vec3(0.0f, 0.0f, defs[k].defaultLen);
+        if (defs[k].childSlot != HumanoidBoneSlot::Count) {
+            int cIdx = av.getBone(defs[k].childSlot);
+            if (cIdx >= 0 && cIdx < static_cast<int>(skel.bones.size())) {
+                glm::vec3 cPos = glm::vec3((actor.model * skel.bones[static_cast<size_t>(cIdx)].currentLocalMatrix)[3]);
+                if (glm::length(cPos - bPos) > 0.04f) endPos = cPos;
+            }
+        }
+
+        const glm::vec3 seg = endPos - bPos;
+        const float segLen = std::clamp(glm::length(seg), 0.12f, 0.75f);
+        const glm::vec3 midPos = bPos + seg * 0.5f;
+        const glm::vec3 dir = (glm::length(seg) > 1e-4f) ? glm::normalize(seg) : glm::vec3(0.0f, 0.0f, 1.0f);
+
+        glm::quat bodyRot(1.0f, 0.0f, 0.0f, 0.0f);
+        float dotY = std::clamp(glm::dot(glm::vec3(0.0f, 1.0f, 0.0f), dir), -1.0f, 1.0f);
+        if (dotY < 0.9999f) {
+            if (dotY < -0.9999f) {
+                bodyRot = glm::angleAxis(3.14159265f, glm::vec3(1.0f, 0.0f, 0.0f));
+            } else {
+                bodyRot = glm::normalize(glm::angleAxis(std::acos(dotY), glm::normalize(glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), dir))));
+            }
+        }
+
+        const float rad = defs[k].radius;
+        const float halfCyl = std::max(0.02f, segLen * 0.5f - rad);
+        JPH::CapsuleShapeSettings cs(halfCyl, rad);
+        auto shapeRes = cs.Create();
+        if (!shapeRes.IsValid()) continue;
+
+        JPH::BodyCreationSettings bcs(
+            shapeRes.Get(),
+            JPH::RVec3(midPos.x, midPos.y, midPos.z),
+            JPH::Quat(bodyRot.x, bodyRot.y, bodyRot.z, bodyRot.w),
+            JPH::EMotionType::Dynamic,
+            Layers::Encode(true, objLayer)
+        );
+        bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        bcs.mMassPropertiesOverride.mMass = std::max(0.5f, totalMass * defs[k].massFrac);
+        bcs.mLinearDamping  = std::clamp(actor.ragdoll.linearDamping, 0.0f, 1.0f);
+        bcs.mAngularDamping = std::clamp(actor.ragdoll.angularDamping, 0.0f, 1.0f);
+        bcs.mFriction       = 0.65f;
+        bcs.mRestitution    = 0.15f;
+        bcs.mUserData       = static_cast<JPH::uint64>(objIndex);
+        const JPH::CollisionGroup::SubGroupID subId = static_cast<JPH::CollisionGroup::SubGroupID>(rt.limbs.size());
+        bcs.mCollisionGroup = JPH::CollisionGroup(rt.groupFilter.GetPtr(), groupId, subId);
+
+        JPH::BodyID bid = bodyInterface.CreateAndAddBody(bcs, JPH::EActivation::Activate);
+        if (bid.IsInvalid()) continue;
+
+        RagdollLimbRecord lr{};
+        lr.boneIndex         = bIdx;
+        lr.parentLimbIdx     = (defs[k].parentDefIdx >= 0) ? defToLimb[defs[k].parentDefIdx] : -1;
+        lr.bodyId            = bid;
+        lr.localOffsetToBone = glm::inverse(bodyRot) * (bPos - midPos);
+        lr.bodyToBoneRot     = glm::normalize(glm::inverse(bodyRot) * bRot);
+
+        const int limbIdx = static_cast<int>(rt.limbs.size());
+        defToLimb[k] = limbIdx;
+        rt.limbs.push_back(lr);
+
+        if (lr.parentLimbIdx >= 0) {
+            rt.groupFilter->DisableCollision(
+                static_cast<JPH::CollisionGroup::SubGroupID>(lr.parentLimbIdx),
+                static_cast<JPH::CollisionGroup::SubGroupID>(limbIdx)
+            );
+            JPH::BodyID pair[2] = { rt.limbs[static_cast<size_t>(lr.parentLimbIdx)].bodyId, bid };
+            JPH::BodyLockMultiWrite lock(impl->physicsSystem->GetBodyLockInterface(), pair, 2);
+            JPH::Body* bParent = lock.GetBody(0);
+            JPH::Body* bChild  = lock.GetBody(1);
+            if (bParent && bChild) {
+                JPH::SwingTwistConstraintSettings st;
+                st.mSpace               = JPH::EConstraintSpace::WorldSpace;
+                st.mPosition1           = JPH::RVec3(bPos.x, bPos.y, bPos.z);
+                st.mPosition2           = JPH::RVec3(bPos.x, bPos.y, bPos.z);
+                glm::vec3 perp          = MakePerpVec3(dir);
+                st.mTwistAxis1          = JPH::Vec3(dir.x, dir.y, dir.z);
+                st.mTwistAxis2          = JPH::Vec3(dir.x, dir.y, dir.z);
+                st.mPlaneAxis1          = JPH::Vec3(perp.x, perp.y, perp.z);
+                st.mPlaneAxis2          = JPH::Vec3(perp.x, perp.y, perp.z);
+                float coneRad           = glm::radians(defs[k].swingConeDeg);
+                st.mNormalHalfConeAngle = coneRad;
+                st.mPlaneHalfConeAngle  = defs[k].isHinge ? glm::radians(12.0f) : coneRad;
+                st.mTwistMinAngle       = glm::radians(-25.0f);
+                st.mTwistMaxAngle       = glm::radians( 25.0f);
+                st.mMaxFrictionTorque   = 2.0f;
+                JPH::Ref<JPH::TwoBodyConstraint> c = st.Create(*bParent, *bChild);
+                if (c) {
+                    impl->physicsSystem->AddConstraint(c.GetPtr());
+                    rt.constraints.push_back(c);
+                }
+            }
+        }
+    }
+
+    const int count = static_cast<int>(rt.limbs.size());
+    if (count > 0) {
+        impl->ragdolls[objIndex] = std::move(rt);
+        impl->physicsSystem->OptimizeBroadPhase();
+    }
+    return count;
+}
+
+bool PhysicsWorld::syncRagdollToSkeleton(int objIndex, GameObject& actor) {
+    if (!impl->simulating || !impl->physicsSystem) return false;
+    auto it = impl->ragdolls.find(objIndex);
+    if (it == impl->ragdolls.end() || it->second.limbs.empty()) return false;
+
+    const auto& rt = it->second;
+    auto& skel = actor.skeleton;
+    JPH::BodyInterface& bodyInterface = impl->physicsSystem->GetBodyInterface();
+    const float blend = std::clamp(actor.ragdoll.physicalAnimBlend, 0.0f, 1.0f);
+    const glm::mat4 invActorModel = glm::inverse(actor.model);
+
+    for (const auto& limb : rt.limbs) {
+        if (limb.boneIndex < 0 || limb.boneIndex >= static_cast<int>(skel.bones.size())) continue;
+        JPH::RVec3 jp;
+        JPH::Quat  jr;
+        bodyInterface.GetPositionAndRotation(limb.bodyId, jp, jr);
+
+        glm::vec3 bWorldPos(static_cast<float>(jp.GetX()), static_cast<float>(jp.GetY()), static_cast<float>(jp.GetZ()));
+        glm::quat bWorldRot(jr.GetW(), jr.GetX(), jr.GetY(), jr.GetZ());
+        if (!std::isfinite(bWorldPos.x) || !std::isfinite(bWorldRot.w)) continue;
+
+        glm::vec3 boneOriginW = bWorldPos + (bWorldRot * limb.localOffsetToBone);
+        glm::quat boneRotW    = glm::normalize(bWorldRot * limb.bodyToBoneRot);
+        glm::mat4 ragBoneLocal = invActorModel * (glm::translate(glm::mat4(1.0f), boneOriginW) * glm::mat4_cast(boneRotW));
+
+        auto& b = skel.bones[static_cast<size_t>(limb.boneIndex)];
+        if (blend > 0.001f) {
+            glm::vec3 rP, rS, aP, aS;
+            glm::quat rQ, aQ;
+            DecomposeTRS(ragBoneLocal, rP, rQ, rS);
+            DecomposeTRS(b.basePoseLocalMatrix, aP, aQ, aS);
+            if (glm::dot(rQ, aQ) < 0.0f) aQ = -aQ;
+            glm::vec3 outP = glm::mix(rP, aP, blend);
+            glm::quat outQ = glm::normalize(glm::slerp(rQ, aQ, blend));
+            b.currentLocalMatrix = glm::translate(glm::mat4(1.0f), outP) * glm::mat4_cast(outQ);
+        } else {
+            b.currentLocalMatrix = ragBoneLocal;
+        }
+    }
+
+    Cogent::Animation::IKSolver::RefreshSkinPalette(actor);
+    return true;
+}
+
+void PhysicsWorld::destroyRagdoll(int objIndex) {
+    if (!impl || !impl->physicsSystem) return;
+    auto it = impl->ragdolls.find(objIndex);
+    if (it == impl->ragdolls.end()) return;
+    for (auto& c : it->second.constraints) {
+        if (c) impl->physicsSystem->RemoveConstraint(c.GetPtr());
+    }
+    JPH::BodyInterface& bi = impl->physicsSystem->GetBodyInterface();
+    std::vector<JPH::BodyID> ids;
+    for (const auto& l : it->second.limbs) {
+        if (!l.bodyId.IsInvalid()) ids.push_back(l.bodyId);
+    }
+    if (!ids.empty()) {
+        bi.RemoveBodies(ids.data(), static_cast<int>(ids.size()));
+        bi.DestroyBodies(ids.data(), static_cast<int>(ids.size()));
+    }
+    impl->ragdolls.erase(it);
+}
+
+bool PhysicsWorld::hasActiveRagdoll(int objIndex) const {
+    return impl && (impl->ragdolls.find(objIndex) != impl->ragdolls.end());
+}
+
+int PhysicsWorld::getActiveRagdollLimbCount(int objIndex) const {
+    if (!impl) return 0;
+    auto it = impl->ragdolls.find(objIndex);
+    return (it != impl->ragdolls.end()) ? static_cast<int>(it->second.limbs.size()) : 0;
+}
+
+// ============================================================================
+// [FIX-58] RADIAL IMPULSE (EXPLOSION / SHOCKWAVE)
+// ============================================================================
+int PhysicsWorld::applyRadialImpulse(
+    const glm::vec3& center,
+    float            radius,
+    float            impulseStrength,
+    float            upwardLift,
+    bool             linearFalloff
+) {
+    if (!impl->simulating || !impl->physicsSystem || radius <= 0.001f) return 0;
+    JPH::BodyInterface& bodyInterface = impl->physicsSystem->GetBodyInterface();
+    int affected = 0;
+
+    auto pushBody = [&](JPH::BodyID bid) {
+        JPH::RVec3 jp = bodyInterface.GetCenterOfMassPosition(bid);
+        glm::vec3 pos(static_cast<float>(jp.GetX()), static_cast<float>(jp.GetY()), static_cast<float>(jp.GetZ()));
+        glm::vec3 diff = pos - center;
+        float dist = glm::length(diff);
+        if (dist > radius) return;
+        float falloff = linearFalloff ? std::clamp(1.0f - dist / radius, 0.0f, 1.0f) : 1.0f;
+        glm::vec3 dir = (dist > 1e-4f) ? (diff / dist) : glm::vec3(0.0f, 0.0f, 1.0f);
+        dir.z += upwardLift;
+        float dl = glm::length(dir);
+        if (dl > 1e-4f) dir /= dl;
+        glm::vec3 imp = dir * (impulseStrength * falloff);
+        bodyInterface.AddImpulse(bid, JPH::Vec3(imp.x, imp.y, imp.z));
+        ++affected;
+    };
+
+    for (const auto& rec : impl->bodies) {
+        if (rec.motionType != PhysicsMotionType::Dynamic) continue;
+        pushBody(rec.bodyId);
+    }
+    for (const auto& kv : impl->ragdolls) {
+        for (const auto& l : kv.second.limbs) {
+            pushBody(l.bodyId);
+        }
+    }
+    return affected;
+}
+
+// ============================================================================
+// [FIX-58] SPATIAL QUERIES: SPHERE/BOX/CAPSULE CAST & OVERLAP (JOLT NARROWPHASE)
+// ============================================================================
+namespace {
+
+bool RunShapeCast(
+    const JPH::PhysicsSystem& sys,
+    const std::vector<BodyRecord>& bodies,
+    const std::unordered_map<int, size_t>& objMap,
+    const JPH::Shape* shape,
+    const glm::vec3& origin,
+    const glm::vec3& direction,
+    float maxDistance,
+    RaycastHit& outHit,
+    uint32_t layerMask
+) {
+    outHit = {};
+    if (!shape || maxDistance <= 0.0f) return false;
+    float dLen = glm::length(direction);
+    if (dLen < 1e-5f) return false;
+    glm::vec3 dir = (direction / dLen) * maxDistance;
+
+    JPH::RMat44 startMat = JPH::RMat44::sTranslation(JPH::RVec3(origin.x, origin.y, origin.z));
+    JPH::RShapeCast sc = JPH::RShapeCast::sFromWorldTransform(
+        shape, JPH::Vec3::sReplicate(1.0f), startMat, JPH::Vec3(dir.x, dir.y, dir.z));
+
+    JPH::ShapeCastSettings settings;
+    settings.mReturnDeepestPoint = true;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    JPH::BroadPhaseLayerFilter bpFilter;
+    LayerMaskObjectFilter objFilter(layerMask);
+
+    sys.GetNarrowPhaseQuery().CastShape(sc, settings, JPH::RVec3::sZero(), collector, bpFilter, objFilter);
+    if (!collector.HadHit()) return false;
+
+    const JPH::ShapeCastResult& hr = collector.mHit;
+    outHit.hit      = true;
+    outHit.distance = hr.mFraction * maxDistance;
+    outHit.point    = glm::vec3(hr.mContactPointOn2.GetX(), hr.mContactPointOn2.GetY(), hr.mContactPointOn2.GetZ());
+    JPH::Vec3 nrm   = -hr.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisZ());
+    outHit.normal   = glm::vec3(nrm.GetX(), nrm.GetY(), nrm.GetZ());
+
+    JPH::BodyLockRead lock(sys.GetBodyLockInterface(), hr.mBodyID2);
+    if (lock.Succeeded()) {
+        outHit.objIndex = static_cast<int>(lock.GetBody().GetUserData());
+        auto it = objMap.find(outHit.objIndex);
+        if (it != objMap.end()) outHit.uuid = bodies[it->second].uuid;
+    }
+    return true;
+}
+
+std::vector<int> RunShapeOverlap(
+    const JPH::PhysicsSystem& sys,
+    const JPH::Shape* shape,
+    const glm::vec3& center,
+    uint32_t layerMask
+) {
+    std::vector<int> hits;
+    if (!shape) return hits;
+
+    JPH::RMat44 xf = JPH::RMat44::sTranslation(JPH::RVec3(center.x, center.y, center.z));
+    JPH::CollideShapeSettings settings;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    JPH::BroadPhaseLayerFilter bpFilter;
+    LayerMaskObjectFilter objFilter(layerMask);
+
+    sys.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f), xf, settings, JPH::RVec3::sZero(), collector, bpFilter, objFilter);
+    for (const auto& h : collector.mHits) {
+        JPH::BodyLockRead lock(sys.GetBodyLockInterface(), h.mBodyID2);
+        if (lock.Succeeded()) {
+            int idx = static_cast<int>(lock.GetBody().GetUserData());
+            if (std::find(hits.begin(), hits.end(), idx) == hits.end()) {
+                hits.push_back(idx);
+            }
+        }
+    }
+    return hits;
+}
+
+} // anonymous namespace
+
+bool PhysicsWorld::sphereCast(const glm::vec3& origin, const glm::vec3& direction, float radius, float maxDistance, RaycastHit& outHit, uint32_t layerMask) const {
+    if (!impl->simulating || !impl->physicsSystem) return false;
+    JPH::SphereShape shape(std::max(0.01f, radius));
+    return RunShapeCast(*impl->physicsSystem, impl->bodies, impl->objIndexToRecord, &shape, origin, direction, maxDistance, outHit, layerMask);
+}
+
+bool PhysicsWorld::boxCast(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& halfExtents, float maxDistance, RaycastHit& outHit, uint32_t layerMask) const {
+    if (!impl->simulating || !impl->physicsSystem) return false;
+    JPH::BoxShape shape(JPH::Vec3(std::max(0.02f, halfExtents.x), std::max(0.02f, halfExtents.y), std::max(0.02f, halfExtents.z)));
+    return RunShapeCast(*impl->physicsSystem, impl->bodies, impl->objIndexToRecord, &shape, origin, direction, maxDistance, outHit, layerMask);
+}
+
+bool PhysicsWorld::capsuleCast(const glm::vec3& origin, const glm::vec3& direction, float radius, float halfHeight, float maxDistance, RaycastHit& outHit, uint32_t layerMask) const {
+    if (!impl->simulating || !impl->physicsSystem) return false;
+    JPH::CapsuleShape shape(std::max(0.02f, halfHeight), std::max(0.01f, radius));
+    return RunShapeCast(*impl->physicsSystem, impl->bodies, impl->objIndexToRecord, &shape, origin, direction, maxDistance, outHit, layerMask);
+}
+
+std::vector<int> PhysicsWorld::overlapSphere(const glm::vec3& center, float radius, uint32_t layerMask) const {
+    if (!impl->simulating || !impl->physicsSystem) return {};
+    JPH::SphereShape shape(std::max(0.01f, radius));
+    return RunShapeOverlap(*impl->physicsSystem, &shape, center, layerMask);
+}
+
+std::vector<int> PhysicsWorld::overlapBox(const glm::vec3& center, const glm::vec3& halfExtents, uint32_t layerMask) const {
+    if (!impl->simulating || !impl->physicsSystem) return {};
+    JPH::BoxShape shape(JPH::Vec3(std::max(0.02f, halfExtents.x), std::max(0.02f, halfExtents.y), std::max(0.02f, halfExtents.z)));
+    return RunShapeOverlap(*impl->physicsSystem, &shape, center, layerMask);
+}
+
+std::vector<int> PhysicsWorld::overlapCapsule(const glm::vec3& center, float radius, float halfHeight, uint32_t layerMask) const {
+    if (!impl->simulating || !impl->physicsSystem) return {};
+    JPH::CapsuleShape shape(std::max(0.02f, halfHeight), std::max(0.01f, radius));
+    return RunShapeOverlap(*impl->physicsSystem, &shape, center, layerMask);
 }
 
 std::vector<CollisionEvent> PhysicsWorld::consumeCollisionEvents() {

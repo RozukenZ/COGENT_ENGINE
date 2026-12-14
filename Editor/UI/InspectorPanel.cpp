@@ -842,6 +842,126 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             Cogent::UI::ComponentCardEnd();
         }
 
+        // --- 4B. [FIX-58] PHYSICS JOINT / CONSTRAINT CARD (Jolt v5.2.0) ---
+        if (curObj.physicsJoint.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompJoint", Icons::Layers, "Physics Joint (Jolt)", &curObj.physicsJoint.enabled, nullptr, true)) {
+                auto& j = curObj.physicsJoint;
+                if (Cogent::UI::BeginPropertyTable("##JntTbl")) {
+                    const char* jTypes[4] = { "Fixed", "Hinge", "Spring / Distance", "Configurable 6-DOF" };
+                    int jt = static_cast<int>(j.type);
+                    Cogent::UI::PropertyRow("Joint Type");
+                    if (ImGui::Combo("##JntTyp", &jt, jTypes, 4)) { j.type = static_cast<PhysicsJointType>(jt); sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Connect ID");
+                    if (ImGui::DragInt("##JntCID", &j.connectedActorId, 1, -1, 100000)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Anchor Local");
+                    if (ImGui::DragFloat3("##JntAnc", glm::value_ptr(j.anchorLocal), 0.05f)) sceneDirty = true;
+                    if (j.type == PhysicsJointType::Hinge || j.type == PhysicsJointType::Configurable6DOF) {
+                        Cogent::UI::PropertyRow("Axis");
+                        if (ImGui::DragFloat3("##JntAx", glm::value_ptr(j.axis), 0.05f)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Limits");
+                        if (Cogent::UI::ToggleSwitch("##JntLim", &j.enableLimits)) sceneDirty = true;
+                    }
+                    if (j.type == PhysicsJointType::Hinge && j.enableLimits) {
+                        Cogent::UI::PropertyRow("Min Angle");
+                        if (Cogent::UI::GoldSliderFloat("##JntMnA", &j.minAngleDeg, -175.0f, 0.0f, "%.0f deg")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Max Angle");
+                        if (Cogent::UI::GoldSliderFloat("##JntMxA", &j.maxAngleDeg, 0.0f, 175.0f, "%.0f deg")) sceneDirty = true;
+                    }
+                    if (j.type == PhysicsJointType::Hinge) {
+                        Cogent::UI::PropertyRow("Motor");
+                        if (Cogent::UI::ToggleSwitch("##JntMot", &j.enableMotor)) sceneDirty = true;
+                        if (j.enableMotor) {
+                            Cogent::UI::PropertyRow("Target Vel");
+                            if (Cogent::UI::GoldSliderFloat("##JntMVel", &j.motorTargetVelocity, -20.0f, 20.0f, "%.1f r/s")) sceneDirty = true;
+                            Cogent::UI::PropertyRow("Max Torque");
+                            if (Cogent::UI::GoldSliderFloat("##JntMTrq", &j.motorMaxTorque, 1.0f, 200.0f, "%.0f Nm")) sceneDirty = true;
+                        }
+                    }
+                    if (j.type == PhysicsJointType::SpringDistance) {
+                        Cogent::UI::PropertyRow("Min Dist");
+                        if (Cogent::UI::GoldSliderFloat("##JntMnD", &j.minDistance, 0.0f, 10.0f, "%.2f m")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Max Dist");
+                        if (Cogent::UI::GoldSliderFloat("##JntMxD", &j.maxDistance, 0.1f, 20.0f, "%.2f m")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Spring Hz");
+                        if (Cogent::UI::GoldSliderFloat("##JntFrq", &j.springFrequencyHz, 0.2f, 20.0f, "%.1f Hz")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Damping");
+                        if (Cogent::UI::GoldSliderFloat("##JntDmp", &j.springDamping, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    }
+                    if (j.type == PhysicsJointType::Configurable6DOF && j.enableLimits) {
+                        Cogent::UI::PropertyRow("Lin Limit");
+                        if (ImGui::DragFloat3("##Jnt6L", glm::value_ptr(j.linearLimitHalf), 0.05f, 0.0f, 10.0f)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Ang Limit");
+                        if (ImGui::DragFloat3("##Jnt6A", glm::value_ptr(j.angularLimitDeg), 1.0f, 1.0f, 175.0f)) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 4C. [FIX-58] AUTO-GENERATED HUMANOID RAGDOLL CARD ---
+        if (curObj.ragdoll.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompRagdoll", Icons::Person, "Humanoid Ragdoll (Jolt)", &curObj.ragdoll.enabled, nullptr, true)) {
+                auto& r = curObj.ragdoll;
+                if (Cogent::UI::BeginPropertyTable("##RagTbl")) {
+                    Cogent::UI::PropertyRow("Active Play");
+                    if (Cogent::UI::ToggleSwitch("##RagAct", &r.activeInPlay)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Anim Blend");
+                    if (Cogent::UI::GoldSliderFloat("##RagBld", &r.physicalAnimBlend, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Mass (kg)");
+                    if (Cogent::UI::GoldSliderFloat("##RagMss", &r.totalMassKg, 20.0f, 180.0f, "%.0f kg")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Ang Damp");
+                    if (Cogent::UI::GoldSliderFloat("##RagADp", &r.angularDamping, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Impact Trig");
+                    if (Cogent::UI::GoldSliderFloat("##RagImp", &r.impactTriggerSpeed, 0.0f, 40.0f, "%.1f m/s")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (Cogent::UI::OutlineButton(r.activeInPlay ? "Ragdoll Active (Click to Reset)" : "Enable Ragdoll Test", ImVec2(-FLT_MIN, 22.0f), r.activeInPlay)) {
+                    r.activeInPlay = !r.activeInPlay;
+                    if (r.activeInPlay && !curObj.skeleton.enabled) {
+                        curObj.skeleton.enabled = true;
+                        Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
+                    }
+                    sceneDirty = true;
+                    PushToast(r.activeInPlay ? "Ragdoll Armed" : "Ragdoll Disarmed", curObj.name + " (Press Play to simulate)", 0);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 4D. [FIX-58] FORCE FIELD / RADIAL IMPULSE CARD ---
+        if (curObj.forceField.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompFF", Icons::Sparkle, "Force Field (Jolt)", &curObj.forceField.enabled, nullptr, true)) {
+                auto& ff = curObj.forceField;
+                if (Cogent::UI::BeginPropertyTable("##FFTbl")) {
+                    const char* ffTypes[4] = { "Radial Explosion", "Local Gravity", "Vortex", "Directional Zone" };
+                    int fft = static_cast<int>(ff.type);
+                    Cogent::UI::PropertyRow("Field Type");
+                    if (ImGui::Combo("##FFTyp", &fft, ffTypes, 4)) { ff.type = static_cast<ForceFieldType>(fft); sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Radius (m)");
+                    if (Cogent::UI::GoldSliderFloat("##FFRad", &ff.radius, 0.5f, 40.0f, "%.1f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Strength");
+                    if (Cogent::UI::GoldSliderFloat("##FFStr", &ff.strength, -150.0f, 150.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Upward Lift");
+                    if (Cogent::UI::GoldSliderFloat("##FFLft", &ff.upwardLift, -1.0f, 2.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Falloff");
+                    if (Cogent::UI::ToggleSwitch("##FFFal", &ff.linearFalloff)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("One-Shot");
+                    if (Cogent::UI::ToggleSwitch("##FFOne", &ff.oneShotPulse)) { ff.pulseFired = false; sceneDirty = true; }
+                    if (ff.type == ForceFieldType::DirectionalZone || ff.type == ForceFieldType::Vortex) {
+                        Cogent::UI::PropertyRow("Direction");
+                        if (ImGui::DragFloat3("##FFDir", glm::value_ptr(ff.direction), 0.05f)) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (Cogent::UI::SecondaryButton("Arm / Re-Fire Pulse", ImVec2(-FLT_MIN, 22.0f))) {
+                    ff.pulseFired = false;
+                    PushToast("Force Field Armed", curObj.name, 0);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
         // --- 5. RAY-TRACED REFLECTION CARD (Only if enabled!) ---
         if (curObj.reflection.enabled) {
             if (Cogent::UI::ComponentCardBegin("CompRT", Icons::Sparkle, "RT Reflection", &curObj.reflection.enabled, nullptr, true)) {
@@ -1789,6 +1909,23 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     curObj.physics.enabled = true;
                     curObj.physics.motionType = (curObj.meshID == MESH_PLANE) ? PhysicsMotionType::Static : PhysicsMotionType::Dynamic;
                     settings.showPhysicsBounds = true; // Immediately visualize collider wireframe!
+                }
+                if (compItem("Physics Joint (Fixed/Hinge/Spring/6DOF)")) {
+                    curObj.physics.enabled = true;
+                    curObj.physics.motionType = PhysicsMotionType::Dynamic;
+                    curObj.physicsJoint.enabled = true;
+                }
+                if (compItem("Humanoid Ragdoll (Jolt)")) {
+                    curObj.ragdoll.enabled = true;
+                    curObj.ragdoll.activeInPlay = true;
+                    if (!curObj.skeleton.enabled) {
+                        curObj.skeleton.enabled = true;
+                        Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(curObj.skeleton);
+                    }
+                }
+                if (compItem("Force Field (Explosion/Gravity/Vortex)")) {
+                    curObj.forceField.enabled = true;
+                    curObj.forceField.pulseFired = false;
                 }
                 if (compItem("Water Volume (Gerstner Waves)")) {
                     curObj.waterVolume.enabled = true;

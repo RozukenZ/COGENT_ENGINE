@@ -397,6 +397,20 @@ void BlueprintRuntime::executeNode(Instance& inst, const EditorNode& node, Bluep
         size_t branchOut = didHit ? 0 : 1;
         if (branchOut < node.outputs.size()) executeFromExecPin(inst, node.outputs[branchOut].id, ctx, stepBudget);
         return;
+    } else if (t == "physics.radial_impulse" && ctx.physicsWorld) {
+        int n = ctx.physicsWorld->applyRadialImpulse(inVal(1).v, std::max(0.1f, inVal(2).f), inVal(3).f, (node.inputs.size() >= 5 ? inVal(4).f : 0.2f), true);
+        if (node.outputs.size() >= 2) inst.pinOutputs[node.outputs[1].id].f = static_cast<float>(n);
+    } else if (t == "physics.sphere_cast" && ctx.physicsWorld) {
+        Cogent::Physics::RaycastHit hit{};
+        bool didHit = ctx.physicsWorld->sphereCast(inVal(1).v, inVal(2).v, std::max(0.05f, inVal(3).f), std::max(0.1f, inVal(4).f), hit);
+        if (node.outputs.size() >= 3) inst.pinOutputs[node.outputs[2].id].v = hit.point;
+        if (node.outputs.size() >= 4) inst.pinOutputs[node.outputs[3].id].f = hit.distance;
+        size_t branchOut = didHit ? 0 : 1;
+        if (branchOut < node.outputs.size()) executeFromExecPin(inst, node.outputs[branchOut].id, ctx, stepBudget);
+        return;
+    } else if (t == "physics.overlap_sphere" && ctx.physicsWorld) {
+        auto hits = ctx.physicsWorld->overlapSphere(inVal(1).v, std::max(0.05f, inVal(2).f));
+        if (node.outputs.size() >= 2) inst.pinOutputs[node.outputs[1].id].f = static_cast<float>(hits.size());
     }
 
     // --- VARIABLES ---

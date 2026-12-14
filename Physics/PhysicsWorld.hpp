@@ -73,6 +73,27 @@ public:
     glm::vec3 getAngularVelocity(int objIndex) const;
     bool raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, RaycastHit& outHit, uint32_t layerMask = ~(1u << 2)) const;
 
+    // [FIX-58] Jolt Physics Constraints/Joints, Auto-Generated Humanoid Ragdoll, Force Fields & Spatial Queries
+    bool  createJoint(int objIndexA, int objIndexB, const PhysicsJointComponent& cfg, const glm::vec3& worldAnchor);
+    float getHingeAngleDeg(int objIndex) const;
+    int   getActiveJointCount() const;
+
+    int   buildHumanoidRagdoll(int objIndex, GameObject& actor);
+    bool  syncRagdollToSkeleton(int objIndex, GameObject& actor);
+    void  destroyRagdoll(int objIndex);
+    bool  hasActiveRagdoll(int objIndex) const;
+    int   getActiveRagdollLimbCount(int objIndex) const;
+
+    int   applyRadialImpulse(const glm::vec3& center, float radius, float impulseStrength, float upwardLift = 0.0f, bool linearFalloff = true);
+
+    bool  sphereCast(const glm::vec3& origin, const glm::vec3& direction, float radius, float maxDistance, RaycastHit& outHit, uint32_t layerMask = ~(1u << 2)) const;
+    bool  boxCast(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& halfExtents, float maxDistance, RaycastHit& outHit, uint32_t layerMask = ~(1u << 2)) const;
+    bool  capsuleCast(const glm::vec3& origin, const glm::vec3& direction, float radius, float halfHeight, float maxDistance, RaycastHit& outHit, uint32_t layerMask = ~(1u << 2)) const;
+
+    std::vector<int> overlapSphere(const glm::vec3& center, float radius, uint32_t layerMask = ~(1u << 2)) const;
+    std::vector<int> overlapBox(const glm::vec3& center, const glm::vec3& halfExtents, uint32_t layerMask = ~(1u << 2)) const;
+    std::vector<int> overlapCapsule(const glm::vec3& center, float radius, float halfHeight, uint32_t layerMask = ~(1u << 2)) const;
+
     std::vector<CollisionEvent> consumeCollisionEvents();
 
     bool     isSimulating() const;

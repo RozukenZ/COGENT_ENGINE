@@ -351,6 +351,93 @@ int l_physics_raycast(lua_State* L) {
     return 1;
 }
 
+// [FIX-58] Luau Physics.sphereCast(ox, oy, oz, dx, dy, dz, radius, maxDist)
+int l_physics_sphereCast(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (!ctx || !ctx->physicsWorld) { lua_pushboolean(L, 0); return 1; }
+    glm::vec3 o(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    glm::vec3 d(static_cast<float>(luaL_checknumber(L, 4)), static_cast<float>(luaL_checknumber(L, 5)), static_cast<float>(luaL_checknumber(L, 6)));
+    float rad     = static_cast<float>(luaL_optnumber(L, 7, 0.5));
+    float maxDist = static_cast<float>(luaL_optnumber(L, 8, 50.0));
+    Cogent::Physics::RaycastHit hit{};
+    if (ctx->physicsWorld->sphereCast(o, d, rad, maxDist, hit)) {
+        lua_pushboolean(L, 1);
+        lua_pushnumber(L, hit.point.x);
+        lua_pushnumber(L, hit.point.y);
+        lua_pushnumber(L, hit.point.z);
+        lua_pushnumber(L, hit.distance);
+        lua_pushinteger(L, hit.objIndex);
+        return 6;
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+
+// [FIX-58] Luau Physics.boxCast(ox, oy, oz, dx, dy, dz, hx, hy, hz, maxDist)
+int l_physics_boxCast(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (!ctx || !ctx->physicsWorld) { lua_pushboolean(L, 0); return 1; }
+    glm::vec3 o(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    glm::vec3 d(static_cast<float>(luaL_checknumber(L, 4)), static_cast<float>(luaL_checknumber(L, 5)), static_cast<float>(luaL_checknumber(L, 6)));
+    glm::vec3 he(static_cast<float>(luaL_optnumber(L, 7, 0.5)), static_cast<float>(luaL_optnumber(L, 8, 0.5)), static_cast<float>(luaL_optnumber(L, 9, 0.5)));
+    float maxDist = static_cast<float>(luaL_optnumber(L, 10, 50.0));
+    Cogent::Physics::RaycastHit hit{};
+    if (ctx->physicsWorld->boxCast(o, d, he, maxDist, hit)) {
+        lua_pushboolean(L, 1);
+        lua_pushnumber(L, hit.point.x);
+        lua_pushnumber(L, hit.point.y);
+        lua_pushnumber(L, hit.point.z);
+        lua_pushnumber(L, hit.distance);
+        lua_pushinteger(L, hit.objIndex);
+        return 6;
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+
+// [FIX-58] Luau Physics.overlapSphere(cx, cy, cz, radius) -> table of hit actor indices
+int l_physics_overlapSphere(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    lua_newtable(L);
+    if (!ctx || !ctx->physicsWorld) return 1;
+    glm::vec3 c(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    float rad = static_cast<float>(luaL_optnumber(L, 4, 2.0));
+    auto hits = ctx->physicsWorld->overlapSphere(c, rad);
+    for (size_t i = 0; i < hits.size(); ++i) {
+        lua_pushinteger(L, hits[i]);
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    return 1;
+}
+
+// [FIX-58] Luau Physics.overlapBox(cx, cy, cz, hx, hy, hz) -> table of hit actor indices
+int l_physics_overlapBox(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    lua_newtable(L);
+    if (!ctx || !ctx->physicsWorld) return 1;
+    glm::vec3 c(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    glm::vec3 he(static_cast<float>(luaL_optnumber(L, 4, 1.0)), static_cast<float>(luaL_optnumber(L, 5, 1.0)), static_cast<float>(luaL_optnumber(L, 6, 1.0)));
+    auto hits = ctx->physicsWorld->overlapBox(c, he);
+    for (size_t i = 0; i < hits.size(); ++i) {
+        lua_pushinteger(L, hits[i]);
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    return 1;
+}
+
+// [FIX-58] Luau Physics.applyRadialImpulse(cx, cy, cz, radius, strength, upwardLift) -> affectedCount
+int l_physics_applyRadialImpulse(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (!ctx || !ctx->physicsWorld) { lua_pushinteger(L, 0); return 1; }
+    glm::vec3 c(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    float rad  = static_cast<float>(luaL_optnumber(L, 4, 6.0));
+    float str  = static_cast<float>(luaL_optnumber(L, 5, 25.0));
+    float lift = static_cast<float>(luaL_optnumber(L, 6, 0.2));
+    int n = ctx->physicsWorld->applyRadialImpulse(c, rad, str, lift, true);
+    lua_pushinteger(L, n);
+    return 1;
+}
+
 int l_scene_count(lua_State* L) {
     LuauExecContext* ctx = GetActiveCtx(L);
     lua_pushinteger(L, (ctx && ctx->gameObjects) ? static_cast<int>(ctx->gameObjects->size()) : 0);
@@ -660,8 +747,13 @@ void LuauRuntime::init() {
     lua_pop(L, 1);
 
     static const luaL_Reg physicsLib[] = {
-        { "raycast", l_physics_raycast },
-        { nullptr,   nullptr }
+        { "raycast",            l_physics_raycast },
+        { "sphereCast",         l_physics_sphereCast },
+        { "boxCast",            l_physics_boxCast },
+        { "overlapSphere",      l_physics_overlapSphere },
+        { "overlapBox",         l_physics_overlapBox },
+        { "applyRadialImpulse", l_physics_applyRadialImpulse },
+        { nullptr,              nullptr }
     };
     luaL_register(L, "Physics", physicsLib);
     lua_pop(L, 1);

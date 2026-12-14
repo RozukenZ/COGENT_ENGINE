@@ -365,6 +365,63 @@ enum class ColliderShapeType : int {
     Mesh     = 4 // [PHASE D - v0.5.1] Exact Jolt MeshShape Auto-Collider for Stitched Surfaces & Terrain!
 };
 
+// [FIX-58] Jolt Physics Constraints/Joints, Auto-Generated Humanoid Ragdoll & Force Fields
+enum class PhysicsJointType : int {
+    Fixed            = 0,
+    Hinge            = 1,
+    SpringDistance   = 2,
+    Configurable6DOF = 3
+};
+
+struct PhysicsJointComponent {
+    bool             enabled             = false;
+    PhysicsJointType type                = PhysicsJointType::Hinge;
+    int              connectedActorId    = -1; // -1 = anchored to static World
+    glm::vec3        anchorLocal         = glm::vec3(0.0f, 0.0f, 0.5f);
+    glm::vec3        axis                = glm::vec3(0.0f, 1.0f, 0.0f); // Hinge rotation axis (world/local)
+    bool             enableLimits        = true;
+    float            minAngleDeg         = -60.0f;
+    float            maxAngleDeg         =  60.0f;
+    bool             enableMotor         = false;
+    float            motorTargetVelocity = 0.0f;  // rad/s
+    float            motorMaxTorque      = 25.0f; // N*m
+    float            minDistance         = 0.5f;  // Spring/Distance joint min length (m)
+    float            maxDistance         = 2.0f;  // Spring/Distance joint max length (m)
+    float            springFrequencyHz   = 3.0f;  // Spring stiffness frequency (Hz)
+    float            springDamping       = 0.35f; // Spring damping ratio [0..1]
+    glm::vec3        linearLimitHalf     = glm::vec3(0.5f);  // 6DOF linear half-extents (m)
+    glm::vec3        angularLimitDeg     = glm::vec3(45.0f); // 6DOF angular limits (deg)
+};
+
+struct RagdollComponent {
+    bool  enabled            = false;
+    bool  activeInPlay       = false; // True when ragdoll physics actively drives the skeleton
+    float physicalAnimBlend  = 0.0f;  // 0=pure ragdoll, 0..1=Physical Animation Blending toward animated pose
+    float totalMassKg        = 70.0f;
+    float linearDamping      = 0.15f;
+    float angularDamping     = 0.45f;
+    float impactTriggerSpeed = 12.0f; // Auto-ragdoll if impact speed exceeds threshold (m/s)
+};
+
+enum class ForceFieldType : int {
+    RadialExplosion = 0, // Outward radial blast (or inward implosion when strength < 0)
+    LocalGravity    = 1, // Point gravity attractor/repulsor
+    Vortex          = 2, // Tangential swirl + pull + upward lift
+    DirectionalZone = 3  // Uniform directional acceleration inside radius
+};
+
+struct ForceFieldComponent {
+    bool           enabled       = false;
+    ForceFieldType type          = ForceFieldType::RadialExplosion;
+    float          radius        = 8.0f;
+    float          strength      = 35.0f;
+    float          upwardLift    = 0.25f;
+    bool           linearFalloff = true;
+    glm::vec3      direction     = glm::vec3(0.0f, 0.0f, 1.0f);
+    bool           oneShotPulse  = false; // Fires once as instantaneous radial impulse on Play start
+    bool           pulseFired    = false;
+};
+
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
 enum class SurfaceTagType : int {
     None   = 0,
@@ -1106,6 +1163,11 @@ struct GameObject {
 
     // [FIX-56] Per-Actor Advanced PBR (Clear Coat, Charlie Sheen, Iridescence, POM, Triplanar) & Special FX
     AdvancedMaterialComponent advMaterial{};
+
+    // [FIX-58] Jolt Physics Constraints/Joints, Auto-Generated Humanoid Ragdoll & Force Fields
+    PhysicsJointComponent     physicsJoint{};
+    RagdollComponent          ragdoll{};
+    ForceFieldComponent       forceField{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

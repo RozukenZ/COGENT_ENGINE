@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
     bool stressAI = false;
     bool testNAI = false;
     bool testUI = false;
+    bool testPhysics = false;
     bool wantsCliConsole = false;
     std::vector<std::string> initialImports;
     for (int i = 1; i < argc; ++i) {
@@ -104,6 +105,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--testui") == 0) {
             startInEditor = true;
             testUI = true;
+        } else if (std::strcmp(argv[i], "--testphysics") == 0) {
+            startInEditor = true;
+            testPhysics = true;
         } else if (std::strcmp(argv[i], "--import") == 0 && i + 1 < argc) {
             startInEditor = true;
             initialImports.push_back(argv[++i]);
@@ -172,6 +176,7 @@ int main(int argc, char** argv) {
         // [OLD CODE] CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater, testSkeleton, stressAI);
         CogentEngine* app = new CogentEngine(startInEditor, stressTest5k, initialImports, stressTestPhys, testBlueprint, stressTestLuau, testAnimation, testAudio, stressTestVFX, testCollab, testBuild, testLearn, testLights, testRT, testSurface, testTerrain, testWind, testWater, testSkeleton, stressAI, testNAI);
         if (testUI) app->enableUIStressTest();
+        if (testPhysics) app->enablePhysicsFix58Test();
         LOG_INFO("CogentEngine instance created. Running app...");
         app->run();
         delete app;
