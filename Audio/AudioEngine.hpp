@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <cstdint>
+#include <functional>
 #include <glm/glm.hpp>
 #include "../Core/Types.hpp"
 #include "../Core/Camera.hpp"
@@ -65,6 +66,24 @@ public:
     void beginPlay(const std::vector<GameObject>& objects, const Cogent::Core::EngineSettings& settings);
     void update(float deltaTime, const std::vector<GameObject>& objects, const Camera& camera, const Cogent::Core::EngineSettings& settings);
     void endPlay();
+
+    // [FIX-63] Real-Time Audio Occlusion (Jolt Raycast -> Biquad LPF 20kHz->800Hz) & Schroeder/Moorer Reverb Zones
+    using AudioOcclusionRaycastFn = std::function<bool(const glm::vec3& fromPos, const glm::vec3& toPos)>;
+    void  updateAudioOcclusion(
+        float deltaTime,
+        const std::vector<GameObject>& objects,
+        const glm::vec3& listenerPos,
+        const AudioOcclusionRaycastFn& isOccludedFn
+    );
+    void  setManualDSPParams(float lpfCutoffHz, float hpfCutoffHz, float reverbWet, float roomSize, float damping);
+    float getActiveLpfCutoffHz() const;
+    float getActiveHpfCutoffHz() const;
+    float getActiveReverbWet() const;
+    int   getLastOccludedSourceCount() const;
+    bool  isDspChainReady() const;
+
+    // [FIX-63] Offline Schroeder/Moorer 4-Comb + 2-AllPass Impulse Response Self-Test Helper
+    static float RunSchroederImpulseTailEnergy(uint32_t sampleRate, float roomSize, float damping, uint32_t& outNanCount);
 
     // Immediate one-shot playback (callable from Luau Audio.play, Blueprint Play Sound & Settings Test Tone)
     bool playOneShot(

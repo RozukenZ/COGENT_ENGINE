@@ -639,6 +639,10 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("Deferred Decal Box"))         { PushUndoState(gameObjects); onSpawn(SPAWN_DEFERRED_DECAL); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Audio")) {
+                if (ImGui::MenuItem("Audio Reverb Zone (Schroeder DSP)")) { PushUndoState(gameObjects); onSpawn(SPAWN_AUDIO_REVERB_ZONE); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
             if (ImGui::BeginMenu("UI")) {
                 if (ImGui::MenuItem("UI Canvas"))        { PushUndoState(gameObjects); onSpawn(SPAWN_UI_CANVAS);   sceneDirty = true; }
                 if (ImGui::MenuItem("UI Text"))          { PushUndoState(gameObjects); onSpawn(SPAWN_UI_TEXT);     sceneDirty = true; }

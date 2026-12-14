@@ -8,6 +8,9 @@
 #include "../Animation/IKSolver.hpp"
 #include "../Scene/SceneSerializer.hpp"
 #include "../Scene/PrefabSystem.hpp"
+#include "../AI/GOAPPlanner.hpp"
+#include "../AI/UtilityAI.hpp"
+#include "../AI/EQSQuery.hpp"
 #include "../Core/EmbeddedShaders.hpp"
 #include <filesystem>
 
@@ -1613,6 +1616,131 @@ void CogentEngine::initResources() {
                 static_cast<unsigned long long>(pool.totalAcquires()), pool.activeCount(), pool.allocationCount(),
                 poolOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f62Buf));
+        }
+
+        // [FIX-63] Targeted Self-Test: GOAP 4-Action Planner, Utility AI (Dave Mark Curves),
+        //          EQS Cover Query, & Audio DSP (Schroeder Reverb + Biquad LPF/HPF + Occlusion)
+        {
+            using namespace Cogent::AI;
+
+            // 1. GOAP Planner (Jeff Orkin 2006): 4-Action Tactical Chain (FindWeapon -> ReloadAmmo -> TakeCover -> FireWeapon)
+            constexpr uint8_t BIT_HAS_WEAPON   = 0;
+            constexpr uint8_t BIT_AMMO_LOADED  = 1;
+            constexpr uint8_t BIT_IN_COVER     = 2;
+            constexpr uint8_t BIT_TARGET_DOWN  = 3;
+
+            GOAPWorldState startWS{};
+            startWS.setBit(BIT_HAS_WEAPON,  false);
+            startWS.setBit(BIT_AMMO_LOADED, false);
+            startWS.setBit(BIT_IN_COVER,    false);
+            startWS.setBit(BIT_TARGET_DOWN, false);
+
+            GOAPWorldState goalWS{};
+            goalWS.setBit(BIT_TARGET_DOWN, true);
+
+            std::vector<GOAPAction> goapActs;
+            {
+                GOAPAction a{ "FindWeapon", 1.0f };
+                a.preconditions.setBit(BIT_HAS_WEAPON, false);
+                a.effects.setBit(BIT_HAS_WEAPON, true);
+                goapActs.push_back(a);
+            }
+            {
+                GOAPAction a{ "ReloadAmmo", 1.0f };
+                a.preconditions.setBit(BIT_HAS_WEAPON, true);
+                a.preconditions.setBit(BIT_AMMO_LOADED, false);
+                a.effects.setBit(BIT_AMMO_LOADED, true);
+                goapActs.push_back(a);
+            }
+            {
+                GOAPAction a{ "TakeCover", 1.0f };
+                a.preconditions.setBit(BIT_AMMO_LOADED, true);
+                a.preconditions.setBit(BIT_IN_COVER, false);
+                a.effects.setBit(BIT_IN_COVER, true);
+                goapActs.push_back(a);
+            }
+            {
+                GOAPAction a{ "FireWeapon", 1.0f };
+                a.preconditions.setBit(BIT_HAS_WEAPON, true);
+                a.preconditions.setBit(BIT_AMMO_LOADED, true);
+                a.preconditions.setBit(BIT_IN_COVER, true);
+                a.effects.setBit(BIT_TARGET_DOWN, true);
+                goapActs.push_back(a);
+            }
+            const auto plan = GOAPPlanner::Plan(startWS, goalWS, goapActs);
+            const bool goapOk = (plan.found && plan.actionNames.size() == 4u
+                && plan.actionNames[0] == "FindWeapon"
+                && plan.actionNames[1] == "ReloadAmmo"
+                && plan.actionNames[2] == "TakeCover"
+                && plan.actionNames[3] == "FireWeapon");
+
+            // 2. Utility AI (Dave Mark Curves + Compensation Factor)
+            std::vector<UtilityAction> utilActs;
+            {
+                UtilityAction atk{ "Attack", 1.0f, {} };
+                atk.considerations.push_back({ "health", { ResponseCurveType::Linear, 1.0f, 1.0f, 0.0f, 0.0f } });
+                atk.considerations.push_back({ "ammo",   { ResponseCurveType::Linear, 1.0f, 1.0f, 0.0f, 0.0f } });
+                utilActs.push_back(atk);
+            }
+            {
+                UtilityAction heal{ "Heal", 1.0f, {} };
+                heal.considerations.push_back({ "health", { ResponseCurveType::Inverse, 1.0f, 1.0f, 0.0f, 0.0f } });
+                heal.considerations.push_back({ "threat", { ResponseCurveType::Logistic, 8.0f, 1.0f, 0.5f, 0.0f } });
+                utilActs.push_back(heal);
+            }
+            const auto lowHpEval  = UtilityAI::EvaluateBestAction(utilActs, { {"health", 0.15f}, {"ammo", 0.85f}, {"threat", 0.90f} });
+            const auto highHpEval = UtilityAI::EvaluateBestAction(utilActs, { {"health", 0.95f}, {"ammo", 0.90f}, {"threat", 0.80f} });
+            const bool utilOk = (lowHpEval.bestActionName == "Heal" && highHpEval.bestActionName == "Attack");
+
+            // 3. EQS Cover Query (Ring candidates around NPC, solid cover wall at X=0 blocking threat at X=-6)
+            auto eqsPts = EQSQuery::GenerateRingPoints(glm::vec3(0.0f), 2.5f, 6.0f, 2, 12);
+            EQSTestConfig eqsCfg{};
+            eqsCfg.threatPos         = glm::vec3(-6.0f, 0.0f, 0.0f);
+            eqsCfg.preferredDistance = 9.0f;
+            eqsCfg.preferHiddenCover = true;
+            auto wallBlockedFn = [](const glm::vec3& fromP, const glm::vec3& toP) -> bool {
+                // Segment intersects vertical wall slab at X = 0, Y in [-3.5, 3.5]
+                if ((fromP.x > 0.0f && toP.x < 0.0f) || (fromP.x < 0.0f && toP.x > 0.0f)) {
+                    float t = -fromP.x / (toP.x - fromP.x);
+                    float yHit = fromP.y + t * (toP.y - fromP.y);
+                    return std::abs(yHit) <= 3.5f;
+                }
+                return false;
+            };
+            const auto eqsRes = EQSQuery::Evaluate(eqsPts, eqsCfg, wallBlockedFn);
+            const bool eqsOk = (eqsRes.valid && eqsRes.best.isOccluded && eqsRes.best.position.x > 0.0f);
+
+            // 4. Audio DSP: Schroeder Reverb Impulse Tail (0 NaN) + Live miniaudio LPF/HPF/Reverb Graph + Occlusion LPF Drop
+            uint32_t rvNans = 0;
+            const float rvTail = Cogent::Audio::AudioEngine::RunSchroederImpulseTailEnergy(48000, 0.78f, 0.30f, rvNans);
+            const bool dspGraphOk = audioEngine.isDspChainReady();
+
+            // Verify real-time Audio Occlusion drops LPF from 20kHz -> ~800Hz when wall blocks listener->source
+            std::vector<GameObject> occScene;
+            GameObject srcObj{};
+            srcObj.visible = true; srcObj.audio.enabled = true; srcObj.audio.spatial3D = true;
+            srcObj.model = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 1.0f));
+            occScene.push_back(srcObj);
+            audioEngine.setManualDSPParams(20000.0f, 20.0f, 0.0f, 0.72f, 0.35f);
+            for (int step = 0; step < 30; ++step) {
+                audioEngine.updateAudioOcclusion(0.05f, occScene, glm::vec3(-5.0f, 0.0f, 1.0f),
+                    [](const glm::vec3&, const glm::vec3&) { return true; });
+            }
+            const float occludedLpfHz = audioEngine.getActiveLpfCutoffHz();
+            // Reset DSP back to clean un-occluded state after test
+            audioEngine.setManualDSPParams(20000.0f, 20.0f, 0.0f, 0.72f, 0.35f);
+            const bool audioOk = (dspGraphOk && rvNans == 0u && rvTail > 0.05f && occludedLpfHz < 1200.0f);
+
+            const bool f63Pass = (goapOk && utilOk && eqsOk && audioOk);
+            char f63Buf[380];
+            snprintf(f63Buf, sizeof(f63Buf),
+                "[TEST-UI] FIX-63 AI-GOAP-EQS-AUDIO-DSP %s: GOAP(Len=%zu,Nodes=%d)=%s | Util(Low=%s,Hi=%s)=%s | EQS(BestX=%.1f,Occ=%d)=%s | AudioDSP(Graph=%d,RevTail=%.2f,NaN=%u,OccLPF=%.0fHz)=%s",
+                f63Pass ? "PASS" : "FAIL",
+                plan.actionNames.size(), plan.nodesExpanded, goapOk ? "OK" : "FAIL",
+                lowHpEval.bestActionName.c_str(), highHpEval.bestActionName.c_str(), utilOk ? "OK" : "FAIL",
+                eqsRes.best.position.x, eqsRes.best.isOccluded ? 1 : 0, eqsOk ? "OK" : "FAIL",
+                dspGraphOk ? 1 : 0, rvTail, rvNans, occludedLpfHz, audioOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f63Buf));
         }
     }
 }
@@ -6559,8 +6687,17 @@ void CogentEngine::mainLoop() {
             }
         }
 
-        // [PHASE 8] Live 3D Spatial Audio Listener, Bus Mixer Gains & Peak VU Meter Update
+        // [PHASE 8 + FIX-63] Live 3D Spatial Audio Listener, Bus Mixer Gains, Reverb Zones & Jolt Raycast Audio Occlusion
         audioEngine.update(deltaTime, gameObjects, mainCamera, cfg);
+        audioEngine.updateAudioOcclusion(deltaTime, gameObjects, mainCamera.position,
+            [this](const glm::vec3& fromPos, const glm::vec3& toPos) -> bool {
+                if (!physicsWorld || !physicsSimActive) return false;
+                glm::vec3 d = toPos - fromPos;
+                float dist = glm::length(d);
+                if (dist < 0.25f) return false;
+                Cogent::Physics::RaycastHit hit{};
+                return physicsWorld->raycast(fromPos, d / dist, dist - 0.15f, hit);
+            });
         if (startWithTestAudio && physicsSimActive) {
             // Smoothly orbit listener camera around the 3 spatial beacons for live HRTF panning verification
             float ang = currentFrame * 1.4f;
@@ -6818,6 +6955,21 @@ void CogentEngine::mainLoop() {
             } else if (meshID == SPAWN_FOLIAGE_PATCH) {
                 // [FIX-61] Spawn 24-Instance Wind-Animated Foliage Patch
                 editorUI.pendingPaintFoliagePatch = true;
+            } else if (meshID == SPAWN_AUDIO_REVERB_ZONE) {
+                // [FIX-63] Spawn Audio Reverb Zone (Schroeder/Moorer 4-Comb + 2-AllPass DSP)
+                spawnObject(MESH_EMPTY, spPos);
+                auto& rz = gameObjects.back();
+                rz.name                 = "Audio Reverb Zone " + std::to_string(rz.id);
+                rz.reverbZone.enabled   = true;
+                rz.reverbZone.wetMix    = 0.42f;
+                rz.reverbZone.roomSize  = 0.78f;
+                rz.reverbZone.damping   = 0.32f;
+                rz.physics.enabled      = false;
+                rz.castShadows          = false;
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = rz.getPushConstant();
+                editorUI.NotifyToast("Audio Reverb Zone Spawned", rz.name + " (Schroeder DSP + LPF/HPF in Inspector)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }

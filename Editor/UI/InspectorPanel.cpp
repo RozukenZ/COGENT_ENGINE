@@ -1337,6 +1337,30 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         }
                         ImGui::PopID();
                     }
+
+                    // [FIX-63] Advanced AI Suite: GOAP Planner, Utility AI & EQS Cover Query
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    auto& aa = curObj.aiAdvanced;
+                    const bool anyAdvAI = aa.enableGOAP || aa.enableUtilityAI || aa.enableEQS;
+                    if (ImGui::CollapsingHeader("Advanced AI (GOAP / Utility / EQS)##Fix63AI", anyAdvAI ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                        if (Cogent::UI::BeginPropertyTable("##AdvAITbl")) {
+                            Cogent::UI::PropertyRow("GOAP Planner");
+                            if (Cogent::UI::ToggleSwitch("##AIGOAP", &aa.enableGOAP)) sceneDirty = true;
+                            Cogent::UI::PropertyRow("Utility AI");
+                            if (Cogent::UI::ToggleSwitch("##AIUtil", &aa.enableUtilityAI)) sceneDirty = true;
+                            Cogent::UI::PropertyRow("EQS Tactical");
+                            if (Cogent::UI::ToggleSwitch("##AIEQS", &aa.enableEQS)) sceneDirty = true;
+                            if (aa.enableEQS) {
+                                Cogent::UI::PropertyRow("Search Radius");
+                                if (Cogent::UI::GoldSliderFloat("##EQSRad", &aa.eqsSearchRadius, 2.0f, 30.0f, "%.1f m")) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Pref. Dist");
+                                if (Cogent::UI::GoldSliderFloat("##EQSDst", &aa.eqsPrefDist, 1.0f, 25.0f, "%.1f m")) sceneDirty = true;
+                                Cogent::UI::PropertyRow("Prefer Cover");
+                                if (Cogent::UI::ToggleSwitch("##EQSCov", &aa.eqsPreferCover)) sceneDirty = true;
+                            }
+                            Cogent::UI::EndPropertyTable();
+                        }
+                    }
                 }
             }
             Cogent::UI::ComponentCardEnd();
@@ -2000,6 +2024,39 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 20. [FIX-63] AUDIO REVERB ZONE (SCHROEDER / MOORER DSP + LPF/HPF) CARD ---
+        if (curObj.reverbZone.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompReverbZone", Icons::Audio, "Audio Reverb Zone (Schroeder DSP)", &curObj.reverbZone.enabled, nullptr, true)) {
+                auto& rz = curObj.reverbZone;
+                if (Cogent::UI::BeginPropertyTable("##RevZoneTbl")) {
+                    Cogent::UI::PropertyRow("Box Extents");
+                    if (ImGui::DragFloat3("##RZExt", glm::value_ptr(rz.boxHalfExtents), 0.2f, 0.5f, 200.0f)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Wet Mix");
+                    if (Cogent::UI::GoldSliderFloat("##RZWet", &rz.wetMix, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Room Size");
+                    if (Cogent::UI::GoldSliderFloat("##RZRoom", &rz.roomSize, 0.1f, 0.95f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("HF Damping");
+                    if (Cogent::UI::GoldSliderFloat("##RZDamp", &rz.damping, 0.0f, 0.95f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("LPF Ceiling");
+                    if (Cogent::UI::GoldSliderFloat("##RZLPF", &rz.lpfCutoffHz, 400.0f, 20000.0f, "%.0f Hz")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("HPF Floor");
+                    if (Cogent::UI::GoldSliderFloat("##RZHPF", &rz.hpfCutoffHz, 20.0f, 2000.0f, "%.0f Hz")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Priority");
+                    if (ImGui::DragInt("##RZPrio", &rz.priority, 1, -10, 100)) sceneDirty = true;
+                    if (audioEngine) {
+                        char dspBadge[64];
+                        snprintf(dspBadge, sizeof(dspBadge), "LPF %.0fHz | Wet %.2f | Occ %d",
+                            audioEngine->getActiveLpfCutoffHz(), audioEngine->getActiveReverbWet(),
+                            audioEngine->getLastOccludedSourceCount());
+                        Cogent::UI::PropertyRow("Live DSP");
+                        Cogent::UI::DrawBadge(dspBadge, C::GoldPrimary);
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2208,6 +2265,9 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("3D Audio Source (miniaudio)")) {
                     curObj.audio.enabled = true;
                     curObj.audio.spatial3D = true;
+                }
+                if (compItem("Audio Reverb Zone (Schroeder DSP)")) {
+                    curObj.reverbZone.enabled = true;
                 }
                 if (compItem("FootContact Sound Detector")) {
                     curObj.footContact.enabled = true;

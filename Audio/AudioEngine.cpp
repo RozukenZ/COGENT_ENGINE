@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -199,6 +200,148 @@ double NowSeconds() {
     return std::chrono::duration<double>(clock::now() - t0).count();
 }
 
+// ============================================================================
+// [FIX-63] SCHROEDER / MOORER REVERB DSP (4 Parallel Damped Combs + 2 Series AllPass)
+// ============================================================================
+struct DampedCombFilter {
+    std::vector<float> buf;
+    size_t             idx   = 0;
+    float              lpOut = 0.0f;
+
+    void init(size_t delaySamples) {
+        buf.assign(std::max<size_t>(16u, delaySamples), 0.0f);
+        idx   = 0;
+        lpOut = 0.0f;
+    }
+
+    float process(float in, float feedback, float damping) {
+        float delayed = buf[idx];
+        lpOut = delayed * (1.0f - damping) + lpOut * damping;
+        float nextVal = in + lpOut * feedback;
+        if (!std::isfinite(nextVal)) nextVal = 0.0f;
+        buf[idx] = nextVal;
+        if (++idx >= buf.size()) idx = 0;
+        return delayed;
+    }
+};
+
+struct AllPassFilter {
+    std::vector<float> buf;
+    size_t             idx = 0;
+
+    void init(size_t delaySamples) {
+        buf.assign(std::max<size_t>(8u, delaySamples), 0.0f);
+        idx = 0;
+    }
+
+    float process(float in, float gain = 0.5f) {
+        float delayed = buf[idx];
+        float out     = -in + delayed;
+        float nextVal = in + delayed * gain;
+        if (!std::isfinite(nextVal)) nextVal = 0.0f;
+        buf[idx] = nextVal;
+        if (++idx >= buf.size()) idx = 0;
+        return out;
+    }
+};
+
+struct SchroederReverbProcessor {
+    // Classic Schroeder/Moorer mutually-prime delay times (ms) for 2 stereo channels
+    static constexpr float kCombMs[4]    = { 29.7f, 37.1f, 41.1f, 43.7f };
+    static constexpr float kAllPassMs[2] = {  5.0f,  1.7f };
+
+    DampedCombFilter combsL[4];
+    DampedCombFilter combsR[4];
+    AllPassFilter    apL[2];
+    AllPassFilter    apR[2];
+
+    std::atomic<float> wetMix{ 0.0f };
+    std::atomic<float> roomSize{ 0.72f };
+    std::atomic<float> damping{ 0.35f };
+    bool               ready = false;
+
+    void init(uint32_t sampleRate) {
+        float sr = static_cast<float>(std::max<uint32_t>(8000u, sampleRate));
+        for (int i = 0; i < 4; ++i) {
+            size_t n = static_cast<size_t>(kCombMs[i] * 0.001f * sr);
+            combsL[i].init(n);
+            combsR[i].init(n + 23u); // Stereo width offset
+        }
+        for (int i = 0; i < 2; ++i) {
+            size_t n = static_cast<size_t>(kAllPassMs[i] * 0.001f * sr);
+            apL[i].init(n);
+            apR[i].init(n + 11u);
+        }
+        ready = true;
+    }
+
+    void processStereoInterleaved(const float* inBuf, float* outBuf, uint32_t frameCount) {
+        const float wet = std::clamp(wetMix.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        if (!ready || wet <= 1e-4f) {
+            if (inBuf != outBuf) {
+                std::memcpy(outBuf, inBuf, static_cast<size_t>(frameCount) * 2u * sizeof(float));
+            }
+            return;
+        }
+        const float fb   = std::clamp(0.40f + roomSize.load(std::memory_order_relaxed) * 0.52f, 0.20f, 0.94f);
+        const float damp = std::clamp(damping.load(std::memory_order_relaxed), 0.0f, 0.92f);
+        const float dry  = 1.0f - wet * 0.45f;
+
+        for (uint32_t f = 0; f < frameCount; ++f) {
+            const float inL = inBuf[f * 2 + 0];
+            const float inR = inBuf[f * 2 + 1];
+            const float monoIn = (inL + inR) * 0.35f;
+
+            float sumL = 0.0f, sumR = 0.0f;
+            for (int c = 0; c < 4; ++c) {
+                sumL += combsL[c].process(monoIn, fb, damp);
+                sumR += combsR[c].process(monoIn, fb, damp);
+            }
+            sumL *= 0.25f;
+            sumR *= 0.25f;
+
+            for (int a = 0; a < 2; ++a) {
+                sumL = apL[a].process(sumL, 0.5f);
+                sumR = apR[a].process(sumR, 0.5f);
+            }
+
+            outBuf[f * 2 + 0] = std::clamp(inL * dry + sumL * wet, -2.0f, 2.0f);
+            outBuf[f * 2 + 1] = std::clamp(inR * dry + sumR * wet, -2.0f, 2.0f);
+        }
+    }
+};
+
+struct SchroederReverbNode {
+    ma_node_base              base{};
+    SchroederReverbProcessor* dsp = nullptr;
+};
+
+void SchroederReverbNodeProcess(
+    ma_node*        pNode,
+    const float**   ppFramesIn,
+    ma_uint32*      pFrameCountIn,
+    float**         ppFramesOut,
+    ma_uint32*      pFrameCountOut
+) {
+    auto* rv = reinterpret_cast<SchroederReverbNode*>(pNode);
+    const ma_uint32 frames = *pFrameCountOut;
+    if (!ppFramesIn || !ppFramesIn[0] || !ppFramesOut || !ppFramesOut[0]) return;
+    if (rv && rv->dsp) {
+        rv->dsp->processStereoInterleaved(ppFramesIn[0], ppFramesOut[0], frames);
+    } else if (ppFramesIn[0] != ppFramesOut[0]) {
+        std::memcpy(ppFramesOut[0], ppFramesIn[0], static_cast<size_t>(frames) * 2u * sizeof(float));
+    }
+    if (pFrameCountIn) *pFrameCountIn = frames;
+}
+
+static ma_node_vtable gSchroederReverbVtable = {
+    SchroederReverbNodeProcess,
+    nullptr,
+    1, // 1 input bus
+    1, // 1 output bus
+    0
+};
+
 } // anonymous namespace
 
 struct AudioEngine::Impl {
@@ -232,6 +375,21 @@ struct AudioEngine::Impl {
     glm::vec3                 prevCamPos{0.0f};
     bool                      hasPrevCam = false;
     float                     meterPhase = 0.0f;
+
+    // [FIX-63] Real-Time DSP Graph Chain: MasterBus -> Biquad LPF -> Biquad HPF -> Schroeder Reverb -> Endpoint
+    ma_lpf_node              lpfNode{};
+    ma_hpf_node              hpfNode{};
+    SchroederReverbNode      reverbNode{};
+    SchroederReverbProcessor reverbDsp{};
+    bool                     lpfReady     = false;
+    bool                     hpfReady     = false;
+    bool                     reverbReady  = false;
+    uint32_t                 sampleRateHz = 48000;
+    float                    activeLpfHz  = 20000.0f;
+    float                    activeHpfHz  = 20.0f;
+    float                    appliedLpfHz = 20000.0f;
+    float                    appliedHpfHz = 20.0f;
+    int                      lastOccludedSources = 0;
 
     ma_sound_group* getGroupPtr(AudioBusType bus) {
         int idx = std::clamp(static_cast<int>(bus), 0, AudioEngine::kNumBuses - 1);
@@ -311,6 +469,40 @@ bool AudioEngine::init(uint32_t sampleRate) {
         }
     }
 
+    // [FIX-63] Attach Real-Time DSP Chain: MasterBus -> ma_lpf_node -> ma_hpf_node -> SchroederReverbNode -> Endpoint
+    impl->sampleRateHz = ma_engine_get_sample_rate(&impl->engine);
+    ma_node_graph* graph = ma_engine_get_node_graph(&impl->engine);
+    ma_node* endpoint    = ma_engine_get_endpoint(&impl->engine);
+    if (impl->busReady[0] && graph && endpoint) {
+        const ma_uint32 ch = ma_engine_get_channels(&impl->engine);
+        ma_lpf_node_config lpfCfg = ma_lpf_node_config_init(ch, impl->sampleRateHz, 20000.0, 2);
+        if (ma_lpf_node_init(graph, &lpfCfg, nullptr, &impl->lpfNode) == MA_SUCCESS) {
+            impl->lpfReady = true;
+        }
+        ma_hpf_node_config hpfCfg = ma_hpf_node_config_init(ch, impl->sampleRateHz, 20.0, 2);
+        if (ma_hpf_node_init(graph, &hpfCfg, nullptr, &impl->hpfNode) == MA_SUCCESS) {
+            impl->hpfReady = true;
+        }
+        impl->reverbDsp.init(impl->sampleRateHz);
+        impl->reverbNode.dsp = &impl->reverbDsp;
+        ma_uint32 inCh[1]  = { ch };
+        ma_uint32 outCh[1] = { ch };
+        ma_node_config rvCfg = ma_node_config_init();
+        rvCfg.vtable          = &gSchroederReverbVtable;
+        rvCfg.pInputChannels  = inCh;
+        rvCfg.pOutputChannels = outCh;
+        if (ma_node_init(graph, &rvCfg, nullptr, &impl->reverbNode) == MA_SUCCESS) {
+            impl->reverbReady = true;
+        }
+
+        if (impl->lpfReady && impl->hpfReady && impl->reverbReady) {
+            ma_node_attach_output_bus(&impl->busGroups[0], 0, &impl->lpfNode, 0);
+            ma_node_attach_output_bus(&impl->lpfNode,      0, &impl->hpfNode, 0);
+            ma_node_attach_output_bus(&impl->hpfNode,      0, &impl->reverbNode, 0);
+            ma_node_attach_output_bus(&impl->reverbNode,   0, endpoint, 0);
+        }
+    }
+
     // Configure Z-up world orientation for 3D listener (matching COGENT's right-handed Z-up world!)
     ma_engine_listener_set_world_up(&impl->engine, 0, 0.0f, 0.0f, 1.0f);
     ma_engine_listener_set_position(&impl->engine, 0, 0.0f, 0.0f, 0.0f);
@@ -343,6 +535,10 @@ void AudioEngine::shutdown() {
             impl->busReady[i] = false;
         }
     }
+
+    if (impl->reverbReady) { ma_node_uninit(&impl->reverbNode, nullptr); impl->reverbReady = false; }
+    if (impl->hpfReady)    { ma_hpf_node_uninit(&impl->hpfNode, nullptr); impl->hpfReady = false; }
+    if (impl->lpfReady)    { ma_lpf_node_uninit(&impl->lpfNode, nullptr); impl->lpfReady = false; }
 
     ma_engine_uninit(&impl->engine);
     impl->initialized = false;
@@ -591,6 +787,147 @@ void AudioEngine::update(
     masterTarget *= (settings.audioMute || impl->busStates[0].muted) ? 0.0f : std::clamp(settings.masterVolume, 0.0f, 1.0f);
     float mRate = (masterTarget > impl->busStates[0].peakLevel) ? 18.0f : 6.0f;
     impl->busStates[0].peakLevel += (masterTarget - impl->busStates[0].peakLevel) * std::min(1.0f, deltaTime * mRate);
+}
+
+void AudioEngine::updateAudioOcclusion(
+    float deltaTime,
+    const std::vector<GameObject>& objects,
+    const glm::vec3& listenerPos,
+    const AudioOcclusionRaycastFn& isOccludedFn
+) {
+    if (!impl || !impl->initialized) return;
+
+    // 1. Evaluate active Audio Reverb Zones containing listenerPos (pick highest priority)
+    bool  inZone      = false;
+    int   bestPrio    = -100000;
+    float targetWet   = 0.0f;
+    float targetRoom  = 0.72f;
+    float targetDamp  = 0.35f;
+    float zoneLpfHz   = 20000.0f;
+    float targetHpfHz = 20.0f;
+
+    for (const auto& obj : objects) {
+        if (!obj.visible || !obj.reverbZone.enabled) continue;
+        glm::vec3 localP = glm::vec3(glm::inverse(obj.model) * glm::vec4(listenerPos, 1.0f));
+        const glm::vec3 he = obj.reverbZone.boxHalfExtents;
+        if (std::abs(localP.x) <= he.x && std::abs(localP.y) <= he.y && std::abs(localP.z) <= he.z) {
+            if (!inZone || obj.reverbZone.priority >= bestPrio) {
+                inZone      = true;
+                bestPrio    = obj.reverbZone.priority;
+                targetWet   = std::clamp(obj.reverbZone.wetMix, 0.0f, 1.0f);
+                targetRoom  = std::clamp(obj.reverbZone.roomSize, 0.1f, 0.95f);
+                targetDamp  = std::clamp(obj.reverbZone.damping, 0.0f, 0.95f);
+                zoneLpfHz   = std::clamp(obj.reverbZone.lpfCutoffHz, 200.0f, 20000.0f);
+                targetHpfHz = std::clamp(obj.reverbZone.hpfCutoffHz, 20.0f, 2000.0f);
+            }
+        }
+    }
+
+    // 2. Real-Time Audio Occlusion via Jolt Physics raycast from Listener -> Spatial 3D Audio Sources
+    int occludedCount = 0;
+    int totalSpatial  = 0;
+    if (isOccludedFn) {
+        for (auto& v : impl->playVoices) {
+            if (!v.sound || !v.spatial3D) continue;
+            if (v.actorIndex < 0 || static_cast<size_t>(v.actorIndex) >= objects.size()) continue;
+            const auto& obj = objects[v.actorIndex];
+            const glm::vec3 srcPos(obj.model[3]);
+            ++totalSpatial;
+            bool blocked = isOccludedFn(listenerPos, srcPos);
+            if (blocked) {
+                ++occludedCount;
+                ma_sound_set_volume(v.sound.get(), std::clamp(obj.audio.volume * 0.38f, 0.0f, 2.0f));
+            }
+        }
+        // Also inspect scene spatial sources when not in Play Mode so Inspector & tests see live occlusion!
+        if (totalSpatial == 0) {
+            for (const auto& obj : objects) {
+                if (!obj.visible || !obj.audio.enabled || !obj.audio.spatial3D) continue;
+                ++totalSpatial;
+                if (isOccludedFn(listenerPos, glm::vec3(obj.model[3]))) {
+                    ++occludedCount;
+                }
+            }
+        }
+    }
+    impl->lastOccludedSources = occludedCount;
+
+    // When all/nearest spatial sources are occluded, smoothly sweep LPF down to 800 Hz!
+    float occFrac = (totalSpatial > 0) ? (static_cast<float>(occludedCount) / static_cast<float>(totalSpatial)) : 0.0f;
+    float occLpfHz = 20000.0f * (1.0f - occFrac) + 800.0f * occFrac;
+    float targetLpfHz = (std::min)(zoneLpfHz, occLpfHz);
+
+    float alpha = std::clamp(deltaTime * 10.0f, 0.05f, 1.0f);
+    impl->activeLpfHz += (targetLpfHz - impl->activeLpfHz) * alpha;
+    impl->activeHpfHz += (targetHpfHz - impl->activeHpfHz) * alpha;
+
+    float curWet = impl->reverbDsp.wetMix.load(std::memory_order_relaxed);
+    impl->reverbDsp.wetMix.store(curWet + (targetWet - curWet) * alpha, std::memory_order_relaxed);
+    impl->reverbDsp.roomSize.store(targetRoom, std::memory_order_relaxed);
+    impl->reverbDsp.damping.store(targetDamp, std::memory_order_relaxed);
+
+    // Re-init miniaudio biquad filters only when cutoff shifts meaningfully (click-free!)
+    if (impl->lpfReady && std::abs(impl->activeLpfHz - impl->appliedLpfHz) > 15.0f) {
+        ma_lpf_config cfg = ma_lpf_config_init(ma_format_f32, ma_engine_get_channels(&impl->engine), impl->sampleRateHz, static_cast<double>(impl->activeLpfHz), 2);
+        ma_lpf_node_reinit(&cfg, &impl->lpfNode);
+        impl->appliedLpfHz = impl->activeLpfHz;
+    }
+    if (impl->hpfReady && std::abs(impl->activeHpfHz - impl->appliedHpfHz) > 5.0f) {
+        ma_hpf_config cfg = ma_hpf_config_init(ma_format_f32, ma_engine_get_channels(&impl->engine), impl->sampleRateHz, static_cast<double>(impl->activeHpfHz), 2);
+        ma_hpf_node_reinit(&cfg, &impl->hpfNode);
+        impl->appliedHpfHz = impl->activeHpfHz;
+    }
+}
+
+void AudioEngine::setManualDSPParams(float lpfCutoffHz, float hpfCutoffHz, float reverbWet, float roomSize, float damping) {
+    if (!impl || !impl->initialized) return;
+    impl->activeLpfHz = std::clamp(lpfCutoffHz, 200.0f, 20000.0f);
+    impl->activeHpfHz = std::clamp(hpfCutoffHz, 20.0f, 4000.0f);
+    impl->reverbDsp.wetMix.store(std::clamp(reverbWet, 0.0f, 1.0f), std::memory_order_relaxed);
+    impl->reverbDsp.roomSize.store(std::clamp(roomSize, 0.1f, 0.95f), std::memory_order_relaxed);
+    impl->reverbDsp.damping.store(std::clamp(damping, 0.0f, 0.95f), std::memory_order_relaxed);
+    if (impl->lpfReady) {
+        ma_lpf_config cfg = ma_lpf_config_init(ma_format_f32, ma_engine_get_channels(&impl->engine), impl->sampleRateHz, static_cast<double>(impl->activeLpfHz), 2);
+        ma_lpf_node_reinit(&cfg, &impl->lpfNode);
+        impl->appliedLpfHz = impl->activeLpfHz;
+    }
+    if (impl->hpfReady) {
+        ma_hpf_config cfg = ma_hpf_config_init(ma_format_f32, ma_engine_get_channels(&impl->engine), impl->sampleRateHz, static_cast<double>(impl->activeHpfHz), 2);
+        ma_hpf_node_reinit(&cfg, &impl->hpfNode);
+        impl->appliedHpfHz = impl->activeHpfHz;
+    }
+}
+
+float AudioEngine::getActiveLpfCutoffHz() const   { return impl ? impl->activeLpfHz : 20000.0f; }
+float AudioEngine::getActiveHpfCutoffHz() const   { return impl ? impl->activeHpfHz : 20.0f; }
+float AudioEngine::getActiveReverbWet() const     { return impl ? impl->reverbDsp.wetMix.load(std::memory_order_relaxed) : 0.0f; }
+int   AudioEngine::getLastOccludedSourceCount() const { return impl ? impl->lastOccludedSources : 0; }
+bool  AudioEngine::isDspChainReady() const        { return impl && impl->lpfReady && impl->hpfReady && impl->reverbReady; }
+
+float AudioEngine::RunSchroederImpulseTailEnergy(uint32_t sampleRate, float roomSize, float damping, uint32_t& outNanCount) {
+    outNanCount = 0;
+    SchroederReverbProcessor dsp;
+    dsp.init(sampleRate);
+    dsp.wetMix.store(1.0f);
+    dsp.roomSize.store(roomSize);
+    dsp.damping.store(damping);
+
+    const uint32_t frames = 4096;
+    std::vector<float> inBuf(frames * 2, 0.0f);
+    std::vector<float> outBuf(frames * 2, 0.0f);
+    inBuf[0] = 1.0f;
+    inBuf[1] = 1.0f;
+    dsp.processStereoInterleaved(inBuf.data(), outBuf.data(), frames);
+
+    float tailEnergy = 0.0f;
+    for (uint32_t i = 0; i < frames * 2; ++i) {
+        if (!std::isfinite(outBuf[i])) {
+            ++outNanCount;
+        } else if (i >= 2048) { // Measure wet reverb tail after initial comb delay (~29.7ms)
+            tailEnergy += outBuf[i] * outBuf[i];
+        }
+    }
+    return tailEnergy;
 }
 
 void AudioEngine::endPlay() {

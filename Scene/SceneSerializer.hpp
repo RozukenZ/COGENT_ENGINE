@@ -313,6 +313,19 @@ public:
             if (!obj.prefabSourcePath.empty()) {
                 out << "PREFAB_SRC " << obj.prefabRootUuid << " " << obj.prefabSourcePath << "\n";
             }
+            // [FIX-63] Audio Reverb Zone & Advanced AI (GOAP / Utility / EQS)
+            if (obj.reverbZone.enabled) {
+                const auto& rz = obj.reverbZone;
+                out << "REVERB_ZONE " << rz.boxHalfExtents.x << " " << rz.boxHalfExtents.y << " " << rz.boxHalfExtents.z << " "
+                    << rz.wetMix << " " << rz.roomSize << " " << rz.damping << " "
+                    << rz.lpfCutoffHz << " " << rz.hpfCutoffHz << " " << rz.priority << "\n";
+            }
+            if (obj.aiAdvanced.enableGOAP || obj.aiAdvanced.enableUtilityAI || obj.aiAdvanced.enableEQS) {
+                const auto& aa = obj.aiAdvanced;
+                out << "AI_ADV " << (aa.enableGOAP ? 1 : 0) << " " << (aa.enableUtilityAI ? 1 : 0) << " "
+                    << (aa.enableEQS ? 1 : 0) << " " << aa.eqsSearchRadius << " " << aa.eqsPrefDist << " "
+                    << (aa.eqsPreferCover ? 1 : 0) << "\n";
+            }
         }
     }
 
@@ -664,6 +677,20 @@ public:
                 std::string p;
                 std::getline(ss >> std::ws, p);
                 current.prefabSourcePath = p;
+            } else if (tag == "REVERB_ZONE" && hasCurrent) {
+                auto& rz = current.reverbZone;
+                ss >> rz.boxHalfExtents.x >> rz.boxHalfExtents.y >> rz.boxHalfExtents.z
+                   >> rz.wetMix >> rz.roomSize >> rz.damping
+                   >> rz.lpfCutoffHz >> rz.hpfCutoffHz >> rz.priority;
+                rz.enabled = true;
+            } else if (tag == "AI_ADV" && hasCurrent) {
+                int g = 0, u = 0, e = 0, cov = 1;
+                auto& aa = current.aiAdvanced;
+                ss >> g >> u >> e >> aa.eqsSearchRadius >> aa.eqsPrefDist >> cov;
+                aa.enableGOAP      = (g != 0);
+                aa.enableUtilityAI = (u != 0);
+                aa.enableEQS       = (e != 0);
+                aa.eqsPreferCover  = (cov != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

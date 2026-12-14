@@ -183,6 +183,9 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Runtime/NAIRuntime.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Runtime/NAIRuntime.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/NAIManager.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/GOAPPlanner.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/UtilityAI.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/EQSQuery.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/BehaviorTree.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.hpp

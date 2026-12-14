@@ -346,7 +346,8 @@ enum EditorSpawnPresetID : int {
     // [FIX-61] World Building Spawn IDs (Deferred Decal, Spline Path, Instanced Foliage Cluster)
     SPAWN_DEFERRED_DECAL    = -118,
     SPAWN_SPLINE_ACTOR      = -119,
-    SPAWN_FOLIAGE_PATCH     = -120
+    SPAWN_FOLIAGE_PATCH     = -120,
+    SPAWN_AUDIO_REVERB_ZONE = -121
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -461,6 +462,30 @@ struct MeshLODInfo {
     int      activeLevel  = 0;
     uint32_t lodTris[4]   = { 0, 0, 0, 0 }; // LOD0 (100%), LOD1 (50%), LOD2 (25%), LOD3 (10%)
     int      lodMeshId[4] = { -1, -1, -1, -1 };
+};
+
+// [FIX-63] Audio DSP Reverb Zone (Schroeder/Moorer 4 Comb + 2 AllPass) & Filter Overrides
+struct AudioReverbZoneComponent {
+    bool      enabled         = false;
+    glm::vec3 boxHalfExtents  = glm::vec3(8.0f, 8.0f, 5.0f);
+    float     wetMix          = 0.38f;    // 0..1 reverb wet send
+    float     roomSize        = 0.72f;    // 0.1..0.95 comb feedback scale
+    float     damping         = 0.35f;    // 0..0.95 high-frequency air absorption in comb loop
+    float     lpfCutoffHz     = 18000.0f; // Ambient zone low-pass ceiling (Hz)
+    float     hpfCutoffHz     = 20.0f;    // Ambient zone high-pass floor (Hz)
+    int       priority        = 1;
+};
+
+// [FIX-63] Advanced AI Config (GOAP Planner + Utility AI + EQS Cover/Tactical Query)
+struct AIAdvancedComponent {
+    bool        enableGOAP      = false;
+    bool        enableUtilityAI = false;
+    bool        enableEQS       = false;
+    float       eqsSearchRadius = 10.0f;
+    float       eqsPrefDist     = 7.0f;
+    bool        eqsPreferCover  = true;
+    std::string lastPlanSummary = "Idle";
+    std::string lastUtilityPick = "None";
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1222,6 +1247,10 @@ struct GameObject {
     // [FIX-62] Prefab Asset Link (.cprefab) for Instantiate / Apply Overrides / Revert
     std::string                          prefabSourcePath;
     uint64_t                             prefabRootUuid = 0;
+
+    // [FIX-63] Audio DSP Reverb Zone & Advanced AI (GOAP / Utility AI / EQS)
+    AudioReverbZoneComponent             reverbZone{};
+    AIAdvancedComponent                  aiAdvanced{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
