@@ -626,6 +626,8 @@ void EditorUI::RenderViewportPanel(
             if (ImGui::BeginMenu("Environment")) {
                 if (ImGui::MenuItem("Water Volume (Buoyancy + RT)"))    { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME);     sceneDirty = true; }
                 if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(gameObjects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
+                if (ImGui::MenuItem("Spline Path / Road Mesh"))         { PushUndoState(gameObjects); onSpawn(SPAWN_SPLINE_ACTOR);     sceneDirty = true; }
+                if (ImGui::MenuItem("Instanced Foliage Patch (24x)"))   { PushUndoState(gameObjects); onSpawn(SPAWN_FOLIAGE_PATCH);    sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {
@@ -633,7 +635,8 @@ void EditorUI::RenderViewportPanel(
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {
-                if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VFX_EMITTER); sceneDirty = true; }
+                if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VFX_EMITTER);    sceneDirty = true; }
+                if (ImGui::MenuItem("Deferred Decal Box"))         { PushUndoState(gameObjects); onSpawn(SPAWN_DEFERRED_DECAL); sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("UI")) {

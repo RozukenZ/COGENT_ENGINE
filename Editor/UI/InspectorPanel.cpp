@@ -763,6 +763,22 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     }
                 }
 
+                // [FIX-61] Auto Mesh LOD Generator (Garland-Heckbert 1997 QEM 4-Tier Chain)
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                if (ImGui::CollapsingHeader("Auto Mesh LOD (QEM)##Fix61LOD", curObj.lodInfo.generated ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                    if (curObj.lodInfo.generated) {
+                        ImGui::TextColored(C::GoldHover, "Active LOD: LOD%d (Auto Screen-Size)", curObj.lodInfo.activeLevel);
+                        ImGui::TextColored(C::TextSecondary, "LOD0: %u | LOD1: %u | LOD2: %u | LOD3: %u tris",
+                            curObj.lodInfo.lodTris[0], curObj.lodInfo.lodTris[1],
+                            curObj.lodInfo.lodTris[2], curObj.lodInfo.lodTris[3]);
+                    } else {
+                        ImGui::TextColored(C::TextMuted, "No QEM LOD chain generated yet.");
+                    }
+                    if (Cogent::UI::OutlineButton("Generate Auto LODs (QEM 100/50/25/10%)", ImVec2(-FLT_MIN, 22.0f), curObj.lodInfo.generated)) {
+                        pendingGenerateLodActorIdx = selectedIndex;
+                    }
+                }
+
                 ImGui::Dummy(ImVec2(0.0f, 3.0f));
                 if (Cogent::UI::SecondaryButton("Remove Mesh Component", ImVec2(-FLT_MIN, 22.0f))) {
                     PushUndoState(gameObjects);
@@ -1886,6 +1902,88 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 18. [FIX-61] DEFERRED DECAL PROJECTOR CARD ---
+        if (curObj.decal.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompDecal", Icons::Layers, "Deferred Decal Projector", &curObj.decal.enabled, nullptr, true)) {
+                auto& d = curObj.decal;
+                if (Cogent::UI::BeginPropertyTable("##DecalTbl")) {
+                    const char* dShapes[4] = { "Bullet Hole / Crater", "Surface Cracks", "Mud / Scorch", "Hazard Stripe" };
+                    Cogent::UI::PropertyRow("Decal Pattern");
+                    if (ImGui::Combo("##DecShp", &d.shapeType, dShapes, 4)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Albedo Tint");
+                    if (ImGui::ColorEdit3("##DecCol", glm::value_ptr(d.albedoColor), ImGuiColorEditFlags_NoInputs)) {
+                        curObj.color = glm::vec4(d.albedoColor, 1.0f);
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Opacity");
+                    if (Cogent::UI::GoldSliderFloat("##DecOpa", &d.opacity, 0.05f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Roughness");
+                    if (Cogent::UI::GoldSliderFloat("##DecRgh", &d.roughness, 0.04f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Angle Fade");
+                    if (Cogent::UI::GoldSliderFloat("##DecAng", &d.fadeAngleCos, 0.0f, 0.8f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Sort Order");
+                    if (ImGui::DragInt("##DecSrt", &d.sortOrder, 1, -16, 16)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 19. [FIX-61] SPLINE PATH & EXTRUDED MESH CARD ---
+        if (curObj.spline.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompSpline", Icons::Graph, "Spline Path & Mesh", &curObj.spline.enabled, nullptr, true)) {
+                auto& sp = curObj.spline;
+                if (Cogent::UI::BeginPropertyTable("##SplineTbl")) {
+                    const char* profs[3] = { "Road Ribbon", "Tube / Cable", "Raised Rail / Curb" };
+                    Cogent::UI::PropertyRow("Mesh Profile");
+                    if (ImGui::Combo("##SplProf", &sp.profileType, profs, 3)) {
+                        pendingRebuildSplineActorIdx = selectedIndex;
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Width");
+                    if (Cogent::UI::GoldSliderFloat("##SplW", &sp.width, 0.15f, 12.0f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Thickness");
+                    if (Cogent::UI::GoldSliderFloat("##SplT", &sp.thickness, 0.04f, 2.0f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Samples/Seg");
+                    if (ImGui::SliderInt("##SplSmp", &sp.samplesPerSegment, 4, 24)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Closed Loop");
+                    if (Cogent::UI::ToggleSwitch("##SplLoop", &sp.closedLoop)) {
+                        pendingRebuildSplineActorIdx = selectedIndex;
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Arc Length");
+                    char lenBuf[32];
+                    snprintf(lenBuf, sizeof(lenBuf), "%.2f m (%zu pts)", sp.cachedLength, sp.controlPoints.size());
+                    Cogent::UI::DrawBadge(lenBuf, C::GoldPrimary);
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                if (ImGui::TreeNode("Control Points (Catmull-Rom C1)")) {
+                    for (size_t pi = 0; pi < sp.controlPoints.size(); ++pi) {
+                        ImGui::PushID(static_cast<int>(6100 + pi));
+                        char ptLbl[24];
+                        snprintf(ptLbl, sizeof(ptLbl), "P%zu", pi);
+                        if (ImGui::DragFloat3(ptLbl, glm::value_ptr(sp.controlPoints[pi]), 0.1f)) {
+                            sceneDirty = true;
+                        }
+                        ImGui::PopID();
+                    }
+                    if (Cogent::UI::SecondaryButton("+ Append Control Point", ImVec2(-FLT_MIN, 20.0f))) {
+                        glm::vec3 lastP = sp.controlPoints.empty() ? glm::vec3(0.0f) : sp.controlPoints.back();
+                        sp.controlPoints.push_back(lastP + glm::vec3(3.0f, 0.5f, 0.0f));
+                        pendingRebuildSplineActorIdx = selectedIndex;
+                        sceneDirty = true;
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                if (Cogent::UI::OutlineButton("Rebuild Extruded Spline Mesh", ImVec2(-FLT_MIN, 22.0f), true)) {
+                    pendingRebuildSplineActorIdx = selectedIndex;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -1928,6 +2026,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     ImGui::ColorEdit3("##VolFAlb", settings.volFogAlbedo, ImGuiColorEditFlags_NoInputs);
                 }
                 Cogent::UI::EndPropertyTable();
+            }
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            if (Cogent::UI::OutlineButton("Paint Instanced Foliage Cluster (24x Wind)", ImVec2(-FLT_MIN, 24.0f), false)) {
+                pendingPaintFoliagePatch = true;
             }
         }
         Cogent::UI::ComponentCardEnd();
@@ -2076,6 +2178,14 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Virtual Camera (Cinemachine)")) {
                     curObj.virtualCamera.enabled = true;
                     curObj.virtualCamera.priority = 10;
+                }
+                if (compItem("Deferred Decal Projector")) {
+                    curObj.decal.enabled = true;
+                    curObj.castShadows = false;
+                }
+                if (compItem("Spline Path & Extruded Mesh")) {
+                    curObj.spline.enabled = true;
+                    pendingRebuildSplineActorIdx = selectedIndex;
                 }
 
                 drawCat(Icons::Audio, "Audio");

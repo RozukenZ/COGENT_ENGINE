@@ -7,6 +7,7 @@
 #include "../Animation/AnimatorController.hpp"
 #include "../Animation/IKSolver.hpp"
 #include "../Scene/SceneSerializer.hpp"
+#include "../Core/EmbeddedShaders.hpp"
 #include <filesystem>
 
 #ifdef _WIN32
@@ -318,6 +319,10 @@ void CogentEngine::initResources() {
         shadowPass->getShadowUBO(0),
         shadowPass->getShadowUBO(1)
     );
+
+    // [FIX-61] Hi-Z Depth Pyramid Occlusion Culling Pass (R32_SFLOAT max-depth mip chain via hiz_build.comp)
+    hiZOcclusionPass = std::make_unique<Cogent::Renderer::HiZOcclusionPass>(graphicsDevice);
+    hiZOcclusionPass->init(swapchainExtent, gBuffer.getDepthImageView());
 
     // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog)
     deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
@@ -1418,6 +1423,81 @@ void CogentEngine::initResources() {
                 hgFwd, hgBck,
                 hgOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f60Buf));
+        }
+
+        // [FIX-61] Targeted Self-Test: QEM Auto Mesh LOD (10K tris -> 50%/25%), Hi-Z Occlusion Culling,
+        //          C1 Spline Mesh Extrusion, Deferred Decal Shaders & Instanced Foliage Scatter
+        {
+            using namespace Cogent::Geometry;
+            using namespace Cogent::Renderer;
+
+            // 1. Garland & Heckbert QEM Simplifier on 10,080-tri UV Sphere
+            std::vector<Vertex>   spVerts;
+            std::vector<uint32_t> spIndices;
+            MeshSimplifier::BuildUVSphere(72, 72, 1.0f, spVerts, spIndices);
+            const uint32_t inTris = static_cast<uint32_t>(spIndices.size() / 3);
+            const auto lod1 = MeshSimplifier::SimplifyQEM(spVerts, spIndices, 0.50f);
+            const auto lod2 = MeshSimplifier::SimplifyQEM(spVerts, spIndices, 0.25f);
+            const float err1 = std::abs(static_cast<float>(lod1.outputTriangles) - static_cast<float>(inTris) * 0.50f) / (std::max)(1.0f, static_cast<float>(inTris) * 0.50f);
+            const float err2 = std::abs(static_cast<float>(lod2.outputTriangles) - static_cast<float>(inTris) * 0.25f) / (std::max)(1.0f, static_cast<float>(inTris) * 0.25f);
+            const bool lodOk = (inTris >= 10000u)
+                && (err1 <= 0.03f) && (err2 <= 0.03f)
+                && (lod1.nanCount == 0u) && (lod2.nanCount == 0u)
+                && (lod1.degenerateTriangles == 0u) && (lod2.degenerateTriangles == 0u)
+                && (MeshSimplifier::SelectLODLevel(1.0f, 2.0f, 60.0f) == 0)
+                && (MeshSimplifier::SelectLODLevel(1.0f, 45.0f, 60.0f) == 3);
+
+            // 2. Hi-Z Occlusion Pyramid (Vulkan Pass + Conservative CPU Depth-Pyramid Mirror)
+            const bool hizGpuOk = (hiZOcclusionPass && hiZOcclusionPass->isInitialized() && hiZOcclusionPass->getMipLevels() >= 6u);
+            const int hw = 128, hh = 128;
+            std::vector<float> testDepth(static_cast<size_t>(hw * hh), 1.0f);
+            // Solid occluder wall covering center screen at depth 0.35
+            for (int y = 24; y < 104; ++y) {
+                for (int x = 24; x < 104; ++x) {
+                    testDepth[static_cast<size_t>(y * hw + x)] = 0.35f;
+                }
+            }
+            const auto cpuPyr = HiZOcclusionPass::BuildCpuPyramid(testDepth, hw, hh);
+            const glm::mat4 idVP(1.0f);
+            const bool behindCulled = HiZOcclusionPass::TestAABBOccluded(
+                glm::vec3(-0.2f, -0.2f, 0.65f), glm::vec3(0.2f, 0.2f, 0.85f), idVP, cpuPyr);
+            const bool frontVisible = !HiZOcclusionPass::TestAABBOccluded(
+                glm::vec3(-0.2f, -0.2f, 0.15f), glm::vec3(0.2f, 0.2f, 0.25f), idVP, cpuPyr);
+            const bool hizOk = (hizGpuOk && behindCulled && frontVisible);
+
+            // 3. C1 Catmull-Rom Spline Continuity & 3D Mesh Extrusion
+            std::vector<glm::vec3> spPts = {
+                glm::vec3(-4.0f,  0.0f, 0.0f),
+                glm::vec3(-1.5f,  2.5f, 0.0f),
+                glm::vec3( 2.0f, -1.5f, 0.0f),
+                glm::vec3( 5.0f,  1.5f, 0.0f)
+            };
+            float posJump = 999.0f, tanJump = 999.0f;
+            const bool c1Ok = SplineSystem::VerifyC1Continuity(spPts, posJump, tanJump);
+            const auto extMesh = SplineSystem::ExtrudeSplineMesh(spPts, false, 10, 2.4f, 0.18f, 0);
+            const bool splineOk = (c1Ok && extMesh.indices.size() >= 60u && extMesh.totalLengthMeters > 8.0f);
+
+            // 4. Deferred Decal SPIR-V Shaders + Instanced Foliage Scatter
+            const auto decVert = EmbeddedShaders::GetShader("Shaders/decal.vert.spv");
+            const auto decFrag = EmbeddedShaders::GetShader("Shaders/decal.frag.spv");
+            const auto foliage = SplineSystem::ScatterFoliageCluster(glm::vec3(0.0f), 6.0f, 24, 0.65f, 1.45f, 6101u);
+            const bool decalFoliageOk = (!decVert.empty() && !decFrag.empty() && foliage.size() == 24u);
+
+            const bool f61Pass = (lodOk && hizOk && splineOk && decalFoliageOk);
+            char f61Buf[380];
+            snprintf(f61Buf, sizeof(f61Buf),
+                "[TEST-UI] FIX-61 WORLD-LOD-HIZ %s: QEM(%u->%u/%u tris,NaN=%u,Deg=%u)=%s | HiZ(Mips=%u,Culled=%d,Vis=%d)=%s | Spline(C1pos=%.1e,tan=%.1e,L=%.1fm,Tris=%zu)=%s | DecalSPV=%zuB+Foliage=%zu",
+                f61Pass ? "PASS" : "FAIL",
+                inTris, lod1.outputTriangles, lod2.outputTriangles,
+                lod1.nanCount + lod2.nanCount, lod1.degenerateTriangles + lod2.degenerateTriangles,
+                lodOk ? "OK" : "FAIL",
+                hiZOcclusionPass ? hiZOcclusionPass->getMipLevels() : 0u,
+                behindCulled ? 1 : 0, frontVisible ? 1 : 0,
+                hizOk ? "OK" : "FAIL",
+                posJump, tanJump, extMesh.totalLengthMeters, extMesh.indices.size() / 3,
+                splineOk ? "OK" : "FAIL",
+                decVert.size() + decFrag.size(), foliage.size());
+            LOG_INFO(std::string(f61Buf));
         }
     }
 }
@@ -4699,11 +4779,23 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
     std::vector<std::vector<const GameObject*>> gbufBuckets(meshCount);
     std::vector<std::vector<const GameObject*>> shadBuckets(meshCount);
 
-    // 1. Bucket visible objects for GBuffer pass (O(N) linear time)
+    // 1. Bucket visible objects for GBuffer pass (O(N) linear time + [FIX-61] Auto QEM LOD Screen-Size Switching!)
     for (const GameObject* objPtr : visibleObjects) {
         if (!objPtr || !objPtr->visible) continue;
-        if (objPtr->meshID >= 0 && static_cast<size_t>(objPtr->meshID) < meshCount) {
-            gbufBuckets[objPtr->meshID].push_back(objPtr);
+        int drawMeshId = objPtr->meshID;
+        if (objPtr->lodInfo.generated) {
+            glm::vec3 center = (objPtr->aabbMin + objPtr->aabbMax) * 0.5f;
+            float radius = glm::length(objPtr->aabbMax - objPtr->aabbMin) * 0.5f;
+            float dist   = glm::length(mainCamera.position - center);
+            int lodLvl   = Cogent::Geometry::MeshSimplifier::SelectLODLevel(radius, dist, mainCamera.fovDegrees);
+            const_cast<GameObject*>(objPtr)->lodInfo.activeLevel = lodLvl;
+            int candId = objPtr->lodInfo.lodMeshId[lodLvl];
+            if (candId >= 0 && static_cast<size_t>(candId) < meshCount) {
+                drawMeshId = candId;
+            }
+        }
+        if (drawMeshId >= 0 && static_cast<size_t>(drawMeshId) < meshCount) {
+            gbufBuckets[drawMeshId].push_back(objPtr);
         }
     }
 
@@ -5102,6 +5194,89 @@ void CogentEngine::mainLoop() {
             if (editorUI.pendingCameraShakeTrauma > 0.001f) {
                 cameraBrain.addShakeTrauma(editorUI.pendingCameraShakeTrauma);
                 editorUI.pendingCameraShakeTrauma = 0.0f;
+            }
+            // [FIX-61] Process Inspector Deferred Actions: Auto QEM LODs, Spline Extrusion & Instanced Foliage Paint
+            if (editorUI.pendingGenerateLodActorIdx >= 0 &&
+                editorUI.pendingGenerateLodActorIdx < static_cast<int>(gameObjects.size())) {
+                auto& obj = gameObjects[editorUI.pendingGenerateLodActorIdx];
+                if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
+                    const auto& srcMesh = meshes[obj.meshID];
+                    auto chain = Cogent::Geometry::MeshSimplifier::GenerateLODChain(
+                        srcMesh.getVertices(), srcMesh.getIndices());
+                    if (chain.valid) {
+                        obj.lodInfo.generated    = true;
+                        obj.lodInfo.activeLevel  = 0;
+                        obj.lodInfo.lodMeshId[0] = obj.meshID;
+                        obj.lodInfo.lodTris[0]   = chain.levels[0].outputTriangles;
+                        for (int lv = 1; lv < 4; ++lv) {
+                            obj.lodInfo.lodTris[lv] = chain.levels[lv].outputTriangles;
+                            if (!chain.levels[lv].vertices.empty() && !chain.levels[lv].indices.empty()) {
+                                Model lodModel;
+                                lodModel.loadFromMesh(graphicsDevice, chain.levels[lv].vertices, chain.levels[lv].indices);
+                                int newId = static_cast<int>(meshes.size());
+                                meshes.push_back(std::move(lodModel));
+                                obj.lodInfo.lodMeshId[lv] = newId;
+                            } else {
+                                obj.lodInfo.lodMeshId[lv] = obj.meshID;
+                            }
+                        }
+                        editorUI.NotifyToast("Auto LODs Generated (QEM)",
+                            obj.name + ": " + std::to_string(obj.lodInfo.lodTris[0]) + " -> "
+                            + std::to_string(obj.lodInfo.lodTris[1]) + " -> "
+                            + std::to_string(obj.lodInfo.lodTris[2]) + " -> "
+                            + std::to_string(obj.lodInfo.lodTris[3]) + " tris", 0);
+                    }
+                }
+                editorUI.pendingGenerateLodActorIdx = -1;
+            }
+            if (editorUI.pendingRebuildSplineActorIdx >= 0 &&
+                editorUI.pendingRebuildSplineActorIdx < static_cast<int>(gameObjects.size())) {
+                auto& obj = gameObjects[editorUI.pendingRebuildSplineActorIdx];
+                if (obj.spline.enabled && obj.spline.controlPoints.size() >= 2) {
+                    auto out = Cogent::Geometry::SplineSystem::ExtrudeSplineMesh(
+                        obj.spline.controlPoints, obj.spline.closedLoop,
+                        obj.spline.samplesPerSegment, obj.spline.width, obj.spline.thickness, obj.spline.profileType);
+                    if (!out.vertices.empty() && !out.indices.empty()) {
+                        Model splineModel;
+                        splineModel.loadFromMesh(graphicsDevice, out.vertices, out.indices);
+                        int newId = static_cast<int>(meshes.size());
+                        meshes.push_back(std::move(splineModel));
+                        obj.meshID              = newId;
+                        obj.spline.cachedLength = out.totalLengthMeters;
+                        updateSceneHierarchyAndAABBs();
+                        editorUI.NotifyToast("Spline Mesh Rebuilt",
+                            obj.name + " (" + std::to_string(out.indices.size() / 3) + " tris, "
+                            + std::to_string(static_cast<int>(out.totalLengthMeters)) + "m)", 0);
+                    }
+                }
+                editorUI.pendingRebuildSplineActorIdx = -1;
+            }
+            if (editorUI.pendingPaintFoliagePatch) {
+                glm::vec3 center = mainCamera.position + mainCamera.front * 8.0f;
+                center.z = 0.0f;
+                static uint32_t foliageSeed = 6100u;
+                auto pts = Cogent::Geometry::SplineSystem::ScatterFoliageCluster(center, 6.0f, 24, 0.55f, 1.35f, ++foliageSeed);
+                for (size_t fi = 0; fi < pts.size(); ++fi) {
+                    spawnObject(MESH_CAPSULE, pts[fi].position + glm::vec3(0.0f, 0.0f, pts[fi].scale * 0.45f));
+                    auto& fol = gameObjects.back();
+                    fol.name              = "Foliage_" + std::to_string(fol.id);
+                    fol.color             = glm::vec4(0.16f, 0.48f + 0.08f * static_cast<float>(fi % 3), 0.14f, 1.0f);
+                    fol.roughness         = 0.78f;
+                    fol.metallic          = 0.0f;
+                    fol.physics.enabled   = false;
+                    fol.isFoliageInstance = true;
+                    fol.wind.enabled      = true;
+                    fol.wind.materialType = WindMaterialType::Grass;
+                    glm::mat4 m = glm::translate(glm::mat4(1.0f), pts[fi].position + glm::vec3(0.0f, 0.0f, pts[fi].scale * 0.45f));
+                    m = glm::rotate(m, glm::radians(pts[fi].yawDeg), glm::vec3(0.0f, 0.0f, 1.0f));
+                    m = glm::scale(m, glm::vec3(0.22f * pts[fi].scale, 0.22f * pts[fi].scale, 0.90f * pts[fi].scale));
+                    fol.model = m;
+                    fol.localModel = m;
+                    fol.prevModel = m;
+                }
+                updateSceneHierarchyAndAABBs();
+                editorUI.NotifyToast("Foliage Cluster Painted", "24 wind-animated instanced foliage blades spawned", 0);
+                editorUI.pendingPaintFoliagePatch = false;
             }
             if (currentState == AppState::EDITOR && (editorUI.isPlaying || anyEditPreviewCam)) {
                 lastVCamPose = cameraBrain.tick(deltaTime, gameObjects, physicsWorld.get());
@@ -6429,6 +6604,50 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = vcam.getPushConstant();
                 editorUI.NotifyToast("Virtual Camera Spawned", vcam.name + " (Physical Lens / Spring Arm / Priority Blend in Inspector)", 0);
+            } else if (meshID == SPAWN_DEFERRED_DECAL) {
+                // [FIX-61] Spawn Deferred Decal Projection Volume
+                spawnObject(MESH_CUBE, spPos + glm::vec3(0.0f, 0.0f, 0.05f));
+                auto& dec = gameObjects.back();
+                dec.name            = "Deferred Decal " + std::to_string(dec.id);
+                dec.decal.enabled   = true;
+                dec.decal.shapeType = 0;
+                dec.color           = glm::vec4(dec.decal.albedoColor, 1.0f);
+                dec.roughness       = dec.decal.roughness;
+                dec.castShadows     = false;
+                dec.physics.enabled = false;
+                glm::mat4 dm = glm::translate(glm::mat4(1.0f), spPos + glm::vec3(0.0f, 0.0f, 0.05f));
+                dm = glm::scale(dm, glm::vec3(2.0f, 2.0f, 0.12f));
+                dec.model = dm; dec.localModel = dm; dec.prevModel = dm;
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = dec.getPushConstant();
+                editorUI.NotifyToast("Deferred Decal Spawned", dec.name + " (Pattern/Opacity/Angle Fade in Inspector)", 0);
+            } else if (meshID == SPAWN_SPLINE_ACTOR) {
+                // [FIX-61] Spawn C1 Catmull-Rom Spline Path + Extruded 3D Road Mesh
+                spawnObject(MESH_EMPTY, spPos);
+                auto& spObj = gameObjects.back();
+                spObj.name            = "Spline Road " + std::to_string(spObj.id);
+                spObj.spline.enabled  = true;
+                spObj.color           = glm::vec4(0.28f, 0.30f, 0.34f, 1.0f);
+                spObj.roughness       = 0.82f;
+                spObj.physics.enabled = false;
+                auto ext = Cogent::Geometry::SplineSystem::ExtrudeSplineMesh(
+                    spObj.spline.controlPoints, spObj.spline.closedLoop,
+                    spObj.spline.samplesPerSegment, spObj.spline.width, spObj.spline.thickness, spObj.spline.profileType);
+                if (!ext.vertices.empty() && !ext.indices.empty()) {
+                    Model spModel;
+                    spModel.loadFromMesh(graphicsDevice, ext.vertices, ext.indices);
+                    spObj.meshID              = static_cast<int>(meshes.size());
+                    spObj.spline.cachedLength = ext.totalLengthMeters;
+                    meshes.push_back(std::move(spModel));
+                }
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = spObj.getPushConstant();
+                editorUI.NotifyToast("Spline Road Spawned", spObj.name + " (Edit Control Points & Profile in Inspector)", 0);
+            } else if (meshID == SPAWN_FOLIAGE_PATCH) {
+                // [FIX-61] Spawn 24-Instance Wind-Animated Foliage Patch
+                editorUI.pendingPaintFoliagePatch = true;
             } else {
                 spawnObject(meshID, spPos);
             }
@@ -6555,6 +6774,7 @@ void CogentEngine::cleanup() {
     ssao.reset();
     reflectionPass.reset();
     volumetricFogPass.reset();
+    hiZOcclusionPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
     vfxSystem.reset();
@@ -6868,6 +7088,9 @@ void CogentEngine::recreateSwapchain() {
     }
     if (reflectionPass) {
         reflectionPass->resize(swapchainExtent, gBuffer);
+    }
+    if (hiZOcclusionPass) {
+        hiZOcclusionPass->resize(swapchainExtent, gBuffer.getDepthImageView());
     }
     if (deferredLightingPass && hdrPipeline && lightCulling && ssao && screenSpaceShadows && shadowPass) {
         deferredLightingPass.reset();
@@ -7662,6 +7885,11 @@ void CogentEngine::buildRenderGraph() {
         {"HDR_Color", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT}
     };
     lightingPass.execute = [this](VkCommandBuffer cmd, uint32_t imageIndex) {
+        // [FIX-61] Build Conservative Max-Depth Hi-Z Occlusion Pyramid right after G-Buffer depth is finalized!
+        if (hiZOcclusionPass && hiZOcclusionPass->isInitialized()) {
+            hiZOcclusionPass->execute(cmd);
+        }
+
         // [FIX-60] Dispatch Froxel Volumetric Fog (Inject + Front-to-Back Integrate) BEFORE Deferred Lighting RenderPass!
         if (volumetricFogPass && volumetricFogPass->isInitialized()) {
             const float aspect = (swapchainExtent.height > 0)

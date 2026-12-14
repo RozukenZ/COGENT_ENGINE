@@ -48,6 +48,7 @@
 #include "../Renderer/HDRPipeline.hpp"
 #include "../Renderer/ModelPreviewPass.hpp"
 #include "../Renderer/VolumetricFogPass.hpp"
+#include "../Renderer/HiZOcclusionPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
 #include "../Resources/AssetRegistry.hpp"
@@ -57,6 +58,8 @@
 #include "../Physics/WaterSystem.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
+#include "../Geometry/MeshSimplifier.hpp"
+#include "../Geometry/SplineSystem.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
@@ -247,6 +250,7 @@ private:
     RayTracer rayTracer;
     std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> reflectionPass;
     std::unique_ptr<Cogent::Renderer::VolumetricFogPass> volumetricFogPass; // [FIX-60] 160x90x64 Froxel Volumetric Fog & Physical Sky
+    std::unique_ptr<Cogent::Renderer::HiZOcclusionPass>  hiZOcclusionPass;  // [FIX-61] Conservative Max-Depth Hi-Z Pyramid
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
     std::unique_ptr<ShadowPass> shadowPass;
     std::unique_ptr<ScreenSpaceShadows> screenSpaceShadows;

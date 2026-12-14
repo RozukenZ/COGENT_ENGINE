@@ -1,0 +1,48 @@
+#version 450
+
+// ============================================================================
+// [FIX-61] HI-Z DEPTH PYRAMID OCCLUSION CULLING — CONSERVATIVE MAX-DEPTH BUILD
+// Builds mip-chain of farthest (maximum) depth in [0, 1] standard Z-buffer
+// so any object whose min-Z > sampled Hi-Z max-Z is 100% occluded!
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D srcDepth;
+layout(set = 0, binding = 1, r32f) writeonly uniform image2D dstMip;
+
+layout(push_constant) uniform HiZPush {
+    ivec2 srcSize;
+    ivec2 dstSize;
+} pc;
+
+void main() {
+    ivec2 dstCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (dstCoord.x >= pc.dstSize.x || dstCoord.y >= pc.dstSize.y) return;
+
+    ivec2 baseSrc = dstCoord * 2;
+    ivec2 maxSrc  = max(pc.srcSize - ivec2(1), ivec2(0));
+
+    float d00 = texelFetch(srcDepth, clamp(baseSrc + ivec2(0, 0), ivec2(0), maxSrc), 0).r;
+    float d10 = texelFetch(srcDepth, clamp(baseSrc + ivec2(1, 0), ivec2(0), maxSrc), 0).r;
+    float d01 = texelFetch(srcDepth, clamp(baseSrc + ivec2(0, 1), ivec2(0), maxSrc), 0).r;
+    float d11 = texelFetch(srcDepth, clamp(baseSrc + ivec2(1, 1), ivec2(0), maxSrc), 0).r;
+
+    float maxD = max(max(d00, d10), max(d01, d11));
+
+    // Conservative extra column/row sample when source dimension is odd (prevents false culling!)
+    bool oddX = (pc.srcSize.x & 1) != 0 && (dstCoord.x == pc.dstSize.x - 1);
+    bool oddY = (pc.srcSize.y & 1) != 0 && (dstCoord.y == pc.dstSize.y - 1);
+    if (oddX) {
+        maxD = max(maxD, texelFetch(srcDepth, clamp(baseSrc + ivec2(2, 0), ivec2(0), maxSrc), 0).r);
+        maxD = max(maxD, texelFetch(srcDepth, clamp(baseSrc + ivec2(2, 1), ivec2(0), maxSrc), 0).r);
+    }
+    if (oddY) {
+        maxD = max(maxD, texelFetch(srcDepth, clamp(baseSrc + ivec2(0, 2), ivec2(0), maxSrc), 0).r);
+        maxD = max(maxD, texelFetch(srcDepth, clamp(baseSrc + ivec2(1, 2), ivec2(0), maxSrc), 0).r);
+    }
+    if (oddX && oddY) {
+        maxD = max(maxD, texelFetch(srcDepth, clamp(baseSrc + ivec2(2, 2), ivec2(0), maxSrc), 0).r);
+    }
+
+    imageStore(dstMip, dstCoord, vec4(maxD, 0.0, 0.0, 1.0));
+}

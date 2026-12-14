@@ -342,7 +342,11 @@ enum EditorSpawnPresetID : int {
     // [FIX-55] Post-Process Volume Actor Spawn ID
     SPAWN_POST_PROCESS_VOL  = -116,
     // [FIX-59] Cinemachine Virtual Camera Spawn ID
-    SPAWN_VIRTUAL_CAMERA    = -117
+    SPAWN_VIRTUAL_CAMERA    = -117,
+    // [FIX-61] World Building Spawn IDs (Deferred Decal, Spline Path, Instanced Foliage Cluster)
+    SPAWN_DEFERRED_DECAL    = -118,
+    SPAWN_SPLINE_ACTOR      = -119,
+    SPAWN_FOLIAGE_PATCH     = -120
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -423,6 +427,40 @@ struct ForceFieldComponent {
     glm::vec3      direction     = glm::vec3(0.0f, 0.0f, 1.0f);
     bool           oneShotPulse  = false; // Fires once as instantaneous radial impulse on Play start
     bool           pulseFired    = false;
+};
+
+// [FIX-61] World Building Components: Deferred Decal, Spline Mesh, Auto QEM LOD & Foliage
+struct DeferredDecalComponent {
+    bool      enabled      = false;
+    int       shapeType    = 0;     // 0=BulletHole/Crater, 1=Cracks, 2=Mud/Scorch, 3=WarningStripe
+    glm::vec3 albedoColor  = glm::vec3(0.18f, 0.16f, 0.15f);
+    float     opacity      = 0.90f;
+    float     roughness    = 0.72f;
+    float     fadeAngleCos = 0.25f;
+    int       sortOrder    = 0;
+};
+
+struct SplineComponent {
+    bool                   enabled           = false;
+    bool                   closedLoop        = false;
+    int                    samplesPerSegment = 10;
+    int                    profileType       = 0;    // 0=Road Ribbon, 1=Tube/Cable, 2=Raised Rail
+    float                  width             = 2.4f;
+    float                  thickness         = 0.18f;
+    float                  cachedLength      = 0.0f;
+    std::vector<glm::vec3> controlPoints     = {
+        glm::vec3(-4.0f,  0.0f, 0.05f),
+        glm::vec3(-1.5f,  2.5f, 0.05f),
+        glm::vec3( 2.0f, -1.5f, 0.05f),
+        glm::vec3( 5.0f,  1.5f, 0.05f)
+    };
+};
+
+struct MeshLODInfo {
+    bool     generated    = false;
+    int      activeLevel  = 0;
+    uint32_t lodTris[4]   = { 0, 0, 0, 0 }; // LOD0 (100%), LOD1 (50%), LOD2 (25%), LOD3 (10%)
+    int      lodMeshId[4] = { -1, -1, -1, -1 };
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1174,6 +1212,12 @@ struct GameObject {
 
     // [FIX-59] Cinemachine Virtual Camera & Physical Camera Component
     Cogent::Core::VirtualCameraComponent virtualCamera{};
+
+    // [FIX-61] World Building: Deferred Decal, Spline Mesh, QEM Auto LOD & Foliage Tag
+    DeferredDecalComponent               decal{};
+    SplineComponent                      spline{};
+    MeshLODInfo                          lodInfo{};
+    bool                                 isFoliageInstance = false;
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

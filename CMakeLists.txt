@@ -65,6 +65,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ModelPreviewPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VolumetricFogPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VolumetricFogPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
@@ -192,6 +194,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MeshSimplifier.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MeshSimplifier.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SplineSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SplineSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp

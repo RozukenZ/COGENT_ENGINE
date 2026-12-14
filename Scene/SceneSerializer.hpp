@@ -283,6 +283,23 @@ public:
                     << vc.sensorHeightMm << " " << vc.apertureFStop << " " << vc.focusDistance << " "
                     << (vc.autoFocusLookAt ? 1 : 0) << " " << vc.manualFovDeg << "\n";
             }
+            // [FIX-61] Deferred Decal & Spline Path Serialization
+            if (obj.decal.enabled) {
+                const auto& d = obj.decal;
+                out << "DECAL " << d.shapeType << " "
+                    << d.albedoColor.r << " " << d.albedoColor.g << " " << d.albedoColor.b << " "
+                    << d.opacity << " " << d.roughness << " " << d.fadeAngleCos << " " << d.sortOrder << "\n";
+            }
+            if (obj.spline.enabled) {
+                const auto& sp = obj.spline;
+                out << "SPLINE " << (sp.closedLoop ? 1 : 0) << " " << sp.samplesPerSegment << " "
+                    << sp.profileType << " " << sp.width << " " << sp.thickness << " "
+                    << sp.controlPoints.size();
+                for (const auto& pt : sp.controlPoints) {
+                    out << " " << pt.x << " " << pt.y << " " << pt.z;
+                }
+                out << "\n";
+            }
         }
 
         out.close();
@@ -596,6 +613,23 @@ public:
                 vc.enableSpringArm   = (armOn != 0);
                 vc.usePhysicalCamera = (physOn != 0);
                 vc.autoFocusLookAt   = (autoFoc != 0);
+            } else if (tag == "DECAL" && hasCurrent) {
+                auto& d = current.decal;
+                ss >> d.shapeType >> d.albedoColor.r >> d.albedoColor.g >> d.albedoColor.b
+                   >> d.opacity >> d.roughness >> d.fadeAngleCos >> d.sortOrder;
+                d.enabled = true;
+            } else if (tag == "SPLINE" && hasCurrent) {
+                int closed = 0;
+                size_t ptCount = 0;
+                auto& sp = current.spline;
+                ss >> closed >> sp.samplesPerSegment >> sp.profileType >> sp.width >> sp.thickness >> ptCount;
+                sp.enabled    = true;
+                sp.closedLoop = (closed != 0);
+                sp.controlPoints.clear();
+                for (size_t k = 0; k < ptCount && k < 256; ++k) {
+                    glm::vec3 pt(0.0f);
+                    if (ss >> pt.x >> pt.y >> pt.z) sp.controlPoints.push_back(pt);
+                }
             }
         }
         if (hasCurrent) loaded.push_back(current);
