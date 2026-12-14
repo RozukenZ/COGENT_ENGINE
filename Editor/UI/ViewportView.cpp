@@ -570,6 +570,34 @@ void EditorUI::RenderViewportPanel(
         }
     }
 
+    // 5B. [FIX-59] Edit-Mode Virtual Camera PiP Telemetry & 1-Click Live Preview Card (bottom-right)
+    if (!isPlaying && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+        gameObjects[selectedIndex].virtualCamera.enabled && imgSize.x > 360.0f && imgSize.y > 220.0f) {
+        auto& vcObj = gameObjects[selectedIndex];
+        auto& vc    = vcObj.virtualCamera;
+        const float pipW = 246.0f;
+        const float pipH = 92.0f;
+        ImVec2 pipPos(viewportOrigin.x + imgSize.x - pipW - 14.0f, viewportOrigin.y + imgSize.y - pipH - 14.0f);
+        ImGui::SetCursorScreenPos(pipPos);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.09f, 0.11f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_Border, vc.previewInEdit ? C::GoldPrimary : C::BorderDefault);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
+        if (ImGui::BeginChild("##VCamPiPOverlay", ImVec2(pipW, pipH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) overFloatingOverlay = true;
+            ImGui::TextColored(C::GoldPrimary, "VCAM PREVIEW  |  Prio %d", vc.priority);
+            ImGui::TextColored(C::TextSecondary, "%.0fmm  f/%.1f  |  FOV %.1f deg",
+                vc.focalLengthMm, vc.apertureFStop, vc.computeVerticalFovDeg());
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            if (Cogent::UI::OutlineButton(vc.previewInEdit ? "Exit Live Preview" : "Preview Through Camera", ImVec2(-FLT_MIN, 24.0f), vc.previewInEdit)) {
+                vc.previewInEdit = !vc.previewInEdit;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
+
     // 6. Right-Click Viewport Spawn Context Menu
     if (showCursor && !overFloatingOverlay && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
         ImGui::IsWindowHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.0f)) {
@@ -598,6 +626,10 @@ void EditorUI::RenderViewportPanel(
             if (ImGui::BeginMenu("Environment")) {
                 if (ImGui::MenuItem("Water Volume (Buoyancy + RT)"))    { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME);     sceneDirty = true; }
                 if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(gameObjects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Camera")) {
+                if (ImGui::MenuItem("Virtual Camera (Cinemachine)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {

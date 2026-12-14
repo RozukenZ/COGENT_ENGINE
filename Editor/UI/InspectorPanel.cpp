@@ -1813,6 +1813,79 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 sceneDirty = true;
             }
         }
+
+        // --- 16. [FIX-59] CINEMACHINE VIRTUAL CAMERA & PHYSICAL CAMERA CARD ---
+        if (curObj.virtualCamera.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompVCam", Icons::Light, "Virtual Camera (Cinemachine)", &curObj.virtualCamera.enabled, nullptr, true)) {
+                auto& vc = curObj.virtualCamera;
+                if (Cogent::UI::BeginPropertyTable("##VCamTbl")) {
+                    Cogent::UI::PropertyRow("Priority");
+                    if (ImGui::DragInt("##VCPrio", &vc.priority, 1, -100, 1000)) sceneDirty = true;
+
+                    const char* bCurves[4] = { "Cut (Instant)", "Linear", "EaseInOut", "Cubic" };
+                    int bc = static_cast<int>(vc.blendCurve);
+                    Cogent::UI::PropertyRow("Blend Curve");
+                    if (ImGui::Combo("##VCCrv", &bc, bCurves, 4)) { vc.blendCurve = static_cast<Cogent::Core::CameraBlendCurve>(bc); sceneDirty = true; }
+                    if (vc.blendCurve != Cogent::Core::CameraBlendCurve::Cut) {
+                        Cogent::UI::PropertyRow("Blend Time");
+                        if (Cogent::UI::GoldSliderFloat("##VCBTm", &vc.blendDuration, 0.05f, 3.0f, "%.2f s")) sceneDirty = true;
+                    }
+
+                    Cogent::UI::PropertyRow("Follow ID");
+                    if (ImGui::DragInt("##VCFol", &vc.followActorId, 1, -1, 100000)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Look-At ID");
+                    if (ImGui::DragInt("##VCLok", &vc.lookAtActorId, 1, -1, 100000)) sceneDirty = true;
+                    if (vc.followActorId >= 0) {
+                        Cogent::UI::PropertyRow("Follow Offset");
+                        if (ImGui::DragFloat3("##VCFOff", glm::value_ptr(vc.followOffset), 0.05f)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Spring Smooth");
+                        if (Cogent::UI::GoldSliderFloat("##VCFSmt", &vc.followSmoothTime, 0.01f, 1.5f, "%.2f s")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Spring Arm");
+                        if (Cogent::UI::ToggleSwitch("##VCArm", &vc.enableSpringArm)) sceneDirty = true;
+                        if (vc.enableSpringArm) {
+                            Cogent::UI::PropertyRow("Arm Length");
+                            if (Cogent::UI::GoldSliderFloat("##VCArmL", &vc.springArmLength, 0.5f, 25.0f, "%.1f m")) sceneDirty = true;
+                            Cogent::UI::PropertyRow("Probe Radius");
+                            if (Cogent::UI::GoldSliderFloat("##VCArmR", &vc.armProbeRadius, 0.05f, 1.0f, "%.2f m")) sceneDirty = true;
+                        }
+                    }
+
+                    Cogent::UI::PropertyRow("Physical Lens");
+                    if (Cogent::UI::ToggleSwitch("##VCPhys", &vc.usePhysicalCamera)) sceneDirty = true;
+                    if (vc.usePhysicalCamera) {
+                        Cogent::UI::PropertyRow("Focal Length");
+                        if (Cogent::UI::GoldSliderFloat("##VCFoc", &vc.focalLengthMm, 12.0f, 200.0f, "%.0f mm")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Sensor H");
+                        if (Cogent::UI::GoldSliderFloat("##VCSns", &vc.sensorHeightMm, 8.0f, 50.0f, "%.1f mm")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Aperture");
+                        if (Cogent::UI::GoldSliderFloat("##VCApt", &vc.apertureFStop, 1.4f, 22.0f, "f/%.1f")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Auto Focus");
+                        if (Cogent::UI::ToggleSwitch("##VCAFoc", &vc.autoFocusLookAt)) sceneDirty = true;
+                        if (!vc.autoFocusLookAt) {
+                            Cogent::UI::PropertyRow("Focus Dist");
+                            if (Cogent::UI::GoldSliderFloat("##VCFDs", &vc.focusDistance, 0.5f, 100.0f, "%.1f m")) sceneDirty = true;
+                        }
+                        char fovBadge[48];
+                        snprintf(fovBadge, sizeof(fovBadge), "%.1f deg vFOV", vc.computeVerticalFovDeg());
+                        Cogent::UI::PropertyRow("Computed FOV");
+                        Cogent::UI::DrawBadge(fovBadge, C::GoldPrimary);
+                    } else {
+                        Cogent::UI::PropertyRow("Manual FOV");
+                        if (Cogent::UI::GoldSliderFloat("##VCFOV", &vc.manualFovDeg, 15.0f, 120.0f, "%.0f deg")) sceneDirty = true;
+                    }
+
+                    Cogent::UI::PropertyRow("Edit Preview");
+                    if (Cogent::UI::ToggleSwitch("##VCPrev", &vc.previewInEdit)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                if (Cogent::UI::OutlineButton("Test Camera Shake (Trauma Impulse)", ImVec2(-FLT_MIN, 22.0f), false)) {
+                    pendingCameraShakeTrauma = 0.85f;
+                    PushToast("Camera Shake Fired", curObj.name + " (Perlin Trauma^2)", 0);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -1976,6 +2049,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Post-Process Volume (AAA Stack)")) {
                     curObj.postProcessVolume.enabled = true;
                     curObj.postProcessVolume.isGlobal = true;
+                }
+                if (compItem("Virtual Camera (Cinemachine)")) {
+                    curObj.virtualCamera.enabled = true;
+                    curObj.virtualCamera.priority = 10;
                 }
 
                 drawCat(Icons::Audio, "Audio");

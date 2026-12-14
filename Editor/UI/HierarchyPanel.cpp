@@ -112,6 +112,10 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(objects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Camera")) {
+                if (ImGui::MenuItem("Virtual Camera (Cinemachine)")) { PushUndoState(objects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
+                ImGui::EndMenu();
+            }
             if (ImGui::BeginMenu("Effects")) {
                 if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(objects); onSpawn(SPAWN_VFX_EMITTER); sceneDirty = true; }
                 ImGui::EndMenu();

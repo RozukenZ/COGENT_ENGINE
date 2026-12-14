@@ -270,6 +270,19 @@ public:
                     << ff.upwardLift << " " << (ff.linearFalloff ? 1 : 0) << " " << (ff.oneShotPulse ? 1 : 0) << " "
                     << ff.direction.x << " " << ff.direction.y << " " << ff.direction.z << "\n";
             }
+            // [FIX-59] Cinemachine Virtual Camera & Physical Camera Serialization
+            if (obj.virtualCamera.enabled) {
+                const auto& vc = obj.virtualCamera;
+                out << "VIRTUAL_CAM " << vc.priority << " " << static_cast<int>(vc.blendCurve) << " " << vc.blendDuration << " "
+                    << vc.followActorId << " " << vc.lookAtActorId << " "
+                    << vc.followOffset.x << " " << vc.followOffset.y << " " << vc.followOffset.z << " "
+                    << vc.lookAtOffset.x << " " << vc.lookAtOffset.y << " " << vc.lookAtOffset.z << " "
+                    << vc.followSmoothTime << " " << (vc.enableSpringArm ? 1 : 0) << " "
+                    << vc.springArmLength << " " << vc.armProbeRadius << " "
+                    << (vc.usePhysicalCamera ? 1 : 0) << " " << vc.focalLengthMm << " "
+                    << vc.sensorHeightMm << " " << vc.apertureFStop << " " << vc.focusDistance << " "
+                    << (vc.autoFocusLookAt ? 1 : 0) << " " << vc.manualFovDeg << "\n";
+            }
         }
 
         out.close();
@@ -568,6 +581,21 @@ public:
                 ff.type          = static_cast<ForceFieldType>(std::clamp(ft, 0, 3));
                 ff.linearFalloff = (lin != 0);
                 ff.oneShotPulse  = (pulse != 0);
+            } else if (tag == "VIRTUAL_CAM" && hasCurrent) {
+                int bCurve = 2, armOn = 1, physOn = 1, autoFoc = 1;
+                auto& vc = current.virtualCamera;
+                ss >> vc.priority >> bCurve >> vc.blendDuration
+                   >> vc.followActorId >> vc.lookAtActorId
+                   >> vc.followOffset.x >> vc.followOffset.y >> vc.followOffset.z
+                   >> vc.lookAtOffset.x >> vc.lookAtOffset.y >> vc.lookAtOffset.z
+                   >> vc.followSmoothTime >> armOn >> vc.springArmLength >> vc.armProbeRadius
+                   >> physOn >> vc.focalLengthMm >> vc.sensorHeightMm >> vc.apertureFStop >> vc.focusDistance
+                   >> autoFoc >> vc.manualFovDeg;
+                vc.enabled           = true;
+                vc.blendCurve        = static_cast<Cogent::Core::CameraBlendCurve>(std::clamp(bCurve, 0, 3));
+                vc.enableSpringArm   = (armOn != 0);
+                vc.usePhysicalCamera = (physOn != 0);
+                vc.autoFocusLookAt   = (autoFoc != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

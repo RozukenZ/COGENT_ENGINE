@@ -52,6 +52,7 @@ enum class ProjectMode {
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp> // [FIX] Required for glm::value_ptr
 #include <glm/gtx/hash.hpp> // Automatically handles hash for vec2, vec3, etc.
+#include "VirtualCamera.hpp" // [FIX-59] Cinemachine Virtual Camera Suite & Physical Camera
 
 /* [OLD CODE - Phase 1..Fix-55 176-byte GPUInstanceData]
 struct alignas(16) GPUInstanceData {
@@ -339,7 +340,9 @@ enum EditorSpawnPresetID : int {
     SPAWN_UI_IMAGE          = -114,
     SPAWN_UI_PROGRESS       = -115,
     // [FIX-55] Post-Process Volume Actor Spawn ID
-    SPAWN_POST_PROCESS_VOL  = -116
+    SPAWN_POST_PROCESS_VOL  = -116,
+    // [FIX-59] Cinemachine Virtual Camera Spawn ID
+    SPAWN_VIRTUAL_CAMERA    = -117
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -1168,6 +1171,9 @@ struct GameObject {
     PhysicsJointComponent     physicsJoint{};
     RagdollComponent          ragdoll{};
     ForceFieldComponent       forceField{};
+
+    // [FIX-59] Cinemachine Virtual Camera & Physical Camera Component
+    Cogent::Core::VirtualCameraComponent virtualCamera{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

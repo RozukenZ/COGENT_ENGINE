@@ -218,6 +218,7 @@ public:
     Cogent::Editor::UI::SkeletonImportDock&    GetSkeletonImportDock()    { return skeletonImportDock; }
     Cogent::Editor::UI::AnimStateMachineScene& GetAnimStateMachineScene() { return animStateMachineScene; }
     Cogent::Editor::UI::AnimBehaviorSyncScene& GetAnimBehaviorSyncScene() { return animBehaviorSyncScene; }
+    float                                      pendingCameraShakeTrauma   = 0.0f; // [FIX-59] Inspector shake impulse trigger
     
 
 private:

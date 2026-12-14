@@ -70,6 +70,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Streaming/Streamer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp

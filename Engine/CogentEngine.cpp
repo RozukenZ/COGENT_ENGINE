@@ -1286,6 +1286,105 @@ void CogentEngine::initResources() {
                 serOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f56Buf));
         }
+
+        // [FIX-59] Targeted Self-Test: Cinemachine Virtual Camera Suite & Physical Camera
+        {
+            using namespace Cogent::Core;
+
+            // 1. Critically Damped Spring: 0 Overshoot & Framerate Independence (30Hz vs 120Hz < 1%!)
+            float x30 = 0.0f, v30 = 0.0f, max30 = 0.0f;
+            for (int i = 0; i < 15; ++i) { // 0.5s at 30 Hz
+                x30 = CameraBrain::CriticallyDampedSpring(x30, 10.0f, v30, 0.25f, 1.0f / 30.0f);
+                max30 = (std::max)(max30, x30);
+            }
+            float x120 = 0.0f, v120 = 0.0f, max120 = 0.0f;
+            for (int i = 0; i < 60; ++i) { // 0.5s at 120 Hz
+                x120 = CameraBrain::CriticallyDampedSpring(x120, 10.0f, v120, 0.25f, 1.0f / 120.0f);
+                max120 = (std::max)(max120, x120);
+            }
+            const float springFreqErrPct = std::abs(x30 - x120) / 10.0f * 100.0f;
+            const bool springOk = (max30 <= 10.001f && max120 <= 10.001f && x120 > 8.5f && springFreqErrPct < 1.0f);
+
+            // 2. Priority Blending (2 VCams -> 0.5s EaseInOut transition)
+            CameraBrain brain;
+            std::vector<GameObject> camScene;
+            GameObject camA{}, camB{};
+            camA.id = 8801; camA.visible = true;
+            camA.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -6.0f, 2.0f));
+            camA.virtualCamera.enabled = true; camA.virtualCamera.priority = 10;
+            camA.virtualCamera.blendCurve = CameraBlendCurve::EaseInOut; camA.virtualCamera.blendDuration = 0.50f;
+            camA.virtualCamera.focalLengthMm = 50.0f; camA.virtualCamera.sensorHeightMm = 24.0f;
+
+            camB.id = 8802; camB.visible = true;
+            camB.model = glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, -2.0f, 6.0f));
+            camB.virtualCamera.enabled = true; camB.virtualCamera.priority = 5;
+            camB.virtualCamera.blendCurve = CameraBlendCurve::EaseInOut; camB.virtualCamera.blendDuration = 0.50f;
+            camScene.push_back(camA);
+            camScene.push_back(camB);
+
+            auto p0 = brain.tick(0.016f, camScene, nullptr);
+            camScene[1].virtualCamera.priority = 20; // Elevate VCam B!
+            auto pMid = brain.tick(0.0f, camScene, nullptr);
+            for (int k = 0; k < 25; ++k) pMid = brain.tick(0.01f, camScene, nullptr); // 0.25s = exact midpoint!
+            auto pEnd = pMid;
+            for (int k = 0; k < 25; ++k) pEnd = brain.tick(0.01f, camScene, nullptr); // 0.50s = complete!
+            const bool blendOk = (p0.activeVCamId == 8801 &&
+                                  std::abs(pMid.blendAlpha - 0.5f) < 0.02f &&
+                                  std::abs(pMid.position.x - 2.0f) < 0.08f &&
+                                  std::abs(pEnd.position.x - 4.0f) < 0.02f);
+
+            // 3. Spring Arm Collision Retraction via Jolt SphereCast
+            bool armRetractOk = false;
+            float retractedArm = 5.0f;
+            if (physicsWorld && !meshes.empty()) {
+                std::vector<GameObject> armScene;
+                GameObject target{}, wall{}, followCam{};
+                target.id = 8810; target.meshID = MESH_EMPTY; target.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+                wall.id   = 8811; wall.meshID = MESH_CUBE;
+                wall.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -2.5f, 1.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(6.0f, 0.4f, 4.0f));
+                wall.physics.enabled = true; wall.physics.motionType = PhysicsMotionType::Static; wall.physics.shapeType = ColliderShapeType::Box;
+                followCam.id = 8812; followCam.visible = true;
+                followCam.virtualCamera.enabled = true;
+                followCam.virtualCamera.followActorId = 8810;
+                followCam.virtualCamera.followOffset = glm::vec3(0.0f, -5.0f, 0.0f);
+                followCam.virtualCamera.lookAtOffset = glm::vec3(0.0f);
+                followCam.virtualCamera.enableSpringArm = true;
+                followCam.virtualCamera.springArmLength = 5.0f;
+                followCam.virtualCamera.armProbeRadius  = 0.22f;
+                armScene.push_back(target); armScene.push_back(wall); armScene.push_back(followCam);
+
+                std::vector<Cogent::Physics::MeshLocalBounds> mb(meshes.size());
+                for (size_t m = 0; m < meshes.size(); ++m) { mb[m].min = meshes[m].getLocalAabbMin(); mb[m].max = meshes[m].getLocalAabbMax(); }
+                physicsWorld->beginSimulation(armScene, mb, editorUI.settings);
+                float armState = 5.0f;
+                auto armPose = CameraBrain::EvaluateSingleVCamPose(armScene[2], armScene, physicsWorld.get(), &armState, 0.0f);
+                retractedArm = armPose.currentArmLen;
+                armRetractOk = (retractedArm > 0.5f && retractedArm < 2.25f);
+                physicsWorld->endSimulation();
+            }
+
+            // 4. Physical Camera FOV & Trauma^2 Shake Decay
+            const float physFov50 = camA.virtualCamera.computeVerticalFovDeg();
+            const float expectedFov50 = 2.0f * std::atan(24.0f / 100.0f) * (180.0f / 3.14159265359f); // 26.991 deg
+            brain.addShakeTrauma(1.0f);
+            auto pShake = brain.tick(0.05f, camScene, nullptr);
+            for (int k = 0; k < 40; ++k) brain.tick(0.05f, camScene, nullptr);
+            const bool physShakeOk = (std::abs(physFov50 - expectedFov50) < 0.01f &&
+                                      std::isfinite(pShake.position.x) &&
+                                      brain.getTrauma() < 0.001f);
+
+            const bool f59Pass = (springOk && blendOk && armRetractOk && physShakeOk);
+            char f59Buf[340];
+            snprintf(f59Buf, sizeof(f59Buf),
+                "[TEST-UI] FIX-59 VCAM-CINEMACHINE %s: SpringDiff=%.3f%%(0-Overshoot) | Blend2VCam=%s | ArmRetract=%.2fm(<2.25m) | PhysFOV50=%.2fdeg | Shake=%s",
+                f59Pass ? "PASS" : "FAIL",
+                springFreqErrPct,
+                blendOk ? "OK" : "FAIL",
+                retractedArm,
+                physFov50,
+                physShakeOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f59Buf));
+        }
     }
 }
 
@@ -4955,6 +5054,30 @@ void CogentEngine::mainLoop() {
             hdrPipeline->setExposure(cfg.exposure);
             hdrPipeline->setBloomEnabled(cfg.enableBloom);
 
+            // [FIX-59] Tick Cinemachine CameraBrain in Play Mode (or when an actor enables previewInEdit!)
+            // Also sync Physical Camera (focalLengthMm, apertureFStop, focusDistance) directly into Fix-55 Bokeh DoF!
+            bool anyEditPreviewCam = false;
+            if (!editorUI.isPlaying) {
+                for (const auto& o : gameObjects) {
+                    if (o.visible && o.virtualCamera.enabled && o.virtualCamera.previewInEdit) {
+                        anyEditPreviewCam = true;
+                        break;
+                    }
+                }
+            }
+            if (editorUI.pendingCameraShakeTrauma > 0.001f) {
+                cameraBrain.addShakeTrauma(editorUI.pendingCameraShakeTrauma);
+                editorUI.pendingCameraShakeTrauma = 0.0f;
+            }
+            if (currentState == AppState::EDITOR && (editorUI.isPlaying || anyEditPreviewCam)) {
+                lastVCamPose = cameraBrain.tick(deltaTime, gameObjects, physicsWorld.get());
+                if (lastVCamPose.valid) {
+                    Cogent::Core::CameraBrain::ApplyToCamera(lastVCamPose, mainCamera);
+                }
+            } else {
+                lastVCamPose.valid = false;
+            }
+
             // [FIX-55] Evaluate & Smoothly Blend All Scene Post-Process Volumes (Global + Local Box) by Priority!
             Cogent::Renderer::PostProcessSettings blendedPP{};
             blendedPP.exposure = cfg.exposure;
@@ -4975,6 +5098,12 @@ void CogentEngine::mainLoop() {
                         blendedPP = Cogent::Renderer::PostProcessSettings::Lerp(blendedPP, vo.postProcessVolume.settings, w);
                     }
                 }
+            }
+            // [FIX-59] Sync Physical Camera Lens (Focal Length / Aperture / Focus Distance) into Post-Process Bokeh DoF!
+            if (lastVCamPose.valid) {
+                blendedPP.dofFocalLengthMm = lastVCamPose.focalLengthMm;
+                blendedPP.dofAperture      = lastVCamPose.apertureFStop;
+                blendedPP.dofFocusDistance = lastVCamPose.focusDistance;
             }
             hdrPipeline->updatePostProcessSettings(blendedPP, mainCamera.position, static_cast<float>(glfwGetTime()));
         }
@@ -5872,6 +6001,7 @@ void CogentEngine::mainLoop() {
             }
             // [FIX-48] Strict Edit-Mode Isolation: stop any Studio previews & reset all rigged actors to clean Bind Pose on Play Stop!
             editorUI.StopAllAnimationPreviews(gameObjects);
+            cameraBrain.reset();
             editorUI.lastPhysicsBodyCount    = 0;
             editorUI.lastPhysicsDynamicCount = 0;
             editorUI.lastPhysicsStepMs       = 0.0f;
@@ -6249,6 +6379,22 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = ppv.getPushConstant();
                 editorUI.NotifyToast("Post-Process Volume Spawned", ppv.name + " (ACES / AgX / Khronos / DoF / RCAS in Inspector)", 0);
+            } else if (meshID == SPAWN_VIRTUAL_CAMERA) {
+                // [FIX-59] Spawn Cinemachine Virtual Camera Actor (Physical Lens + Spring Arm + Smooth Blend!)
+                spawnObject(MESH_EMPTY, spPos + glm::vec3(0.0f, -4.5f, 1.8f));
+                auto& vcam = gameObjects.back();
+                vcam.name                           = "Virtual Camera " + std::to_string(vcam.id);
+                vcam.castShadows                    = false;
+                vcam.physics.enabled                = false;
+                vcam.virtualCamera.enabled          = true;
+                vcam.virtualCamera.priority         = 10;
+                vcam.virtualCamera.usePhysicalCamera = true;
+                vcam.virtualCamera.focalLengthMm    = 35.0f;
+                vcam.virtualCamera.apertureFStop    = 2.8f;
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = vcam.getPushConstant();
+                editorUI.NotifyToast("Virtual Camera Spawned", vcam.name + " (Physical Lens / Spring Arm / Priority Blend in Inspector)", 0);
             } else {
                 spawnObject(meshID, spPos);
             }

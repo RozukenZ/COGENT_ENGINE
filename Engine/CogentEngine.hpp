@@ -324,6 +324,8 @@ private:
     std::unique_ptr<Cogent::Physics::PhysicsWorld> physicsWorld;
     std::vector<GameObject> playModeSnapshot;
     bool physicsSimActive = false;
+    Cogent::Core::CameraBrain cameraBrain; // [FIX-59] Cinemachine Virtual Camera Brain & Physical Camera Driver
+    Cogent::Core::CameraPoseOutput lastVCamPose{};
 
     // [PHASE 5, 6, 7 & 8] Blueprint + Luau VM + Animation Controller + miniaudio 3D Spatial Audio
     Cogent::Scripting::BlueprintRuntime       blueprintRuntime;
