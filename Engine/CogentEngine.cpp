@@ -7,6 +7,7 @@
 #include "../Resources/BinaryAssetFormat.hpp"
 #include "../Core/HashedString.hpp"
 #include "../Core/VirtualFileSystem.hpp"
+#include "../Core/Diagnostics/GpuBreadcrumbs.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Animation/AnimatorController.hpp"
 #include "../Animation/IKSolver.hpp"
@@ -441,6 +442,23 @@ void CogentEngine::initResources() {
     cvarSystem.registerCommand("vfs.mounts", "Print active Virtual File System (vfs://) priority mounts",
         [](const std::vector<std::string>&) -> std::string {
             return Cogent::Core::VirtualFileSystem::Get().formatMountsReport();
+        });
+    // [FIX-67] RenderGraph Transient Memory Aliasing Toggle & VRAM/Breadcrumbs Inspector
+    cvarSystem.registerBool("r.rg_aliasing", RenderGraph::AliasingEnabled(),
+        "Toggle Frostbite-style RenderGraph Transient Memory Aliasing (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            bool prev = RenderGraph::AliasingEnabled();
+            RenderGraph::AliasingEnabled() = e.boolVal;
+            if (prev != e.boolVal && renderGraph && graphicsDevice.getDevice() != VK_NULL_HANDLE) {
+                vkDeviceWaitIdle(graphicsDevice.getDevice());
+                buildRenderGraph();
+            }
+        });
+    cvarSystem.registerCommand("stat.vram", "Print RenderGraph Transient VRAM Aliasing stats & recent GPU Breadcrumbs",
+        [this](const std::vector<std::string>&) -> std::string {
+            if (renderGraph) return renderGraph->formatVramReport();
+            return std::string("RenderGraph VRAM [r.rg_aliasing=") + (RenderGraph::AliasingEnabled() ? "1" : "0") +
+                   "]: (pending first build)\n" + Cogent::Diagnostics::GpuBreadcrumbs::Get().formatReport(8u);
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2112,6 +2130,103 @@ void CogentEngine::initResources() {
                 seenHashes.size(), static_cast<unsigned long long>(collAfter - collBefore), fnameOk ? "OK" : "FAIL",
                 travBlocked ? 1 : 0, cvarVfsOk ? 1 : 0, vfsOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f66Buf));
+        }
+
+        // [FIX-67] Targeted Self-Test: RenderGraph Transient Memory Aliasing (6 Sequential RTs) & 64 GPU Crash Breadcrumbs
+        {
+            const bool savedAliasToggle = RenderGraph::AliasingEnabled();
+
+            // 1. Real Vulkan RenderGraph with 6 sequential transient render targets sharing 1 aliased VkDeviceMemory pool
+            RenderGraph::AliasingEnabled() = true;
+            RenderGraph rgAlias(graphicsDevice);
+            const VkExtent3D rtExt{ 256u, 256u, 1u };
+            const VkImageUsageFlags rtUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            for (int r = 0; r < 6; ++r) {
+                rgAlias.createTransientImage("TransientRT_" + std::to_string(r), VK_FORMAT_R16G16B16A16_SFLOAT, rtExt, rtUsage);
+            }
+            for (int p = 0; p < 6; ++p) {
+                RenderPassNode node{};
+                node.name = "SimPass_" + std::to_string(p);
+                if (p > 0) {
+                    node.inputs.push_back({ "TransientRT_" + std::to_string(p - 1),
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT });
+                }
+                node.outputs.push_back({ "TransientRT_" + std::to_string(p),
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT });
+                rgAlias.addPass(std::move(node));
+            }
+            rgAlias.compile();
+            const auto repOn = rgAlias.getAliasingReport();
+            bool allViewsValid = true;
+            for (int r = 0; r < 6; ++r) {
+                if (rgAlias.getImageView("TransientRT_" + std::to_string(r)) == VK_NULL_HANDLE) allViewsValid = false;
+            }
+            rgAlias.cleanup();
+
+            // Verify aliasing OFF produces 0 saved bytes while aliasing ON saves >= 30% with 0 overlaps & 100% alignment!
+            std::vector<TransientAliasingInput> simIn;
+            for (int r = 0; r < 6; ++r) {
+                simIn.push_back({ "SimRT_" + std::to_string(r), 512u * 1024u, 4096u, r, std::min(5, r + 1) });
+            }
+            auto repOff = RenderGraph::SolveTransientAliasing(simIn, false);
+            const bool aliasOk = allViewsValid &&
+                                 (repOn.transientCount == 6u) &&
+                                 (repOn.savedPercent >= 30.0f) &&
+                                 repOn.overlapFreeVerified &&
+                                 repOn.alignmentVerified &&
+                                 (repOff.savedBytes == 0ULL);
+
+            // 2. 64 GPU Breadcrumb Markers Ring-Buffer + Wrap-Around + DeviceLost Dump File Test
+            Cogent::Diagnostics::GpuBreadcrumbs testCrumbs;
+            testCrumbs.beginFrame(42u);
+            for (uint32_t i = 0; i < 64u; ++i) {
+                char pnm[32];
+                snprintf(pnm, sizeof(pnm), "Pass_%02u", i);
+                testCrumbs.push(Cogent::Diagnostics::BreadcrumbPhase::PassBegin, pnm, i);
+            }
+            auto rec64 = testCrumbs.readRecent(64u);
+            bool ring64Ok = (rec64.size() == 64u && rec64.front().sequenceId == 1u && rec64.back().sequenceId == 64u &&
+                             std::string(rec64.back().passName) == "Pass_63");
+            // Push 8 extra to test ring wrap without overflow
+            for (uint32_t i = 64u; i < 72u; ++i) {
+                char pnm[32];
+                snprintf(pnm, sizeof(pnm), "Wrap_%02u", i);
+                testCrumbs.push(Cogent::Diagnostics::BreadcrumbPhase::PassEnd, pnm, i);
+            }
+            auto recWrap = testCrumbs.readRecent(64u);
+            bool wrapOk = (recWrap.size() == 64u && recWrap.front().sequenceId == 9u && recWrap.back().sequenceId == 72u);
+
+            const std::string dumpProbe = (Cogent::Core::RuntimePaths::Get().GetTempDir() / "test_fix67_breadcrumbs.txt").string();
+            bool dumpOk = testCrumbs.writeDeviceLostDump(dumpProbe, "TEST_SIMULATED_DEVICE_LOST");
+            if (dumpOk) {
+                std::ifstream df(dumpProbe);
+                std::string dTxt((std::istreambuf_iterator<char>(df)), std::istreambuf_iterator<char>());
+                dumpOk = (dTxt.find("Wrap_71") != std::string::npos && dTxt.find("TEST_SIMULATED_DEVICE_LOST") != std::string::npos);
+                std::error_code rmEc;
+                std::filesystem::remove(dumpProbe, rmEc);
+            }
+
+            // 3. Verify `r.rg_aliasing` toggle & `stat.vram` CVar command
+            cvarSystem.executeCommand("r.rg_aliasing 0");
+            bool cvarOff = !RenderGraph::AliasingEnabled();
+            cvarSystem.executeCommand("r.rg_aliasing 1");
+            bool cvarOn  = RenderGraph::AliasingEnabled();
+            auto statVramRes = cvarSystem.executeCommand("stat.vram");
+            bool statVramOk  = statVramRes.ok && (statVramRes.output.find("RenderGraph VRAM") != std::string::npos);
+            RenderGraph::AliasingEnabled() = savedAliasToggle;
+
+            const bool f67Pass = (aliasOk && ring64Ok && wrapOk && dumpOk && cvarOff && cvarOn && statVramOk);
+            char f67Buf[400];
+            snprintf(f67Buf, sizeof(f67Buf),
+                "[TEST-UI] FIX-67 RG-ALIASING-BREADCRUMBS %s: Alias(6RT,Saved=%.1f%%,Pool=%.2f/%.2fMB,0Overlap=%d,Align=%d)=%s | Crumbs(64=%d,Wrap=%d,Dump=%d)=%s | StatVRAM=%s",
+                f67Pass ? "PASS" : "FAIL",
+                repOn.savedPercent,
+                repOn.aliasedPoolBytes / (1024.0 * 1024.0),
+                repOn.unaliasedBytes / (1024.0 * 1024.0),
+                repOn.overlapFreeVerified ? 1 : 0, repOn.alignmentVerified ? 1 : 0, aliasOk ? "OK" : "FAIL",
+                ring64Ok ? 1 : 0, wrapOk ? 1 : 0, dumpOk ? 1 : 0, (ring64Ok && wrapOk && dumpOk) ? "OK" : "FAIL",
+                (cvarOff && cvarOn && statVramOk) ? "OK" : "FAIL");
+            LOG_INFO(std::string(f67Buf));
         }
     }
 }
@@ -8415,7 +8530,17 @@ void CogentEngine::drawFrame() {
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = signalSemaphores;
 
-    if (vkQueueSubmit(graphicsDevice.getGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrame]) != VK_SUCCESS) {
+    Cogent::Diagnostics::GpuBreadcrumbs::Get().push(
+        Cogent::Diagnostics::BreadcrumbPhase::QueueSubmit, "vkQueueSubmit", currentFrame);
+    VkResult submitRes = vkQueueSubmit(graphicsDevice.getGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrame]);
+    if (submitRes != VK_SUCCESS) {
+        if (submitRes == VK_ERROR_DEVICE_LOST) {
+            auto dumpPath = (Cogent::Core::RuntimePaths::Get().GetDumpDir() / "gpu_device_lost_breadcrumbs.txt").string();
+            Cogent::Diagnostics::GpuBreadcrumbs::Get().push(
+                Cogent::Diagnostics::BreadcrumbPhase::DeviceLost, "vkQueueSubmit", currentFrame, "VK_ERROR_DEVICE_LOST");
+            Cogent::Diagnostics::GpuBreadcrumbs::Get().writeDeviceLostDump(dumpPath, "vkQueueSubmit returned VK_ERROR_DEVICE_LOST");
+            LOG_ERROR("GPU VK_ERROR_DEVICE_LOST on vkQueueSubmit! Breadcrumbs dumped to: " + dumpPath);
+        }
         throw std::runtime_error("Failed to submit draw command buffer!");
     }
 
@@ -8429,12 +8554,21 @@ void CogentEngine::drawFrame() {
     presentInfo.pSwapchains = swapchains;
     presentInfo.pImageIndices = &imageIndex;
 
+    Cogent::Diagnostics::GpuBreadcrumbs::Get().push(
+        Cogent::Diagnostics::BreadcrumbPhase::Present, "vkQueuePresentKHR", imageIndex);
     result = vkQueuePresentKHR(graphicsDevice.getPresentQueue(), &presentInfo);
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || framebufferResized) {
         framebufferResized = false;
         recreateSwapchain();
     } else if (result != VK_SUCCESS) {
+        if (result == VK_ERROR_DEVICE_LOST) {
+            auto dumpPath = (Cogent::Core::RuntimePaths::Get().GetDumpDir() / "gpu_device_lost_breadcrumbs.txt").string();
+            Cogent::Diagnostics::GpuBreadcrumbs::Get().push(
+                Cogent::Diagnostics::BreadcrumbPhase::DeviceLost, "vkQueuePresentKHR", imageIndex, "VK_ERROR_DEVICE_LOST");
+            Cogent::Diagnostics::GpuBreadcrumbs::Get().writeDeviceLostDump(dumpPath, "vkQueuePresentKHR returned VK_ERROR_DEVICE_LOST");
+            LOG_ERROR("GPU VK_ERROR_DEVICE_LOST on vkQueuePresentKHR! Breadcrumbs dumped to: " + dumpPath);
+        }
         throw std::runtime_error("Failed to present swapchain image!");
     }
 
