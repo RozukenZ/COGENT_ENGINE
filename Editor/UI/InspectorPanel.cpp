@@ -2154,6 +2154,14 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     Cogent::UI::PropertyRow("ReSTIR Intensity");
                     Cogent::UI::GoldSliderFloat("##RestirI", &settings.restirDiIntensity, 0.0f, 3.0f, "%.2f");
                 }
+                Cogent::UI::PropertyRow("SVO / SDFGI + DFAO");
+                Cogent::UI::ToggleSwitch("##SdfgiT", &settings.enableSDFGI);
+                if (settings.enableSDFGI) {
+                    Cogent::UI::PropertyRow("SDFGI Intensity");
+                    Cogent::UI::GoldSliderFloat("##SdfgiI", &settings.sdfgiIntensity, 0.0f, 3.0f, "%.2f");
+                    Cogent::UI::PropertyRow("DFAO Strength");
+                    Cogent::UI::GoldSliderFloat("##SdfgiAO", &settings.sdfgiDfaoStrength, 0.0f, 1.0f, "%.2f");
+                }
                 Cogent::UI::EndPropertyTable();
             }
             ImGui::Dummy(ImVec2(0.0f, 4.0f));

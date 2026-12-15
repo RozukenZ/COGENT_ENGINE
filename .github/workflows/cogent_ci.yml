@@ -30,6 +30,7 @@ jobs:
             glslangValidator -V Shaders/radiance_cascades.comp -o Shaders/radiance_cascades.comp.spv
             glslangValidator -V Shaders/restir_di.comp -o Shaders/restir_di.comp.spv
             glslangValidator -V Shaders/pathtrace.comp -o Shaders/pathtrace.comp.spv
+            glslangValidator -V Shaders/sdfgi_cone.comp -o Shaders/sdfgi_cone.comp.spv
             glslangValidator -V Shaders/lighting.frag -o Shaders/lighting.frag.spv
           }
           python embed_shaders.py

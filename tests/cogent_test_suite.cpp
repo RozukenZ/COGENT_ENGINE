@@ -48,6 +48,7 @@
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
 #include "../Renderer/RadianceCascadesPass.hpp"
 #include "../Renderer/ReSTIRPass.hpp"
+#include "../Renderer/SDFGIPass.hpp"
 #include "../Renderer/Graph/RenderGraph.hpp"
 #include "../Renderer/ShaderStyleConfig.hpp"
 #include "../AI/GOAPPlanner.hpp"
@@ -671,6 +672,25 @@ void RunUnitSuite() {
         detail = buf;
         return b.passed;
     });
+
+    // U20: SVO & 3D SDF Cone Tracing Formulas (Crassin et al. 2011 D(t), mip(t), sdBox) (Fix-73)
+    RunTest("UNIT", "U20", "SVO_SDFGI_ConeMath_And_SdBox", [](std::string& detail) {
+        using namespace Cogent::Renderer::SDFGIMath;
+        float dSurf   = SdBox({1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+        float dInside = SdBox({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+        float dOut    = SdBox({2.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+        bool sdfOk = (std::abs(dSurf) < 1e-5f) && (std::abs(dInside + 1.0f) < 1e-5f) && (std::abs(dOut - 1.5f) < 1e-5f);
+
+        // Crassin et al.: D(t) = 2*t*tan(theta/2); for theta=90 deg (tan=1), t=1m => D=2m; vox=0.25m => mip = log2(8) = 3.0!
+        float D = ConeDiameter(1.0f, 1.0f);
+        float mip = SelectVoxelMip(D, 0.25f, 6.0f);
+        bool coneOk = (std::abs(D - 2.0f) < 1e-5f) && (std::abs(mip - 3.0f) < 1e-5f);
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "SdBox(Surf=%.2f,In=%.2f,Out=%.2f), D(1)=%.2f, Mip=%.2f", dSurf, dInside, dOut, D, mip);
+        detail = buf;
+        return sdfOk && coneOk;
+    });
 }
 
 // ============================================================================
@@ -865,7 +885,7 @@ void RunFeatureSuite() {
             "gbuffer.vert.spv", "gbuffer.frag.spv",
             "lighting.frag.spv", "tonemap.frag.spv",
             "rt_reflect.comp.spv", "rt_denoise.comp.spv", "rt_svgf_atrous.comp.spv",
-            "radiance_cascades.comp.spv", "restir_di.comp.spv", "pathtrace.comp.spv",
+            "radiance_cascades.comp.spv", "restir_di.comp.spv", "pathtrace.comp.spv", "sdfgi_cone.comp.spv",
             "volumetric_inject.comp.spv", "volumetric_integrate.comp.spv",
             "hiz_build.comp.spv", "light_culling.comp.spv",
             "sprite2d.vert.spv", "sprite2d.frag.spv",
@@ -1001,6 +1021,18 @@ void RunFeatureSuite() {
             b.cornellRedBleed, b.cornellGreenBleed, b.furnaceMean, b.zeroNaN ? 1 : 0);
         detail = buf;
         return b.passed && (b.cornellRedBleed > 0.05f) && (b.cornellGreenBleed > 0.05f);
+    });
+
+    // F11: 64^3 Sparse Voxel Octree + 7-Mip SDFGI & DFAO Corner-vs-OpenSpace Feature Test (Fix-73)
+    RunTest("FEATURE", "F11", "SVO_64Cube_SDFGI_DFAO", [](std::string& detail) {
+        using namespace Cogent::Renderer::SDFGIMath;
+        auto b = Run64CubeBenchmark();
+        char buf[180];
+        snprintf(buf, sizeof(buf), "64^3 SVO=%u (%.1f%% sparse), SdfErr=%.3f<=%.2f, DFAO(Corner=%.2f/Open=%.2f), RedGI=%.2f",
+            b.svoNodeCount, b.svoSparsityPct, b.maxSurfaceSdfErr, b.voxelSize,
+            b.cornerDFAO, b.openSpaceDFAO, b.indirectRedGI);
+        detail = buf;
+        return b.passed;
     });
 }
 

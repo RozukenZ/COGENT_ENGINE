@@ -1,0 +1,231 @@
+#version 450
+
+// [FIX-73] Sparse Voxel Octree (SVO) & 3D SDF Global Illumination + DFAO (Toggleable)
+// Reference: Crassin et al. (2011), "Interactive Indirect Illumination Using Voxel Cone Tracing"
+//
+// Cone Tracing along direction d with aperture theta:
+//   D(t) = 2 * t * tan(theta / 2)
+//   mip  = log2(D(t) / voxelSize)
+//   Front-to-back: c += (1 - a) * c_s; a += (1 - a) * a_s
+//
+// 3 Compute Stages (selected by pc.dimsAndStage.w):
+//   Stage 0: Voxelize scene boxes into 64^3 Mip-0 Radiance+Opacity & 64^3 3D Signed Distance Field
+//   Stage 1: 3D Octree Mipmap Downsample (2x2x2 child octant alpha-weighted average)
+//   Stage 2: Screen-Space 5-Cone Voxel Cone Tracing (Multi-Bounce Diffuse GI + DFAO)
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+struct VoxelBoxGPU {
+    vec4 centerAndEmiss; // xyz = world center, w = emissiveStrength
+    vec4 halfExtAndPad;  // xyz = half extents (m), w = pad
+    vec4 albedoAndRough; // rgb = linear albedo, w = roughness
+};
+
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image3D outVoxelMip;   // Stage 0/1: target 3D mip
+layout(set = 0, binding = 1, r32f)    uniform writeonly image3D outSdf3D;      // Stage 0: 64^3 exact SDF
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D outGI2D;       // Stage 2: half-res GI(.rgb) + DFAO(.a)
+layout(set = 0, binding = 3)          uniform sampler3D inVoxelRad3D;          // Stage 1/2: 3D mipmapped radiance+opacity
+layout(set = 0, binding = 4)          uniform sampler3D inSdf3D;               // Stage 2: 64^3 3D SDF
+layout(set = 0, binding = 5)          uniform sampler2D gPosition;
+layout(set = 0, binding = 6)          uniform sampler2D gNormal;
+layout(set = 0, binding = 7)          uniform sampler2D gAlbedo;
+layout(std430, set = 0, binding = 8) readonly buffer VoxelBoxBuffer {
+    VoxelBoxGPU boxes[];
+};
+
+layout(push_constant) uniform SDFGIPC {
+    uvec4 dimsAndStage;      // x=dimX, y=dimY, z=dimZ_or_mipSrc, w=stage (0=Voxelize, 1=MipDown, 2=ConeTrace)
+    vec4  gridMinAndVoxelSz; // xyz=worldGridMin, w=voxelSize (m)
+    vec4  gridMaxAndBoxCnt;  // xyz=worldGridMax, w=float(boxCount)
+    vec4  sunDirAndInt;      // xyz=dirTowardSun, w=sunIntensity
+    vec4  giParams;          // x=giIntensity, y=dfaoStrength, z=gridRes(64), w=maxMip(6)
+} pc;
+
+vec3 sanitizeRGB(vec3 v) {
+    return vec3(
+        (isnan(v.x) || isinf(v.x)) ? 0.0 : clamp(v.x, 0.0, 16.0),
+        (isnan(v.y) || isinf(v.y)) ? 0.0 : clamp(v.y, 0.0, 16.0),
+        (isnan(v.z) || isinf(v.z)) ? 0.0 : clamp(v.z, 0.0, 16.0)
+    );
+}
+
+// Exact signed distance to axis-aligned box centered at c with half-extents b
+float sdBox(vec3 p, vec3 c, vec3 b) {
+    vec3 q = abs(p - c) - b;
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+void buildBasis(vec3 N, out vec3 T, out vec3 B) {
+    vec3 up = (abs(N.z) < 0.999) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    T = normalize(cross(up, N));
+    B = cross(N, T);
+}
+
+void runVoxelize(ivec3 vpx, ivec3 dims) {
+    if (vpx.x >= dims.x || vpx.y >= dims.y || vpx.z >= dims.z) return;
+
+    float voxSz = max(pc.gridMinAndVoxelSz.w, 0.05);
+    vec3  worldP = pc.gridMinAndVoxelSz.xyz + (vec3(vpx) + 0.5) * voxSz;
+    uint  boxCount = min(uint(pc.gridMaxAndBoxCnt.w + 0.5), 256u);
+
+    float minSdf   = 1e6;
+    vec3  bestRad  = vec3(0.0);
+    float bestOpac = 0.0;
+    vec3  sunDir   = normalize(pc.sunDirAndInt.xyz + vec3(1e-5));
+    float sunInt   = max(pc.sunDirAndInt.w, 0.0);
+
+    for (uint i = 0u; i < boxCount; ++i) {
+        VoxelBoxGPU bx = boxes[i];
+        float d = sdBox(worldP, bx.centerAndEmiss.xyz, max(bx.halfExtAndPad.xyz, vec3(0.05)));
+        if (d < minSdf) {
+            minSdf = d;
+            if (d <= voxSz * 0.75) {
+                // Estimate outward box normal for direct sunlit bounce injection
+                vec3 rel = (worldP - bx.centerAndEmiss.xyz) / max(bx.halfExtAndPad.xyz, vec3(0.05));
+                vec3 aRel = abs(rel);
+                vec3 bN = (aRel.x >= aRel.y && aRel.x >= aRel.z) ? vec3(sign(rel.x), 0.0, 0.0)
+                        : (aRel.y >= aRel.z)                     ? vec3(0.0, sign(rel.y), 0.0)
+                                                                 : vec3(0.0, 0.0, sign(rel.z));
+                float ndotl = max(dot(bN, sunDir), 0.0);
+                vec3 surfRad = bx.albedoAndRough.rgb * (bx.centerAndEmiss.w + ndotl * sunInt * 0.45 + 0.08);
+                bestRad  = sanitizeRGB(surfRad);
+                bestOpac = clamp(1.0 - max(d, 0.0) / (voxSz * 0.75), 0.0, 1.0);
+            }
+        }
+    }
+
+    imageStore(outSdf3D,    vpx, vec4(clamp(minSdf, -50.0, 50.0), 0.0, 0.0, 0.0));
+    imageStore(outVoxelMip, vpx, vec4(bestRad, bestOpac));
+}
+
+void runMipDownsample(ivec3 dstPx, ivec3 dstDims, int srcMip) {
+    if (dstPx.x >= dstDims.x || dstPx.y >= dstDims.y || dstPx.z >= dstDims.z) return;
+
+    ivec3 srcBase = dstPx * 2;
+    ivec3 srcDims = dstDims * 2;
+    vec3  sumRad  = vec3(0.0);
+    float sumOpac = 0.0;
+    float wSum    = 0.0;
+
+    // 2x2x2 octree child filtering (Crassin et al. 2011)
+    for (int dz = 0; dz < 2; ++dz) {
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                ivec3 sp = clamp(srcBase + ivec3(dx, dy, dz), ivec3(0), srcDims - ivec3(1));
+                vec4  v  = texelFetch(inVoxelRad3D, sp, srcMip);
+                float a  = clamp(v.a, 0.0, 1.0);
+                sumRad  += sanitizeRGB(v.rgb) * max(a, 0.05);
+                wSum    += max(a, 0.05);
+                sumOpac += a;
+            }
+        }
+    }
+
+    vec3  avgRad  = (wSum > 1e-5) ? (sumRad / wSum) : vec3(0.0);
+    // Non-linear opacity union prevents thin walls from vanishing at coarse octree mip levels
+    float avgOpac = clamp(1.0 - pow(1.0 - clamp(sumOpac * 0.125, 0.0, 0.999), 1.65), 0.0, 1.0);
+    imageStore(outVoxelMip, dstPx, vec4(sanitizeRGB(avgRad), avgOpac));
+}
+
+void traceVoxelCone(vec3 originW, vec3 dir, float tanHalfAngle, out vec3 outRad, out float outVis) {
+    vec3  gMin  = pc.gridMinAndVoxelSz.xyz;
+    vec3  gMax  = pc.gridMaxAndBoxCnt.xyz;
+    vec3  gSpan = max(gMax - gMin, vec3(0.1));
+    float voxSz = max(pc.gridMinAndVoxelSz.w, 0.05);
+    float maxMip = max(pc.giParams.w, 1.0);
+
+    vec3  accCol   = vec3(0.0);
+    float accAlpha = 0.0;
+    float dfaoVis  = 1.0;
+
+    float t = voxSz * 1.5;
+    const float maxT = length(gSpan) * 0.55;
+
+    for (int step = 0; step < 12; ++step) {
+        if (t > maxT || accAlpha > 0.96) break;
+        vec3 p   = originW + dir * t;
+        vec3 uvw = (p - gMin) / gSpan;
+        if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) break;
+
+        // Crassin et al. (2011): D(t) = 2 * t * tan(theta/2), m = log2(D(t) / voxelSize)
+        float D   = max(2.0 * t * tanHalfAngle, voxSz);
+        float mip = clamp(log2(D / voxSz), 0.0, maxMip);
+
+        vec4  vox = textureLod(inVoxelRad3D, uvw, mip);
+        float sdf = textureLod(inSdf3D,      uvw, 0.0).r;
+
+        // Front-to-back transmittance composition
+        float aS = clamp(vox.a, 0.0, 1.0);
+        accCol   += (1.0 - accAlpha) * sanitizeRGB(vox.rgb) * aS;
+        accAlpha += (1.0 - accAlpha) * aS;
+
+        // Distance Field Ambient Occlusion (DFAO): compare SDF distance vs cone radius r(t) = D/2
+        float coneR = max(0.5 * D, voxSz * 0.5);
+        float stepVis = clamp(sdf / coneR, 0.0, 1.0);
+        dfaoVis = min(dfaoVis, mix(1.0, stepVis, 0.85));
+
+        t += max(0.55 * D, voxSz * 0.85);
+    }
+
+    outRad = sanitizeRGB(accCol);
+    outVis = clamp(min(dfaoVis, 1.0 - accAlpha * 0.65), 0.0, 1.0);
+}
+
+void runScreenConeTrace(ivec2 px, ivec2 dims) {
+    if (px.x >= dims.x || px.y >= dims.y) return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(dims);
+    vec4 nRaw = textureLod(gNormal, uv, 0.0);
+    if (length(nRaw.rgb) < 0.01) {
+        imageStore(outGI2D, px, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+
+    vec3  pos   = textureLod(gPosition, uv, 0.0).xyz;
+    vec3  N     = normalize(nRaw.rgb);
+    float voxSz = max(pc.gridMinAndVoxelSz.w, 0.05);
+    vec3  orig  = pos + N * (voxSz * 1.15);
+
+    vec3 T, B;
+    buildBasis(N, T, B);
+
+    // 5-Cone Diffuse Hemisphere Bundle (60 deg aperture => tan(30 deg) = 0.57735)
+    const float kTan30 = 0.57735027;
+    vec3 coneDirs[5] = vec3[5](
+        N,
+        normalize(N * 0.50 + T * 0.866025),
+        normalize(N * 0.50 - T * 0.866025),
+        normalize(N * 0.50 + B * 0.866025),
+        normalize(N * 0.50 - B * 0.866025)
+    );
+    float coneWeights[5] = float[5](0.28, 0.18, 0.18, 0.18, 0.18);
+
+    vec3  sumGI   = vec3(0.0);
+    float sumDFAO = 0.0;
+    for (int i = 0; i < 5; ++i) {
+        vec3  cRad;
+        float cVis;
+        traceVoxelCone(orig, coneDirs[i], kTan30, cRad, cVis);
+        sumGI   += cRad * coneWeights[i];
+        sumDFAO += cVis * coneWeights[i];
+    }
+
+    float giInt  = max(pc.giParams.x, 0.0);
+    float aoStr  = clamp(pc.giParams.y, 0.0, 1.0);
+    float finalAO = mix(1.0, clamp(sumDFAO, 0.0, 1.0), aoStr);
+    imageStore(outGI2D, px, vec4(sanitizeRGB(sumGI * giInt), finalAO));
+}
+
+void main() {
+    int stage = int(pc.dimsAndStage.w);
+    if (stage == 0) {
+        runVoxelize(ivec3(gl_GlobalInvocationID.xyz), ivec3(pc.dimsAndStage.xyz));
+    } else if (stage == 1) {
+        int dstDim = int(pc.dimsAndStage.x);
+        int srcMip = int(pc.dimsAndStage.z);
+        runMipDownsample(ivec3(gl_GlobalInvocationID.xyz), ivec3(dstDim), srcMip);
+    } else {
+        if (gl_GlobalInvocationID.z > 0u) return;
+        runScreenConeTrace(ivec2(gl_GlobalInvocationID.xy), ivec2(pc.dimsAndStage.xy));
+    }
+}

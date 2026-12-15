@@ -353,6 +353,10 @@ void CogentEngine::initResources() {
     pathTracerPass = std::make_unique<Cogent::RayTracing::PathTracerPass>(graphicsDevice, swapchainExtent);
     pathTracerPass->init();
 
+    // [FIX-73] Sparse Voxel Octree (SVO) & 3D SDF Global Illumination + DFAO (0 MB VRAM until toggled ON!)
+    sdfgiPass = std::make_unique<Cogent::Renderer::SDFGIPass>(graphicsDevice, swapchainExtent);
+    sdfgiPass->init();
+
     // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog + RadianceGI + PathTrace)
     deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
     deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
@@ -545,6 +549,19 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.pathTraceMaxBounces = std::clamp(e.intVal, 2, 8);
             if (pathTracerPass) pathTracerPass->resetAccumulation();
+        });
+    // [FIX-73] Sparse Voxel Octree (SVO) & 3D SDF Global Illumination + DFAO Toggle (0 = 0 MB / 0 ms!)
+    cvarSystem.registerBool("r.sdfgi", editorUI.settings.enableSDFGI,
+        "Toggle SVO & 3D SDF Cone-Traced Global Illumination + DFAO (0 = 0 MB / 0 ms, 1 = 64^3 7-Mip SVO)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableSDFGI = e.boolVal;
+            Cogent::Renderer::SDFGIPass::GlobalEnabled() = e.boolVal;
+            syncSDFGIState();
+        });
+    cvarSystem.registerFloat("r.sdfgi_intensity", editorUI.settings.sdfgiIntensity,
+        "SVO/SDFGI Cone-Traced Indirect Bounce Multiplier (0.0..3.0)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.sdfgiIntensity = std::clamp(e.floatVal, 0.0f, 3.0f);
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2545,6 +2562,52 @@ void CogentEngine::initResources() {
                 bench.cornellRedBleed, bench.cornellGreenBleed, bench.zeroNaN ? 1 : 0);
             LOG_INFO(std::string(f72Buf));
         }
+
+        // [FIX-73] Targeted Self-Test: Sparse Voxel Octree (SVO) & 3D SDFGI + DFAO (Crassin et al., 2011)
+        {
+            auto spvSdf = EmbeddedShaders::GetShader("sdfgi_cone.comp.spv");
+            uint32_t magic = 0u;
+            if (spvSdf.size() >= 20u) std::memcpy(&magic, spvSdf.data(), sizeof(uint32_t));
+            const bool spvOk = (spvSdf.size() >= 20u) && ((spvSdf.size() % 4u) == 0u) && (magic == 0x07230203u);
+
+            const uint64_t offBytes = sdfgiPass ? sdfgiPass->getAllocatedVramBytes() : 999ULL;
+            const bool offZeroOk = (offBytes == 0ULL);
+
+            auto cOn = cvarSystem.executeCommand("r.sdfgi 1");
+            const uint64_t onBytes = sdfgiPass ? sdfgiPass->getAllocatedVramBytes() : 0ULL;
+            const double onMB = static_cast<double>(onBytes) / (1024.0 * 1024.0);
+            const bool onVramOk = cOn.ok && (onBytes > 0ULL) && (onMB < 24.0);
+
+            auto cOff = cvarSystem.executeCommand("r.sdfgi 0");
+            const uint64_t freedBytes = sdfgiPass ? sdfgiPass->getAllocatedVramBytes() : 999ULL;
+            const bool freedOk = cOff.ok && (freedBytes == 0ULL);
+
+            // 64^3 Voxelization (3 cubes + floor) -> SVO + 7-Mip + Surface SDF=0+-dx + Corner DFAO<0.5 / Open=1.0
+            const auto bench = Cogent::Renderer::SDFGIMath::Run64CubeBenchmark();
+
+            const bool f73Pass = spvOk && offZeroOk && onVramOk && freedOk && bench.passed;
+            char f73Buf[420];
+            snprintf(f73Buf, sizeof(f73Buf),
+                "[TEST-UI] FIX-73 SVO-SDFGI %s: SPIRV=%zuB | VRAM(OFF=%lluB,ON=%.2fMB<24MB,Freed=%lluB) | 64^3(SVO=%u,Sparse=%.1f%%,SdfErr=%.3f<=%.2f) | DFAO(Corner=%.2f<0.5,Open=%.2f) | RedGI=%.2f",
+                f73Pass ? "PASS" : "FAIL",
+                spvSdf.size(),
+                static_cast<unsigned long long>(offBytes), onMB, static_cast<unsigned long long>(freedBytes),
+                bench.svoNodeCount, bench.svoSparsityPct, bench.maxSurfaceSdfErr, bench.voxelSize,
+                bench.cornerDFAO, bench.openSpaceDFAO, bench.indirectRedGI);
+            LOG_INFO(std::string(f73Buf));
+        }
+    }
+}
+
+void CogentEngine::syncSDFGIState() {
+    if (!sdfgiPass) return;
+    const bool wantOn = editorUI.settings.enableSDFGI;
+    Cogent::Renderer::SDFGIPass::GlobalEnabled() = wantOn;
+    if (wantOn && !sdfgiPass->isAllocated()) {
+        vkDeviceWaitIdle(graphicsDevice.getDevice());
+        sdfgiPass->ensureAllocated(gBuffer);
+    } else if (!wantOn && sdfgiPass->isAllocated()) {
+        sdfgiPass->releaseResources();
     }
 }
 
@@ -8104,6 +8167,7 @@ void CogentEngine::cleanup() {
     radianceCascadesPass.reset();
     restirPass.reset();
     pathTracerPass.reset();
+    sdfgiPass.reset();
     sprite2DPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
@@ -8434,6 +8498,9 @@ void CogentEngine::recreateSwapchain() {
     }
     if (pathTracerPass) {
         pathTracerPass->resize(swapchainExtent);
+    }
+    if (sdfgiPass) {
+        sdfgiPass->resize(swapchainExtent, &gBuffer);
     }
     if (deferredLightingPass && hdrPipeline && lightCulling && ssao && screenSpaceShadows && shadowPass) {
         deferredLightingPass.reset();
@@ -8852,6 +8919,11 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     syncPathTracerState();
     if (pathTracerPass && editorUI.settings.enablePathTracing && pathTracerPass->isAllocated()) {
         pathTracerPass->syncScene(gameObjects, meshes, editorUI.settings.viewportCullingMask);
+    }
+    // [FIX-73] Lazy-allocate (<10MB) or release (0MB) SVO & 3D SDFGI Pass & upload scene voxel boxes when ON
+    syncSDFGIState();
+    if (sdfgiPass && editorUI.settings.enableSDFGI && sdfgiPass->isAllocated()) {
+        sdfgiPass->syncSceneBoxes(gameObjects, editorUI.settings.viewportCullingMask, mainCamera.position);
     }
 }
 
@@ -9362,6 +9434,18 @@ void CogentEngine::buildRenderGraph() {
                 editorUI.settings.sunIntensity,
                 glm::vec3(editorUI.settings.skyZenith[0], editorUI.settings.skyZenith[1], editorUI.settings.skyZenith[2]),
                 static_cast<uint32_t>(std::clamp(editorUI.settings.pathTraceMaxBounces, 2, 8))
+            );
+        }
+
+        // [FIX-73] Dispatch 64^3 7-Mip SVO Voxelization + 5-Cone SDFGI + DFAO (0 ms when OFF!)
+        if (sdfgiPass && editorUI.settings.enableSDFGI && sdfgiPass->isAllocated()) {
+            sdfgiPass->execute(
+                cmd,
+                true,
+                editorUI.settings.sdfgiIntensity,
+                editorUI.settings.sdfgiDfaoStrength,
+                glm::normalize(-activeSunDirection),
+                editorUI.settings.sunIntensity
             );
         }
 

@@ -98,6 +98,11 @@ struct EngineSettings {
     bool  enablePathTracing      = false;
     int   pathTraceMaxBounces    = 6;     // 2..8 bounces (Russian Roulette starts at bounce >= 3)
 
+    // [FIX-73] Sparse Voxel Octree (SVO) & 3D SDF Global Illumination + DFAO (Default OFF: 0 MB / 0 ms!)
+    bool  enableSDFGI            = false;
+    float sdfgiIntensity         = 1.0f;  // 0.0..3.0 cone-traced indirect bounce intensity
+    float sdfgiDfaoStrength      = 0.85f; // 0.0..1.0 distance field ambient occlusion weight
+
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
     float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity

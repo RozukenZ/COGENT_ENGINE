@@ -56,6 +56,7 @@
 #include "../Renderer/RadianceCascadesPass.hpp"
 #include "../Renderer/ReSTIRPass.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
+#include "../Renderer/SDFGIPass.hpp"
 #include "../Renderer/Sprite2DPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
@@ -193,6 +194,7 @@ private:
     void syncRadianceCascadesState(); // [FIX-70] True lazy allocate (<24MB ON) / release (0MB OFF) Radiance Cascades GI
     void syncReSTIRState();           // [FIX-71] True lazy allocate (<14MB ON) / release (0MB OFF) ReSTIR DI Pass
     void syncPathTracerState();       // [FIX-72] True lazy allocate (<16MB ON) / release (0MB OFF) Progressive Path Tracer
+    void syncSDFGIState();            // [FIX-73] True lazy allocate (<10MB ON) / release (0MB OFF) SVO & 3D SDFGI Pass
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
@@ -268,6 +270,7 @@ private:
     std::unique_ptr<Cogent::Renderer::RadianceCascadesPass> radianceCascadesPass; // [FIX-70] Lazy-Allocated Noiseless Radiance Cascades GI
     std::unique_ptr<Cogent::Renderer::ReSTIRPass>           restirPass;           // [FIX-71] Lazy-Allocated ReSTIR DI Reservoir Pass
     std::unique_ptr<Cogent::RayTracing::PathTracerPass>     pathTracerPass;       // [FIX-72] Lazy-Allocated Progressive Path Tracer
+    std::unique_ptr<Cogent::Renderer::SDFGIPass>            sdfgiPass;            // [FIX-73] Lazy-Allocated SVO & 3D SDFGI Pass
     uint32_t                                                lastActiveDynamicLightCount = 0;
     std::unique_ptr<Cogent::Renderer::Sprite2DPass>      sprite2DPass;      // [FIX-64] Batched 2D & 2.5D HD-2D Sprite/Flipbook Pass
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
