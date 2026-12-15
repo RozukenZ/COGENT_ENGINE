@@ -344,7 +344,12 @@ private:
     uint64_t        m_allocatedVramBytes = 0;
     glm::mat4       m_prevViewProj       = glm::mat4(0.0f);
 
-    // Lazy-Allocated GPU Images (0 MB when OFF!)
+    /*
+    Lazy-Allocated GPU Images and KILL IT when its done.
+    THIS FUCKING GPU IS NOT A FUCKING VRAM EATING MONSTER!!!
+
+    I call it lazy because so slow and almost didn't do anything just like me.
+    */
     VkImage        m_accumImg    = VK_NULL_HANDLE;
     VkDeviceMemory m_accumMem    = VK_NULL_HANDLE;
     VkImageView    m_accumView   = VK_NULL_HANDLE;
@@ -353,7 +358,10 @@ private:
     VkDeviceMemory m_displayMem  = VK_NULL_HANDLE;
     VkImageView    m_displayView = VK_NULL_HANDLE;
 
-    // Lazy-Allocated Host-Visible Scene SSBOs (0 MB when OFF!)
+    /*
+    Lazy-Allocated Host-Visible Scene SSBOs
+    PLEASE COME OUT SLOWLY AND SURELY AND DON'T BE A FUCKING VRAM KILLER!!!
+    */
     VkBuffer       m_instBuf     = VK_NULL_HANDLE;
     VkDeviceMemory m_instMem     = VK_NULL_HANDLE;
     void*          m_instMapped  = nullptr;

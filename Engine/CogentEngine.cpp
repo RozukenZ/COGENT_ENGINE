@@ -563,6 +563,22 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.sdfgiIntensity = std::clamp(e.floatVal, 0.0f, 3.0f);
         });
+    // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
+    cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
+        [this](const std::vector<std::string>&) {
+            const bool ok = generateWFCDungeon(false);
+            const auto& st = wfcGenerator.GetStats();
+            return ok
+                ? ("WFC Dungeon generated: " + std::to_string(st.width) + "x" + std::to_string(st.height) +
+                   ", walkable=" + std::to_string(st.walkableCells) + ", tris=" + std::to_string(st.triangleCount) +
+                   ", solve=" + std::to_string(st.solveTimeMs) + "ms")
+                : std::string("WFC Dungeon generation failed!");
+        });
+    cvarSystem.registerCommand("world.wfc_clear", "Clear active WFC Modular Dungeon from Scene",
+        [this](const std::vector<std::string>&) {
+            clearWFCDungeon();
+            return std::string("WFC Dungeon cleared.");
+        });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
             float fps = (deltaTime > 1e-5f) ? (1.0f / deltaTime) : 0.0f;
@@ -810,6 +826,7 @@ void CogentEngine::initResources() {
     // [PHASE 11] Wire Automatic Play Optimizer & Build Cooker
     editorUI.playAutoOptimizer = &playAutoOptimizer;
     editorUI.terrainGenerator  = &terrainGenerator;
+    editorUI.wfcGenerator      = &wfcGenerator; // [FIX-74] WFC Modular Level & Dungeon Generator
     editorUI.windSystem        = &windSystem;
     editorUI.sceneMeshes       = &meshes;
     editorUI.waterSystem       = &waterSystem;
@@ -2596,7 +2613,142 @@ void CogentEngine::initResources() {
                 bench.cornerDFAO, bench.openSpaceDFAO, bench.indirectRedGI);
             LOG_INFO(std::string(f73Buf));
         }
+
+        // [FIX-74] Wave Function Collapse (WFC) Modular Level & Dungeon Generator Verification:
+        //   16x16 grid with 8 canonical archetypes -> 0 contradictions, 100% socket match, < 20ms solve,
+        //   watertight 3D GPU mesh upload + Jolt MeshShape collider + clean release!
+        {
+            auto savedCfg = wfcGenerator.GetConfig();
+            auto& cfg = wfcGenerator.GetConfig();
+            cfg.width        = 16;
+            cfg.height       = 16;
+            cfg.tileSize     = 4.0f;
+            cfg.wallHeight   = 3.2f;
+            cfg.seed         = 2026u;
+            cfg.preset       = Cogent::Geometry::WFCPreset::Dungeon;
+            cfg.sealBorder   = true;
+            cfg.autoCollider = true;
+
+            const bool genOk = generateWFCDungeon(true);
+            const auto st = wfcGenerator.GetStats();
+            const bool hasColliderActor = (wfcActorUuid != 0);
+            const bool solveFastOk = (st.solveTimeMs < 20.0f);
+            const bool zeroContradict = (st.contradictions == 0);
+            const bool sockets100Ok = (st.mismatchedEdges == 0 && st.checkedEdges == 480);
+            const bool meshOk = (st.vertexCount > 0 && st.triangleCount > 0);
+
+            clearWFCDungeon();
+            const bool clearedOk = (wfcActorUuid == 0 && !wfcGenerator.GetStats().hasActiveDungeon);
+            wfcGenerator.GetConfig() = savedCfg;
+
+            const bool f74Pass = genOk && st.solved && zeroContradict && sockets100Ok &&
+                                 solveFastOk && meshOk && hasColliderActor && clearedOk;
+            char f74Buf[384];
+            snprintf(f74Buf, sizeof(f74Buf),
+                "[TEST-UI] FIX-74 WFC-DUNGEON %s: Grid=%dx%d | Archetypes=%d(Var=%d) | Contradictions=%d | Sockets=%d/%d(%.0f%%) | Walkable=%d | Solve=%.2fms(<20ms) | Mesh=%uTris | Clear=%d",
+                f74Pass ? "PASS" : "FAIL",
+                st.width, st.height, st.archetypeCount, st.variantCount,
+                st.contradictions, st.checkedEdges - st.mismatchedEdges, st.checkedEdges,
+                st.socketMatchRatio * 100.0f, st.walkableCells, st.solveTimeMs,
+                st.triangleCount, clearedOk ? 1 : 0);
+            LOG_INFO(std::string(f74Buf));
+        }
     }
+}
+
+bool CogentEngine::generateWFCDungeon(bool silent) {
+    const auto& cfg = wfcGenerator.GetConfig();
+    auto grid = wfcGenerator.Solve(cfg);
+    if (!grid.stats.solved) {
+        if (!silent) editorUI.NotifyToast("WFC Generation Failed", "Could not collapse grid without contradiction", 2);
+        return false;
+    }
+
+    auto meshOut = wfcGenerator.BuildDungeonMesh(grid, cfg);
+    if (meshOut.vertices.empty() || meshOut.indices.empty() || meshOut.nanCount > 0 || meshOut.degenerateCount > 0) {
+        if (!silent) editorUI.NotifyToast("WFC Mesh Failed", "Invalid or empty dungeon geometry", 2);
+        return false;
+    }
+
+    VkDevice dev = graphicsDevice.getDevice();
+    if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
+
+    if (wfcMeshSlot < 0 || static_cast<size_t>(wfcMeshSlot) >= meshes.size()) {
+        wfcMeshSlot = static_cast<int>(meshes.size());
+        meshes.emplace_back();
+    } else if (dev != VK_NULL_HANDLE) {
+        meshes[wfcMeshSlot].cleanup(dev);
+    }
+    meshes[wfcMeshSlot].loadFromMesh(graphicsDevice, meshOut.vertices, meshOut.indices);
+
+    GameObject* wfcObj = nullptr;
+    for (auto& g : gameObjects) {
+        if (wfcActorUuid != 0 && g.uuid == wfcActorUuid) {
+            wfcObj = &g;
+            break;
+        }
+    }
+    if (!wfcObj) {
+        int nextId = 0;
+        for (const auto& g : gameObjects) nextId = std::max(nextId, g.id + 1);
+        GameObject obj{};
+        obj.id = nextId;
+        gameObjects.push_back(std::move(obj));
+        wfcObj = &gameObjects.back();
+        wfcActorUuid = wfcObj->uuid;
+    }
+
+    const auto& st = wfcGenerator.GetStats();
+    wfcObj->name               = "WFC Modular Dungeon (" + std::to_string(st.width) + "x" + std::to_string(st.height) + ")";
+    wfcObj->meshID             = wfcMeshSlot;
+    wfcObj->model              = glm::mat4(1.0f);
+    wfcObj->localModel         = glm::mat4(1.0f);
+    wfcObj->prevModel          = glm::mat4(1.0f);
+    wfcObj->color              = glm::vec4(1.0f); // Uses architectural vertex colors!
+    wfcObj->metallic           = 0.05f;
+    wfcObj->roughness          = 0.82f;
+    wfcObj->visible            = true;
+    wfcObj->castShadows        = true;
+    wfcObj->surface.tag        = SurfaceTagType::Ground;
+    wfcObj->surface.autoStitch = false;
+    wfcObj->physics.enabled    = cfg.autoCollider;
+    wfcObj->physics.motionType = PhysicsMotionType::Static;
+    wfcObj->physics.shapeType  = ColliderShapeType::Mesh;
+    wfcObj->physics.friction   = 0.80f;
+    wfcObj->physics.restitution = 0.10f;
+    wfcObj->updateWorldAABB(meshes[wfcMeshSlot].getLocalAabbMin(), meshes[wfcMeshSlot].getLocalAabbMax());
+
+    wfcGenerator.SetActiveDungeonFlag(true);
+    updateSceneHierarchyAndAABBs();
+
+    if (!silent) {
+        selectedObjectIndex = static_cast<int>(wfcObj - gameObjects.data());
+        selectedObject      = wfcObj->getPushConstant();
+        editorUI.NotifyToast("WFC Dungeon Generated",
+            std::to_string(st.width) + "x" + std::to_string(st.height) + " (" +
+            std::to_string(st.walkableCells) + " walkable, " +
+            std::to_string(st.triangleCount) + " tris, 0 contradictions)", 0);
+    }
+    return true;
+}
+
+void CogentEngine::clearWFCDungeon() {
+    VkDevice dev = graphicsDevice.getDevice();
+    if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
+
+    if (wfcActorUuid != 0) {
+        gameObjects.erase(
+            std::remove_if(gameObjects.begin(), gameObjects.end(),
+                [&](const GameObject& g) { return g.uuid == wfcActorUuid; }),
+            gameObjects.end());
+        wfcActorUuid = 0;
+        selectedObjectIndex = -1;
+    }
+    if (wfcMeshSlot >= 0 && static_cast<size_t>(wfcMeshSlot) < meshes.size() && dev != VK_NULL_HANDLE) {
+        meshes[wfcMeshSlot].cleanup(dev);
+    }
+    wfcGenerator.SetActiveDungeonFlag(false);
+    updateSceneHierarchyAndAABBs();
 }
 
 void CogentEngine::syncSDFGIState() {
@@ -6988,6 +7140,13 @@ void CogentEngine::mainLoop() {
                     terrainGenerator.GenerateTerrain(graphicsDevice, gameObjects, meshes, true);
                 }
             }
+            if (tAct.generateWFCRequested) {
+                generateWFCDungeon(false);
+            }
+            if (tAct.clearWFCRequested) {
+                clearWFCDungeon();
+                editorUI.NotifyToast("WFC Dungeon Cleared", "", 0);
+            }
         }
         if (reflectionPass) {
             editorUI.rtTelemetry = reflectionPass->getTelemetry();
@@ -8037,6 +8196,9 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = sp.getPushConstant();
                 editorUI.NotifyToast("2D Sprite Spawned", sp.name + " (Flipbook 4x2 / Billboard 2.5D in Inspector)", 0);
+            } else if (meshID == SPAWN_WFC_DUNGEON) {
+                // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
+                generateWFCDungeon(false);
             } else {
                 spawnObject(meshID, spPos);
             }

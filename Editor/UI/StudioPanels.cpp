@@ -34,7 +34,8 @@ TerrainPanelActions TerrainPanel::RenderImGui(
     bool* pOpen,
     Cogent::Geometry::TerrainGenerator& terrain,
     std::vector<GameObject>& gameObjects,
-    int& selectedIndex)
+    int& selectedIndex,
+    Cogent::Geometry::WFCGenerator* wfcGen)
 {
     TerrainPanelActions act{};
     if (pOpen && !*pOpen) return act;
@@ -219,6 +220,79 @@ TerrainPanelActions TerrainPanel::RenderImGui(
             }
         }
         UI::StudioGroupEnd();
+
+        // [FIX-74] Wave Function Collapse (WFC) Modular Level & Dungeon Generator
+        if (wfcGen) {
+            if (UI::StudioGroupBegin("TerWFC", "WFC Modular Dungeon (Fix-74)", true)) {
+                auto& wCfg = wfcGen->GetConfig();
+                const auto& wSt = wfcGen->GetStats();
+                if (UI::BeginPropertyTable("##WFCTbl")) {
+                    const char* wfcPresets[] = {
+                        "Dungeon (8 Archetypes)",
+                        "Corridor Maze",
+                        "Courtyard Fortress"
+                    };
+                    int pIdx = static_cast<int>(wCfg.preset);
+                    UI::PropertyRow("Preset");
+                    if (ImGui::Combo("##WFCPreset", &pIdx, wfcPresets, IM_ARRAYSIZE(wfcPresets))) {
+                        wCfg.preset = static_cast<Cogent::Geometry::WFCPreset>(pIdx);
+                    }
+
+                    UI::PropertyRow("Grid Width");
+                    UI::GoldSliderInt("WFCW", &wCfg.width, 6, 32, "%d cells");
+
+                    UI::PropertyRow("Grid Height");
+                    UI::GoldSliderInt("WFCH", &wCfg.height, 6, 32, "%d cells");
+
+                    UI::PropertyRow("Tile Size");
+                    UI::GoldSliderFloat("WFCTile", &wCfg.tileSize, 2.5f, 6.0f, "%.1f m");
+
+                    UI::PropertyRow("Wall Height");
+                    UI::GoldSliderFloat("WFCWallH", &wCfg.wallHeight, 2.6f, 5.0f, "%.1f m");
+
+                    UI::PropertyRow("WFC Seed");
+                    {
+                        float rw = ImGui::GetContentRegionAvail().x;
+                        ImGui::SetNextItemWidth(std::max(50.0f, rw - 54.0f));
+                        int sInt = static_cast<int>(wCfg.seed);
+                        if (ImGui::InputInt("##WFCSeed", &sInt, 0, 0)) {
+                            wCfg.seed = static_cast<uint32_t>(std::max(1, sInt));
+                        }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (UI::SecondaryButton("Rnd##WFC", ImVec2(48.0f, 22.0f))) {
+                            wCfg.seed = static_cast<uint32_t>(100 + (std::rand() % 99000));
+                        }
+                    }
+
+                    UI::PropertyRow("Seal Border");
+                    UI::ToggleSwitch("##WFCSeal", &wCfg.sealBorder);
+
+                    UI::PropertyRow("Jolt Collider");
+                    UI::ToggleSwitch("##WFCCol", &wCfg.autoCollider);
+
+                    UI::EndPropertyTable();
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                float wBtnW = std::max(80.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.68f);
+                if (UI::OutlineButton("Generate WFC Dungeon", ImVec2(wBtnW, 26.0f), true)) {
+                    act.generateWFCRequested = true;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (UI::SecondaryButton("Clear##WFC", ImVec2(-FLT_MIN, 26.0f))) {
+                    act.clearWFCRequested = true;
+                }
+
+                if (wSt.solved) {
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                    ImGui::TextColored(C::GoldHover, "%dx%d | Walkable %d | 0 Contradict | %.2f ms",
+                        wSt.width, wSt.height, wSt.walkableCells, wSt.solveTimeMs);
+                    ImGui::TextColored(C::TextMuted, "Sockets %.0f%% | Backtracks %d | %u tris (NavGrid Ready)",
+                        wSt.socketMatchRatio * 100.0f, wSt.backtracks, wSt.triangleCount);
+                }
+            }
+            UI::StudioGroupEnd();
+        }
     }
     UI::EndStickyScrollBodyAndBeginFooter();
 

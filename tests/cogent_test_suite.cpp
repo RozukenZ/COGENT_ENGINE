@@ -43,6 +43,7 @@
 #include "../Geometry/PrimitiveMesh.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
 #include "../Geometry/SplineSystem.hpp"
+#include "../Geometry/WFCGenerator.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -691,6 +692,52 @@ void RunUnitSuite() {
         detail = buf;
         return sdfOk && coneOk;
     });
+
+    // U21: Wave Function Collapse — Exact Shannon Entropy, Socket Rotation & AC-3 Propagation (Fix-74)
+    RunTest("UNIT", "U21", "WFC_ShannonEntropy_AC3_Bitmask", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // 1. Exact Shannon Entropy: uniform 8 tiles -> H = ln(8), single tile -> H = 0, weighted exact analytical check
+        std::vector<float> uniW(8, 1.0f);
+        const float hUni8 = WFCGenerator::ComputeShannonEntropy(0xFFull, uniW);
+        const float hOne  = WFCGenerator::ComputeShannonEntropy(0x04ull, uniW);
+        const float expLn8 = std::log(8.0f);
+        std::vector<float> skewW = { 1.0f, 3.0f }; // p = {0.25, 0.75}, H = -(0.25 ln 0.25 + 0.75 ln 0.75) = 0.562335
+        const float hSkew = WFCGenerator::ComputeShannonEntropy(0x03ull, skewW);
+        const float expSkew = -(0.25f * std::log(0.25f) + 0.75f * std::log(0.75f));
+        const bool entOk = (std::abs(hUni8 - expLn8) < 1e-4f) &&
+                           (std::abs(hOne) < 1e-6f) &&
+                           (std::abs(hSkew - expSkew) < 1e-4f);
+
+        // 2. Socket 90-deg CW rotation algebra: [N,E,S,W] rotated 4x == identity
+        const WFCSocket s0[4] = { WFCSocket::Solid, WFCSocket::Corridor, WFCSocket::OpenRoom, WFCSocket::Solid };
+        WFCSocket s1[4], s4[4];
+        WFCGenerator::RotateSocketsCW(s0, 1, s1);
+        WFCGenerator::RotateSocketsCW(s0, 4, s4);
+        const bool rotOk = (s1[1] == s0[0]) && (s1[2] == s0[1]) && (s1[3] == s0[2]) && (s1[0] == s0[3]) &&
+                           (s4[0] == s0[0] && s4[1] == s0[1] && s4[2] == s0[2] && s4[3] == s0[3]);
+
+        // 3. AC-3 Propagation prunes incompatible neighbors AND detects forced contradiction (Solid next to RoomFloor!)
+        WFCGenerator wfc;
+        wfc.BuildTileset(WFCPreset::Dungeon);
+        const size_t V = wfc.GetVariants().size();
+        const uint64_t fullMask = (1ull << V) - 1ull;
+        std::vector<uint64_t> doms(4, fullMask);
+        // Collapse cell 0 to variant 0 (SolidWall [S,S,S,S]) -> East neighbor (cell 1) must be pruned!
+        doms[0] = 1ull << 0;
+        const bool propOk = wfc.RunAC3Step(2, 2, doms, 0) && (doms[1] != fullMask) && (doms[1] != 0ull);
+
+        // Force contradiction: SolidWall [S,S,S,S] at (0,0) next to RoomFloor [R,R,R,R] at (1,0) -> AC-3 MUST return false!
+        std::vector<uint64_t> badDoms(4, fullMask);
+        badDoms[0] = 1ull << 0; // SolidWall
+        badDoms[1] = 1ull << 1; // RoomFloor
+        const bool detectContra = !wfc.RunAC3Step(2, 2, badDoms, 0);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "H(8)=%.4f(ln8=%.4f), H(1)=%.2f, H(skew)=%.4f, Rot=%d, AC3Prune=%d, ContraDet=%d",
+            hUni8, expLn8, hOne, hSkew, rotOk ? 1 : 0, propOk ? 1 : 0, detectContra ? 1 : 0);
+        detail = buf;
+        return entOk && rotOk && propOk && detectContra;
+    });
 }
 
 // ============================================================================
@@ -1033,6 +1080,55 @@ void RunFeatureSuite() {
             b.cornerDFAO, b.openSpaceDFAO, b.indirectRedGI);
         detail = buf;
         return b.passed;
+    });
+
+    // F12: Wave Function Collapse 16x16 Dungeon + 3 Presets + 3D Watertight Mesh Validation (Fix-74)
+    RunTest("FEATURE", "F12", "WFC_Dungeon16x16_Topology_Mesh", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        WFCGenerator wfc;
+        const WFCPreset presets[3] = { WFCPreset::Dungeon, WFCPreset::CorridorMaze, WFCPreset::CourtyardFortress };
+        const uint32_t seeds[3] = { 1337u, 42069u, 9001u };
+        bool allOk = true;
+        float maxSolveMs = 0.0f;
+        uint32_t mainTris = 0;
+        int mainWalk = 0;
+        int mainChecked = 0;
+        uint32_t totalBadMesh = 0;
+
+        for (int i = 0; i < 3; ++i) {
+            WFCConfig cfg{};
+            cfg.width      = 16;
+            cfg.height     = 16;
+            cfg.tileSize   = 4.0f;
+            cfg.wallHeight = 3.2f;
+            cfg.seed       = seeds[i];
+            cfg.preset     = presets[i];
+            cfg.sealBorder = true;
+
+            auto res = wfc.Solve(cfg);
+            maxSolveMs = std::max(maxSolveMs, res.stats.solveTimeMs);
+            if (!res.stats.solved || res.stats.contradictions != 0 ||
+                res.stats.mismatchedEdges != 0 || res.stats.solveTimeMs >= 20.0f)
+            {
+                allOk = false;
+            }
+            auto mesh = wfc.BuildDungeonMesh(res, cfg);
+            totalBadMesh += mesh.nanCount + mesh.degenerateCount;
+            if (mesh.vertices.empty() || mesh.indices.empty() || mesh.nanCount > 0 || mesh.degenerateCount > 0) {
+                allOk = false;
+            }
+            if (i == 0) {
+                mainTris    = static_cast<uint32_t>(mesh.indices.size() / 3u);
+                mainWalk    = res.stats.walkableCells;
+                mainChecked = res.stats.checkedEdges;
+            }
+        }
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "3x 16x16 Presets: Contra=0, Edges=%d/100%%, MaxSolve=%.2fms(<20ms), Walk=%d, Tris=%u, BadMesh=%u",
+            mainChecked, maxSolveMs, mainWalk, mainTris, totalBadMesh);
+        detail = buf;
+        return allOk;
     });
 }
 

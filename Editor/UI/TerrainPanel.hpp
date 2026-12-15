@@ -5,17 +5,20 @@
 
 #include <vector>
 #include "../../Geometry/TerrainGenerator.hpp"
+#include "../../Geometry/WFCGenerator.hpp"
 #include "../../Core/Types.hpp"
 
 namespace Cogent::Editor::UI {
 
 struct TerrainPanelActions {
-    bool generateRequested   = false;
-    bool resculptRequested   = false;
-    bool clearRequested      = false;
-    bool addNodeRequested    = false;
+    bool generateRequested    = false;
+    bool resculptRequested    = false;
+    bool clearRequested       = false;
+    bool addNodeRequested     = false;
+    bool generateWFCRequested = false;
+    bool clearWFCRequested    = false;
     Cogent::Geometry::TerrainNodeShape addNodeShape = Cogent::Geometry::TerrainNodeShape::SmoothPeak;
-    int  selectActorIndex    = -1;
+    int  selectActorIndex     = -1;
 };
 
 class TerrainPanel {
@@ -24,7 +27,8 @@ public:
         bool* pOpen,
         Cogent::Geometry::TerrainGenerator& terrain,
         std::vector<GameObject>& gameObjects,
-        int& selectedIndex
+        int& selectedIndex,
+        Cogent::Geometry::WFCGenerator* wfcGen = nullptr
     );
 };
 

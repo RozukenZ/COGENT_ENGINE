@@ -677,6 +677,7 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(gameObjects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
                 if (ImGui::MenuItem("Spline Path / Road Mesh"))         { PushUndoState(gameObjects); onSpawn(SPAWN_SPLINE_ACTOR);     sceneDirty = true; }
                 if (ImGui::MenuItem("Instanced Foliage Patch (24x)"))   { PushUndoState(gameObjects); onSpawn(SPAWN_FOLIAGE_PATCH);    sceneDirty = true; }
+                if (ImGui::MenuItem("WFC Modular Dungeon (16x16)"))     { PushUndoState(gameObjects); onSpawn(SPAWN_WFC_DUNGEON);      sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {

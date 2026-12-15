@@ -4407,14 +4407,16 @@ void EditorUI::RenderFolderBrowserModal() {
         );
     }
     if (settings.panelTerrain && terrainGenerator) {
-        auto tAct = terrainPanel.RenderImGui(&settings.panelTerrain, *terrainGenerator, gameObjects, selectedIndex);
+        auto tAct = terrainPanel.RenderImGui(&settings.panelTerrain, *terrainGenerator, gameObjects, selectedIndex, wfcGenerator);
         if (tAct.selectActorIndex >= 0 && tAct.selectActorIndex < static_cast<int>(gameObjects.size())) {
             selectedIndex = tAct.selectActorIndex;
             selectedIndices = { tAct.selectActorIndex };
         }
-        if (tAct.generateRequested) pendingTerrainActions.generateRequested = true;
-        if (tAct.resculptRequested) pendingTerrainActions.resculptRequested = true;
-        if (tAct.clearRequested)    pendingTerrainActions.clearRequested    = true;
+        if (tAct.generateRequested)    pendingTerrainActions.generateRequested    = true;
+        if (tAct.resculptRequested)    pendingTerrainActions.resculptRequested    = true;
+        if (tAct.clearRequested)       pendingTerrainActions.clearRequested       = true;
+        if (tAct.generateWFCRequested) pendingTerrainActions.generateWFCRequested = true;
+        if (tAct.clearWFCRequested)    pendingTerrainActions.clearWFCRequested    = true;
         if (tAct.addNodeRequested) {
             pendingTerrainActions.addNodeRequested = true;
             pendingTerrainActions.addNodeShape     = tAct.addNodeShape;
