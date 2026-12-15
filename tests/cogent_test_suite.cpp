@@ -45,6 +45,7 @@
 #include "../Geometry/SplineSystem.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
+#include "../Renderer/RadianceCascadesPass.hpp"
 #include "../Renderer/Graph/RenderGraph.hpp"
 #include "../Renderer/ShaderStyleConfig.hpp"
 #include "../AI/GOAPPlanner.hpp"
@@ -632,6 +633,20 @@ void RunUnitSuite() {
         detail = buf;
         return brdfOk;
     });
+
+    // U17: Radiance Cascades 4-Cascade Interval Tiling & Transmittance Energy Conservation (Fix-70)
+    RunTest("UNIT", "U17", "RadianceCascades_Intervals_Energy", [](std::string& detail) {
+        using namespace Cogent::Renderer::RadianceCascadesMath;
+        auto b = RunReferenceBenchmark(2.0f);
+        float a0, b0, a3, b3;
+        ComputeCascadeInterval(0, 2.0f, a0, b0);
+        ComputeCascadeInterval(3, 2.0f, a3, b3);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Int0=[%.0f,%.0f] Int3=[%.0f,%.0f], Furnace=%.4f, OccLeak=%.4f, Bleed=%.2f>%.2f",
+            a0, b0, a3, b3, b.furnaceMean, b.occludedLeak, b.emissiveBleedNear, b.emissiveBleedFar);
+        detail = buf;
+        return b.passed;
+    });
 }
 
 // ============================================================================
@@ -826,6 +841,7 @@ void RunFeatureSuite() {
             "gbuffer.vert.spv", "gbuffer.frag.spv",
             "lighting.frag.spv", "tonemap.frag.spv",
             "rt_reflect.comp.spv", "rt_denoise.comp.spv", "rt_svgf_atrous.comp.spv",
+            "radiance_cascades.comp.spv",
             "volumetric_inject.comp.spv", "volumetric_integrate.comp.spv",
             "hiz_build.comp.spv", "light_culling.comp.spv",
             "sprite2d.vert.spv", "sprite2d.frag.spv",
@@ -896,6 +912,28 @@ void RunFeatureSuite() {
             illegalOverlaps);
         detail = buf;
         return (illegalOverlaps == 0) && res.overlapFreeVerified && (res.savedPercent >= 30.0f);
+    });
+
+    // F08: Radiance Cascades Multi-Cascade Bilinear Merge & Emissive Color-Bleed Feature Test (Fix-70)
+    RunTest("FEATURE", "F08", "RadianceCascades_ColorBleed_4Casc", [](std::string& detail) {
+        using namespace Cogent::Renderer::RadianceCascadesMath;
+        // Verify smooth spatial bilinear interpolation across 4 neighboring probes (0 Monte Carlo variance!)
+        const glm::vec4 redProbe(2.0f, 0.1f, 0.05f, 0.0f);
+        const glm::vec4 darkProbe(0.0f, 0.0f, 0.0f, 1.0f);
+        float prevR = 999.0f;
+        bool monoSmooth = true;
+        for (int i = 0; i <= 8; ++i) {
+            float wx = static_cast<float>(i) / 8.0f;
+            auto m = MergeCascadeBilinear(glm::vec3(0.0f), 1.0f, redProbe, darkProbe, redProbe, darkProbe, wx, 0.5f);
+            if (!std::isfinite(m.r) || m.r > prevR + 1e-5f) monoSmooth = false;
+            prevR = m.r;
+        }
+        auto bench = RunReferenceBenchmark(2.0f);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "MonotonicBilinear=%d, FurnaceErr=%.1e, Bleed=%.2f>%.2f, 0NaN=%d",
+            monoSmooth ? 1 : 0, bench.furnaceMaxErr, bench.emissiveBleedNear, bench.emissiveBleedFar, bench.zeroNaN ? 1 : 0);
+        detail = buf;
+        return monoSmooth && bench.passed;
     });
 }
 

@@ -83,6 +83,12 @@ struct EngineSettings {
     float skyRayleighScale    = 1.0f;
     float skyMieScale         = 1.0f;
 
+    // [FIX-70] Real-Time Noiseless GI — Radiance Cascades (Default OFF: 0 MB VRAM & 0 ms when OFF!)
+    bool  enableRadianceGI       = false;
+    float radianceGiIntensity    = 1.15f; // 0.0..3.0 indirect bounce multiplier
+    float radianceGiBaseInterval = 2.0f;  // d0 base interval (px) for [d0*4^c, d0*4^(c+1)]
+    float radianceGiBounceScale  = 1.0f;  // 0.2..2.5 surface sunlit bounce weight
+
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
     float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity

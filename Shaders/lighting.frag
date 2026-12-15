@@ -35,6 +35,8 @@ layout(set = 1, binding = 11) uniform VolumetricAtmoUBO {
     vec4 fogRangeAndHeight;
     vec4 skyAtmoParams; // x=volFogEnabled, y=physicalSkyEnabled, z=rayleighScale, w=mieScale
 } volAtmo;
+// [FIX-70] Real-Time Noiseless Radiance Cascades GI Irradiance Buffer (Half-Res Bilinear, 0 MB when OFF!)
+layout(set = 1, binding = 12) uniform sampler2D samplerRadianceGI;
 
 // Clustered Lighting SSBOs (Set 2 from LightCulling)
 // [OLD CODE] 32-byte Point-only light struct:
@@ -641,7 +643,19 @@ void main() {
 
     vec3 ambient = ambientDiffuse + ambientSpec;
     vec3 emissive = Albedo * emissiveStrength;
-    
+
+    // [FIX-70] Real-Time Noiseless Radiance Cascades GI Diffuse Color-Bleeding Composite
+    // Backward-compatible encoding in atmo.fogColorAndEnabled.w:
+    //   0.0/1.0 -> legacy fog off/on (GI off); 10+gi -> fog off, GI on; 20+gi -> fog on, GI on
+    float rawFogGi   = atmo.fogColorAndEnabled.w;
+    bool  distFogOn  = (rawFogGi > 0.5 && rawFogGi < 5.0) || (rawFogGi >= 19.5);
+    float radGiScale = (rawFogGi >= 19.5) ? (rawFogGi - 20.0) : ((rawFogGi >= 9.5) ? (rawFogGi - 10.0) : 0.0);
+    if (radGiScale > 0.001) {
+        vec3 giIrrad = max(texture(samplerRadianceGI, inUV).rgb, vec3(0.0));
+        vec3 kD_gi   = (vec3(1.0) - kS_amb) * (1.0 - metallic);
+        ambient     += giIrrad * Albedo * kD_gi * radGiScale * mix(0.65, 1.0, ssao);
+    }
+
     vec3 color = ambient + Lo + emissive;
 
     // =========================================================================
@@ -880,7 +894,8 @@ void main() {
     }
 
     // [PHASE B - v0.4.2] Optional Exponential Distance Fog
-    if (atmo.fogColorAndEnabled.w > 0.5 && volAtmo.skyAtmoParams.x < 0.5) {
+    // [OLD CODE] if (atmo.fogColorAndEnabled.w > 0.5 && volAtmo.skyAtmoParams.x < 0.5) {
+    if (distFogOn && volAtmo.skyAtmoParams.x < 0.5) {
         float camDist = max(length(WorldPos - ubo.viewPos) - atmo.groundAndFogStart.w, 0.0);
         float fogFactor = 1.0 - exp(-camDist * atmo.skyZenithAndFogDensity.w);
         color = mix(color, atmo.fogColorAndEnabled.rgb, clamp(fogFactor, 0.0, 0.96));

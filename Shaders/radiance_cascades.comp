@@ -1,0 +1,242 @@
+#version 450
+
+// [FIX-70] Real-Time Noiseless Global Illumination — Radiance Cascades (2D & Screen-Space 3D)
+// Reference: Alexander Sannikov (2024), "Radiance Cascades: A Novel Approach to Calculating Global Illumination"
+//            Freeman et al. (2026), Screen-Space 3D Radiance Cascade Merging
+//
+// Cascade c in [0, C-1]:
+//   Interval      : [a_c, b_c] where a_c = d0 * 4^c, b_c = d0 * 4^(c+1)
+//   Probe spacing : 2^(c+1) texels (spatial resolution halves per cascade)
+//   Angular rays  : 4^(c+1) rays   (angular resolution quadruples per cascade -> constant memory!)
+//   Merge         : L_merged(c) = L_near(c) + T_near(c) * BilinearMerge(L_merged(c+1))
+//   Stage 0       : Trace & top-down merge cascade c (dispatched c = C-1 down to 0)
+//   Stage 1       : Bilateral resolve Cascade-0 probes into final noiseless GI irradiance buffer
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outImage;
+layout(set = 0, binding = 1) uniform sampler2D inUpperCascade; // Stage 0: cascade c+1; Stage 1: cascade 0
+layout(set = 0, binding = 2) uniform sampler2D gPosition;
+layout(set = 0, binding = 3) uniform sampler2D gNormal;
+layout(set = 0, binding = 4) uniform sampler2D gAlbedo;
+layout(set = 0, binding = 5) uniform sampler2D gMaterial;
+
+layout(push_constant) uniform RadianceCascadesPC {
+    uvec4 dimsAndCascade;    // x=giW, y=giH, z=cascadeIdx (0..3), w=stage (0=TraceMerge, 1=Resolve)
+    vec4  paramsAndBase;     // x=baseIntervalPx (d0), y=cascadeCount (4), z=giIntensity, w=worldRadiusScale
+    vec4  sunDirAndInt;      // xyz=dirTowardSun, w=sunIntensity
+    vec4  skyAndBounce;      // rgb=skyAmbientColor, w=bounceAlbedoScale
+} pc;
+
+const float PI     = 3.14159265359;
+const float TWO_PI = 6.28318530718;
+
+vec3 sanitizeRGB(vec3 v) {
+    return vec3(
+        (isnan(v.x) || isinf(v.x)) ? 0.0 : max(v.x, 0.0),
+        (isnan(v.y) || isinf(v.y)) ? 0.0 : max(v.y, 0.0),
+        (isnan(v.z) || isinf(v.z)) ? 0.0 : max(v.z, 0.0)
+    );
+}
+
+// Fetch merged radiance & transmittance from cascade (c+1) for a specific probe & ray index
+vec4 fetchCascadeTexel(ivec2 probeIdx, int rayIdx, int spacing, ivec2 dims) {
+    ivec2 maxProbe = (dims / spacing) - ivec2(1);
+    ivec2 clampedProbe = clamp(probeIdx, ivec2(0), maxProbe);
+    int ax = rayIdx % spacing;
+    int ay = rayIdx / spacing;
+    ivec2 coord = clampedProbe * spacing + ivec2(ax, ay);
+    vec2 uv = (vec2(coord) + 0.5) / vec2(dims);
+    vec4 v = textureLod(inUpperCascade, uv, 0.0);
+    return vec4(sanitizeRGB(v.rgb), clamp(v.a, 0.0, 1.0));
+}
+
+void runCascadeTraceAndMerge(ivec2 px, ivec2 dims, int c, int numCascades) {
+    int spacing   = 2 << c;          // 2, 4, 8, 16
+    int rayCount  = spacing * spacing; // 4, 16, 64, 256
+    ivec2 probeIdx = px / spacing;
+    ivec2 angSlot  = px - probeIdx * spacing;
+    int   rayIdx   = angSlot.y * spacing + angSlot.x;
+
+    // Probe center in GI pixel & normalized UV coordinates
+    vec2 probeCenterPx = (vec2(probeIdx) + 0.5) * float(spacing);
+    vec2 probeUV       = clamp(probeCenterPx / vec2(dims), vec2(0.001), vec2(0.999));
+
+    vec4 pNormRaw = textureLod(gNormal, probeUV, 0.0);
+    if (length(pNormRaw.rgb) < 0.01) {
+        // Sky background pixel: pass pure ambient sky transmittance
+        imageStore(outImage, px, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    vec3 probeN   = normalize(pNormRaw.rgb);
+    vec3 probePos = textureLod(gPosition, probeUV, 0.0).xyz;
+
+    // Exact Sannikov (2024) cascade interval [a_c, b_c] = [d0 * 4^c, d0 * 4^(c+1)]
+    float d0     = max(pc.paramsAndBase.x, 1.0);
+    float scale4 = pow(4.0, float(c));
+    float a_c    = (c == 0) ? 0.5 : (d0 * scale4);
+    float b_c    = d0 * scale4 * 4.0;
+
+    float angle  = (float(rayIdx) + 0.5) * (TWO_PI / float(rayCount));
+    vec2  rayDir = vec2(cos(angle), sin(angle));
+
+    // Deterministic 8-step screen-space 3D raymarch across [a_c, b_c] (0 Monte Carlo noise!)
+    const int kSteps = 8;
+    vec3  L_near = vec3(0.0);
+    float T_near = 1.0;
+
+    vec3  sunDir = normalize(pc.sunDirAndInt.xyz + vec3(1e-5));
+    float sunInt = max(pc.sunDirAndInt.w, 0.0);
+    float bounceScale = max(pc.skyAndBounce.w, 0.1);
+    float maxWorldDist = max(pc.paramsAndBase.w, 4.0) * (1.0 + float(c) * 2.5);
+
+    for (int s = 0; s < kSteps; ++s) {
+        float frac = (float(s) + 0.5) / float(kSteps);
+        float distPx = mix(a_c, b_c, frac);
+        vec2  samplePx = probeCenterPx + rayDir * distPx;
+        if (samplePx.x < 0.0 || samplePx.x >= float(dims.x) || samplePx.y < 0.0 || samplePx.y >= float(dims.y)) {
+            break;
+        }
+        vec2 suv = samplePx / vec2(dims);
+        vec4 sNormRaw = textureLod(gNormal, suv, 0.0);
+        if (length(sNormRaw.rgb) < 0.01) continue; // Sky pixel -> transparent
+
+        vec3 sPos = textureLod(gPosition, suv, 0.0).xyz;
+        vec3 delta = sPos - probePos;
+        float worldDist = length(delta);
+        if (worldDist < 0.04 || worldDist > maxWorldDist) continue;
+
+        vec3 toSample = delta / worldDist;
+        float facingProbe = dot(probeN, toSample);
+        // Accept hemisphere-visible receivers & emitters (ignore geometry strictly behind surface plane)
+        if (facingProbe < -0.15) continue;
+
+        vec3  sAlbedo = textureLod(gAlbedo, suv, 0.0).rgb;
+        vec4  sMat    = textureLod(gMaterial, suv, 0.0);
+        vec3  sNorm   = normalize(sNormRaw.rgb);
+        float sEmiss  = sMat.a * 32.0; // Unpack gbuffer.frag emissive (0..32)
+
+        // Surface radiance = true HDR emissive + first-bounce sunlit diffuse radiance
+        float sunNdotL   = max(dot(sNorm, sunDir), 0.0);
+        vec3  directSurf = sAlbedo * (sunNdotL * sunInt * 0.42 * bounceScale);
+        vec3  emissSurf  = sAlbedo * (sEmiss * 1.15);
+        vec3  surfRad    = emissSurf + directSurf;
+
+        // Smooth physical 3D distance attenuation + hemisphere cosine factor
+        float atten = 1.0 / (1.0 + 0.22 * worldDist * worldDist);
+        float cosW  = clamp(facingProbe * 0.85 + 0.15, 0.0, 1.0);
+
+        // Soft hit opacity: strong emitters or near walls occlude rays cleanly
+        float hitAlpha = clamp((sEmiss > 0.25) ? 0.92 : (0.65 * atten + 0.25), 0.0, 1.0);
+        L_near += T_near * surfRad * atten * cosW * hitAlpha;
+        T_near *= (1.0 - hitAlpha);
+        if (T_near < 0.05) {
+            T_near = 0.0;
+            break;
+        }
+    }
+
+    // Top-Down Bilinear Cascade Merging: L_merged(c) = L_near(c) + T_near(c) * BilinearMerge(L_merged(c+1))
+    vec3  L_merged = L_near;
+    float T_merged = T_near;
+
+    if (c < numCascades - 1 && T_near > 0.001) {
+        int upperSpacing = spacing * 2;
+        vec2 upperCoordF = (probeCenterPx / float(upperSpacing)) - 0.5;
+        ivec2 p00 = ivec2(floor(upperCoordF));
+        vec2  f   = clamp(upperCoordF - vec2(p00), vec2(0.0), vec2(1.0));
+
+        float w00 = (1.0 - f.x) * (1.0 - f.y);
+        float w10 = f.x * (1.0 - f.y);
+        float w01 = (1.0 - f.x) * f.y;
+        float w11 = f.x * f.y;
+
+        // Average the 4 child angular sectors in cascade (c+1) corresponding to this ray's cone
+        vec4 upperMerged = vec4(0.0);
+        int baseUpperRay = rayIdx * 4;
+        for (int sub = 0; sub < 4; ++sub) {
+            int ur = baseUpperRay + sub;
+            vec4 u00 = fetchCascadeTexel(p00 + ivec2(0, 0), ur, upperSpacing, dims);
+            vec4 u10 = fetchCascadeTexel(p00 + ivec2(1, 0), ur, upperSpacing, dims);
+            vec4 u01 = fetchCascadeTexel(p00 + ivec2(0, 1), ur, upperSpacing, dims);
+            vec4 u11 = fetchCascadeTexel(p00 + ivec2(1, 1), ur, upperSpacing, dims);
+            upperMerged += (u00 * w00 + u10 * w10 + u01 * w01 + u11 * w11) * 0.25;
+        }
+
+        L_merged += T_near * upperMerged.rgb;
+        T_merged  = T_near * upperMerged.a;
+    } else if (c == numCascades - 1 && T_near > 0.001) {
+        // Outermost cascade sky contribution (soft sky dome bounce)
+        L_merged += T_near * pc.skyAndBounce.rgb * 0.35;
+    }
+
+    imageStore(outImage, px, vec4(sanitizeRGB(L_merged), clamp(T_merged, 0.0, 1.0)));
+}
+
+void runResolveCascade0(ivec2 px, ivec2 dims) {
+    vec2 uv = (vec2(px) + 0.5) / vec2(dims);
+    vec4 nRaw = textureLod(gNormal, uv, 0.0);
+    if (length(nRaw.rgb) < 0.01) {
+        imageStore(outImage, px, vec4(0.0));
+        return;
+    }
+    vec3 N   = normalize(nRaw.rgb);
+    vec3 pos = textureLod(gPosition, uv, 0.0).xyz;
+
+    // Gather from 3x3 neighborhood of Cascade-0 probes (spacing=2, 4 angular rays each) with bilateral edge preservation
+    const int c0Spacing = 2;
+    ivec2 centerProbe = px / c0Spacing;
+    vec3  sumIrrad = vec3(0.0);
+    float sumW     = 0.0;
+
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 qProbe = centerProbe + ivec2(dx, dy);
+            ivec2 maxP   = (dims / c0Spacing) - ivec2(1);
+            if (qProbe.x < 0 || qProbe.x > maxP.x || qProbe.y < 0 || qProbe.y > maxP.y) continue;
+
+            vec2 qUV = ((vec2(qProbe) + 0.5) * float(c0Spacing)) / vec2(dims);
+            vec4 qNRaw = textureLod(gNormal, qUV, 0.0);
+            if (length(qNRaw.rgb) < 0.01) continue;
+
+            vec3 qN   = normalize(qNRaw.rgb);
+            vec3 qPos = textureLod(gPosition, qUV, 0.0).xyz;
+
+            float nW = pow(max(dot(N, qN), 0.0), 8.0);
+            float dW = exp(-length(pos - qPos) * 0.85);
+            float sW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.5 : 0.25);
+            float w  = nW * dW * sW;
+            if (w < 1e-4) continue;
+
+            // Integrate all 4 angular sectors of Cascade-0 probe (exact uniform 360 deg quadrature)
+            vec3 probeRad = vec3(0.0);
+            for (int r = 0; r < 4; ++r) {
+                probeRad += fetchCascadeTexel(qProbe, r, c0Spacing, dims).rgb;
+            }
+            probeRad *= 0.25;
+
+            sumIrrad += probeRad * w;
+            sumW     += w;
+        }
+    }
+
+    vec3 finalGI = (sumW > 1e-5) ? (sumIrrad / sumW) : vec3(0.0);
+    // Soft highlight compression prevents harsh fireflies on ultra-bright emissives while staying HDR
+    finalGI = finalGI / (vec3(1.0) + finalGI * 0.12);
+    imageStore(outImage, px, vec4(sanitizeRGB(finalGI), 1.0));
+}
+
+void main() {
+    ivec2 px   = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = ivec2(pc.dimsAndCascade.xy);
+    if (px.x >= dims.x || px.y >= dims.y) return;
+
+    int stage = int(pc.dimsAndCascade.w);
+    if (stage == 0) {
+        int c           = int(pc.dimsAndCascade.z);
+        int numCascades = max(int(pc.paramsAndBase.y + 0.5), 1);
+        runCascadeTraceAndMerge(px, dims, c, numCascades);
+    } else {
+        runResolveCascade0(px, dims);
+    }
+}

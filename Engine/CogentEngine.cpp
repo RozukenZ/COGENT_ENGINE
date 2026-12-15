@@ -341,7 +341,11 @@ void CogentEngine::initResources() {
     hiZOcclusionPass = std::make_unique<Cogent::Renderer::HiZOcclusionPass>(graphicsDevice);
     hiZOcclusionPass->init(swapchainExtent, gBuffer.getDepthImageView());
 
-    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog)
+    // [FIX-70] Real-Time Noiseless GI — Radiance Cascades (0 MB VRAM until toggled ON!)
+    radianceCascadesPass = std::make_unique<Cogent::Renderer::RadianceCascadesPass>(graphicsDevice, swapchainExtent);
+    radianceCascadesPass->init();
+
+    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog + RadianceGI)
     deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
     deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
     deferredLightingPass->updateDescriptorSets(
@@ -358,7 +362,9 @@ void CogentEngine::initResources() {
         volumetricFogPass->getIntegratedVolumeView(),
         volumetricFogPass->getVolumeSampler(),
         volumetricFogPass->getUBO(0),
-        volumetricFogPass->getUBO(1)
+        volumetricFogPass->getUBO(1),
+        radianceCascadesPass->getOutputView(),
+        radianceCascadesPass->getLinearSampler()
     );
 
     // Initialize TAA (update descriptor sets once at init, NOT every frame during command recording!)
@@ -483,6 +489,19 @@ void CogentEngine::initResources() {
         "SVGF A-Trous wavelet pass count (1..5, default 3 = strides 1,2,4)",
         [](const Cogent::Core::CVarEntry& e) {
             Cogent::Renderer::RT::ReflectionPass::SVGFIterations() = std::clamp(e.intVal, 1, 5);
+        });
+    // [FIX-70] Real-Time Noiseless GI — Radiance Cascades Toggle (0 MB / 0 ms when OFF!)
+    cvarSystem.registerBool("r.radiance_gi", editorUI.settings.enableRadianceGI,
+        "Toggle Radiance Cascades Noiseless GI (0 = 0 MB VRAM / 0 ms, 1 = 4-Cascade GI)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableRadianceGI = e.boolVal;
+            Cogent::Renderer::RadianceCascadesPass::GlobalEnabled() = e.boolVal;
+            syncRadianceCascadesState();
+        });
+    cvarSystem.registerFloat("r.radiance_gi_intensity", editorUI.settings.radianceGiIntensity,
+        "Radiance Cascades GI Indirect Bounce Multiplier (0.0..3.0)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.radianceGiIntensity = std::clamp(e.floatVal, 0.0f, 3.0f);
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2378,6 +2397,79 @@ void CogentEngine::initResources() {
                 (offOk && onOk) ? "OK" : "FAIL");
             LOG_INFO(std::string(f69Buf));
         }
+
+        // [FIX-70] Targeted Self-Test: Real-Time Noiseless GI — Radiance Cascades (Sannikov 2024)
+        {
+            auto spvRC = EmbeddedShaders::GetShader("radiance_cascades.comp.spv");
+            uint32_t magic = 0u;
+            if (spvRC.size() >= 20u) std::memcpy(&magic, spvRC.data(), sizeof(uint32_t));
+            const bool spvOk = (spvRC.size() >= 20u) && ((spvRC.size() % 4u) == 0u) && (magic == 0x07230203u);
+
+            // 1. Verify 0 MB VRAM when OFF (default!)
+            const uint64_t offBytes = radianceCascadesPass ? radianceCascadesPass->getAllocatedVramBytes() : 999ULL;
+            const bool offZeroOk = (offBytes == 0ULL);
+
+            // 2. Toggle ON via CVar `r.radiance_gi 1` -> verify lazy VRAM < 24 MB
+            auto cOn = cvarSystem.executeCommand("r.radiance_gi 1");
+            const uint64_t onBytes = radianceCascadesPass ? radianceCascadesPass->getAllocatedVramBytes() : 0ULL;
+            const double onMB = static_cast<double>(onBytes) / (1024.0 * 1024.0);
+            const bool onVramOk = cOn.ok && (onBytes > 0ULL) && (onMB < 24.0);
+
+            // 3. Toggle OFF via CVar `r.radiance_gi 0` -> verify freed back to 0 MB!
+            auto cOff = cvarSystem.executeCommand("r.radiance_gi 0");
+            const uint64_t freedBytes = radianceCascadesPass ? radianceCascadesPass->getAllocatedVramBytes() : 999ULL;
+            const bool freedOk = cOff.ok && (freedBytes == 0ULL);
+
+            // 4. Mathematical 4-Cascade interval & Bilinear Transmittance Composition verification
+            const auto bench = Cogent::Renderer::RadianceCascadesMath::RunReferenceBenchmark(2.0f);
+
+            const bool f70Pass = spvOk && offZeroOk && onVramOk && freedOk && bench.passed;
+            char f70Buf[420];
+            snprintf(f70Buf, sizeof(f70Buf),
+                "[TEST-UI] FIX-70 RADIANCE-CASCADES %s: SPIRV=%zuB | VRAM(OFF=%lluB,ON=%.2fMB<24MB,Freed=%lluB) | 4Casc(Furnace=%.4f,OccLeak=%.4f,Bleed=%.2f>%.2f,0NaN=%d)",
+                f70Pass ? "PASS" : "FAIL",
+                spvRC.size(),
+                static_cast<unsigned long long>(offBytes), onMB, static_cast<unsigned long long>(freedBytes),
+                bench.furnaceMean, bench.occludedLeak, bench.emissiveBleedNear, bench.emissiveBleedFar,
+                bench.zeroNaN ? 1 : 0);
+            LOG_INFO(std::string(f70Buf));
+        }
+    }
+}
+
+void CogentEngine::syncRadianceCascadesState() {
+    if (!radianceCascadesPass || !deferredLightingPass) return;
+    const bool wantOn = editorUI.settings.enableRadianceGI;
+    Cogent::Renderer::RadianceCascadesPass::GlobalEnabled() = wantOn;
+
+    bool changed = false;
+    if (wantOn && !radianceCascadesPass->isAllocated()) {
+        vkDeviceWaitIdle(graphicsDevice.getDevice());
+        changed = radianceCascadesPass->ensureAllocated(gBuffer);
+    } else if (!wantOn && radianceCascadesPass->isAllocated()) {
+        radianceCascadesPass->releaseResources(); // Calls vkDeviceWaitIdle & frees back to 0 MB VRAM!
+        changed = true;
+    }
+
+    if (changed && ssao && screenSpaceShadows && shadowPass) {
+        deferredLightingPass->updateDescriptorSets(
+            gBuffer,
+            ssao->getSSAOOutputView(),
+            screenSpaceShadows->getOutputView(),
+            shadowPass->getShadowImageView(),
+            shadowPass->getSampler(),
+            shadowPass->getShadowUBO(0),
+            shadowPass->getShadowUBO(1),
+            reflectionPass ? reflectionPass->getOutputView() : VK_NULL_HANDLE,
+            reflectionPass ? reflectionPass->getLinearSampler() : VK_NULL_HANDLE,
+            shadowPass->getLocalShadowImageView(),
+            volumetricFogPass ? volumetricFogPass->getIntegratedVolumeView() : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getVolumeSampler() : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getUBO(0) : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE,
+            radianceCascadesPass->getOutputView(),
+            radianceCascadesPass->getLinearSampler()
+        );
     }
 }
 
@@ -7845,6 +7937,7 @@ void CogentEngine::cleanup() {
     reflectionPass.reset();
     volumetricFogPass.reset();
     hiZOcclusionPass.reset();
+    radianceCascadesPass.reset();
     sprite2DPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
@@ -8167,6 +8260,9 @@ void CogentEngine::recreateSwapchain() {
     if (hiZOcclusionPass) {
         hiZOcclusionPass->resize(swapchainExtent, gBuffer.getDepthImageView());
     }
+    if (radianceCascadesPass) {
+        radianceCascadesPass->resize(swapchainExtent, &gBuffer);
+    }
     if (deferredLightingPass && hdrPipeline && lightCulling && ssao && screenSpaceShadows && shadowPass) {
         deferredLightingPass.reset();
         deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
@@ -8185,7 +8281,9 @@ void CogentEngine::recreateSwapchain() {
             volumetricFogPass ? volumetricFogPass->getIntegratedVolumeView() : VK_NULL_HANDLE,
             volumetricFogPass ? volumetricFogPass->getVolumeSampler() : VK_NULL_HANDLE,
             volumetricFogPass ? volumetricFogPass->getUBO(0) : VK_NULL_HANDLE,
-            volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE
+            volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE,
+            radianceCascadesPass ? radianceCascadesPass->getOutputView() : VK_NULL_HANDLE,
+            radianceCascadesPass ? radianceCascadesPass->getLinearSampler() : VK_NULL_HANDLE
         );
     }
     if (taaPass && hdrPipeline) {
@@ -8571,6 +8669,8 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         // [OLD CODE] reflectionPass->updateSceneBVH(gameObjects, frameIndex);
         reflectionPass->updateSceneBVH(gameObjects, meshes, editorUI.settings.viewportCullingMask, frameIndex);
     }
+    // [FIX-70] Lazy-allocate (<24MB) or release (0MB) Radiance Cascades GI on Inspector/CVar toggle
+    syncRadianceCascadesState();
 }
 
 void CogentEngine::createTextureDescriptors() {
@@ -9032,6 +9132,26 @@ void CogentEngine::buildRenderGraph() {
             volumetricFogPass->execute(cmd, currentFrame, volData);
         }
 
+        // [FIX-70] Dispatch 4-Cascade Noiseless Radiance Cascades GI (0 ms when OFF!)
+        if (radianceCascadesPass && editorUI.settings.enableRadianceGI && radianceCascadesPass->isAllocated()) {
+            glm::vec3 dirTowardSun = glm::normalize(-activeSunDirection);
+            glm::vec3 skyAmb(
+                editorUI.settings.skyHorizon[0] * 0.65f + editorUI.settings.skyZenith[0] * 0.35f,
+                editorUI.settings.skyHorizon[1] * 0.65f + editorUI.settings.skyZenith[1] * 0.35f,
+                editorUI.settings.skyHorizon[2] * 0.65f + editorUI.settings.skyZenith[2] * 0.35f
+            );
+            radianceCascadesPass->execute(
+                cmd,
+                true,
+                editorUI.settings.radianceGiIntensity,
+                editorUI.settings.radianceGiBaseInterval,
+                editorUI.settings.radianceGiBounceScale,
+                dirTowardSun,
+                editorUI.settings.sunIntensity,
+                skyAmb
+            );
+        }
+
         VkRenderPassBeginInfo lightRenderPassInfo{};
         lightRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         lightRenderPassInfo.renderPass = hdrPipeline->getHDRRenderPass();
@@ -9070,7 +9190,15 @@ void CogentEngine::buildRenderGraph() {
             atmo.skyZenithAndFogDensity = glm::vec4(editorUI.settings.skyZenith[0], editorUI.settings.skyZenith[1], editorUI.settings.skyZenith[2], editorUI.settings.fogDensity);
             atmo.skyHorizonAndAmbient   = glm::vec4(editorUI.settings.skyHorizon[0], editorUI.settings.skyHorizon[1], editorUI.settings.skyHorizon[2], editorUI.settings.ambientIntensity);
             atmo.groundAndFogStart      = glm::vec4(editorUI.settings.skyGround[0], editorUI.settings.skyGround[1], editorUI.settings.skyGround[2], editorUI.settings.fogStart);
-            atmo.fogColorAndEnabled     = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], editorUI.settings.enableFog ? 1.0f : 0.0f);
+            // [OLD CODE] atmo.fogColorAndEnabled = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], editorUI.settings.enableFog ? 1.0f : 0.0f);
+            // [FIX-70] Backward-compatible fog + Radiance GI intensity encoding:
+            //   0/1 = fog off/on (GI off), 10+gi = fog off + GI on, 20+gi = fog on + GI on
+            const bool radGiLive = editorUI.settings.enableRadianceGI && radianceCascadesPass && radianceCascadesPass->isAllocated();
+            float fogGiCode = editorUI.settings.enableFog ? 1.0f : 0.0f;
+            if (radGiLive) {
+                fogGiCode = (editorUI.settings.enableFog ? 20.0f : 10.0f) + std::clamp(editorUI.settings.radianceGiIntensity, 0.0f, 4.0f);
+            }
+            atmo.fogColorAndEnabled     = glm::vec4(editorUI.settings.fogColor[0], editorUI.settings.fogColor[1], editorUI.settings.fogColor[2], fogGiCode);
             // [FIX-46 / FIX-52] Pack live Global Scene Shader & LookDev Studio style into exact 128B Push Constant (0-stall real-time!)
             const auto& ss = editorUI.settings.shaderStyle;
             const bool isSuperReal = (ss.shaderPreset == static_cast<int>(Cogent::Renderer::SceneShaderPreset::SuperRealistic));

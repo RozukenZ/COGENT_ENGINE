@@ -27,6 +27,8 @@ jobs:
             glslangValidator -V Shaders/rt_denoise.comp -o Shaders/rt_denoise.comp.spv
             glslangValidator -V Shaders/rt_svgf_atrous.comp -o Shaders/rt_svgf_atrous.comp.spv
             glslangValidator -V Shaders/rt_reflect.comp -o Shaders/rt_reflect.comp.spv
+            glslangValidator -V Shaders/radiance_cascades.comp -o Shaders/radiance_cascades.comp.spv
+            glslangValidator -V Shaders/lighting.frag -o Shaders/lighting.frag.spv
           }
           python embed_shaders.py
 

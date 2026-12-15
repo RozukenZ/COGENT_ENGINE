@@ -67,6 +67,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VolumetricFogPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RadianceCascadesPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RadianceCascadesPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
@@ -546,4 +548,4 @@ target_link_libraries(cogent_test_suite PRIVATE
 add_test(NAME Cogent_Unit_Tests    COMMAND cogent_test_suite --suite=unit)
 add_test(NAME Cogent_Feature_Tests COMMAND cogent_test_suite --suite=feature)
 
-
+

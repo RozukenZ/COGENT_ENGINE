@@ -53,6 +53,7 @@
 #include "../Renderer/ModelPreviewPass.hpp"
 #include "../Renderer/VolumetricFogPass.hpp"
 #include "../Renderer/HiZOcclusionPass.hpp"
+#include "../Renderer/RadianceCascadesPass.hpp"
 #include "../Renderer/Sprite2DPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
@@ -187,6 +188,7 @@ private:
     void importAssetFromFile(const std::string& filepath, bool autoSpawn = true);
     void resolveLoadedSceneAssets();
     void syncSceneSahBvh(); // [FIX-68] Lazy / toggleable 16-bin SAH-BVH BLAS/TLAS sync & refit
+    void syncRadianceCascadesState(); // [FIX-70] True lazy allocate (<24MB ON) / release (0MB OFF) Radiance Cascades GI
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
@@ -259,6 +261,7 @@ private:
     std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> reflectionPass;
     std::unique_ptr<Cogent::Renderer::VolumetricFogPass> volumetricFogPass; // [FIX-60] 160x90x64 Froxel Volumetric Fog & Physical Sky
     std::unique_ptr<Cogent::Renderer::HiZOcclusionPass>  hiZOcclusionPass;  // [FIX-61] Conservative Max-Depth Hi-Z Pyramid
+    std::unique_ptr<Cogent::Renderer::RadianceCascadesPass> radianceCascadesPass; // [FIX-70] Lazy-Allocated Noiseless Radiance Cascades GI
     std::unique_ptr<Cogent::Renderer::Sprite2DPass>      sprite2DPass;      // [FIX-64] Batched 2D & 2.5D HD-2D Sprite/Flipbook Pass
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
     std::unique_ptr<ShadowPass> shadowPass;

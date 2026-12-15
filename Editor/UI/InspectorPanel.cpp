@@ -2136,6 +2136,16 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     Cogent::UI::PropertyRow("Scatter Albedo");
                     ImGui::ColorEdit3("##VolFAlb", settings.volFogAlbedo, ImGuiColorEditFlags_NoInputs);
                 }
+                Cogent::UI::PropertyRow("Radiance Cascades GI");
+                Cogent::UI::ToggleSwitch("##RadGiT", &settings.enableRadianceGI);
+                if (settings.enableRadianceGI) {
+                    Cogent::UI::PropertyRow("GI Intensity");
+                    Cogent::UI::GoldSliderFloat("##RadGiI", &settings.radianceGiIntensity, 0.0f, 3.0f, "%.2f");
+                    Cogent::UI::PropertyRow("Bounce Albedo");
+                    Cogent::UI::GoldSliderFloat("##RadGiB", &settings.radianceGiBounceScale, 0.2f, 2.5f, "%.2f");
+                    Cogent::UI::PropertyRow("Interval d0");
+                    Cogent::UI::GoldSliderFloat("##RadGiD0", &settings.radianceGiBaseInterval, 1.0f, 6.0f, "%.1f px");
+                }
                 Cogent::UI::EndPropertyTable();
             }
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
