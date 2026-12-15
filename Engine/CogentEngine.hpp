@@ -21,6 +21,7 @@
 
 // Include modul buatan kita
 #include "../RayTracing/RayTracer.hpp"
+#include "../RayTracing/BVHBuilder.hpp"
 #include "../Renderer/GBuffer.hpp"
 #include "../Resources/Model.hpp"
 #include "../Renderer/RenderPipeline.hpp"
@@ -185,6 +186,7 @@ private:
     void updateSkinPaletteDescriptor(uint32_t frameIndex); // [FIX-41] Binding 2 = GPU Skinning Bone Palette SSBO
     void importAssetFromFile(const std::string& filepath, bool autoSpawn = true);
     void resolveLoadedSceneAssets();
+    void syncSceneSahBvh(); // [FIX-68] Lazy / toggleable 16-bin SAH-BVH BLAS/TLAS sync & refit
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
@@ -252,6 +254,8 @@ private:
     RenderPipeline gBufferPipeline;
     GridPipeline gridPipeline;
     RayTracer rayTracer;
+    Cogent::RayTracing::BVHBuilder sahBvh; // [FIX-68] Real 16-bin SAH-BVH Acceleration Structure (BLAS/TLAS)
+    std::unordered_map<int, uint32_t> meshToBlasId;
     std::unique_ptr<Cogent::Renderer::RT::ReflectionPass> reflectionPass;
     std::unique_ptr<Cogent::Renderer::VolumetricFogPass> volumetricFogPass; // [FIX-60] 160x90x64 Froxel Volumetric Fog & Physical Sky
     std::unique_ptr<Cogent::Renderer::HiZOcclusionPass>  hiZOcclusionPass;  // [FIX-61] Conservative Max-Depth Hi-Z Pyramid

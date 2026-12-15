@@ -222,6 +222,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/RayTracer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Engine/CogentEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/Swapchain.cpp
@@ -235,6 +237,7 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/SVGFDenoiser.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShadowPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting/LightCulling.cpp
 
@@ -349,6 +352,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/SVGFDenoiser.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShadowPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting/LightCulling.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ScreenSpaceShadows.cpp
@@ -366,7 +370,12 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf/cgltf_impl.c
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/ML/NeuralNet.cpp
@@ -397,6 +406,8 @@ target_include_directories(COGENT_Runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Runtime"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/miniaudio"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf"
 )
 target_link_libraries(COGENT_Runtime PRIVATE
     Vulkan::Vulkan
@@ -475,4 +486,64 @@ target_link_libraries(test_analyzer PRIVATE Threads::Threads)
 add_executable(test_has test_has.cpp Core/Diagnostics/HAS.cpp)
 target_include_directories(test_has PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(test_has PRIVATE Threads::Threads)
+
+# ============================================================================
+# [FIX-69 / CI-CD] CTest Automated Unit & Feature Test Suite (23 Suites)
+# ============================================================================
+enable_testing()
+add_executable(cogent_test_suite
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/cogent_test_suite.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/EmbeddedShaders.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf/cgltf_impl.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MeshSimplifier.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SplineSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
+)
+target_include_directories(cogent_test_suite PRIVATE
+    ${Vulkan_INCLUDE_DIRS}
+    "${GLFW_INCLUDE_DIR}"
+    "${TINYOBJ_INCLUDE_DIR}"
+    "${GLM_INCLUDE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scene"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Geometry"
+    "${CMAKE_CURRENT_SOURCE_DIR}/RayTracing"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/AI"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf"
+)
+target_link_libraries(cogent_test_suite PRIVATE
+    Vulkan::Vulkan
+    "${GLFW_LIBRARY_DIR}/glfw3.lib"
+    Jolt
+    Threads::Threads
+)
+add_test(NAME Cogent_Unit_Tests    COMMAND cogent_test_suite --suite=unit)
+add_test(NAME Cogent_Feature_Tests COMMAND cogent_test_suite --suite=feature)
+
 

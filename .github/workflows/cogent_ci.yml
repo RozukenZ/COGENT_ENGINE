@@ -1,0 +1,77 @@
+# ============================================================================
+# COGENT Engine — CI/CD Pipeline Blueprint (GitHub Actions Ready)
+# NOTE: Local disk blueprint only — ready to push whenever you choose!
+# Runs on self-hosted Windows GPU runner (Vulkan 1.3) or windows-latest (Unit+Feature).
+# ============================================================================
+name: COGENT Engine CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  shader-and-headless-tests:
+    name: "Stage 1-4: Shaders + Build + Unit & Feature Tests (CTest)"
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify SPIR-V Shaders & Embed
+        shell: pwsh
+        run: |
+          if (Get-Command glslangValidator -ErrorAction SilentlyContinue) {
+            glslangValidator -V Shaders/rt_denoise.comp -o Shaders/rt_denoise.comp.spv
+            glslangValidator -V Shaders/rt_svgf_atrous.comp -o Shaders/rt_svgf_atrous.comp.spv
+            glslangValidator -V Shaders/rt_reflect.comp -o Shaders/rt_reflect.comp.spv
+          }
+          python embed_shaders.py
+
+      - name: Configure CMake (x64)
+        run: cmake -S . -B build -A x64
+
+      - name: Build Engine, Runtime, Relay & Test Suite (Release)
+        run: cmake --build build --config Release --target COGENT_Engine COGENT_Runtime CogentRelayServer cogent_test_suite -- /m
+
+      - name: Run Tier 1 Unit Tests (16 Suites via CTest)
+        working-directory: build
+        run: ctest -C Release -R "^Cogent_Unit_Tests$" --output-on-failure
+
+      - name: Run Tier 2 Feature Tests (7 Suites via CTest)
+        working-directory: build
+        run: ctest -C Release -R "^Cogent_Feature_Tests$" --output-on-failure
+
+      - name: Generate Unit & Feature Scorecard
+        run: build\Release\cogent_test_suite.exe --suite=all --report=logs\ci_unit_feature_report.md
+
+      - name: Upload Test Scorecard Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cogent-unit-feature-report
+          path: logs/ci_unit_feature_report.md
+
+  vulkan-gpu-integration:
+    name: "Stage 5-6: Vulkan 1.3 Live Integration (Debug 0-VUID + Release >120 FPS)"
+    needs: shader-and-headless-tests
+    runs-on: [ self-hosted, windows, vulkan-gpu ]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Execute Full 6-Stage Local CI/CD Quality Gate
+        shell: pwsh
+        run: .\Tools\run_ci_pipeline.ps1 -MinReleaseFps 120.0
+
+      - name: Upload Full CI/CD Pipeline Report & Vulkan Logs
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cogent-ci-pipeline-report
+          path: |
+            logs/ci_pipeline_report.md
+            build/Debug/logs/cogent_latest.log
+            build/Release/logs/cogent_latest.log

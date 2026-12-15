@@ -88,9 +88,12 @@ ReflectionPass::~ReflectionPass() {
     if (tracePipeLayout != VK_NULL_HANDLE)  vkDestroyPipelineLayout(dev, tracePipeLayout, nullptr);
     if (denoisePipeline != VK_NULL_HANDLE)  vkDestroyPipeline(dev, denoisePipeline, nullptr);
     if (denoisePipeLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, denoisePipeLayout, nullptr);
+    if (atrousPipeline != VK_NULL_HANDLE)   vkDestroyPipeline(dev, atrousPipeline, nullptr);
+    if (atrousPipeLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, atrousPipeLayout, nullptr);
     if (descriptorPool != VK_NULL_HANDLE)   vkDestroyDescriptorPool(dev, descriptorPool, nullptr);
     if (traceSetLayout != VK_NULL_HANDLE)   vkDestroyDescriptorSetLayout(dev, traceSetLayout, nullptr);
     if (denoiseSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, denoiseSetLayout, nullptr);
+    if (atrousSetLayout != VK_NULL_HANDLE)  vkDestroyDescriptorSetLayout(dev, atrousSetLayout, nullptr);
 }
 
 void ReflectionPass::init(VkDescriptorSetLayout cameraGlobalSetLayout) {
@@ -186,13 +189,19 @@ void ReflectionPass::createImages() {
     makeImg(rawImage, rawMemory, rawView);
     makeImg(denoisedImage, denoisedMem, denoisedView);
     makeImg(historyImage, historyMem, historyView);
+    makeImg(atrousPingImage, atrousPingMem, atrousPingView);
+    makeImg(momentsImage, momentsMem, momentsView);
+    makeImg(momentsHistoryImage, momentsHistoryMem, momentsHistoryView);
 
-    // Clear all 3 images to transparent black (0,0,0,0) and leave in SHADER_READ_ONLY_OPTIMAL
+    // Clear all 6 images to transparent black (0,0,0,0) and leave in SHADER_READ_ONLY_OPTIMAL
     // so frame 0 reads valid zeroed memory with ZERO Vulkan Validation errors!
     VkCommandBuffer cmd = device.beginSingleTimeCommands();
     VkClearColorValue zeroClear = {{ 0.0f, 0.0f, 0.0f, 0.0f }};
     VkImageSubresourceRange rng = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-    VkImage imgs[3] = { rawImage, denoisedImage, historyImage };
+    VkImage imgs[6] = {
+        rawImage, denoisedImage, historyImage,
+        atrousPingImage, momentsImage, momentsHistoryImage
+    };
     for (VkImage img : imgs) {
         transitionImage(cmd, img,
             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -218,6 +227,9 @@ void ReflectionPass::destroyImages() {
     killImg(rawImage, rawMemory, rawView);
     killImg(denoisedImage, denoisedMem, denoisedView);
     killImg(historyImage, historyMem, historyView);
+    killImg(atrousPingImage, atrousPingMem, atrousPingView);
+    killImg(momentsImage, momentsMem, momentsView);
+    killImg(momentsHistoryImage, momentsHistoryMem, momentsHistoryView);
 }
 
 void ReflectionPass::createBuffers() {
@@ -286,18 +298,22 @@ void ReflectionPass::createDescriptors() {
         throw std::runtime_error("ReflectionPass: Failed to create trace descriptor set layout!");
     }
 
-    // Set 0 for rt_denoise.comp:
-    // 0: outDenoised (STORAGE_IMAGE)
-    // 1: rawRefl     (COMBINED_IMAGE_SAMPLER)
-    // 2: historyRefl (COMBINED_IMAGE_SAMPLER)
-    // 3: gNormal     (COMBINED_IMAGE_SAMPLER)
-    // 4: gMaterial   (COMBINED_IMAGE_SAMPLER)
-    // 5: gVelocity   (COMBINED_IMAGE_SAMPLER)
-    std::array<VkDescriptorSetLayoutBinding, 6> db{};
+    // [FIX-69] Set 0 for rt_denoise.comp (SVGF Stage 0 Temporal + Moments):
+    // 0: outDenoised    (STORAGE_IMAGE)
+    // 1: rawRefl        (COMBINED_IMAGE_SAMPLER)
+    // 2: historyRefl    (COMBINED_IMAGE_SAMPLER)
+    // 3: gNormal        (COMBINED_IMAGE_SAMPLER)
+    // 4: gMaterial      (COMBINED_IMAGE_SAMPLER)
+    // 5: gVelocity      (COMBINED_IMAGE_SAMPLER)
+    // 6: gPosition      (COMBINED_IMAGE_SAMPLER)
+    // 7: historyMoments (COMBINED_IMAGE_SAMPLER)
+    // 8: outMoments     (STORAGE_IMAGE)
+    std::array<VkDescriptorSetLayoutBinding, 9> db{};
     db[0] = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
-    for (uint32_t i = 1; i <= 5; ++i) {
+    for (uint32_t i = 1; i <= 7; ++i) {
         db[i] = { i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
     }
+    db[8] = { 8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
     VkDescriptorSetLayoutCreateInfo dl{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     dl.bindingCount = static_cast<uint32_t>(db.size());
     dl.pBindings    = db.data();
@@ -305,16 +321,35 @@ void ReflectionPass::createDescriptors() {
         throw std::runtime_error("ReflectionPass: Failed to create denoise descriptor set layout!");
     }
 
-    // Pool for 2 trace sets + 1 denoise set
+    // [FIX-69] Set 0 for rt_svgf_atrous.comp (SVGF Edge-Stopping A-Trous Wavelet):
+    // 0: outColor  (STORAGE_IMAGE)
+    // 1: inColor   (COMBINED_IMAGE_SAMPLER)
+    // 2: inMoments (COMBINED_IMAGE_SAMPLER)
+    // 3: gNormal   (COMBINED_IMAGE_SAMPLER)
+    // 4: gPosition (COMBINED_IMAGE_SAMPLER)
+    // 5: gMaterial (COMBINED_IMAGE_SAMPLER)
+    std::array<VkDescriptorSetLayoutBinding, 6> ab{};
+    ab[0] = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
+    for (uint32_t i = 1; i <= 5; ++i) {
+        ab[i] = { i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
+    }
+    VkDescriptorSetLayoutCreateInfo al{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+    al.bindingCount = static_cast<uint32_t>(ab.size());
+    al.pBindings    = ab.data();
+    if (vkCreateDescriptorSetLayout(dev, &al, nullptr, &atrousSetLayout) != VK_SUCCESS) {
+        throw std::runtime_error("ReflectionPass: Failed to create SVGF A-Trous descriptor set layout!");
+    }
+
+    // Pool for 2 trace sets + 2 denoise sets + 2 A-Trous ping-pong sets
     std::array<VkDescriptorPoolSize, 3> ps{};
-    ps[0] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          MAX_FRAMES + 1 };
-    ps[1] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * MAX_FRAMES + 5 };
+    ps[0] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          MAX_FRAMES + 4 + 2 };
+    ps[1] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * MAX_FRAMES + 14 + 10 };
     ps[2] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         4 * MAX_FRAMES };
 
     VkDescriptorPoolCreateInfo pi{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     pi.poolSizeCount = static_cast<uint32_t>(ps.size());
     pi.pPoolSizes    = ps.data();
-    pi.maxSets       = MAX_FRAMES + 1;
+    pi.maxSets       = MAX_FRAMES + 4;
     if (vkCreateDescriptorPool(dev, &pi, nullptr, &descriptorPool) != VK_SUCCESS) {
         throw std::runtime_error("ReflectionPass: Failed to create descriptor pool!");
     }
@@ -328,13 +363,29 @@ void ReflectionPass::createDescriptors() {
         throw std::runtime_error("ReflectionPass: Failed to allocate trace descriptor sets!");
     }
 
+    std::array<VkDescriptorSetLayout, 2> dLayouts = { denoiseSetLayout, denoiseSetLayout };
+    VkDescriptorSet dSets[2] = { VK_NULL_HANDLE, VK_NULL_HANDLE };
     VkDescriptorSetAllocateInfo dai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     dai.descriptorPool     = descriptorPool;
-    dai.descriptorSetCount = 1;
-    dai.pSetLayouts        = &denoiseSetLayout;
-    if (vkAllocateDescriptorSets(dev, &dai, &denoiseSet) != VK_SUCCESS) {
-        throw std::runtime_error("ReflectionPass: Failed to allocate denoise descriptor set!");
+    dai.descriptorSetCount = 2;
+    dai.pSetLayouts        = dLayouts.data();
+    if (vkAllocateDescriptorSets(dev, &dai, dSets) != VK_SUCCESS) {
+        throw std::runtime_error("ReflectionPass: Failed to allocate denoise descriptor sets!");
     }
+    denoiseSet     = dSets[0];
+    denoiseSetSvgf = dSets[1];
+
+    std::array<VkDescriptorSetLayout, 2> aLayouts = { atrousSetLayout, atrousSetLayout };
+    VkDescriptorSet aSets[2] = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    VkDescriptorSetAllocateInfo aai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+    aai.descriptorPool     = descriptorPool;
+    aai.descriptorSetCount = 2;
+    aai.pSetLayouts        = aLayouts.data();
+    if (vkAllocateDescriptorSets(dev, &aai, aSets) != VK_SUCCESS) {
+        throw std::runtime_error("ReflectionPass: Failed to allocate SVGF A-Trous descriptor sets!");
+    }
+    atrousSetPingToDen = aSets[0];
+    atrousSetDenToPing = aSets[1];
 }
 
 void ReflectionPass::createPipelines() {
@@ -401,6 +452,36 @@ void ReflectionPass::createPipelines() {
         }
         vkDestroyShaderModule(dev, mod, nullptr);
     }
+
+    // 3. [FIX-69] rt_svgf_atrous.comp (Set 0 = atrousSetLayout)
+    {
+        auto code = EmbeddedShaders::GetShader("rt_svgf_atrous.comp.spv");
+        if (code.empty()) throw std::runtime_error("ReflectionPass: Missing embedded rt_svgf_atrous.comp.spv!");
+        VkShaderModule mod = VulkanUtils::createShaderModule(dev, code);
+
+        VkPushConstantRange pcRange{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ReflectionPushConstant) };
+        VkPipelineLayoutCreateInfo pli{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+        pli.setLayoutCount         = 1;
+        pli.pSetLayouts            = &atrousSetLayout;
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges    = &pcRange;
+        if (vkCreatePipelineLayout(dev, &pli, nullptr, &atrousPipeLayout) != VK_SUCCESS) {
+            vkDestroyShaderModule(dev, mod, nullptr);
+            throw std::runtime_error("ReflectionPass: Failed to create SVGF A-Trous pipeline layout!");
+        }
+
+        VkComputePipelineCreateInfo cpi{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+        cpi.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        cpi.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
+        cpi.stage.module = mod;
+        cpi.stage.pName  = "main";
+        cpi.layout       = atrousPipeLayout;
+        if (vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &atrousPipeline) != VK_SUCCESS) {
+            vkDestroyShaderModule(dev, mod, nullptr);
+            throw std::runtime_error("ReflectionPass: Failed to create SVGF A-Trous compute pipeline!");
+        }
+        vkDestroyShaderModule(dev, mod, nullptr);
+    }
 }
 
 void ReflectionPass::resize(VkExtent2D newFullExtent, const GBuffer& gbuffer) {
@@ -445,18 +526,44 @@ void ReflectionPass::updateGBufferDescriptors(const GBuffer& gbuffer) {
         vkUpdateDescriptorSets(dev, static_cast<uint32_t>(w.size()), w.data(), 0, nullptr);
     }
 
-    VkDescriptorImageInfo denOutInfo{ VK_NULL_HANDLE, denoisedView, VK_IMAGE_LAYOUT_GENERAL };
-    VkDescriptorImageInfo rawReadInfo{ linearSampler, rawView,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-    VkDescriptorImageInfo histReadInfo{ linearSampler, historyView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo denOutInfo    { VK_NULL_HANDLE, denoisedView,       VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo pingOutInfo   { VK_NULL_HANDLE, atrousPingView,     VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo momOutInfo    { VK_NULL_HANDLE, momentsView,        VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo rawReadInfo   { linearSampler,  rawView,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo histReadInfo  { linearSampler,  historyView,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo momHistRead   { linearSampler,  momentsHistoryView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo momReadInfo   { linearSampler,  momentsView,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo pingReadInfo  { linearSampler,  atrousPingView,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo denReadInfo   { linearSampler,  denoisedView,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 
-    std::array<VkWriteDescriptorSet, 6> dw{};
-    dw[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, denoiseSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &denOutInfo, nullptr, nullptr };
-    dw[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, denoiseSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rawReadInfo,  nullptr, nullptr };
-    dw[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, denoiseSet, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &histReadInfo, nullptr, nullptr };
-    dw[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, denoiseSet, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normInfo,     nullptr, nullptr };
-    dw[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, denoiseSet, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &matInfo,      nullptr, nullptr };
-    dw[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, denoiseSet, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &velInfo,      nullptr, nullptr };
-    vkUpdateDescriptorSets(dev, static_cast<uint32_t>(dw.size()), dw.data(), 0, nullptr);
+    auto writeDenoiseSet = [&](VkDescriptorSet dstSet, const VkDescriptorImageInfo* outColorInfo) {
+        std::array<VkWriteDescriptorSet, 9> dw{};
+        dw[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, outColorInfo, nullptr, nullptr };
+        dw[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rawReadInfo, nullptr, nullptr };
+        dw[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &histReadInfo, nullptr, nullptr };
+        dw[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normInfo, nullptr, nullptr };
+        dw[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &matInfo, nullptr, nullptr };
+        dw[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &velInfo, nullptr, nullptr };
+        dw[6] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &posInfo, nullptr, nullptr };
+        dw[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 7, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &momHistRead, nullptr, nullptr };
+        dw[8] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 8, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &momOutInfo, nullptr, nullptr };
+        vkUpdateDescriptorSets(dev, static_cast<uint32_t>(dw.size()), dw.data(), 0, nullptr);
+    };
+    writeDenoiseSet(denoiseSet,     &denOutInfo);
+    writeDenoiseSet(denoiseSetSvgf, &pingOutInfo);
+
+    auto writeAtrousSet = [&](VkDescriptorSet dstSet, const VkDescriptorImageInfo* outImg, const VkDescriptorImageInfo* inImg) {
+        std::array<VkWriteDescriptorSet, 6> aw{};
+        aw[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, outImg, nullptr, nullptr };
+        aw[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, inImg, nullptr, nullptr };
+        aw[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &momReadInfo, nullptr, nullptr };
+        aw[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normInfo, nullptr, nullptr };
+        aw[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &posInfo, nullptr, nullptr };
+        aw[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &matInfo, nullptr, nullptr };
+        vkUpdateDescriptorSets(dev, static_cast<uint32_t>(aw.size()), aw.data(), 0, nullptr);
+    };
+    writeAtrousSet(atrousSetPingToDen, &denOutInfo,  &pingReadInfo);
+    writeAtrousSet(atrousSetDenToPing, &pingOutInfo, &denReadInfo);
 }
 
 int32_t ReflectionPass::buildBVHRecursive(const std::vector<uint32_t>& indices,
@@ -805,13 +912,19 @@ void ReflectionPass::execute(VkCommandBuffer cmd,
         return;
     }
 
+    const bool svgfRun = denoiseEnabled && SVGFEnabled();
+    const int  svgfIters = std::clamp(SVGFIterations(), 1, 5);
+    telemetry.svgfActive     = shouldTrace && svgfRun;
+    telemetry.svgfIterations = static_cast<uint32_t>(svgfIters);
+
     uint32_t qBits = static_cast<uint32_t>(std::clamp(qualityTier, 0, 3)) & 0x3u;
     uint32_t bBits = (static_cast<uint32_t>(std::clamp(backendMode, 0, 2)) & 0x3u) << 2u;
     uint32_t flags = qBits | bBits
                    | (1u << 4u) // enabled
                    | (globalGlossFallback ? (1u << 5u) : 0u)
                    | (denoiseEnabled      ? (1u << 6u) : 0u)
-                   | (!historyValid       ? (1u << 7u) : 0u);
+                   | (!historyValid       ? (1u << 7u) : 0u)
+                   | (svgfRun             ? (1u << 8u) : 0u); // [FIX-69] SVGF mode bit
 
     ReflectionPushConstant pc{};
     pc.skyZenithAndAmbient  = glm::vec4(skyZenith, ambientStrength);
@@ -836,28 +949,45 @@ void ReflectionPass::execute(VkCommandBuffer cmd,
     vkCmdPushConstants(cmd, tracePipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ReflectionPushConstant), &pc);
     vkCmdDispatch(cmd, gx, gy, 1);
 
-    // Barrier: rawImage GENERAL -> SHADER_READ_ONLY_OPTIMAL, denoisedImage SHADER_READ_ONLY -> GENERAL
+    // PASS 2A: [FIX-69] SVGF Temporal Reprojection + Moments (or Legacy 1-pass when r.svgf=0)
+    // Choose initial output target so final A-Trous iteration always lands in denoisedImage!
+    const bool stage0ToPing = svgfRun && ((svgfIters & 1) != 0);
+    VkImage stage0OutImg    = stage0ToPing ? atrousPingImage : denoisedImage;
+    VkDescriptorSet stage0Set = stage0ToPing ? denoiseSetSvgf : denoiseSet;
+
     transitionImage(cmd, rawImage,
         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-    transitionImage(cmd, denoisedImage,
+    transitionImage(cmd, stage0OutImg,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
         VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    transitionImage(cmd, momentsImage,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
-    // PASS 2: Temporal Variance-Clamped + Bilateral Spatial Denoiser (rt_denoise.comp)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, denoisePipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, denoisePipeLayout, 0, 1, &denoiseSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, denoisePipeLayout, 0, 1, &stage0Set, 0, nullptr);
     vkCmdPushConstants(cmd, denoisePipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ReflectionPushConstant), &pc);
     vkCmdDispatch(cmd, gx, gy, 1);
 
-    // Copy denoisedImage -> historyImage for next frame's temporal reprojection
-    transitionImage(cmd, denoisedImage,
+    // Copy pre-wavelet temporal accumulation -> historyImage & momentsImage -> momentsHistoryImage
+    // (Exact Schied et al. HPG 2017 feedback tap prevents spatial blur compounding across frames!)
+    transitionImage(cmd, stage0OutImg,
         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     transitionImage(cmd, historyImage,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    transitionImage(cmd, momentsImage,
+        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    transitionImage(cmd, momentsHistoryImage,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -867,19 +997,60 @@ void ReflectionPass::execute(VkCommandBuffer cmd,
     region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
     region.extent         = { halfExtent.width, halfExtent.height, 1 };
     vkCmdCopyImage(cmd,
-        denoisedImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        historyImage,  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        stage0OutImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        historyImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1, &region);
+    vkCmdCopyImage(cmd,
+        momentsImage,        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        momentsHistoryImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         1, &region);
 
-    // Transition both to SHADER_READ_ONLY_OPTIMAL for DeferredLightingPass & next frame
-    transitionImage(cmd, denoisedImage,
-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     transitionImage(cmd, historyImage,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    transitionImage(cmd, momentsHistoryImage,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    transitionImage(cmd, momentsImage,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    transitionImage(cmd, stage0OutImg,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+    // PASS 2B: [FIX-69] Multi-Iteration Edge-Stopping A-Trous Wavelet Filter (strides 1, 2, 4...)
+    if (svgfRun) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, atrousPipeline);
+        bool srcIsPing = stage0ToPing;
+        for (int iter = 0; iter < svgfIters; ++iter) {
+            VkImage         dstImg = srcIsPing ? denoisedImage : atrousPingImage;
+            VkDescriptorSet aSet   = srcIsPing ? atrousSetPingToDen : atrousSetDenToPing;
+
+            transitionImage(cmd, dstImg,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+
+            ReflectionPushConstant apc = pc;
+            apc.dimsAndFlags.z = static_cast<uint32_t>(1u << iter); // Stride: 1, 2, 4, 8, 16
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, atrousPipeLayout, 0, 1, &aSet, 0, nullptr);
+            vkCmdPushConstants(cmd, atrousPipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ReflectionPushConstant), &apc);
+            vkCmdDispatch(cmd, gx, gy, 1);
+
+            transitionImage(cmd, dstImg,
+                VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+            srcIsPing = !srcIsPing;
+        }
+    }
 
     historyValid = true;
     frameCounter++;

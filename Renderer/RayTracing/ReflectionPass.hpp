@@ -84,6 +84,8 @@ struct ReflectionTelemetry {
     float    bvhBuildMs     = 0.0f;
     bool     hwRayQueryCapable = false;
     bool     active         = false;
+    bool     svgfActive     = false; // [FIX-69] SVGF Spatiotemporal Variance-Guided Filter active
+    uint32_t svgfIterations = 3;     // [FIX-69] A-Trous wavelet iterations (strides 1, 2, 4)
 };
 
 class ReflectionPass {
@@ -127,6 +129,16 @@ public:
     VkImageView getOutputView()    const { return denoisedView; }
     VkSampler   getLinearSampler() const { return linearSampler; }
     const ReflectionTelemetry& getTelemetry() const { return telemetry; }
+
+    // [FIX-69] Global SVGF toggles controlled via CVars `r.svgf` (1/0) and `r.svgf_iterations` (1..5)
+    static bool& SVGFEnabled() {
+        static bool enabled = true;
+        return enabled;
+    }
+    static int& SVGFIterations() {
+        static int iters = 3;
+        return iters;
+    }
 
 private:
     void createImages();
@@ -172,6 +184,19 @@ private:
     VkDeviceMemory historyMem    = VK_NULL_HANDLE;
     VkImageView    historyView   = VK_NULL_HANDLE;
 
+    // [FIX-69] SVGF Ping-Pong + Temporal Luminance Moments (mu1, mu2, histLen, variance)
+    VkImage        atrousPingImage     = VK_NULL_HANDLE;
+    VkDeviceMemory atrousPingMem       = VK_NULL_HANDLE;
+    VkImageView    atrousPingView      = VK_NULL_HANDLE;
+
+    VkImage        momentsImage        = VK_NULL_HANDLE;
+    VkDeviceMemory momentsMem          = VK_NULL_HANDLE;
+    VkImageView    momentsView         = VK_NULL_HANDLE;
+
+    VkImage        momentsHistoryImage = VK_NULL_HANDLE;
+    VkDeviceMemory momentsHistoryMem   = VK_NULL_HANDLE;
+    VkImageView    momentsHistoryView  = VK_NULL_HANDLE;
+
     VkSampler      linearSampler  = VK_NULL_HANDLE;
     VkSampler      nearestSampler = VK_NULL_HANDLE;
 
@@ -208,11 +233,19 @@ private:
     VkPipeline            tracePipeline  = VK_NULL_HANDLE;
     VkDescriptorSet       traceSets[MAX_FRAMES] = { VK_NULL_HANDLE, VK_NULL_HANDLE };
 
-    // Denoise Pipeline (rt_denoise.comp)
+    // Denoise Pipeline (rt_denoise.comp — Stage 0: SVGF Temporal Reprojection + Moments / Legacy fallback)
     VkDescriptorSetLayout denoiseSetLayout = VK_NULL_HANDLE;
     VkPipelineLayout      denoisePipeLayout = VK_NULL_HANDLE;
     VkPipeline            denoisePipeline  = VK_NULL_HANDLE;
-    VkDescriptorSet       denoiseSet       = VK_NULL_HANDLE;
+    VkDescriptorSet       denoiseSet       = VK_NULL_HANDLE; // Writes denoisedImage (Legacy or even SVGF iters)
+    VkDescriptorSet       denoiseSetSvgf   = VK_NULL_HANDLE; // [FIX-69] Writes atrousPingImage (odd SVGF iters)
+
+    // [FIX-69] SVGF Edge-Stopping A-Trous Wavelet Pipeline (rt_svgf_atrous.comp)
+    VkDescriptorSetLayout atrousSetLayout      = VK_NULL_HANDLE;
+    VkPipelineLayout      atrousPipeLayout     = VK_NULL_HANDLE;
+    VkPipeline            atrousPipeline       = VK_NULL_HANDLE;
+    VkDescriptorSet       atrousSetPingToDen   = VK_NULL_HANDLE; // in=atrousPing, out=denoised
+    VkDescriptorSet       atrousSetDenToPing   = VK_NULL_HANDLE; // in=denoised,   out=atrousPing
 
     VkDescriptorPool      descriptorPool   = VK_NULL_HANDLE;
 

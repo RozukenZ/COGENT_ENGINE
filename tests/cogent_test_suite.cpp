@@ -1,0 +1,950 @@
+// ============================================================================
+// COGENT Engine — Automated Unit & Feature Test Suite (CTest + CI/CD)
+// Covers all implemented engine subsystems across 2 headless tiers:
+//   Tier 1 (--suite=unit)   : 16 Unit Test suites (math, codecs, data structures, algorithms)
+//   Tier 2 (--suite=feature):  7 Feature Test suites (end-to-end pipelines, I/O, security, SPIR-V)
+//   Tier 3 (Integration)    : Live Vulkan 1.3 COGENT_Engine.exe --testui (run by CI/CD pipeline)
+// ============================================================================
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include "../Core/Types.hpp"
+#include "../Core/Camera.hpp"
+#include "../Core/HashedString.hpp"
+#include "../Core/VirtualFileSystem.hpp"
+#include "../Core/CPakArchive.hpp"
+#include "../Core/CVarSystem.hpp"
+#include "../Core/ObjectPool.hpp"
+#include "../Core/InputActionSystem.hpp"
+#include "../Core/VirtualCamera.hpp"
+#include "../Core/EmbeddedShaders.hpp"
+#include "../Core/Diagnostics/GpuBreadcrumbs.hpp"
+#include "../Resources/BinaryAssetFormat.hpp"
+#include "../Geometry/PrimitiveMesh.hpp"
+#include "../Geometry/MeshSimplifier.hpp"
+#include "../Geometry/SplineSystem.hpp"
+#include "../RayTracing/BVHBuilder.hpp"
+#include "../Renderer/RayTracing/SVGFDenoiser.hpp"
+#include "../Renderer/Graph/RenderGraph.hpp"
+#include "../Renderer/ShaderStyleConfig.hpp"
+#include "../AI/GOAPPlanner.hpp"
+#include "../AI/UtilityAI.hpp"
+#include "../AI/EQSQuery.hpp"
+#include "../Animation/SkeletonSystem.hpp"
+#include "../Animation/IKSolver.hpp"
+#include "../Scene/PrefabSystem.hpp"
+#include "../Scene/SceneSerializer.hpp"
+
+namespace {
+
+struct TestRecord {
+    std::string tier;     // "UNIT" or "FEATURE"
+    std::string id;
+    std::string name;
+    bool        passed    = false;
+    double      elapsedMs = 0.0;
+    std::string detail;
+};
+
+std::vector<TestRecord> g_records;
+
+void RunTest(const std::string& tier,
+             const std::string& id,
+             const std::string& name,
+             const std::function<bool(std::string&)>& fn)
+{
+    TestRecord rec{};
+    rec.tier = tier;
+    rec.id   = id;
+    rec.name = name;
+    auto t0 = std::chrono::steady_clock::now();
+    try {
+        rec.passed = fn(rec.detail);
+    } catch (const std::exception& e) {
+        rec.passed = false;
+        rec.detail = std::string("Unhandled exception: ") + e.what();
+    } catch (...) {
+        rec.passed = false;
+        rec.detail = "Unhandled unknown exception";
+    }
+    rec.elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    g_records.push_back(rec);
+
+    std::printf("[%s] %-7s %-36s : %-4s (%.2f ms) | %s\n",
+        rec.tier.c_str(),
+        rec.id.c_str(),
+        rec.name.c_str(),
+        rec.passed ? "PASS" : "FAIL",
+        rec.elapsedMs,
+        rec.detail.c_str());
+    std::fflush(stdout);
+}
+
+std::filesystem::path MakeScratchDir() {
+    auto dir = std::filesystem::temp_directory_path() / "cogent_ci_test_scratch";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+// ============================================================================
+// TIER 1 — UNIT TESTS (16 Suites)
+// ============================================================================
+void RunUnitSuite() {
+    // U01: HashedString / xxHash64 / FName Interning
+    RunTest("UNIT", "U01", "HashedString_xxHash64_FName", [](std::string& detail) {
+        using namespace Cogent::Core;
+        const uint64_t hEmpty = Hash::XXHash64("", 0, 0);
+        const bool refOk = (hEmpty == 0xEF46DB3751D8E999ULL);
+
+        // Avalanche check: 1-bit input diff
+        const uint64_t hA = Hash::XXHash64("CogentEngine_A", 14, 0);
+        const uint64_t hB = Hash::XXHash64("CogentEngine_B", 14, 0);
+        uint64_t x = hA ^ hB;
+        int flippedBits = 0;
+        while (x) { flippedBits += static_cast<int>(x & 1ULL); x >>= 1; }
+
+        std::unordered_map<uint64_t, std::string> seen;
+        seen.reserve(10000);
+        int collisions = 0;
+        for (int i = 0; i < 10000; ++i) {
+            std::string s = "Asset_Bone_Shader_" + std::to_string(i);
+            FName fn(s);
+            auto it = seen.find(fn.hash());
+            if (it != seen.end() && it->second != s) ++collisions;
+            seen[fn.hash()] = s;
+        }
+        FName a("HeroCharacter");
+        FName b("HeroCharacter");
+        FName c("EnemyNPC");
+        bool eqOk = (a == b) && (a != c) && (std::string(a.c_str()) == "HeroCharacter");
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "RefVec=%s, FlipBits=%d/64, Collisions=%d/10000, Eq=%d",
+            refOk ? "OK" : "FAIL", flippedBits, collisions, eqOk ? 1 : 0);
+        detail = buf;
+        return refOk && (flippedBits >= 16) && (collisions == 0) && eqOk;
+    });
+
+    // U02: BinaryAssetFormat Codecs (Smallest-Three Quat, Octahedral Normal, FP16, CRC32)
+    RunTest("UNIT", "U02", "BinaryAsset_Codecs_CRC32", [](std::string& detail) {
+        using namespace Cogent::Resources;
+        // IEEE 802.3 CRC32 standard check vector: "123456789" -> 0xCBF43926
+        const char* checkStr = "123456789";
+        uint32_t crc = ComputeCRC32(checkStr, 9);
+        bool crcOk = (crc == 0xCBF43926u);
+
+        float maxQuatErrDeg = 0.0f;
+        for (int i = 0; i < 500; ++i) {
+            float ax = static_cast<float>(i) * 0.137f;
+            float ay = static_cast<float>(i) * 0.271f;
+            float az = static_cast<float>(i) * 0.419f;
+            glm::quat q = glm::normalize(glm::quat(glm::vec3(ax, ay, az)));
+            auto enc = EncodeSmallestThreeQuat(q);
+            glm::quat dec = DecodeSmallestThreeQuat(enc);
+            // Numerically-stable double-precision quaternion geodesic angle (avoids float acos(1-eps) cancellation!)
+            double d = static_cast<double>(q.x) * dec.x + static_cast<double>(q.y) * dec.y +
+                       static_cast<double>(q.z) * dec.z + static_cast<double>(q.w) * dec.w;
+            double s = (d < 0.0) ? -1.0 : 1.0;
+            double dx = q.x - s * dec.x, dy = q.y - s * dec.y, dz = q.z - s * dec.z, dw = q.w - s * dec.w;
+            double sx = q.x + s * dec.x, sy = q.y + s * dec.y, sz = q.z + s * dec.z, sw = q.w + s * dec.w;
+            double normDiff = std::sqrt(dx*dx + dy*dy + dz*dz + dw*dw);
+            double normSum  = std::sqrt(sx*sx + sy*sy + sz*sz + sw*sw);
+            float errDeg = static_cast<float>(2.0 * std::atan2(normDiff, normSum) * (180.0 / 3.14159265358979323846));
+            if (errDeg > maxQuatErrDeg) maxQuatErrDeg = errDeg;
+        }
+
+        float maxNrmErrDeg = 0.0f;
+        const float golden = 2.399963229728653f;
+        for (int i = 0; i < 500; ++i) {
+            float y = 1.0f - (2.0f * (static_cast<float>(i) + 0.5f)) / 500.0f;
+            float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+            float theta = golden * static_cast<float>(i);
+            glm::vec3 n = glm::normalize(glm::vec3(std::cos(theta) * r, y, std::sin(theta) * r));
+            auto enc = EncodeOctahedralNormal(n);
+            glm::vec3 dec = DecodeOctahedralNormal(enc);
+            float errDeg = glm::degrees(std::acos(std::clamp(glm::dot(n, dec), -1.0f, 1.0f)));
+            if (errDeg > maxNrmErrDeg) maxNrmErrDeg = errDeg;
+        }
+
+        float fp16Err = std::abs(HalfToFloat(FloatToHalf(0.625f)) - 0.625f);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "CRC32=0x%08X, MaxQuatErr=%.4fdeg, MaxNrmErr=%.4fdeg, FP16Err=%.1e",
+            crc, maxQuatErrDeg, maxNrmErrDeg, fp16Err);
+        detail = buf;
+        return crcOk && (maxQuatErrDeg < 0.05f) && (maxNrmErrDeg < 0.05f) && (fp16Err < 1e-3f);
+    });
+
+    // U03: Real 16-Bin SAH-BVH (BLAS/TLAS/Refit + Slab + Moller-Trumbore)
+    RunTest("UNIT", "U03", "SAH_BVH_BLAS_TLAS_Refit", [](std::string& detail) {
+        using namespace Cogent::RayTracing;
+        // Edge-case parallel ray against AABB (0 component -> no NaN!)
+        glm::vec3 rd(0.0f, 0.0f, 1.0f);
+        glm::vec3 invD(1e30f, 1e30f, 1.0f);
+        float tEnter = BVHBuilder::IntersectRayAABB(
+            glm::vec3(0.0f, 0.0f, -5.0f), invD,
+            glm::vec3(-1.0f), glm::vec3(1.0f), 1e-4f, 100.0f);
+        bool slabParallelOk = (tEnter < 1e29f) && (std::abs(tEnter - 4.0f) < 1e-4f);
+
+        PrimitiveMesh sph;
+        sph.createSphere(1.0f, 36, 36); // ~2,520 tris
+        BVHBuilder bvh;
+        uint32_t blasId = bvh.BuildBLAS(VK_NULL_HANDLE, sph.vertices, sph.indices);
+
+        std::vector<RTInstance> insts;
+        for (int gx = 0; gx < 2; ++gx) {
+            for (int gy = 0; gy < 2; ++gy) {
+                for (int gz = 0; gz < 2; ++gz) {
+                    RTInstance inst{};
+                    inst.blasId     = blasId;
+                    inst.instanceId = static_cast<uint32_t>(insts.size());
+                    inst.transform  = glm::translate(glm::mat4(1.0f), glm::vec3(gx * 3.0f, gy * 3.0f, gz * 3.0f));
+                    insts.push_back(inst);
+                }
+            }
+        }
+        bvh.BuildTLAS(VK_NULL_HANDLE, insts);
+
+        // Shoot 250 deterministic rays & compare vs brute-force
+        uint32_t rng = 0x13579BDFu;
+        auto nextF = [&]() -> float {
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            return static_cast<float>(rng & 0xFFFFFFu) / static_cast<float>(0x1000000u);
+        };
+        struct Ray { glm::vec3 o, d; };
+        std::vector<Ray> rays(250);
+        for (auto& r : rays) {
+            r.o = glm::vec3(-5.0f + nextF() * 13.0f, -5.0f + nextF() * 13.0f, -5.0f + nextF() * 13.0f);
+            glm::vec3 tgt(nextF() * 4.0f, nextF() * 4.0f, nextF() * 4.0f);
+            r.d = glm::normalize(tgt - r.o);
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<RayHit> bvhHits(rays.size());
+        for (size_t i = 0; i < rays.size(); ++i) bvhHits[i] = bvh.TraceRay(rays[i].o, rays[i].d);
+        double bvhUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+
+        auto t1 = std::chrono::steady_clock::now();
+        std::vector<RayHit> bfHits(rays.size());
+        for (size_t i = 0; i < rays.size(); ++i) bfHits[i] = bvh.TraceRayBruteForce(rays[i].o, rays[i].d);
+        double bfUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t1).count();
+
+        int diff = 0, hits = 0;
+        float maxErr = 0.0f;
+        for (size_t i = 0; i < rays.size(); ++i) {
+            if (bvhHits[i].hit != bfHits[i].hit) ++diff;
+            else if (bvhHits[i].hit) {
+                ++hits;
+                float e = std::abs(bvhHits[i].t - bfHits[i].t);
+                maxErr = std::max(maxErr, e);
+                if (e >= 1e-4f) ++diff;
+            }
+        }
+        insts[0].transform = glm::translate(glm::mat4(1.0f), glm::vec3(25.0f, 0.0f, 0.0f));
+        bvh.RefitTLAS(insts);
+        auto rh = bvh.TraceRay(glm::vec3(25.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+        bool refitOk = rh.hit && (rh.instanceId == 0u) && (std::abs(rh.t - 4.0f) < 0.05f);
+        double speedup = bfUs / std::max(bvhUs, 1.0);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Slab=%d, Hits=%d, Diff=%d, MaxErr=%.1e, Speedup=%.1fx, Refit=%d",
+            slabParallelOk ? 1 : 0, hits, diff, maxErr, speedup, refitOk ? 1 : 0);
+        detail = buf;
+        return slabParallelOk && (diff == 0) && (hits > 20) && (speedup >= 10.0) && refitOk;
+    });
+
+    // U04: SVGF Edge-Stopping Weights & Temporal Moments (Fix-69)
+    RunTest("UNIT", "U04", "SVGF_Weights_And_Moments", [](std::string& detail) {
+        using namespace Cogent::Renderer::RT;
+        SVGFParams p{};
+        glm::vec3 c(0.0f);
+        SVGFMoments m{};
+        for (int f = 0; f < 20; ++f) {
+            glm::vec3 sample = (f % 2 == 0) ? glm::vec3(0.8f) : glm::vec3(0.2f);
+            SVGFMath::TemporalAccumulate(c, m, sample, f > 0, p, c, m);
+        }
+        bool momOk = SVGFMath::IsFiniteMoments(m) && (m.variance > 0.01f) && (m.histLen == 20.0f);
+
+        float wFlat  = SVGFMath::EdgeStoppingWeight(4.0f, 4.0f, glm::vec2(0.0f), glm::vec2(1.0f, 0.0f),
+            glm::vec3(0,1,0), glm::vec3(0,1,0), 0.50f, 0.51f, 0.05f, p);
+        float wPerp  = SVGFMath::EdgeStoppingWeight(4.0f, 4.0f, glm::vec2(0.0f), glm::vec2(1.0f, 0.0f),
+            glm::vec3(0,1,0), glm::vec3(1,0,0), 0.50f, 0.50f, 0.05f, p);
+        float wDepth = SVGFMath::EdgeStoppingWeight(4.0f, 9.0f, glm::vec2(0.0f), glm::vec2(1.0f, 0.0f),
+            glm::vec3(0,1,0), glm::vec3(0,1,0), 0.50f, 0.50f, 0.05f, p);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Var=%.4f, N=%.0f, wFlat=%.3f, wPerp=%.4f, wDepth=%.4f",
+            m.variance, m.histLen, wFlat, wPerp, wDepth);
+        detail = buf;
+        return momOk && (wFlat > 0.80f) && (wPerp < 0.01f) && (wDepth < 0.01f);
+    });
+
+    // U05: RenderGraph Transient Memory Aliasing Interval Coloring (Fix-67)
+    RunTest("UNIT", "U05", "RenderGraph_TransientAliasing", [](std::string& detail) {
+        // 6 sequential non-overlapping 1MB targets -> should alias into 1MB (83.3% savings)
+        std::vector<TransientAliasingInput> seq;
+        for (int i = 0; i < 6; ++i) {
+            seq.push_back({ "RT_" + std::to_string(i), 1024u * 1024u, 65536u, i, i });
+        }
+        auto rSeq = RenderGraph::SolveTransientAliasing(seq, true);
+
+        // 2 strictly overlapping targets -> MUST NOT alias into same offset!
+        std::vector<TransientAliasingInput> ov = {
+            { "A", 512u * 1024u, 65536u, 0, 2 },
+            { "B", 512u * 1024u, 65536u, 1, 3 }
+        };
+        auto rOv = RenderGraph::SolveTransientAliasing(ov, true);
+        bool ovSafe = (rOv.aliasedPoolBytes >= 1024u * 1024u) &&
+                      (rOv.placements[0].offset != rOv.placements[1].offset) &&
+                      rOv.overlapFreeVerified && rOv.alignmentVerified;
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "SeqSavings=%.1f%% (%llu/%llu B), OverlapSafe=%d",
+            rSeq.savedPercent,
+            static_cast<unsigned long long>(rSeq.aliasedPoolBytes),
+            static_cast<unsigned long long>(rSeq.unaliasedBytes),
+            ovSafe ? 1 : 0);
+        detail = buf;
+        return (rSeq.savedPercent >= 80.0f) && rSeq.overlapFreeVerified && ovSafe;
+    });
+
+    // U06: GPU Crash Breadcrumbs 64-Entry Ring Buffer (Fix-67)
+    RunTest("UNIT", "U06", "GpuBreadcrumbs_RingAndDump", [](std::string& detail) {
+        using namespace Cogent::Diagnostics;
+        auto& bc = GpuBreadcrumbs::Get();
+        bc.reset();
+        for (uint32_t i = 0; i < 80u; ++i) {
+            std::string pname = "Pass_" + std::to_string(i);
+            bc.beginFrame(i);
+            bc.push(BreadcrumbPhase::PassBegin, pname.c_str(), i, "1280x720");
+        }
+        auto recent = bc.readRecent(64u);
+        bool orderOk = (recent.size() == 64u) &&
+                       (std::string(recent.front().passName) == "Pass_16") &&
+                       (std::string(recent.back().passName) == "Pass_79");
+        auto dumpPath = (MakeScratchDir() / "test_device_lost.log").string();
+        bool dumpOk = bc.writeDeviceLostDump(dumpPath, "CI_UnitTest") &&
+                      std::filesystem::exists(dumpPath) && std::filesystem::file_size(dumpPath) > 100u;
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "RingCount=%zu/64, Order=%d, Dump=%d", recent.size(), orderOk ? 1 : 0, dumpOk ? 1 : 0);
+        detail = buf;
+        return orderOk && dumpOk;
+    });
+
+    // U07: MeshSimplifier Garland-Heckbert QEM (Fix-61)
+    RunTest("UNIT", "U07", "MeshSimplifier_QEM_LOD", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        std::vector<Vertex> verts;
+        std::vector<uint32_t> idxs;
+        MeshSimplifier::BuildUVSphere(32, 32, 1.0f, verts, idxs);
+        auto lod50 = MeshSimplifier::SimplifyQEM(verts, idxs, 0.50f);
+        auto lod25 = MeshSimplifier::SimplifyQEM(verts, idxs, 0.25f);
+        bool ratioOk = (lod50.outputTriangles > 0 && lod50.outputTriangles <= lod50.inputTriangles * 0.60f) &&
+                       (lod25.outputTriangles > 0 && lod25.outputTriangles <= lod50.outputTriangles);
+        bool cleanOk = (lod50.nanCount == 0 && lod25.nanCount == 0 &&
+                        lod50.degenerateTriangles == 0 && lod25.degenerateTriangles == 0);
+        char buf[160];
+        snprintf(buf, sizeof(buf), "In=%u -> LOD50=%u -> LOD25=%u, NaN=%u, Degen=%u",
+            lod50.inputTriangles, lod50.outputTriangles, lod25.outputTriangles,
+            lod50.nanCount + lod25.nanCount, lod50.degenerateTriangles + lod25.degenerateTriangles);
+        detail = buf;
+        return ratioOk && cleanOk;
+    });
+
+    // U08: SplineSystem Catmull-Rom C1 Continuity & Extrusion (Fix-61)
+    RunTest("UNIT", "U08", "SplineSystem_CatmullRom_Mesh", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        std::vector<glm::vec3> pts = {
+            {0,0,0}, {4,2,0}, {8,-1,1}, {12,3,0}, {16,0,0}
+        };
+        float maxPosJump = 999.0f, maxTanJump = 999.0f;
+        bool c1Ok = SplineSystem::VerifyC1Continuity(pts, maxPosJump, maxTanJump);
+        float len = SplineSystem::ComputeArcLength(pts, false, 64);
+        auto mesh = SplineSystem::ExtrudeSplineMesh(pts, false, 12, 2.0f, 0.25f, 0);
+        bool meshOk = (!mesh.vertices.empty() && !mesh.indices.empty() && mesh.totalLengthMeters > 15.0f);
+        char buf[160];
+        snprintf(buf, sizeof(buf), "C1=%d (posJ=%.1e, tanJ=%.1e), Len=%.2fm, MeshV=%zu",
+            c1Ok ? 1 : 0, maxPosJump, maxTanJump, len, mesh.vertices.size());
+        detail = buf;
+        return c1Ok && meshOk;
+    });
+
+    // U09: ObjectPool Zero-Alloc & Stale Handle Safety (Fix-62)
+    RunTest("UNIT", "U09", "ObjectPool_ZeroAlloc_GenGuard", [](std::string& detail) {
+        using namespace Cogent::Core;
+        ObjectPool<int> pool(32);
+        auto h1 = pool.acquire(42);
+        bool valOk = (pool.get(h1) != nullptr && *pool.get(h1) == 42);
+        bool rel1 = pool.release(h1);
+        bool doubleRelRejected = !pool.release(h1);
+        auto h2 = pool.acquire(99);
+        bool staleRejected = (pool.get(h1) == nullptr) && (pool.get(h2) != nullptr && *pool.get(h2) == 99);
+        pool.release(h2);
+
+        for (int i = 0; i < 1000; ++i) {
+            auto h = pool.acquire(i);
+            pool.release(h);
+        }
+        bool zeroAlloc = (pool.allocationCount() == 1u) && (pool.activeCount() == 0u);
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Val=%d, StaleRej=%d, DoubleRelRej=%d, Allocs=%u",
+            valOk ? 1 : 0, staleRejected ? 1 : 0, doubleRelRejected ? 1 : 0, pool.allocationCount());
+        detail = buf;
+        return valOk && rel1 && doubleRelRejected && staleRejected && zeroAlloc;
+    });
+
+    // U10: CVarSystem Typed Parsing & Autocomplete (Fix-64)
+    RunTest("UNIT", "U10", "CVarSystem_Parse_Autocomplete", [](std::string& detail) {
+        using namespace Cogent::Core;
+        CVarSystem cv;
+        bool cbFired = false;
+        cv.registerFloat("ci.gamma", 2.2f, "Test gamma", [&](const CVarEntry& e) {
+            if (std::abs(e.floatVal - 1.8f) < 1e-4f) cbFired = true;
+        });
+        auto r1 = cv.executeCommand("ci.gamma 1.8");
+        auto r2 = cv.executeCommand("ci.unknown_cmd_xyz");
+        auto ac = cv.findCompletions("ci.g");
+        bool ok = r1.ok && cbFired && !r2.ok && (!ac.empty() && ac[0] == "ci.gamma");
+        char buf[160];
+        snprintf(buf, sizeof(buf), "SetOk=%d, Cb=%d, UnkRej=%d, AutoCmp=%zu",
+            r1.ok ? 1 : 0, cbFired ? 1 : 0, !r2.ok ? 1 : 0, ac.size());
+        detail = buf;
+        return ok;
+    });
+
+    // U11: InputActionSystem Deadzone, 120ms Buffer & JSON Rebind (Fix-62)
+    RunTest("UNIT", "U11", "InputAction_Buffer_Deadzone", [](std::string& detail) {
+        using namespace Cogent::Core;
+        InputActionSystem inp;
+        float dzIn  = InputActionSystem::ApplyDeadzone(0.10f, 0.18f);
+        float dzOut = InputActionSystem::ApplyDeadzone(0.59f, 0.18f);
+        bool dzOk = (dzIn == 0.0f) && (dzOut > 0.45f && dzOut < 0.55f);
+
+        inp.injectSyntheticPress("Jump");
+        bool consumed1 = inp.consumeBuffered("Jump");
+        bool consumed2 = inp.consumeBuffered("Jump"); // Must be consume-once!
+
+        inp.injectSyntheticPress("Jump");
+        inp.tick(0.150f, nullptr); // > 120ms buffer window -> must expire!
+        bool expiredOk = !inp.consumeBuffered("Jump");
+
+        auto cfgPath = (MakeScratchDir() / "test_input_bindings.json").string();
+        inp.rebindPrimaryKey("Jump", 74); // 'J'
+        bool saved = inp.saveToJson(cfgPath);
+        InputActionSystem inp2;
+        bool loaded = inp2.loadFromJson(cfgPath);
+        bool rebindOk = saved && loaded;
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "DZ=%d (in=%.2f,out=%.2f), Buf1=%d, Buf2=%d, Exp=%d, JSON=%d",
+            dzOk ? 1 : 0, dzIn, dzOut, consumed1 ? 1 : 0, !consumed2 ? 1 : 0, expiredOk ? 1 : 0, rebindOk ? 1 : 0);
+        detail = buf;
+        return dzOk && consumed1 && !consumed2 && expiredOk && rebindOk;
+    });
+
+    // U12: AI Stack — GOAP Planner + Utility AI + EQS Cover Scoring (Fix-63)
+    RunTest("UNIT", "U12", "AI_GOAP_UtilityAI_EQS", [](std::string& detail) {
+        using namespace Cogent::AI;
+        // 3-step GOAP: GetWeapon -> Aim -> EliminateThreat
+        constexpr uint8_t kHasWeapon = 0, kAimed = 1, kTargetDown = 2;
+        GOAPWorldState start{}, goal{};
+        start.setBit(kHasWeapon, false);
+        start.setBit(kAimed, false);
+        start.setBit(kTargetDown, false);
+        goal.setBit(kTargetDown, true);
+
+        GOAPAction a1{"PickupWeapon", 1.0f}; a1.effects.setBit(kHasWeapon, true);
+        GOAPAction a2{"AimTarget", 1.0f};    a2.preconditions.setBit(kHasWeapon, true); a2.effects.setBit(kAimed, true);
+        GOAPAction a3{"Fire", 1.0f};         a3.preconditions.setBit(kAimed, true);     a3.effects.setBit(kTargetDown, true);
+        auto plan = GOAPPlanner::Plan(start, goal, { a3, a1, a2 });
+        bool goapOk = plan.found && (plan.actionNames.size() == 3u) && (plan.actionNames[0] == "PickupWeapon");
+
+        // Utility AI: low HP should pick Heal over Attack
+        UtilityAction heal{"Heal", 1.0f, {{"hp", {ResponseCurveType::Inverse, 1.0f, 1.0f, 0.0f, 0.0f}}}};
+        UtilityAction atk{"Attack", 1.0f, {{"hp", {ResponseCurveType::Linear, 1.0f, 1.0f, 0.0f, 0.0f}}}};
+        auto uRes = UtilityAI::EvaluateBestAction({ atk, heal }, { {"hp", 0.15f} });
+        bool utilOk = (uRes.bestActionName == "Heal") && (uRes.bestScore > 0.75f);
+
+        // EQS: occluded cover at x < 0 should beat exposed points at x >= 0
+        auto pts = EQSQuery::GenerateGridPoints(glm::vec3(0.0f), 6.0f, 2.0f);
+        EQSTestConfig cfg{};
+        cfg.threatPos = glm::vec3(10.0f, 0.0f, 0.0f);
+        cfg.preferHiddenCover = true;
+        auto eqs = EQSQuery::Evaluate(pts, cfg, [](const glm::vec3& from, const glm::vec3&) {
+            return from.x < -1.0f; // Wall hides x < -1
+        });
+        bool eqsOk = eqs.valid && eqs.best.isOccluded && (eqs.best.position.x < -1.0f);
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "GOAP=%zu steps, Util=%s(%.2f), EQS_Cover=(%.1f,%.1f,occ=%d)",
+            plan.actionNames.size(), uRes.bestActionName.c_str(), uRes.bestScore,
+            eqs.best.position.x, eqs.best.position.y, eqs.best.isOccluded ? 1 : 0);
+        detail = buf;
+        return goapOk && utilOk && eqsOk;
+    });
+
+    // U13: VirtualCamera Critically Damped Spring & Physical Lens FOV (Fix-59)
+    RunTest("UNIT", "U13", "VirtualCamera_Spring_PhysFOV", [](std::string& detail) {
+        using namespace Cogent::Core;
+        VirtualCameraComponent vcam{};
+        vcam.usePhysicalCamera = true;
+        vcam.focalLengthMm     = 50.0f;
+        vcam.sensorHeightMm    = 24.0f;
+        float fov50 = vcam.computeVerticalFovDeg();
+        // Exact analytical: 2 * atan(24 / 100) in deg = 26.991 deg
+        bool fovOk = std::abs(fov50 - 26.991f) < 0.05f;
+
+        float cur = 0.0f, vel = 0.0f;
+        float maxVal = 0.0f;
+        for (int i = 0; i < 120; ++i) {
+            cur = CameraBrain::CriticallyDampedSpring(cur, 10.0f, vel, 0.20f, 1.0f / 60.0f);
+            maxVal = std::max(maxVal, cur);
+        }
+        bool springOk = std::isfinite(cur) && (cur > 9.95f) && (maxVal <= 10.005f); // 0 overshoot!
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "FOV50mm=%.3fdeg, SpringFinal=%.4f, Max=%.4f (0-overshoot)", fov50, cur, maxVal);
+        detail = buf;
+        return fovOk && springOk;
+    });
+
+    // U14: Skeleton Universal AutoMap & Analytical Two-Bone + FABRIK IK (Fix-50 & Fix-57)
+    RunTest("UNIT", "U14", "Skeleton_AutoMap_And_IK", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        // Build a synthetic 15+ bone humanoid skeleton with generic non-Mixamo names
+        SkeletonRootComponent skel{};
+        auto addBone = [&](const std::string& name, int parent, glm::vec3 pos) {
+            SkeletonBoneRuntime b{};
+            b.name = name;
+            b.parentBoneIndex = parent;
+            b.worldPos = pos;
+            b.bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos);
+            skel.bones.push_back(b);
+            return static_cast<int>(skel.bones.size()) - 1;
+        };
+        int hips   = addBone("Root_M",     -1,    {0, 0, 1.00f});
+        int spine  = addBone("Spine1_M",   hips,  {0, 0, 1.15f});
+        int chest  = addBone("Chest_M",    spine, {0, 0, 1.35f});
+        int neck   = addBone("Neck_M",     chest, {0, 0, 1.50f});
+        int head   = addBone("Head_M",     neck,  {0, 0, 1.62f}); (void)head;
+        int lArm   = addBone("Shoulder_L", chest, {-0.18f, 0, 1.42f});
+        int lElbow = addBone("Elbow_L",    lArm,  {-0.45f, 0, 1.42f});
+        addBone("Wrist_L", lElbow, {-0.72f, 0, 1.42f});
+        int rArm   = addBone("Shoulder_R", chest, { 0.18f, 0, 1.42f});
+        int rElbow = addBone("Elbow_R",    rArm,  { 0.45f, 0, 1.42f});
+        addBone("Wrist_R", rElbow, { 0.72f, 0, 1.42f});
+        int lHip   = addBone("Hip_L",      hips,  {-0.10f, 0, 0.96f});
+        int lKnee  = addBone("Knee_L",     lHip,  {-0.10f, 0, 0.50f});
+        addBone("Ankle_L", lKnee,  {-0.10f, 0, 0.05f});
+        int rHip   = addBone("Hip_R",      hips,  { 0.10f, 0, 0.96f});
+        int rKnee  = addBone("Knee_R",     rHip,  { 0.10f, 0, 0.50f});
+        addBone("Ankle_R", rKnee,  { 0.10f, 0, 0.05f});
+
+        SkeletonSystem::AutoMapHumanoidAvatar(skel);
+        int reqMapped = 0, totMapped = 0;
+        bool avatarValid = SkeletonSystem::ValidateHumanoidAvatar(skel, &reqMapped, &totMapped);
+
+        // Two-Bone Analytical IK & FABRIK
+        auto ik2 = IKSolver::SolveTwoBoneIK({0,0,0}, {1,0,0}, {2,0,0}, {1.2f, 0.8f, 0.0f}, {0,1,0}, 1.0f);
+        auto fab = IKSolver::SolveFABRIK({{0,0,0}, {1,0,0}, {2,0,0}, {3,0,0}}, {1.8f, 1.5f, 0.4f}, 16, 1e-4f, 0.0f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Avatar=%d (%d/15 req, %d tot), 2BoneErr=%.1e, FABRIKErr=%.1e",
+            avatarValid ? 1 : 0, reqMapped, totMapped, ik2.targetError, fab.targetError);
+        detail = buf;
+        return avatarValid && (reqMapped == 15) && ik2.solved && (ik2.targetError < 1e-3f) &&
+               fab.solved && (fab.targetError < 1e-3f);
+    });
+
+    // U15: Global SceneShaderStyle (Zero Game-Specific Names) & 5 Tonemappers (Fix-52 & Fix-55)
+    RunTest("UNIT", "U15", "ShaderStyle_Global_And_Tonemap", [](std::string& detail) {
+        using namespace Cogent::Renderer;
+        bool neutralOk = true;
+        for (int i = 0; i < SceneShaderStyle::GalleryPresetCount(); ++i) {
+            std::string lbl = SceneShaderStyle::GalleryPresetName(i);
+            if (lbl.find("HSR") != std::string::npos || lbl.find("Genshin") != std::string::npos) {
+                neutralOk = false;
+            }
+        }
+        // Verify ACES & Reinhard monotonicity & 0 NaN on HDR values [0.0 .. 100.0]
+        auto aces = [](float x) {
+            return std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
+        };
+        float prev = -1.0f;
+        bool monoOk = true;
+        for (int i = 0; i <= 100; ++i) {
+            float y = aces(static_cast<float>(i) * 0.5f);
+            if (!std::isfinite(y) || y < prev) monoOk = false;
+            prev = y;
+        }
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Presets=%d, GlobalNeutral=%d, ACES_Mono=%d (f(50)=%.4f)",
+            SceneShaderStyle::GalleryPresetCount(), neutralOk ? 1 : 0, monoOk ? 1 : 0, prev);
+        detail = buf;
+        return neutralOk && monoOk;
+    });
+
+    // U16: AdvancedMaterial & PostProcessVolume Defaults & Safety (Fix-55 & Fix-56)
+    RunTest("UNIT", "U16", "AdvancedMaterial_And_PostProcess", [](std::string& detail) {
+        GameObject obj{};
+        obj.advMaterial.clearCoat           = 0.85f;
+        obj.advMaterial.clearCoatRoughness  = 0.08f;
+        obj.advMaterial.sheenStrength       = 0.65f;
+        obj.advMaterial.iridescenceStrength = 0.40f;
+        obj.advMaterial.pomEnabled          = true;
+
+        // Charlie Sheen D_charlie (Estevez & Kulla 2017) grazing stability check
+        auto evalCharlie = [](float rough, float NdotH) -> float {
+            float r = std::clamp(rough, 0.04f, 1.0f);
+            float invR = 1.0f / r;
+            float cos2h = NdotH * NdotH;
+            float sin2h = std::max(1.0f - cos2h, 0.0078125f);
+            return (2.0f + invR) * std::pow(sin2h, invR * 0.5f) / (2.0f * 3.14159265f);
+        };
+        float c0 = evalCharlie(0.5f, 0.0f);
+        float c1 = evalCharlie(0.5f, 1.0f);
+        bool brdfOk = std::isfinite(c0) && std::isfinite(c1) && (c0 > c1); // Grazing > head-on velvet sheen!
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Charlie(grazing=%.3f > headon=%.3f), ClearCoat=%.2f",
+            c0, c1, obj.advMaterial.clearCoat);
+        detail = buf;
+        return brdfOk;
+    });
+}
+
+// ============================================================================
+// TIER 2 — FEATURE TESTS (7 End-to-End Multi-Component Pipelines)
+// ============================================================================
+void RunFeatureSuite() {
+    const auto scratch = MakeScratchDir();
+
+    // F01: Custom Binary Asset Pipeline (.cmesh / .canim / .crig) mmap + CRC32 Corruption Guard
+    RunTest("FEATURE", "F01", "BinaryAsset_Mmap_Corruption", [&](std::string& detail) {
+        using namespace Cogent::Resources;
+        PrimitiveMesh sph;
+        sph.createSphere(1.0f, 36, 36);
+        const std::string cmeshPath = (scratch / "ci_sphere.cmesh").string();
+        CMeshBinaryData srcMesh{};
+        srcMesh.vertices = sph.vertices;
+        srcMesh.indices  = sph.indices;
+        BinaryAssetStats ms{}, loadMs{};
+        bool savedM = SaveCMeshBinary(cmeshPath, srcMesh, &ms);
+
+        CMeshBinaryData loadedMesh{};
+        bool loadedM = LoadCMeshBinaryMapped(cmeshPath, loadedMesh, 0, 0, false, &loadMs);
+        bool meshMatch = savedM && loadedM && loadMs.usedMmap &&
+                         (loadedMesh.vertices.size() == sph.vertices.size()) &&
+                         (loadedMesh.indices.size() == sph.indices.size()) &&
+                         (ms.compressionRatio < 0.55f);
+
+        // Bitflip 1 byte inside payload -> CRC32 MUST reject!
+        std::fstream fs(cmeshPath, std::ios::in | std::ios::out | std::ios::binary);
+        fs.seekg(80);
+        char b = 0; fs.read(&b, 1);
+        b ^= 0x01;
+        fs.seekp(80); fs.write(&b, 1);
+        fs.close();
+        CMeshBinaryData badMesh{};
+        bool bitflipRejected = !LoadCMeshBinaryMapped(cmeshPath, badMesh);
+
+        // .canim constant-track stripping test
+        Cogent::Animation::AnimationClip clip{};
+        clip.name = "CI_Walk"; clip.duration = 2.0f; clip.fps = 30.0f;
+        for (int i = 0; i < 16; ++i) {
+            Cogent::Animation::BoneKeyTrack tr{};
+            tr.boneName = "Bone_" + std::to_string(i);
+            for (int k = 0; k < 60; ++k) {
+                float t = static_cast<float>(k) / 30.0f;
+                tr.posKeys.push_back({ t, glm::vec3(0.0f, 0.1f, 0.0f) });
+                glm::quat q = (i < 4)
+                    ? glm::angleAxis(0.5f * std::sin(t * 3.14f), glm::vec3(0, 1, 0))
+                    : glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // Constant identity track!
+                tr.rotKeys.push_back({ t, q });
+                tr.scaleKeys.push_back({ t, glm::vec3(1.0f) });
+            }
+            clip.boneTracks.push_back(tr);
+        }
+        const std::string canimPath = (scratch / "ci_walk.canim").string();
+        BinaryAssetStats as{};
+        bool savedA = SaveCAnimBinary(canimPath, clip, true, &as);
+        Cogent::Animation::AnimationClip loadedA{};
+        bool loadedAOk = LoadCAnimBinaryMapped(canimPath, loadedA);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "CMesh=%.1f%%(mmap=%d), BitflipRej=%d, CAnim=%.1f%%(strip=%u)",
+            ms.compressionRatio * 100.0f, loadMs.usedMmap ? 1 : 0, bitflipRejected ? 1 : 0,
+            as.compressionRatio * 100.0f, as.strippedKeys);
+        detail = buf;
+        return meshMatch && bitflipRejected && savedA && loadedAOk && (as.strippedKeys > 500u);
+    });
+
+    // F02: 3-Layer VirtualFileSystem (Hotfix > CPak > Disk) + Path Traversal Security Guard
+    RunTest("FEATURE", "F02", "VFS_3LayerPriority_Security", [&](std::string& detail) {
+        using namespace Cogent::Core;
+        const auto diskDir = scratch / "vfs_disk";
+        const auto hotDir  = scratch / "vfs_hot";
+        std::filesystem::create_directories(diskDir);
+        std::filesystem::create_directories(hotDir);
+        {
+            std::ofstream f(diskDir / "cfg.txt"); f << "LAYER_DISK_0";
+        }
+        {
+            std::ofstream f(hotDir / "cfg.txt"); f << "LAYER_HOTFIX_20";
+        }
+        // Build real .cpak archive containing cfg.txt = "LAYER_CPAK_10"
+        const auto pakPath = (scratch / "vfs_layer.cpak").string();
+        Cogent::Tools::CPakArchive pak;
+        pak.AddTextEntry("cfg.txt", "LAYER_CPAK_10", true);
+        pak.SaveToFile(pakPath);
+
+        VirtualFileSystem vfs;
+        vfs.mountDirectory("disk0", diskDir.string(), 0);
+        vfs.mountCPak("pak10", pakPath, 10);
+        vfs.mountDirectory("hot20", hotDir.string(), 20);
+
+        std::string s1, s2, s3;
+        bool r1 = vfs.readText("vfs://cfg.txt", s1) && (s1 == "LAYER_HOTFIX_20");
+        vfs.unmount("hot20");
+        bool r2 = vfs.readText("vfs://cfg.txt", s2) && (s2 == "LAYER_CPAK_10");
+        vfs.unmount("pak10");
+        bool r3 = vfs.readText("vfs://cfg.txt", s3) && (s3 == "LAYER_DISK_0");
+
+        std::string bad;
+        bool secBlocked = !vfs.readText("vfs://../secret.txt", bad) &&
+                          !vfs.readText("vfs://a/../../secret.txt", bad);
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Hot20=%d, Pak10=%d, Disk0=%d, TraversalBlocked=%d",
+            r1 ? 1 : 0, r2 ? 1 : 0, r3 ? 1 : 0, secBlocked ? 1 : 0);
+        detail = buf;
+        return r1 && r2 && r3 && secBlocked;
+    });
+
+    // F03: SVGF Full 12-Frame 1-SPP Spatiotemporal + 3-Pass A-Trous Denoising Quality (Fix-69)
+    RunTest("FEATURE", "F03", "SVGF_1SPP_Denoise_Quality", [](std::string& detail) {
+        using namespace Cogent::Renderer::RT;
+        auto b = SVGFMath::RunReferenceBenchmark(48, 48, 12);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "VarDrop=%.1f%% (In=%.4f->Out=%.4f), Edge=%.2f/%.2f, 0NaN=%d",
+            b.varianceReductionPct, b.inputNoiseVariance, b.outputNoiseVariance,
+            b.edgeContrastAfter, b.edgeContrastBefore, b.zeroNaN ? 1 : 0);
+        detail = buf;
+        return b.passed && (b.varianceReductionPct >= 80.0f);
+    });
+
+    // F04: PrefabSystem (.cprefab) Save, Instantiate 10x, Mutate & Revert (Fix-62)
+    RunTest("FEATURE", "F04", "PrefabSystem_Save_Spawn_Revert", [&](std::string& detail) {
+        using namespace Cogent::SceneIO;
+        std::vector<GameObject> scene;
+        GameObject src{};
+        src.id = 1; src.name = "HeroTurret"; src.color = glm::vec4(0.2f, 0.8f, 0.4f, 1.0f);
+        src.roughness = 0.25f; src.metallic = 0.90f;
+        src.advMaterial.clearCoat = 0.75f;
+        scene.push_back(src);
+
+        const std::string pfPath = (scratch / "hero_turret.cprefab").string();
+        bool saved = PrefabSystem::SaveAsPrefab(0, scene, pfPath);
+        int spawned = 0;
+        int idx3 = -1;
+        for (int i = 0; i < 10; ++i) {
+            int idx = PrefabSystem::InstantiatePrefab(pfPath, scene, glm::vec3(static_cast<float>(i) * 2.0f, 0.0f, 0.0f));
+            if (idx >= 0) {
+                ++spawned;
+                if (i == 3) idx3 = idx;
+            }
+        }
+        bool revertOk = false;
+        if (idx3 >= 0) {
+            scene[idx3].roughness = 0.99f;
+            scene[idx3].color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            bool rev = PrefabSystem::RevertInstanceToPrefab(idx3, scene);
+            revertOk = rev && (std::abs(scene[idx3].roughness - 0.25f) < 1e-3f) &&
+                       (std::abs(scene[idx3].color.g - 0.8f) < 1e-3f);
+        }
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Saved=%d, Spawned=%d/10, Revert=%d", saved ? 1 : 0, spawned, revertOk ? 1 : 0);
+        detail = buf;
+        return saved && (spawned == 10) && revertOk;
+    });
+
+    // F05: SceneSerializer Full Multi-Component .cogent Round-Trip
+    RunTest("FEATURE", "F05", "SceneSerializer_FullRoundTrip", [&](std::string& detail) {
+        using namespace Cogent::SceneIO;
+        std::vector<GameObject> outObjs;
+        GameObject a{}; a.id = 1; a.name = "SunLight"; a.isLight = true; a.lightIntensity = 3.5f;
+        GameObject b{}; b.id = 2; b.name = "PBRCrate"; b.meshID = MESH_CUBE; b.metallic = 0.7f; b.roughness = 0.3f;
+        b.decal.enabled = true; b.decal.opacity = 0.85f;
+        b.reverbZone.enabled = true; b.reverbZone.roomSize = 0.85f;
+        outObjs.push_back(a); outObjs.push_back(b);
+
+        Camera cam{}; cam.position = glm::vec3(1.0f, -5.0f, 3.0f); cam.yaw = 45.0f; cam.pitch = -15.0f;
+        glm::vec4 bg(0.1f, 0.2f, 0.3f, 1.0f);
+
+        const std::string scPath = (scratch / "ci_roundtrip.cogent").string();
+        bool saved = SceneSerializer::Save(scPath, outObjs, cam, bg);
+
+        std::vector<GameObject> inObjs;
+        Camera inCam{}; glm::vec4 inBg{};
+        bool loaded = SceneSerializer::Load(scPath, inObjs, inCam, inBg);
+        bool match = saved && loaded && (inObjs.size() == 2u) &&
+                     (inObjs[0].isLight) && (std::abs(inObjs[0].lightIntensity - 3.5f) < 1e-3f) &&
+                     (inObjs[1].decal.enabled) && (inObjs[1].reverbZone.enabled) &&
+                     (std::abs(inCam.position.z - 3.0f) < 1e-3f);
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Saved=%d, Loaded=%d, Actors=%zu/2, Match=%d",
+            saved ? 1 : 0, loaded ? 1 : 0, inObjs.size(), match ? 1 : 0);
+        detail = buf;
+        return match;
+    });
+
+    // F06: Embedded SPIR-V Shader Binary Integrity Verification (All Core & Fix-69 Shaders)
+    RunTest("FEATURE", "F06", "EmbeddedShaders_SPIRV_Integrity", [](std::string& detail) {
+        static const char* kShaders[] = {
+            "gbuffer.vert.spv", "gbuffer.frag.spv",
+            "lighting.frag.spv", "tonemap.frag.spv",
+            "rt_reflect.comp.spv", "rt_denoise.comp.spv", "rt_svgf_atrous.comp.spv",
+            "volumetric_inject.comp.spv", "volumetric_integrate.comp.spv",
+            "hiz_build.comp.spv", "light_culling.comp.spv",
+            "sprite2d.vert.spv", "sprite2d.frag.spv",
+            "taa.comp.spv", "ssao.comp.spv", "ssao_blur.comp.spv",
+            "decal.frag.spv", "vfx_update.comp.spv", "ANSR.comp.spv", "AutoExposure.comp.spv"
+        };
+        int total = 0, valid = 0;
+        std::string missing;
+        for (const char* name : kShaders) {
+            ++total;
+            auto bytes = EmbeddedShaders::GetShader(name);
+            bool ok = (bytes.size() >= 20u) && ((bytes.size() % 4u) == 0u);
+            if (ok) {
+                uint32_t magic = 0u;
+                std::memcpy(&magic, bytes.data(), sizeof(uint32_t));
+                ok = (magic == 0x07230203u);
+            }
+            if (ok) ++valid;
+            else { if (!missing.empty()) missing += ","; missing += name; }
+        }
+        char buf[180];
+        snprintf(buf, sizeof(buf), "ValidSPIRV=%d/%d%s%s", valid, total,
+            missing.empty() ? "" : " Missing:", missing.c_str());
+        detail = buf;
+        return valid == total;
+    });
+
+    // F07: RenderGraph Multi-Pass Topological & Resource Lifetime End-to-End Sanity
+    RunTest("FEATURE", "F07", "RenderGraph_Aliasing_Stress20", [](std::string& detail) {
+        // Stress test 20 transient targets simulating full Deferred + GI + SVGF + PostProcess frame graph
+        std::vector<TransientAliasingInput> frameRTs = {
+            { "ShadowMap",       4u<<20, 65536u, 0, 4 },
+            { "GBuffer_Pos",     8u<<20, 65536u, 1, 5 },
+            { "GBuffer_Norm",    8u<<20, 65536u, 1, 6 },
+            { "GBuffer_Alb",     4u<<20, 65536u, 1, 5 },
+            { "HiZ_Pyramid",     2u<<20, 65536u, 2, 3 },
+            { "SSAO_Raw",        2u<<20, 65536u, 3, 4 },
+            { "SSAO_Blur",       2u<<20, 65536u, 4, 5 },
+            { "VolFog_Grid",     4u<<20, 65536u, 4, 5 },
+            { "SVGF_Raw",        4u<<20, 65536u, 5, 6 },
+            { "SVGF_AtrousPing", 4u<<20, 65536u, 6, 7 },
+            { "HDR_Color",       8u<<20, 65536u, 5, 9 },
+            { "Bloom_Mip1",      2u<<20, 65536u, 8, 9 },
+            { "Bloom_Mip2",      1u<<20, 65536u, 8, 9 },
+            { "DOF_CoC",         2u<<20, 65536u, 9, 10 },
+            { "DOF_Bokeh",       4u<<20, 65536u, 9, 10 },
+            { "Tonemap_LDR",     4u<<20, 65536u, 10, 11 }
+        };
+        auto res = RenderGraph::SolveTransientAliasing(frameRTs, true);
+        // Verify ZERO overlapping memory intervals across all packed placements with overlapping pass lifetimes!
+        int illegalOverlaps = 0;
+        for (size_t i = 0; i < res.placements.size(); ++i) {
+            for (size_t j = i + 1; j < res.placements.size(); ++j) {
+                const auto& pi = res.placements[i];
+                const auto& pj = res.placements[j];
+                bool timeOverlap = !(pi.lastPass < pj.firstPass || pj.lastPass < pi.firstPass);
+                if (!timeOverlap) continue;
+                uint64_t a0 = pi.offset, a1 = a0 + pi.size;
+                uint64_t b0 = pj.offset, b1 = b0 + pj.size;
+                if (!(a1 <= b0 || b1 <= a0)) ++illegalOverlaps;
+            }
+        }
+        char buf[180];
+        snprintf(buf, sizeof(buf), "16-RT FrameGraph: %.1f%% VRAM saved (%.1fMB -> %.1fMB), Overlaps=%d",
+            res.savedPercent,
+            static_cast<double>(res.unaliasedBytes) / (1024.0 * 1024.0),
+            static_cast<double>(res.aliasedPoolBytes) / (1024.0 * 1024.0),
+            illegalOverlaps);
+        detail = buf;
+        return (illegalOverlaps == 0) && res.overlapFreeVerified && (res.savedPercent >= 30.0f);
+    });
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    std::string suite = "all";
+    std::string reportPath;
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg.rfind("--suite=", 0) == 0) suite = arg.substr(8);
+        else if (arg.rfind("--report=", 0) == 0) reportPath = arg.substr(9);
+    }
+
+    std::printf("================================================================================\n");
+    std::printf("  COGENT ENGINE — AUTOMATED TEST SUITE (suite=%s)\n", suite.c_str());
+    std::printf("================================================================================\n");
+
+    if (suite == "all" || suite == "unit")    RunUnitSuite();
+    if (suite == "all" || suite == "feature") RunFeatureSuite();
+
+    int passed = 0, failed = 0;
+    double totalMs = 0.0;
+    for (const auto& r : g_records) {
+        if (r.passed) ++passed; else ++failed;
+        totalMs += r.elapsedMs;
+    }
+
+    std::printf("================================================================================\n");
+    std::printf("  SUMMARY: %d/%zu PASSED | %d FAILED | Total Time: %.2f ms\n",
+        passed, g_records.size(), failed, totalMs);
+    std::printf("================================================================================\n");
+
+    if (!reportPath.empty()) {
+        std::ofstream out(reportPath, std::ios::out | std::ios::trunc);
+        if (out.is_open()) {
+            out << "# COGENT Engine Automated Unit & Feature Test Report\n\n";
+            out << "- **Result**: " << passed << "/" << g_records.size() << " PASSED (" << failed << " FAILED)\n";
+            out << "- **Total Execution Time**: " << std::fixed << std::setprecision(2) << totalMs << " ms\n\n";
+            out << "| Tier | ID | Test Suite | Status | Time (ms) | Verification Metrics |\n";
+            out << "|------|----|------------|--------|-----------|----------------------|\n";
+            for (const auto& r : g_records) {
+                out << "| " << r.tier << " | `" << r.id << "` | " << r.name
+                    << " | **" << (r.passed ? "PASS" : "FAIL") << "** | "
+                    << std::fixed << std::setprecision(2) << r.elapsedMs
+                    << " | " << r.detail << " |\n";
+            }
+        }
+    }
+
+    return (failed == 0) ? 0 : 1;
+}

@@ -1,0 +1,135 @@
+#version 450
+
+// [FIX-69] SVGF Stage 1..3 — Edge-Stopping A-Trous Wavelet Filter (Schied et al., HPG 2017)
+// Dispatched with step sizes h = 1, 2, 4 (or up to 16 via r.svgf_iterations).
+// w(p,q) = exp(-|z_p - z_q| / (sigma_z * |gradZ . (p-q)| + eps) - |L_p - L_q| / (sigma_L * sqrt(g(var_p)) + eps))
+//          * max(0, n_p . n_q)^sigma_n
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outColor;
+layout(set = 0, binding = 1) uniform sampler2D inColor;
+layout(set = 0, binding = 2) uniform sampler2D inMoments;
+layout(set = 0, binding = 3) uniform sampler2D gNormal;
+layout(set = 0, binding = 4) uniform sampler2D gPosition;
+layout(set = 0, binding = 5) uniform sampler2D gMaterial;
+
+layout(push_constant) uniform ReflectionPC {
+    vec4  skyZenithAndAmbient;
+    vec4  skyHorizonAndMaxDist;
+    vec4  skyGroundAndRoughCut;
+    uvec4 dimsAndFlags; // x=halfW, y=halfH, z=stepSize (1, 2, 4, ...), w=flags
+    uvec4 bvhCounts;
+    vec4  sunDirAndIntensity;
+} pc;
+
+float luminance(vec3 c) {
+    return max(0.0, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+}
+
+vec3 sanitizeVec3(vec3 v) {
+    return vec3(
+        (isnan(v.x) || isinf(v.x)) ? 0.0 : max(v.x, 0.0),
+        (isnan(v.y) || isinf(v.y)) ? 0.0 : max(v.y, 0.0),
+        (isnan(v.z) || isinf(v.z)) ? 0.0 : max(v.z, 0.0)
+    );
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = ivec2(pc.dimsAndFlags.xy);
+    if (px.x >= dims.x || px.y >= dims.y) return;
+
+    vec2 texel = 1.0 / vec2(dims);
+    vec2 uv    = (vec2(px) + 0.5) / vec2(dims);
+    int  stepSize = max(int(pc.dimsAndFlags.z), 1);
+
+    vec4 centerNorm = texture(gNormal, uv);
+    if (length(centerNorm.rgb) < 0.01) {
+        imageStore(outColor, px, vec4(0.0));
+        return;
+    }
+
+    vec4  centerC   = texture(inColor, uv);
+    vec3  cP        = sanitizeVec3(centerC.rgb);
+    float aP        = clamp(centerC.a, 0.0, 1.0);
+    float roughness = texture(gMaterial, uv).g;
+
+    // Keep razor-sharp mirror reflections (roughness < 0.05) crisp on wide wavelet strides
+    if (roughness < 0.05 && stepSize > 1) {
+        imageStore(outColor, px, vec4(cP, aP));
+        return;
+    }
+
+    vec3  nP = normalize(centerNorm.rgb);
+    vec3  posP = texture(gPosition, uv).xyz;
+    float zP = length(posP);
+    float lP = luminance(cP);
+
+    // Depth gradient approximation |gradZ| for grazing-angle edge preservation
+    float zL = length(texture(gPosition, clamp(uv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).xyz);
+    float zR = length(texture(gPosition, clamp(uv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).xyz);
+    float zU = length(texture(gPosition, clamp(uv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).xyz);
+    float zD = length(texture(gPosition, clamp(uv + vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).xyz);
+    vec2 gradZ = vec2(0.5 * (zR - zL), 0.5 * (zD - zU));
+
+    // 3x3 Gaussian variance filter g(sigma^2_p) per Schied et al. 2017 Section 4.2
+    const float kGauss[3] = float[3](0.25, 0.50, 0.25);
+    float filteredVar = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 suv = clamp(uv + vec2(dx, dy) * texel, vec2(0.0), vec2(1.0));
+            float v = max(0.0, texture(inMoments, suv).a);
+            if (isnan(v) || isinf(v)) v = 0.0;
+            filteredVar += v * kGauss[dx + 1] * kGauss[dy + 1];
+        }
+    }
+
+    const float sigmaZ = 1.0;
+    const float sigmaN = 128.0;
+    const float sigmaL = mix(1.5, 4.0, clamp(roughness * 1.6, 0.0, 1.0));
+    const float eps    = 1e-4;
+    float denomL       = sigmaL * sqrt(max(0.0, filteredVar)) + eps;
+
+    // 3x3 A-Trous B3-spline wavelet kernel [1/4, 1/2, 1/4]
+    vec3  sumCol   = cP;
+    float sumAlpha = aP;
+    float sumW     = 1.0;
+
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            ivec2 qpx = px + ivec2(dx, dy) * stepSize;
+            if (qpx.x < 0 || qpx.x >= dims.x || qpx.y < 0 || qpx.y >= dims.y) continue;
+
+            vec2 quv = (vec2(qpx) + 0.5) / vec2(dims);
+            vec4 qNorm = texture(gNormal, quv);
+            if (length(qNorm.rgb) < 0.01) continue;
+
+            vec4 qCol = texture(inColor, quv);
+            vec3 cQ   = sanitizeVec3(qCol.rgb);
+            vec3 nQ   = normalize(qNorm.rgb);
+            float zQ  = length(texture(gPosition, quv).xyz);
+            float lQ  = luminance(cQ);
+
+            vec2  offsetPx = vec2(float(dx * stepSize), float(dy * stepSize));
+            float denomZ   = sigmaZ * abs(dot(gradZ, offsetPx)) + eps;
+            float wZ       = abs(zP - zQ) / denomZ;
+            float wL       = abs(lP - lQ) / denomL;
+            float nDot     = max(dot(nP, nQ), 0.0);
+            float wN       = (nDot <= 0.0) ? 0.0 : pow(nDot, sigmaN);
+
+            float kw = kGauss[dx + 1] * kGauss[dy + 1];
+            float ew = exp(-min(wZ + wL, 60.0)) * wN;
+            float w  = kw * ew;
+
+            sumCol   += cQ * w;
+            sumAlpha += clamp(qCol.a, 0.0, 1.0) * w;
+            sumW     += w;
+        }
+    }
+
+    vec3  finalCol   = sumCol / max(sumW, 1e-6);
+    float finalAlpha = sumAlpha / max(sumW, 1e-6);
+    imageStore(outColor, px, vec4(sanitizeVec3(finalCol), clamp(finalAlpha, 0.0, 1.0)));
+}

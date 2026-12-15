@@ -173,7 +173,9 @@ bool InputActionSystem::consumeBuffered(const std::string& actionName) {
     if (idx < 0) return false;
     auto& st = m_states[idx];
     if (st.bufferRemainingSec > 0.0f || st.wasPressedThisFrame) {
-        st.bufferRemainingSec = 0.0f;
+        // [OLD CODE] st.bufferRemainingSec = 0.0f; (left wasPressedThisFrame=true, allowing same-frame double-consume!)
+        st.bufferRemainingSec  = 0.0f;
+        st.wasPressedThisFrame = false;
         return true;
     }
     return false;

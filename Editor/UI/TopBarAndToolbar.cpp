@@ -678,7 +678,11 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             // [FIX-52] Exercise Shader & LookDev Studio live rendering with Super Realistic (Cinematic) PBR!
             settings.panelShaderStudio = true;
             settings.shaderStyle.applyGalleryPreset(1); // Super Realistic (Cinematic)
+            settings.rayTracing    = true; // [FIX-69] Exercise live GPU SVGF Temporal + 3-pass A-Trous compute dispatches!
+            settings.rtDenoiser    = true;
+            settings.rtGlobalGloss = true;
             LOG_INFO("[TEST-UI] FIX-52 Shader & LookDev Studio live render ACTIVE (Super Realistic Cinematic PBR)");
+            LOG_INFO("[TEST-UI] FIX-69 Live GPU SVGF Denoiser + RT Reflections ACTIVE (rt_reflect + rt_denoise + 3x rt_svgf_atrous)");
         } else if (uiStressStage == 6) {
             showBuildExportModal = false;
             showSettings = true;
@@ -689,6 +693,7 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             LOG_INFO("[TEST-UI] Stage 7/7: Rapid Resize 1600x900->1280x720 + Engine Settings Modal + Scene #13 Sync (WorkSize=" +
                      std::to_string(static_cast<int>(ws.x)) + "x" + std::to_string(static_cast<int>(ws.y)) + ")");
         } else if (uiStressStage >= 7) {
+            settings.rayTracing = false;
             showSettings = false;
             double avgFps = (uiStressFrames > 5) ? (uiStressFpsSum / static_cast<double>(uiStressFrames - 5)) : curFps;
             char sumBuf[256];

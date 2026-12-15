@@ -17,6 +17,7 @@
 #include "../AI/UtilityAI.hpp"
 #include "../AI/EQSQuery.hpp"
 #include "../Core/EmbeddedShaders.hpp"
+#include "../Renderer/RayTracing/SVGFDenoiser.hpp"
 #include <filesystem>
 
 #ifdef _WIN32
@@ -459,6 +460,29 @@ void CogentEngine::initResources() {
             if (renderGraph) return renderGraph->formatVramReport();
             return std::string("RenderGraph VRAM [r.rg_aliasing=") + (RenderGraph::AliasingEnabled() ? "1" : "0") +
                    "]: (pending first build)\n" + Cogent::Diagnostics::GpuBreadcrumbs::Get().formatReport(8u);
+        });
+    // [FIX-68] Real 16-Bin SAH-BVH (BLAS/TLAS) Toggle & Console Stats Command
+    cvarSystem.registerBool("rt.bvh_refit", Cogent::RayTracing::BVHBuilder::AutoRefitEnabled(),
+        "Toggle per-frame SAH-BVH TLAS refit (0 = 0ms overhead when RT/PathTrace off)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            Cogent::RayTracing::BVHBuilder::AutoRefitEnabled() = e.boolVal;
+            if (e.boolVal) syncSceneSahBvh();
+        });
+    cvarSystem.registerCommand("rt.bvh_stats", "Print SAH-BVH tree depth, BLAS/TLAS node count, triangles & build/refit ms",
+        [this](const std::vector<std::string>&) -> std::string {
+            if (sahBvh.GetStats().blasCount == 0u) syncSceneSahBvh();
+            return sahBvh.FormatStatsReport();
+        });
+    // [FIX-69] SVGF Spatiotemporal Variance-Guided Denoiser CVars (r.svgf 1/0, r.svgf_iterations 1..5)
+    cvarSystem.registerBool("r.svgf", Cogent::Renderer::RT::ReflectionPass::SVGFEnabled(),
+        "Toggle SVGF Spatiotemporal Variance-Guided Denoiser + A-Trous Wavelet (0/1)",
+        [](const Cogent::Core::CVarEntry& e) {
+            Cogent::Renderer::RT::ReflectionPass::SVGFEnabled() = e.boolVal;
+        });
+    cvarSystem.registerInt("r.svgf_iterations", Cogent::Renderer::RT::ReflectionPass::SVGFIterations(),
+        "SVGF A-Trous wavelet pass count (1..5, default 3 = strides 1,2,4)",
+        [](const Cogent::Core::CVarEntry& e) {
+            Cogent::Renderer::RT::ReflectionPass::SVGFIterations() = std::clamp(e.intVal, 1, 5);
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2228,6 +2252,132 @@ void CogentEngine::initResources() {
                 (cvarOff && cvarOn && statVramOk) ? "OK" : "FAIL");
             LOG_INFO(std::string(f67Buf));
         }
+
+        // [FIX-68] Targeted Self-Test: Real 16-Bin SAH-BVH (BLAS 10,224 tris + TLAS 16 instances + 500 rays vs Brute-Force + Refit!)
+        {
+            PrimitiveMesh hiSphere;
+            hiSphere.createSphere(1.0f, 72, 72); // 10,224 triangles
+
+            Cogent::RayTracing::BVHBuilder bvhTest;
+            bvhTest.Init(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice());
+            uint32_t sphereBlas = bvhTest.BuildBLAS(VK_NULL_HANDLE, hiSphere.vertices, hiSphere.indices);
+
+            std::vector<Cogent::RayTracing::RTInstance> insts;
+            insts.reserve(16);
+            for (int i = 0; i < 16; ++i) {
+                int gx = i % 4;
+                int gy = i / 4;
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3((gx - 1.5f) * 3.0f, (gy - 1.5f) * 3.0f, 0.25f * ((i % 3) - 1)));
+                m = glm::rotate(m, 0.35f * static_cast<float>(i), glm::vec3(0.0f, 0.0f, 1.0f));
+                float sc = 0.75f + 0.12f * static_cast<float>(i % 4);
+                m = glm::scale(m, glm::vec3(sc, sc * 0.95f, sc * 1.05f));
+                insts.push_back({ static_cast<uint32_t>(i), sphereBlas, m });
+            }
+            bvhTest.BuildTLAS(VK_NULL_HANDLE, insts);
+
+            // Generate 500 deterministic rays aimed through the 16-sphere scene
+            struct TestRay { glm::vec3 o; glm::vec3 d; };
+            std::vector<TestRay> rays;
+            rays.reserve(500);
+            uint32_t rng = 0x68CAFE11u;
+            auto nextF = [&]() -> float {
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                return static_cast<float>(rng & 0x00FFFFFFu) / 16777216.0f;
+            };
+            for (int r = 0; r < 500; ++r) {
+                glm::vec3 orig((nextF() - 0.5f) * 14.0f, (nextF() - 0.5f) * 14.0f, 6.0f + nextF() * 3.0f);
+                glm::vec3 tgt ((nextF() - 0.5f) * 10.0f, (nextF() - 0.5f) * 10.0f, (nextF() - 0.5f) * 1.0f);
+                rays.push_back({ orig, glm::normalize(tgt - orig) });
+            }
+
+            std::vector<Cogent::RayTracing::RayHit> bvhHits(500), bfHits(500);
+            auto tb0 = std::chrono::high_resolution_clock::now();
+            for (size_t r = 0; r < rays.size(); ++r) {
+                bvhHits[r] = bvhTest.TraceRay(rays[r].o, rays[r].d);
+            }
+            auto tb1 = std::chrono::high_resolution_clock::now();
+            const double bvhMs = std::max(0.001, std::chrono::duration<double, std::milli>(tb1 - tb0).count());
+
+            auto tf0 = std::chrono::high_resolution_clock::now();
+            for (size_t r = 0; r < rays.size(); ++r) {
+                bfHits[r] = bvhTest.TraceRayBruteForce(rays[r].o, rays[r].d);
+            }
+            auto tf1 = std::chrono::high_resolution_clock::now();
+            const double bfMs = std::chrono::duration<double, std::milli>(tf1 - tf0).count();
+            const double speedup = bfMs / bvhMs;
+
+            int mismatches = 0;
+            int hitCount   = 0;
+            float maxErrM  = 0.0f;
+            bool anyHitOk  = true;
+            for (size_t r = 0; r < rays.size(); ++r) {
+                if (bvhHits[r].hit != bfHits[r].hit) {
+                    ++mismatches;
+                } else if (bvhHits[r].hit) {
+                    ++hitCount;
+                    float err = std::abs(bvhHits[r].t - bfHits[r].t);
+                    if (err > maxErrM) maxErrM = err;
+                    if (err >= 1e-4f) ++mismatches;
+                }
+                if (bvhTest.TraceRayAnyHit(rays[r].o, rays[r].d) != bvhHits[r].hit) {
+                    anyHitOk = false;
+                }
+            }
+
+            // Refit TLAS test: move Instance 0 to (20, 0, 0) and confirm ray hits moved sphere!
+            insts[0].transform = glm::translate(glm::mat4(1.0f), glm::vec3(20.0f, 0.0f, 0.0f));
+            bvhTest.RefitTLAS(insts);
+            auto refitHit = bvhTest.TraceRay(glm::vec3(20.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+            const bool refitOk = refitHit.hit && (refitHit.instanceId == 0u) && (std::abs(refitHit.t - 4.0f) < 0.05f);
+
+            const auto bStats = bvhTest.GetStats();
+            auto statsCmd = cvarSystem.executeCommand("rt.bvh_stats");
+            const bool cvarBvhOk = statsCmd.ok && (statsCmd.output.find("SAH-BVH") != std::string::npos);
+
+            const bool f68Pass = (mismatches == 0 && hitCount > 50 && maxErrM < 1e-4f &&
+                                  speedup >= 10.0 && anyHitOk && refitOk && cvarBvhOk);
+            char f68Buf[420];
+            snprintf(f68Buf, sizeof(f68Buf),
+                "[TEST-UI] FIX-68 SAH-BVH %s: BLAS(Tris=%u,Nodes=%u,Depth=%u,Build=%.1fms) | 500Rays(Hits=%d,Diff=%d,MaxErr=%.1e,Speedup=%.1fx,AnyHit=%d) | Refit=%s | CVar=%s",
+                f68Pass ? "PASS" : "FAIL",
+                bStats.totalTriangles, bStats.totalBlasNodes, bStats.maxBlasDepth, bStats.totalBlasBuildMs,
+                hitCount, mismatches, maxErrM, speedup, anyHitOk ? 1 : 0,
+                refitOk ? "OK" : "FAIL",
+                cvarBvhOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f68Buf));
+        }
+
+        // [FIX-69] Targeted Self-Test: SVGF Spatiotemporal Variance-Guided Denoiser (Schied et al., HPG 2017)
+        {
+            auto spvDenoise = EmbeddedShaders::GetShader("rt_denoise.comp.spv");
+            auto spvAtrous  = EmbeddedShaders::GetShader("rt_svgf_atrous.comp.spv");
+            auto validSpv = [](const std::vector<char>& b) -> bool {
+                if (b.size() < 20u) return false;
+                uint32_t magic = 0u;
+                std::memcpy(&magic, b.data(), sizeof(uint32_t));
+                return magic == 0x07230203u;
+            };
+            const bool spvOk = validSpv(spvDenoise) && validSpv(spvAtrous);
+            const auto bench = Cogent::Renderer::RT::SVGFMath::RunReferenceBenchmark(32, 32, 12);
+
+            auto c0 = cvarSystem.executeCommand("r.svgf 0");
+            const bool offOk = c0.ok && !Cogent::Renderer::RT::ReflectionPass::SVGFEnabled();
+            auto c1 = cvarSystem.executeCommand("r.svgf 1");
+            const bool onOk  = c1.ok && Cogent::Renderer::RT::ReflectionPass::SVGFEnabled();
+
+            const bool f69Pass = spvOk && bench.passed && offOk && onOk;
+            char f69Buf[420];
+            snprintf(f69Buf, sizeof(f69Buf),
+                "[TEST-UI] FIX-69 SVGF-DENOISE %s: SPIRV(Denoise=%zuB,Atrous=%zuB) | 0NaN=%d | Weights(Flat=%.3f,PerpN=%.4f,DepthJump=%.4f) | VarDrop=%.1f%% | Edge=%.2f/%.2f | CVar=%s",
+                f69Pass ? "PASS" : "FAIL",
+                spvDenoise.size(), spvAtrous.size(),
+                bench.zeroNaN ? 1 : 0,
+                bench.weightFlat, bench.weightPerpNormal, bench.weightDepthJump,
+                bench.varianceReductionPct,
+                bench.edgeContrastAfter, bench.edgeContrastBefore,
+                (offOk && onOk) ? "OK" : "FAIL");
+            LOG_INFO(std::string(f69Buf));
+        }
     }
 }
 
@@ -2309,6 +2459,30 @@ void CogentEngine::spawnObject(int meshID, glm::vec3 position) {
     LOG_INFO("Spawned Object: " + obj.name);
 }
 
+void CogentEngine::syncSceneSahBvh() {
+    // [FIX-68] Build BLAS lazily per mesh & build/refit TLAS across visible mesh GameObjects
+    for (int mi = 0; mi < static_cast<int>(meshes.size()); ++mi) {
+        if (meshToBlasId.find(mi) != meshToBlasId.end()) continue;
+        const auto& verts = meshes[static_cast<size_t>(mi)].getVertices();
+        const auto& inds  = meshes[static_cast<size_t>(mi)].getIndices();
+        if (verts.empty() || inds.size() < 3) continue;
+        meshToBlasId[mi] = sahBvh.BuildBLAS(VK_NULL_HANDLE, verts, inds);
+    }
+    std::vector<Cogent::RayTracing::RTInstance> insts;
+    insts.reserve(gameObjects.size());
+    for (const auto& obj : gameObjects) {
+        if (!obj.visible || obj.meshID < 0) continue;
+        auto it = meshToBlasId.find(obj.meshID);
+        if (it == meshToBlasId.end()) continue;
+        insts.push_back({ static_cast<uint32_t>(obj.id), it->second, obj.model });
+    }
+    if (sahBvh.GetTLASInstances().size() == insts.size() && !sahBvh.GetTLASNodes().empty()) {
+        sahBvh.RefitTLAS(insts);
+    } else {
+        sahBvh.BuildTLAS(VK_NULL_HANDLE, insts);
+    }
+}
+
 void CogentEngine::updateSceneHierarchyAndAABBs() {
     // Propagate parent-child transforms (if parentId is a valid object index/ID) and update world AABBs
     auto findById = [&](int targetId) -> int {
@@ -2338,6 +2512,10 @@ void CogentEngine::updateSceneHierarchyAndAABBs() {
         if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
             obj.updateWorldAABB(meshes[obj.meshID].getLocalAabbMin(), meshes[obj.meshID].getLocalAabbMax());
         }
+    }
+    // [FIX-68] Zero-cost (0 ms) when RT/PathTrace refit is OFF; fast O(N) TLAS refit when toggled ON!
+    if (Cogent::RayTracing::BVHBuilder::AutoRefitEnabled()) {
+        syncSceneSahBvh();
     }
 }
 
