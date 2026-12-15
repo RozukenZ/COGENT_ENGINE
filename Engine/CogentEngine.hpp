@@ -55,6 +55,7 @@
 #include "../Renderer/HiZOcclusionPass.hpp"
 #include "../Renderer/RadianceCascadesPass.hpp"
 #include "../Renderer/ReSTIRPass.hpp"
+#include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/Sprite2DPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
@@ -191,6 +192,7 @@ private:
     void syncSceneSahBvh(); // [FIX-68] Lazy / toggleable 16-bin SAH-BVH BLAS/TLAS sync & refit
     void syncRadianceCascadesState(); // [FIX-70] True lazy allocate (<24MB ON) / release (0MB OFF) Radiance Cascades GI
     void syncReSTIRState();           // [FIX-71] True lazy allocate (<14MB ON) / release (0MB OFF) ReSTIR DI Pass
+    void syncPathTracerState();       // [FIX-72] True lazy allocate (<16MB ON) / release (0MB OFF) Progressive Path Tracer
     
     // Static Callbacks
     static void mouse_callback(GLFWwindow* window, double xposIn, double yposIn);
@@ -265,6 +267,7 @@ private:
     std::unique_ptr<Cogent::Renderer::HiZOcclusionPass>  hiZOcclusionPass;  // [FIX-61] Conservative Max-Depth Hi-Z Pyramid
     std::unique_ptr<Cogent::Renderer::RadianceCascadesPass> radianceCascadesPass; // [FIX-70] Lazy-Allocated Noiseless Radiance Cascades GI
     std::unique_ptr<Cogent::Renderer::ReSTIRPass>           restirPass;           // [FIX-71] Lazy-Allocated ReSTIR DI Reservoir Pass
+    std::unique_ptr<Cogent::RayTracing::PathTracerPass>     pathTracerPass;       // [FIX-72] Lazy-Allocated Progressive Path Tracer
     uint32_t                                                lastActiveDynamicLightCount = 0;
     std::unique_ptr<Cogent::Renderer::Sprite2DPass>      sprite2DPass;      // [FIX-64] Batched 2D & 2.5D HD-2D Sprite/Flipbook Pass
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;

@@ -228,6 +228,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/RayTracer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/PathTracerPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/PathTracerPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Engine/CogentEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/Swapchain.cpp

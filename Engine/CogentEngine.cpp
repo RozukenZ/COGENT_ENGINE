@@ -349,7 +349,11 @@ void CogentEngine::initResources() {
     restirPass = std::make_unique<Cogent::Renderer::ReSTIRPass>(graphicsDevice, swapchainExtent);
     restirPass->init();
 
-    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog + RadianceGI)
+    // [FIX-72] Progressive Path Tracing & Russian Roulette Reference Mode (0 MB VRAM until toggled ON!)
+    pathTracerPass = std::make_unique<Cogent::RayTracing::PathTracerPass>(graphicsDevice, swapchainExtent);
+    pathTracerPass->init();
+
+    // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog + RadianceGI + PathTrace)
     deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
     deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
     deferredLightingPass->updateDescriptorSets(
@@ -368,7 +372,9 @@ void CogentEngine::initResources() {
         volumetricFogPass->getUBO(0),
         volumetricFogPass->getUBO(1),
         radianceCascadesPass->getOutputView(),
-        radianceCascadesPass->getLinearSampler()
+        radianceCascadesPass->getLinearSampler(),
+        pathTracerPass->getOutputView(),
+        pathTracerPass->getLinearSampler()
     );
 
     // Initialize TAA (update descriptor sets once at init, NOT every frame during command recording!)
@@ -519,6 +525,26 @@ void CogentEngine::initResources() {
         "ReSTIR DI initial RIS light candidates K per pixel (4..64)",
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.restirDiCandidates = std::clamp(e.intVal, 4, 64);
+        });
+    // [FIX-72] Progressive Path Tracing & Russian Roulette Reference Mode (0 = 0 MB / 0 ms!)
+    cvarSystem.registerBool("r.pathtrace", editorUI.settings.enablePathTracing,
+        "Toggle Progressive Path Tracing Reference Mode (0 = 0 MB / 0 ms, 1 = View: Path Trace)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enablePathTracing = e.boolVal;
+            Cogent::RayTracing::PathTracerPass::GlobalEnabled() = e.boolVal;
+            if (e.boolVal) {
+                editorUI.settings.debugViewMode = 10;
+            } else if (editorUI.settings.debugViewMode == 10) {
+                editorUI.settings.debugViewMode = 0;
+            }
+            cvarSystem.syncInt("r.viewmode", editorUI.settings.debugViewMode);
+            syncPathTracerState();
+        });
+    cvarSystem.registerInt("r.pathtrace_bounces", editorUI.settings.pathTraceMaxBounces,
+        "Progressive Path Tracer max bounce depth (2..8, Russian Roulette at bounce >= 3)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.pathTraceMaxBounces = std::clamp(e.intVal, 2, 8);
+            if (pathTracerPass) pathTracerPass->resetAccumulation();
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2485,6 +2511,79 @@ void CogentEngine::initResources() {
                 bench.zeroNaN ? 1 : 0);
             LOG_INFO(std::string(f71Buf));
         }
+
+        // [FIX-72] Targeted Self-Test: Progressive Path Tracing & Russian Roulette (Kajiya 1986, Veach 1997 MIS)
+        {
+            auto spvPT = EmbeddedShaders::GetShader("pathtrace.comp.spv");
+            uint32_t magic = 0u;
+            if (spvPT.size() >= 20u) std::memcpy(&magic, spvPT.data(), sizeof(uint32_t));
+            const bool spvOk = (spvPT.size() >= 20u) && ((spvPT.size() % 4u) == 0u) && (magic == 0x07230203u);
+
+            const uint64_t offBytes = pathTracerPass ? pathTracerPass->getAllocatedVramBytes() : 999ULL;
+            const bool offZeroOk = (offBytes == 0ULL);
+
+            auto cOn = cvarSystem.executeCommand("r.pathtrace 1");
+            const uint64_t onBytes = pathTracerPass ? pathTracerPass->getAllocatedVramBytes() : 0ULL;
+            const double onMB = static_cast<double>(onBytes) / (1024.0 * 1024.0);
+            const bool onVramOk = cOn.ok && (onBytes > 0ULL) && (onMB < 24.0);
+
+            auto cOff = cvarSystem.executeCommand("r.pathtrace 0");
+            const uint64_t freedBytes = pathTracerPass ? pathTracerPass->getAllocatedVramBytes() : 999ULL;
+            const bool freedOk = cOff.ok && (freedBytes == 0ULL);
+
+            // Mini Cornell-Box 16-SPP SAH-BVH + White Furnace + Russian Roulette + Veach MIS verification
+            const auto bench = Cogent::RayTracing::PathTracerMath::RunCornellBoxBenchmark(16);
+
+            const bool f72Pass = spvOk && offZeroOk && onVramOk && freedOk && bench.passed;
+            char f72Buf[420];
+            snprintf(f72Buf, sizeof(f72Buf),
+                "[TEST-UI] FIX-72 PATH-TRACER %s: SPIRV=%zuB | VRAM(OFF=%lluB,ON=%.2fMB<24MB,Freed=%lluB) | Furnace=%.3f | RRBias=%.2f%% | MIS=%.1e | Cornell16spp(R=%.2f,G=%.2f,0NaN=%d)",
+                f72Pass ? "PASS" : "FAIL",
+                spvPT.size(),
+                static_cast<unsigned long long>(offBytes), onMB, static_cast<unsigned long long>(freedBytes),
+                bench.furnaceMean, bench.rrBiasPct, bench.misSumErr,
+                bench.cornellRedBleed, bench.cornellGreenBleed, bench.zeroNaN ? 1 : 0);
+            LOG_INFO(std::string(f72Buf));
+        }
+    }
+}
+
+void CogentEngine::syncPathTracerState() {
+    if (!pathTracerPass || !deferredLightingPass) return;
+    const bool wantOn = editorUI.settings.enablePathTracing || (editorUI.settings.debugViewMode == 10);
+    editorUI.settings.enablePathTracing = wantOn;
+    Cogent::RayTracing::PathTracerPass::GlobalEnabled() = wantOn;
+
+    bool changed = false;
+    if (wantOn && !pathTracerPass->isAllocated()) {
+        vkDeviceWaitIdle(graphicsDevice.getDevice());
+        changed = pathTracerPass->ensureAllocated();
+    } else if (!wantOn && pathTracerPass->isAllocated()) {
+        pathTracerPass->releaseResources();
+        changed = true;
+    }
+
+    if (changed && ssao && screenSpaceShadows && shadowPass) {
+        deferredLightingPass->updateDescriptorSets(
+            gBuffer,
+            ssao->getSSAOOutputView(),
+            screenSpaceShadows->getOutputView(),
+            shadowPass->getShadowImageView(),
+            shadowPass->getSampler(),
+            shadowPass->getShadowUBO(0),
+            shadowPass->getShadowUBO(1),
+            reflectionPass ? reflectionPass->getOutputView() : VK_NULL_HANDLE,
+            reflectionPass ? reflectionPass->getLinearSampler() : VK_NULL_HANDLE,
+            shadowPass->getLocalShadowImageView(),
+            volumetricFogPass ? volumetricFogPass->getIntegratedVolumeView() : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getVolumeSampler() : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getUBO(0) : VK_NULL_HANDLE,
+            volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE,
+            radianceCascadesPass ? radianceCascadesPass->getOutputView() : VK_NULL_HANDLE,
+            radianceCascadesPass ? radianceCascadesPass->getLinearSampler() : VK_NULL_HANDLE,
+            pathTracerPass->getOutputView(),
+            pathTracerPass->getLinearSampler()
+        );
     }
 }
 
@@ -2531,7 +2630,9 @@ void CogentEngine::syncRadianceCascadesState() {
             volumetricFogPass ? volumetricFogPass->getUBO(0) : VK_NULL_HANDLE,
             volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE,
             radianceCascadesPass->getOutputView(),
-            radianceCascadesPass->getLinearSampler()
+            radianceCascadesPass->getLinearSampler(),
+            pathTracerPass ? pathTracerPass->getOutputView() : VK_NULL_HANDLE,
+            pathTracerPass ? pathTracerPass->getLinearSampler() : VK_NULL_HANDLE
         );
     }
 }
@@ -8002,6 +8103,7 @@ void CogentEngine::cleanup() {
     hiZOcclusionPass.reset();
     radianceCascadesPass.reset();
     restirPass.reset();
+    pathTracerPass.reset();
     sprite2DPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
@@ -8330,6 +8432,9 @@ void CogentEngine::recreateSwapchain() {
     if (restirPass && lightCulling) {
         restirPass->resize(swapchainExtent, &gBuffer, lightCulling->getLightBuffer(0), lightCulling->getLightBuffer(1));
     }
+    if (pathTracerPass) {
+        pathTracerPass->resize(swapchainExtent);
+    }
     if (deferredLightingPass && hdrPipeline && lightCulling && ssao && screenSpaceShadows && shadowPass) {
         deferredLightingPass.reset();
         deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
@@ -8350,7 +8455,9 @@ void CogentEngine::recreateSwapchain() {
             volumetricFogPass ? volumetricFogPass->getUBO(0) : VK_NULL_HANDLE,
             volumetricFogPass ? volumetricFogPass->getUBO(1) : VK_NULL_HANDLE,
             radianceCascadesPass ? radianceCascadesPass->getOutputView() : VK_NULL_HANDLE,
-            radianceCascadesPass ? radianceCascadesPass->getLinearSampler() : VK_NULL_HANDLE
+            radianceCascadesPass ? radianceCascadesPass->getLinearSampler() : VK_NULL_HANDLE,
+            pathTracerPass ? pathTracerPass->getOutputView() : VK_NULL_HANDLE,
+            pathTracerPass ? pathTracerPass->getLinearSampler() : VK_NULL_HANDLE
         );
     }
     if (taaPass && hdrPipeline) {
@@ -8607,7 +8714,7 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     ubo.jitterY = jitter.y;
     // [OLD CODE] ubo._pad3 = 0.0f;
     ubo.viewportShadingMode = static_cast<float>(std::clamp(editorUI.settings.viewportShadingMode, 0, 2));
-    ubo.debugViewMode       = static_cast<float>(std::clamp(editorUI.settings.debugViewMode, 0, 9));
+    ubo.debugViewMode       = static_cast<float>(std::clamp(editorUI.settings.debugViewMode, 0, 10));
 
     // [OLD CODE] Hardcoded Sun Direction & Point-Only Lights:
     // ubo.lightDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
@@ -8741,6 +8848,11 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     syncRadianceCascadesState();
     // [FIX-71] Lazy-allocate (<14MB) or release (0MB) ReSTIR DI on Inspector/CVar toggle
     syncReSTIRState();
+    // [FIX-72] Lazy-allocate (<16MB) or release (0MB) Progressive Path Tracer & upload SAH-BVH scene when ON
+    syncPathTracerState();
+    if (pathTracerPass && editorUI.settings.enablePathTracing && pathTracerPass->isAllocated()) {
+        pathTracerPass->syncScene(gameObjects, meshes, editorUI.settings.viewportCullingMask);
+    }
 }
 
 void CogentEngine::createTextureDescriptors() {
@@ -9232,6 +9344,24 @@ void CogentEngine::buildRenderGraph() {
                 static_cast<uint32_t>(std::clamp(editorUI.settings.restirDiCandidates, 4, 64)),
                 editorUI.settings.restirDiIntensity,
                 mainCamera.position
+            );
+        }
+
+        // [FIX-72] Dispatch Progressive Path Tracer + Russian Roulette (0 ms when OFF!)
+        if (pathTracerPass && editorUI.settings.enablePathTracing && pathTracerPass->isAllocated()) {
+            const float ptAspect = (swapchainExtent.height > 0)
+                ? (static_cast<float>(swapchainExtent.width) / static_cast<float>(swapchainExtent.height))
+                : 1.777f;
+            const glm::mat4 ptVP = mainCamera.getProjectionMatrix(ptAspect) * mainCamera.getViewMatrix();
+            pathTracerPass->execute(
+                cmd,
+                true,
+                ptVP,
+                mainCamera.position,
+                glm::normalize(-activeSunDirection),
+                editorUI.settings.sunIntensity,
+                glm::vec3(editorUI.settings.skyZenith[0], editorUI.settings.skyZenith[1], editorUI.settings.skyZenith[2]),
+                static_cast<uint32_t>(std::clamp(editorUI.settings.pathTraceMaxBounces, 2, 8))
             );
         }
 

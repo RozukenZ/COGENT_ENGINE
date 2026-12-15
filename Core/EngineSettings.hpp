@@ -94,6 +94,10 @@ struct EngineSettings {
     int   restirDiCandidates     = 32;    // K initial RIS candidates per pixel (4..64)
     float restirDiIntensity      = 1.0f;  // Direct lighting multiplier (0.0..3.0)
 
+    // [FIX-72] Progressive Path Tracing & Russian Roulette Reference Mode (Default OFF: 0 MB / 0 ms!)
+    bool  enablePathTracing      = false;
+    int   pathTraceMaxBounces    = 6;     // 2..8 bounces (Russian Roulette starts at bounce >= 3)
+
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
     float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity

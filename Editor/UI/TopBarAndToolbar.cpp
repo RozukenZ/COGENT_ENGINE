@@ -682,11 +682,14 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             settings.rtDenoiser       = true;
             settings.rtGlobalGloss    = true;
             settings.enableRadianceGI = true; // [FIX-70] Exercise live GPU 4-Cascade Radiance Cascades GI + lazy alloc + resize!
-            settings.enableReSTIRDI   = true; // [FIX-71] Exercise live GPU ReSTIR DI Reservoir Resampling + lazy alloc + resize!
+            settings.enableReSTIRDI    = true; // [FIX-71] Exercise live GPU ReSTIR DI Reservoir Resampling + lazy alloc + resize!
+            settings.enablePathTracing = true; // [FIX-72] Exercise live GPU Progressive Path Tracer + SAH-BVH + resize!
+            settings.debugViewMode     = 10;   // View: Path Trace (Progressive)
             LOG_INFO("[TEST-UI] FIX-52 Shader & LookDev Studio live render ACTIVE (Super Realistic Cinematic PBR)");
             LOG_INFO("[TEST-UI] FIX-69 Live GPU SVGF Denoiser + RT Reflections ACTIVE (rt_reflect + rt_denoise + 3x rt_svgf_atrous)");
             LOG_INFO("[TEST-UI] FIX-70 Live GPU 4-Cascade Radiance Cascades GI ACTIVE (lazy alloc + resize stress)");
             LOG_INFO("[TEST-UI] FIX-71 Live GPU ReSTIR DI Spatiotemporal WRS ACTIVE (lazy alloc + resize stress)");
+            LOG_INFO("[TEST-UI] FIX-72 Live GPU Progressive Path Tracer + Russian Roulette ACTIVE (lazy alloc + resize stress)");
         } else if (uiStressStage == 6) {
             showBuildExportModal = false;
             showSettings = true;
@@ -697,9 +700,11 @@ void EditorUI::TickUIStressTest(float deltaTime) {
             LOG_INFO("[TEST-UI] Stage 7/7: Rapid Resize 1600x900->1280x720 + Engine Settings Modal + Scene #13 Sync (WorkSize=" +
                      std::to_string(static_cast<int>(ws.x)) + "x" + std::to_string(static_cast<int>(ws.y)) + ")");
         } else if (uiStressStage >= 7) {
-            settings.rayTracing       = false;
-            settings.enableRadianceGI = false;
-            settings.enableReSTIRDI   = false;
+            settings.rayTracing        = false;
+            settings.enableRadianceGI  = false;
+            settings.enableReSTIRDI    = false;
+            settings.enablePathTracing = false;
+            settings.debugViewMode     = 0;
             showSettings = false;
             double avgFps = (uiStressFrames > 5) ? (uiStressFpsSum / static_cast<double>(uiStressFrames - 5)) : curFps;
             char sumBuf[256];

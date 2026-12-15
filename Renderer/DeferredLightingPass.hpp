@@ -58,7 +58,9 @@ public:
                               VkBuffer volUbo0 = VK_NULL_HANDLE,
                               VkBuffer volUbo1 = VK_NULL_HANDLE,
                               VkImageView radianceGiView = VK_NULL_HANDLE,
-                              VkSampler radianceGiSampler = VK_NULL_HANDLE);
+                              VkSampler radianceGiSampler = VK_NULL_HANDLE,
+                              VkImageView pathTraceView = VK_NULL_HANDLE,
+                              VkSampler pathTraceSampler = VK_NULL_HANDLE);
 
     // [OLD CODE] void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0);
     void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0, const AtmospherePushConstant* atmosphere = nullptr);

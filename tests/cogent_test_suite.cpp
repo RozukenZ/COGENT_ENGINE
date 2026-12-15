@@ -44,6 +44,7 @@
 #include "../Geometry/MeshSimplifier.hpp"
 #include "../Geometry/SplineSystem.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
+#include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
 #include "../Renderer/RadianceCascadesPass.hpp"
 #include "../Renderer/ReSTIRPass.hpp"
@@ -659,6 +660,17 @@ void RunUnitSuite() {
         detail = buf;
         return b.passed;
     });
+
+    // U19: Progressive Path Tracer — Veach MIS Balance Heuristic, White Furnace & Russian Roulette (Fix-72)
+    RunTest("UNIT", "U19", "PathTracer_MIS_RR_Furnace", [](std::string& detail) {
+        using namespace Cogent::RayTracing::PathTracerMath;
+        auto b = RunCornellBoxBenchmark(16);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Furnace=%.4f (~1.0), RRBias=%.2f%% (GT=%.2f/Est=%.2f), MIS_Err=%.1e, 0NaN=%d",
+            b.furnaceMean, b.rrBiasPct, b.rrExactGT, b.rrEstimate, b.misSumErr, b.zeroNaN ? 1 : 0);
+        detail = buf;
+        return b.passed;
+    });
 }
 
 // ============================================================================
@@ -853,7 +865,7 @@ void RunFeatureSuite() {
             "gbuffer.vert.spv", "gbuffer.frag.spv",
             "lighting.frag.spv", "tonemap.frag.spv",
             "rt_reflect.comp.spv", "rt_denoise.comp.spv", "rt_svgf_atrous.comp.spv",
-            "radiance_cascades.comp.spv", "restir_di.comp.spv",
+            "radiance_cascades.comp.spv", "restir_di.comp.spv", "pathtrace.comp.spv",
             "volumetric_inject.comp.spv", "volumetric_integrate.comp.spv",
             "hiz_build.comp.spv", "light_culling.comp.spv",
             "sprite2d.vert.spv", "sprite2d.frag.spv",
@@ -978,6 +990,17 @@ void RunFeatureSuite() {
             safeZero ? 1 : 0, comb.M, comb.W, b.mergedBiasPct, b.varianceDropPct);
         detail = buf;
         return safeZero && clampOk && b.passed;
+    });
+
+    // F10: Progressive Path Tracing 16-SPP Mini Cornell-Box via Real 16-Bin SAH-BVH (Fix-72)
+    RunTest("FEATURE", "F10", "PathTracer_CornellBox_SAHBVH", [](std::string& detail) {
+        using namespace Cogent::RayTracing::PathTracerMath;
+        auto b = RunCornellBoxBenchmark(16);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "16-SPP SAH-BVH Cornell: RedBleed=%.3f, GreenBleed=%.3f, Furnace=%.3f, 0NaN=%d",
+            b.cornellRedBleed, b.cornellGreenBleed, b.furnaceMean, b.zeroNaN ? 1 : 0);
+        detail = buf;
+        return b.passed && (b.cornellRedBleed > 0.05f) && (b.cornellGreenBleed > 0.05f);
     });
 }
 

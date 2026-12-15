@@ -1,0 +1,342 @@
+#version 450
+
+// [FIX-72] Progressive Path Tracing & Russian Roulette Reference Mode (Toggleable)
+// References:
+//   - James Kajiya (SIGGRAPH 1986), "The Rendering Equation"
+//   - Eric Veach (1997), Multiple Importance Sampling (Balance Heuristic)
+//   - Russian Roulette unbiased termination at bounce >= 3: q = min(max(beta), 0.95), beta /= q
+//   - Uses SAH-BVH (Fix-68) Triangle BLAS + Instance TLAS with Kay-Kajiya Slab & Moller-Trumbore
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct PTInstanceGPU {
+    mat4 invModel;           // world -> local
+    mat4 modelMat;           // local -> world
+    vec4 boundsMinAndBlas;   // xyz = world AABB min, w = blasRootNode (-1 = local unit box fallback)
+    vec4 boundsMaxAndEmiss;  // xyz = world AABB max, w = emissiveStrength
+    vec4 albedoAndRough;     // rgb = linear albedo, w = roughness
+    vec4 metalAndFlags;      // x = metallic, y = ior, z = pad, w = pad
+};
+
+struct PTBVHNodeGPU {
+    vec3  aabbMin;
+    uint  leftFirst;  // Leaf: firstTri; Interior: leftChild (right == leftFirst + 1)
+    vec3  aabbMax;
+    uint  primCount;  // > 0 => Leaf, 0 => Interior
+};
+
+struct PTTriangleGPU {
+    vec4 v0;     // xyz = local v0
+    vec4 e1;     // xyz = v1 - v0
+    vec4 e2;     // xyz = v2 - v0
+    vec4 normal; // xyz = smooth local normal
+};
+
+layout(set = 0, binding = 0, rgba32f) uniform image2D accumImage;       // Progressive HDR sum/mean
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outDisplay;
+layout(std430, set = 0, binding = 2) readonly buffer InstanceBuffer { PTInstanceGPU instances[]; };
+layout(std430, set = 0, binding = 3) readonly buffer BlasNodeBuffer { PTBVHNodeGPU  blasNodes[]; };
+layout(std430, set = 0, binding = 4) readonly buffer BlasTriBuffer  { PTTriangleGPU blasTris[]; };
+
+layout(push_constant) uniform PathTracePC {
+    mat4  invViewProj;       //  0..63: NDC -> World unprojection
+    vec4  camPosAndSample;   // 64..79: xyz=camPos, w=sampleIndex (0 = reset accum)
+    vec4  sunDirAndInt;      // 80..95: xyz=dirTowardSun, w=sunIntensity
+    uvec4 dimsAndCounts;     // 96..111: x=w, y=h, z=instanceCount, w=maxBounces
+    vec4  skyZenithAndHoriz; // 112..127: rgb=skyZenith, w=frameSeed
+} pc;
+
+const float PI     = 3.14159265359;
+const float TWO_PI = 6.28318530718;
+
+uint pcgHash(inout uint state) {
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float rand01(inout uint state) {
+    return float(pcgHash(state) & 0x00FFFFFFu) / float(0x01000000u);
+}
+
+vec3 sanitizeRGB(vec3 v) {
+    return vec3(
+        (isnan(v.x) || isinf(v.x)) ? 0.0 : clamp(v.x, 0.0, 24.0),
+        (isnan(v.y) || isinf(v.y)) ? 0.0 : clamp(v.y, 0.0, 24.0),
+        (isnan(v.z) || isinf(v.z)) ? 0.0 : clamp(v.z, 0.0, 24.0)
+    );
+}
+
+float balanceHeuristicMIS(float pdfA, float pdfB) {
+    float denom = max(pdfA + pdfB, 1e-6);
+    return clamp(pdfA / denom, 0.0, 1.0);
+}
+
+// Kay-Kajiya Slab Ray-AABB intersection
+float intersectAABB(vec3 ro, vec3 invD, vec3 bMin, vec3 bMax, float tMax) {
+    vec3 t0 = (bMin - ro) * invD;
+    vec3 t1 = (bMax - ro) * invD;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float enter = max(max(tmin.x, tmin.y), max(tmin.z, 1e-4));
+    float exit  = min(min(tmax.x, tmax.y), min(tmax.z, tMax));
+    return (exit >= enter) ? enter : 1e30;
+}
+
+// Moller-Trumbore Ray-Triangle intersection
+bool intersectTriangle(vec3 ro, vec3 rd, PTTriangleGPU tri, float tMax, out float outT) {
+    vec3 pvec = cross(rd, tri.e2.xyz);
+    float det = dot(tri.e1.xyz, pvec);
+    if (abs(det) < 1e-7) return false;
+    float invDet = 1.0 / det;
+    vec3 tvec = ro - tri.v0.xyz;
+    float u = dot(tvec, pvec) * invDet;
+    if (u < 0.0 || u > 1.0) return false;
+    vec3 qvec = cross(tvec, tri.e1.xyz);
+    float v = dot(rd, qvec) * invDet;
+    if (v < 0.0 || u + v > 1.0) return false;
+    float t = dot(tri.e2.xyz, qvec) * invDet;
+    if (t > 1e-4 && t < tMax) {
+        outT = t;
+        return true;
+    }
+    return false;
+}
+
+struct HitInfo {
+    bool  hit;
+    float t;
+    vec3  pos;
+    vec3  normal;
+    vec3  albedo;
+    float roughness;
+    float metallic;
+    float emissive;
+};
+
+HitInfo traceScene(vec3 ro, vec3 rd, bool anyHit, float maxDist) {
+    HitInfo best;
+    best.hit = false;
+    best.t   = maxDist;
+
+    vec3 invD = vec3(
+        abs(rd.x) > 1e-7 ? 1.0 / rd.x : 1e30,
+        abs(rd.y) > 1e-7 ? 1.0 / rd.y : 1e30,
+        abs(rd.z) > 1e-7 ? 1.0 / rd.z : 1e30
+    );
+
+    uint instCount = min(pc.dimsAndCounts.z, 256u);
+    for (uint i = 0u; i < instCount; ++i) {
+        PTInstanceGPU inst = instances[i];
+        float tBox = intersectAABB(ro, invD, inst.boundsMinAndBlas.xyz, inst.boundsMaxAndEmiss.xyz, best.t);
+        if (tBox >= best.t) continue;
+
+        vec3 lro = (inst.invModel * vec4(ro, 1.0)).xyz;
+        vec3 lrd = (inst.invModel * vec4(rd, 0.0)).xyz;
+        vec3 linvD = vec3(
+            abs(lrd.x) > 1e-7 ? 1.0 / lrd.x : 1e30,
+            abs(lrd.y) > 1e-7 ? 1.0 / lrd.y : 1e30,
+            abs(lrd.z) > 1e-7 ? 1.0 / lrd.z : 1e30
+        );
+
+        int blasRoot = int(inst.boundsMinAndBlas.w + (inst.boundsMinAndBlas.w >= 0.0 ? 0.5 : -0.5));
+        if (blasRoot >= 0) {
+            // Traverse 32-byte SAH-BVH BLAS with compact 32-slot stack
+            uint stack[32];
+            int sp = 0;
+            stack[sp++] = uint(blasRoot);
+            while (sp > 0) {
+                uint nodeIdx = stack[--sp];
+                PTBVHNodeGPU node = blasNodes[nodeIdx];
+                if (node.primCount > 0u) {
+                    for (uint t = 0u; t < node.primCount; ++t) {
+                        PTTriangleGPU tri = blasTris[node.leftFirst + t];
+                        float ht;
+                        if (intersectTriangle(lro, lrd, tri, best.t, ht)) {
+                            best.hit       = true;
+                            best.t         = ht;
+                            best.pos       = ro + rd * ht;
+                            vec3 wn        = normalize((transpose(mat3(inst.invModel))) * tri.normal.xyz);
+                            best.normal    = (dot(wn, rd) < 0.0) ? wn : -wn;
+                            best.albedo    = inst.albedoAndRough.rgb;
+                            best.roughness = clamp(inst.albedoAndRough.w, 0.04, 1.0);
+                            best.metallic  = clamp(inst.metalAndFlags.x, 0.0, 1.0);
+                            best.emissive  = max(inst.boundsMaxAndEmiss.w, 0.0);
+                            if (anyHit) return best;
+                        }
+                    }
+                } else {
+                    uint leftC  = node.leftFirst;
+                    uint rightC = node.leftFirst + 1u;
+                    float tL = intersectAABB(lro, linvD, blasNodes[leftC].aabbMin,  blasNodes[leftC].aabbMax,  best.t);
+                    float tR = intersectAABB(lro, linvD, blasNodes[rightC].aabbMin, blasNodes[rightC].aabbMax, best.t);
+                    if (tL < best.t && tR < best.t) {
+                        if (tL < tR) {
+                            if (sp < 31) stack[sp++] = rightC;
+                            if (sp < 31) stack[sp++] = leftC;
+                        } else {
+                            if (sp < 31) stack[sp++] = leftC;
+                            if (sp < 31) stack[sp++] = rightC;
+                        }
+                    } else if (tL < best.t) {
+                        if (sp < 31) stack[sp++] = leftC;
+                    } else if (tR < best.t) {
+                        if (sp < 31) stack[sp++] = rightC;
+                    }
+                }
+            }
+        } else {
+            // Exact OBB unit-cube fallback [-0.5, +0.5]^3
+            float tObb = intersectAABB(lro, linvD, vec3(-0.5), vec3(0.5), best.t);
+            if (tObb < best.t) {
+                vec3 lp = lro + lrd * tObb;
+                vec3 ap = abs(lp);
+                vec3 ln = (ap.x > ap.y && ap.x > ap.z) ? vec3(sign(lp.x), 0.0, 0.0)
+                        : (ap.y > ap.z)                ? vec3(0.0, sign(lp.y), 0.0)
+                                                       : vec3(0.0, 0.0, sign(lp.z));
+                best.hit       = true;
+                best.t         = tObb;
+                best.pos       = ro + rd * tObb;
+                vec3 wn        = normalize((transpose(mat3(inst.invModel))) * ln);
+                best.normal    = (dot(wn, rd) < 0.0) ? wn : -wn;
+                best.albedo    = inst.albedoAndRough.rgb;
+                best.roughness = clamp(inst.albedoAndRough.w, 0.04, 1.0);
+                best.metallic  = clamp(inst.metalAndFlags.x, 0.0, 1.0);
+                best.emissive  = max(inst.boundsMaxAndEmiss.w, 0.0);
+                if (anyHit) return best;
+            }
+        }
+    }
+    return best;
+}
+
+void buildOrthonormalBasis(vec3 N, out vec3 T, out vec3 B) {
+    vec3 up = (abs(N.z) < 0.999) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    T = normalize(cross(up, N));
+    B = cross(N, T);
+}
+
+vec3 sampleCosineHemisphere(vec3 N, inout uint rng) {
+    float r1 = rand01(rng);
+    float r2 = rand01(rng);
+    float phi = TWO_PI * r1;
+    float r   = sqrt(r2);
+    float x   = r * cos(phi);
+    float y   = r * sin(phi);
+    float z   = sqrt(max(0.0, 1.0 - r2));
+    vec3 T, B;
+    buildOrthonormalBasis(N, T, B);
+    return normalize(T * x + B * y + N * z);
+}
+
+vec3 evalSky(vec3 rd) {
+    float t = clamp(rd.z * 0.5 + 0.5, 0.0, 1.0);
+    vec3 zenith  = max(pc.skyZenithAndHoriz.rgb, vec3(0.04, 0.08, 0.16));
+    vec3 horizon = vec3(0.32, 0.42, 0.56);
+    vec3 ground  = vec3(0.08, 0.085, 0.095);
+    vec3 sky     = (rd.z >= 0.0) ? mix(horizon, zenith, pow(clamp(rd.z, 0.0, 1.0), 0.55))
+                                 : mix(horizon, ground, pow(clamp(-rd.z, 0.0, 1.0), 0.5));
+    vec3 sunDir  = normalize(pc.sunDirAndInt.xyz + vec3(1e-5));
+    float sunCos = max(dot(rd, sunDir), 0.0);
+    float sunDisk = smoothstep(0.9985, 0.9995, sunCos) * max(pc.sunDirAndInt.w, 0.0) * 6.0;
+    return sky + vec3(1.0, 0.95, 0.86) * sunDisk;
+}
+
+void main() {
+    ivec2 px   = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = ivec2(pc.dimsAndCounts.xy);
+    if (px.x >= dims.x || px.y >= dims.y) return;
+
+    uint sampleIdx = uint(max(pc.camPosAndSample.w, 0.0) + 0.5);
+    uint rng = uint(px.x) * 1973u ^ uint(px.y) * 9277u ^ (sampleIdx * 26699u + uint(pc.skyZenithAndHoriz.w) * 7919u + 31u);
+
+    // Sub-pixel jittered camera ray (progressive anti-aliasing)
+    vec2 jitter = vec2(rand01(rng), rand01(rng));
+    vec2 uv     = (vec2(px) + jitter) / vec2(dims);
+    vec2 ndc    = uv * 2.0 - 1.0;
+
+    vec4 nearW = pc.invViewProj * vec4(ndc, 0.0, 1.0);
+    vec4 farW  = pc.invViewProj * vec4(ndc, 1.0, 1.0);
+    vec3 ro    = pc.camPosAndSample.xyz;
+    vec3 pNear = nearW.xyz / max(abs(nearW.w), 1e-6) * sign(nearW.w);
+    vec3 pFar  = farW.xyz  / max(abs(farW.w),  1e-6) * sign(farW.w);
+    vec3 rd    = normalize(pFar - pNear);
+
+    vec3 radiance   = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    vec3 sunDir     = normalize(pc.sunDirAndInt.xyz + vec3(1e-5));
+    float sunInt    = max(pc.sunDirAndInt.w, 0.0);
+
+    uint maxBounces = clamp(pc.dimsAndCounts.w, 2u, 8u);
+    for (uint bounce = 0u; bounce < maxBounces; ++bounce) {
+        HitInfo h = traceScene(ro, rd, false, 1e6);
+        if (!h.hit) {
+            radiance += throughput * evalSky(rd);
+            break;
+        }
+
+        // Emissive term L_e
+        if (h.emissive > 0.001) {
+            radiance += throughput * h.albedo * h.emissive;
+        }
+
+        // Next Event Estimation (NEE) toward Directional Sun with Veach MIS Balance Heuristic
+        if (sunInt > 0.001) {
+            // Soft solar cone jitter (0.53 deg solar angular radius -> physically soft shadows!)
+            vec3 sT, sB;
+            buildOrthonormalBasis(sunDir, sT, sB);
+            float a = rand01(rng) * TWO_PI;
+            float r = sqrt(rand01(rng)) * 0.025;
+            vec3 lDir = normalize(sunDir + (sT * cos(a) + sB * sin(a)) * r);
+            float NdotL = max(dot(h.normal, lDir), 0.0);
+            if (NdotL > 1e-4) {
+                HitInfo sh = traceScene(h.pos + h.normal * 1e-3, lDir, true, 1e5);
+                if (!sh.hit) {
+                    float pdfLight = 1.0 / (PI * 0.025 * 0.025);
+                    float pdfBrdf  = NdotL / PI;
+                    float misW     = balanceHeuristicMIS(pdfLight, pdfBrdf);
+                    vec3  brdfDiff = (h.albedo * (1.0 - h.metallic)) / PI;
+                    radiance += throughput * brdfDiff * vec3(1.0, 0.96, 0.90) * sunInt * NdotL * misW;
+                }
+            }
+        }
+
+        // Importance-sample next bounce direction (Diffuse cosine-hemisphere vs Specular mirror/GGX)
+        float specProb = clamp(mix(0.08, 0.88, h.metallic) * (1.0 - h.roughness * 0.65), 0.04, 0.92);
+        vec3 nextDir;
+        if (rand01(rng) < specProb) {
+            vec3 refl = reflect(rd, h.normal);
+            vec3 randHemi = sampleCosineHemisphere(h.normal, rng);
+            nextDir = normalize(mix(refl, randHemi, h.roughness * h.roughness));
+            if (dot(nextDir, h.normal) <= 0.0) nextDir = randHemi;
+            vec3 F0 = mix(vec3(0.04), h.albedo, h.metallic);
+            throughput *= F0 / specProb;
+        } else {
+            nextDir = sampleCosineHemisphere(h.normal, rng);
+            throughput *= (h.albedo * (1.0 - h.metallic)) / (1.0 - specProb);
+        }
+
+        // [FIX-72] Russian Roulette Unbiased Path Termination for bounce >= 3:
+        // q = min(max(beta_r, beta_g, beta_b), 0.95); beta /= q
+        if (bounce >= 3u) {
+            float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
+            if (rand01(rng) > q) break;
+            throughput /= q;
+        }
+
+        ro = h.pos + h.normal * 1e-3;
+        rd = nextDir;
+    }
+
+    vec3 sampleCol = sanitizeRGB(radiance);
+    vec3 accumCol  = sampleCol;
+    if (sampleIdx > 0u) {
+        vec4 prev = imageLoad(accumImage, px);
+        vec3 prevRgb = sanitizeRGB(prev.rgb);
+        float w = 1.0 / float(sampleIdx + 1u);
+        accumCol = mix(prevRgb, sampleCol, w);
+    }
+
+    imageStore(accumImage, px, vec4(accumCol, float(sampleIdx + 1u)));
+    imageStore(outDisplay, px, vec4(accumCol, 1.0));
+}

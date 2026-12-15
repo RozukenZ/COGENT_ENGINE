@@ -245,13 +245,13 @@ void EditorUI::RenderViewportPanel(
                 }
             }
             ImGui::SameLine();
-            // [FIX-64] Industry-Standard Viewport Debug View Modes (Lit / Unlit / Wireframe / Overdraw / Complexity / G-Buffer)
+            // [FIX-64 + FIX-72] Industry-Standard Viewport Debug View Modes + Progressive Path Tracer (0..10)
             {
-                static const char* kViewModeShort[10] = {
+                static const char* kViewModeShort[11] = {
                     "View:Lit", "Unlit", "Wireframe", "Overdraw", "Complex",
-                    "Normals", "Roughness", "Metallic", "Depth", "SSAO"
+                    "Normals", "Roughness", "Metallic", "Depth", "SSAO", "PathTrace"
                 };
-                static const char* kViewModeFull[10] = {
+                static const char* kViewModeFull[11] = {
                     "Lit (Default PBR + Shadows + GI)",
                     "Unlit (Pure Albedo)",
                     "Wireframe (VK_POLYGON_MODE_LINE)",
@@ -261,28 +261,31 @@ void EditorUI::RenderViewportPanel(
                     "G-Buffer: Roughness",
                     "G-Buffer: Metallic",
                     "G-Buffer: Linear Depth",
-                    "G-Buffer: Screen Space AO (SSAO)"
+                    "G-Buffer: Screen Space AO (SSAO)",
+                    "Path Trace (Progressive)"
                 };
-                const int dvm = std::clamp(settings.debugViewMode, 0, 9);
+                const int dvm = std::clamp(settings.debugViewMode, 0, 10);
                 const bool isDbg = (dvm != 0);
                 if (isDbg
-                    ? Cogent::UI::OutlineButton(kViewModeShort[dvm], ImVec2(74.0f, 22.0f), true)
-                    : Cogent::UI::SecondaryButton(kViewModeShort[dvm], ImVec2(74.0f, 22.0f))) {
+                    ? Cogent::UI::OutlineButton(kViewModeShort[dvm], ImVec2(78.0f, 22.0f), true)
+                    : Cogent::UI::SecondaryButton(kViewModeShort[dvm], ImVec2(78.0f, 22.0f))) {
                     ImGui::OpenPopup("##VPDebugViewPop");
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Viewport Debug View Mode (Active: %s)", kViewModeFull[dvm]);
+                    ImGui::SetTooltip("Viewport View Mode (Active: %s)", kViewModeFull[dvm]);
                 }
                 if (ImGui::BeginPopup("##VPDebugViewPop")) {
-                    ImGui::TextColored(C::GoldPrimary, "Viewport Debug View Modes");
+                    ImGui::TextColored(C::GoldPrimary, "Viewport View Modes");
                     ImGui::Separator();
-                    for (int vi = 0; vi < 10; ++vi) {
-                        if (vi == 5) ImGui::Separator();
+                    for (int vi = 0; vi < 11; ++vi) {
+                        if (vi == 5 || vi == 10) ImGui::Separator();
                         if (ImGui::Selectable(kViewModeFull[vi], dvm == vi)) {
-                            settings.debugViewMode = vi;
+                            settings.debugViewMode     = vi;
+                            settings.enablePathTracing = (vi == 10);
                             if (cvarSystem) {
                                 cvarSystem->syncInt("r.viewmode", vi);
                                 cvarSystem->syncBool("r.wireframe", vi == 2);
+                                cvarSystem->syncBool("r.pathtrace", vi == 10);
                             }
                         }
                     }

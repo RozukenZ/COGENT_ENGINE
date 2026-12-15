@@ -37,6 +37,8 @@ layout(set = 1, binding = 11) uniform VolumetricAtmoUBO {
 } volAtmo;
 // [FIX-70] Real-Time Noiseless Radiance Cascades GI Irradiance Buffer (Half-Res Bilinear, 0 MB when OFF!)
 layout(set = 1, binding = 12) uniform sampler2D samplerRadianceGI;
+// [FIX-72] Progressive Path Tracing & Russian Roulette Reference Buffer (0 MB when OFF!)
+layout(set = 1, binding = 13) uniform sampler2D samplerPathTrace;
 
 // Clustered Lighting SSBOs (Set 2 from LightCulling)
 // [OLD CODE] 32-byte Point-only light struct:
@@ -956,6 +958,10 @@ void main() {
         return;
     } else if (dbgView == 9) {
         outColor = vec4(vec3(ssao), 1.0);
+        return;
+    } else if (dbgView == 10) {
+        // [FIX-72] Progressive Path Tracing Reference Mode (passes cleanly into Bloom + ACES/AgX Tonemap!)
+        outColor = vec4(max(texture(samplerPathTrace, inUV).rgb, vec3(0.0)), 1.0);
         return;
     }
 
