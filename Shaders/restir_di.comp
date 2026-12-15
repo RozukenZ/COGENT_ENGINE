@@ -1,0 +1,269 @@
+#version 450
+
+// [FIX-71] ReSTIR DI — Weighted Reservoir Sampling + Spatiotemporal Reuse for Many Dynamic Lights
+// Reference: Bitterli et al., SIGGRAPH 2020 ("Spatiotemporal Reservoir Resampling for Real-Time Ray Tracing with Dynamic Direct Lighting")
+//
+// Reservoir R = { y (selected light idx), wSum, M (seen candidates), W (unbiased contribution weight) }
+//   Update   : wSum += w_i, M += 1, P(select x_i) = w_i / wSum
+//   Finalize : W = (1 / pHat(y)) * (wSum / M)
+//   Stage 0  : Initial RIS over K dynamic light candidates + Motion-Vector Temporal Reuse (clamped M <= 20*currM)
+//   Stage 1  : 4-Neighbor Bilateral Spatial Reuse + Final Unbiased Direct Irradiance Resolve
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct SceneLight {
+    vec4 positionAndRadius; // xyz=pos, w=radius
+    vec4 colorAndIntensity; // rgb=color, w=intensity
+    vec4 directionAndType;  // xyz=dir, w=type (0=Dir, 1=Point, 2=Spot, 3=Area)
+    vec4 spotAndAreaParams; // x=cosInner, y=cosOuter, z=areaW, w=areaH
+};
+
+layout(set = 0, binding = 0, rgba32f) uniform writeonly image2D outReservoir;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outDirectLight;
+layout(set = 0, binding = 2) uniform sampler2D inReservoir;   // Stage 0: prevHistory; Stage 1: stage0Curr
+layout(set = 0, binding = 3) uniform sampler2D gPosition;
+layout(set = 0, binding = 4) uniform sampler2D gNormal;
+layout(set = 0, binding = 5) uniform sampler2D gAlbedo;
+layout(set = 0, binding = 6) uniform sampler2D gMaterial;
+layout(set = 0, binding = 7) uniform sampler2D gVelocity;
+layout(std140, set = 0, binding = 8) readonly buffer LightBuffer {
+    SceneLight lights[];
+};
+
+layout(push_constant) uniform ReSTIRPC {
+    uvec4 dimsAndStage;     // x=halfW, y=halfH, z=frameIdx, w=stage (0=Initial+Temporal, 1=Spatial+Resolve)
+    uvec4 lightAndFlags;    // x=lightCount, y=candidateCountK, z=resetHistory(0/1), w=spatialNeighbors
+    vec4  camPosAndScale;   // xyz=camPos, w=intensityScale
+} pc;
+
+const float PI = 3.14159265359;
+
+uint pcgHash(inout uint state) {
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float rand01(inout uint state) {
+    return float(pcgHash(state) & 0x00FFFFFFu) / float(0x01000000u);
+}
+
+float luminance(vec3 c) {
+    return max(0.0, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+}
+
+vec3 sanitizeRGB(vec3 v) {
+    return vec3(
+        (isnan(v.x) || isinf(v.x)) ? 0.0 : max(v.x, 0.0),
+        (isnan(v.y) || isinf(v.y)) ? 0.0 : max(v.y, 0.0),
+        (isnan(v.z) || isinf(v.z)) ? 0.0 : max(v.z, 0.0)
+    );
+}
+
+// Evaluate unshadowed PBR diffuse + specular direct contribution f(x_i) for a dynamic SceneLight
+vec3 evalLightContribution(int lightIdx, vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness) {
+    if (lightIdx < 0 || uint(lightIdx) >= pc.lightAndFlags.x) return vec3(0.0);
+    SceneLight l = lights[lightIdx];
+    int ltype = int(l.directionAndType.w + 0.5);
+    if (ltype == 0) return vec3(0.0); // Directional sun handled by CSM
+
+    vec3  Lvec = l.positionAndRadius.xyz - worldPos;
+    float dist = length(Lvec);
+    float rad  = max(l.positionAndRadius.w, 0.25);
+    if (dist > rad || dist < 1e-4) return vec3(0.0);
+
+    vec3  L     = Lvec / dist;
+    float NdotL = max(dot(N, L), 0.0);
+    if (NdotL <= 1e-5) return vec3(0.0);
+
+    // Smooth physical inverse-square window attenuation (Karis / Unreal)
+    float ratio = clamp(dist / rad, 0.0, 1.0);
+    float win   = max(1.0 - ratio * ratio * ratio * ratio, 0.0);
+    float atten = (win * win) / (dist * dist + 0.25);
+
+    if (ltype == 2) {
+        // Spotlight angular cone attenuation
+        vec3  sDir = normalize(l.directionAndType.xyz + vec3(1e-5));
+        float theta = dot(-L, sDir);
+        float eps   = max(l.spotAndAreaParams.x - l.spotAndAreaParams.y, 0.001);
+        atten *= clamp((theta - l.spotAndAreaParams.y) / eps, 0.0, 1.0);
+    }
+
+    vec3  H     = normalize(V + L);
+    float NdotH = max(dot(N, H), 0.0);
+    float a     = max(roughness * roughness, 0.02);
+    float a2    = a * a;
+    float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+    float D     = a2 / max(PI * denom * denom, 1e-5);
+    vec3  F0    = mix(vec3(0.04), albedo, metallic);
+    vec3  diff  = (albedo * (1.0 - metallic)) / PI;
+    vec3  spec  = F0 * min(D * 0.25, 16.0);
+
+    vec3 radiance = l.colorAndIntensity.rgb * max(l.colorAndIntensity.w, 0.0) * atten;
+    return sanitizeRGB((diff + spec) * radiance * NdotL);
+}
+
+struct Reservoir {
+    int   y;
+    float wSum;
+    float M;
+    float W;
+};
+
+void updateReservoir(inout Reservoir r, int x, float w, float u) {
+    w = (isnan(w) || isinf(w) || w < 0.0) ? 0.0 : w;
+    r.wSum += w;
+    r.M    += 1.0;
+    if (w > 0.0 && u * r.wSum <= w) {
+        r.y = x;
+    }
+}
+
+void combineReservoirs(inout Reservoir dst, Reservoir src, float pHatAtDst, float u) {
+    if (src.y < 0 || src.M <= 0.0 || src.W <= 0.0 || pHatAtDst <= 0.0) return;
+    float w = pHatAtDst * src.W * src.M;
+    w = (isnan(w) || isinf(w) || w < 0.0) ? 0.0 : w;
+    dst.wSum += w;
+    dst.M    += src.M;
+    if (w > 0.0 && u * dst.wSum <= w) {
+        dst.y = src.y;
+    }
+}
+
+void finalizeReservoir(inout Reservoir r, float pHatSelected) {
+    if (r.y >= 0 && r.M > 0.0 && pHatSelected > 1e-6) {
+        r.W = r.wSum / (r.M * pHatSelected);
+        if (isnan(r.W) || isinf(r.W) || r.W < 0.0) r.W = 0.0;
+    } else {
+        r.W = 0.0;
+    }
+}
+
+Reservoir unpackReservoir(vec4 v) {
+    Reservoir r;
+    r.y    = int(v.x + (v.x >= 0.0 ? 0.5 : -0.5));
+    r.wSum = max(0.0, isnan(v.y) ? 0.0 : v.y);
+    r.M    = max(0.0, isnan(v.z) ? 0.0 : v.z);
+    r.W    = max(0.0, isnan(v.w) ? 0.0 : v.w);
+    return r;
+}
+
+vec4 packReservoir(Reservoir r) {
+    return vec4(float(r.y), r.wSum, r.M, r.W);
+}
+
+void main() {
+    ivec2 px   = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = ivec2(pc.dimsAndStage.xy);
+    if (px.x >= dims.x || px.y >= dims.y) return;
+
+    vec2 uv    = (vec2(px) + 0.5) / vec2(dims);
+    vec2 texel = 1.0 / vec2(dims);
+    int  stage = int(pc.dimsAndStage.w);
+
+    uint lightCount = pc.lightAndFlags.x;
+    vec4 normRaw = textureLod(gNormal, uv, 0.0);
+    if (length(normRaw.rgb) < 0.01 || lightCount == 0u) {
+        imageStore(outReservoir,   px, vec4(-1.0, 0.0, 0.0, 0.0));
+        if (stage == 1) imageStore(outDirectLight, px, vec4(0.0));
+        return;
+    }
+
+    vec3  pos   = textureLod(gPosition, uv, 0.0).xyz;
+    vec3  N     = normalize(normRaw.rgb);
+    vec3  alb   = textureLod(gAlbedo, uv, 0.0).rgb;
+    vec4  mat   = textureLod(gMaterial, uv, 0.0);
+    float metal = clamp(mat.r, 0.0, 1.0);
+    float rough = clamp(mat.g, 0.04, 1.0);
+    vec3  V     = normalize(pc.camPosAndScale.xyz - pos + vec3(1e-5));
+
+    uint rng = uint(px.x) * 1973u ^ uint(px.y) * 9277u ^ (pc.dimsAndStage.z * 26699u + uint(stage) * 7919u + 13u);
+
+    if (stage == 0) {
+        // STAGE 0: Initial Weighted Reservoir Sampling (RIS) + Temporal Reuse
+        Reservoir r;
+        r.y = -1; r.wSum = 0.0; r.M = 0.0; r.W = 0.0;
+
+        uint K = max(1u, min(pc.lightAndFlags.y, lightCount));
+        float srcPdf = 1.0 / float(lightCount);
+
+        for (uint k = 0u; k < K; ++k) {
+            int candIdx = int(pcgHash(rng) % lightCount);
+            vec3 fVal   = evalLightContribution(candIdx, pos, N, V, alb, metal, rough);
+            float pHat  = luminance(fVal);
+            float w     = pHat / srcPdf;
+            updateReservoir(r, candIdx, w, rand01(rng));
+        }
+
+        float pHatCurr = (r.y >= 0) ? luminance(evalLightContribution(r.y, pos, N, V, alb, metal, rough)) : 0.0;
+        finalizeReservoir(r, pHatCurr);
+
+        // Temporal Reuse via Motion Vectors (clamped M <= 20 * curr.M per Bitterli et al. 2020)
+        bool resetHist = (pc.lightAndFlags.z != 0u);
+        if (!resetHist) {
+            vec2 vel    = textureLod(gVelocity, uv, 0.0).xy;
+            vec2 prevUV = uv - vel;
+            if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) {
+                vec4 prevNormRaw = textureLod(gNormal, prevUV, 0.0);
+                if (length(prevNormRaw.rgb) > 0.01) {
+                    vec3 prevN   = normalize(prevNormRaw.rgb);
+                    vec3 prevPos = textureLod(gPosition, prevUV, 0.0).xyz;
+                    if (dot(N, prevN) > 0.85 && length(pos - prevPos) < 0.35) {
+                        Reservoir prevR = unpackReservoir(textureLod(inReservoir, prevUV, 0.0));
+                        prevR.M = min(prevR.M, 20.0 * max(r.M, 1.0));
+
+                        Reservoir merged;
+                        merged.y = -1; merged.wSum = 0.0; merged.M = 0.0; merged.W = 0.0;
+                        combineReservoirs(merged, r,     pHatCurr, rand01(rng));
+                        float pHatPrev = (prevR.y >= 0) ? luminance(evalLightContribution(prevR.y, pos, N, V, alb, metal, rough)) : 0.0;
+                        combineReservoirs(merged, prevR, pHatPrev, rand01(rng));
+                        float pHatFinal = (merged.y >= 0) ? luminance(evalLightContribution(merged.y, pos, N, V, alb, metal, rough)) : 0.0;
+                        finalizeReservoir(merged, pHatFinal);
+                        r = merged;
+                    }
+                }
+            }
+        }
+
+        imageStore(outReservoir, px, packReservoir(r));
+    } else {
+        // STAGE 1: Bilateral 4-Neighbor Spatial Reuse + Direct Irradiance Resolve
+        Reservoir centerR = unpackReservoir(textureLod(inReservoir, uv, 0.0));
+        Reservoir merged;
+        merged.y = -1; merged.wSum = 0.0; merged.M = 0.0; merged.W = 0.0;
+
+        float pHatC = (centerR.y >= 0) ? luminance(evalLightContribution(centerR.y, pos, N, V, alb, metal, rough)) : 0.0;
+        combineReservoirs(merged, centerR, pHatC, rand01(rng));
+
+        uint neighbors = min(pc.lightAndFlags.w, 6u);
+        for (uint n = 0u; n < neighbors; ++n) {
+            float angle  = rand01(rng) * 6.2831853;
+            float radius = 2.0 + rand01(rng) * 8.0;
+            vec2  qUV    = uv + vec2(cos(angle), sin(angle)) * radius * texel;
+            if (qUV.x < 0.0 || qUV.x > 1.0 || qUV.y < 0.0 || qUV.y > 1.0) continue;
+
+            vec4 qNormRaw = textureLod(gNormal, qUV, 0.0);
+            if (length(qNormRaw.rgb) < 0.01) continue;
+            vec3 qN   = normalize(qNormRaw.rgb);
+            vec3 qPos = textureLod(gPosition, qUV, 0.0).xyz;
+            // Bilateral geometry similarity guard prevents light leaking across corners/edges!
+            if (dot(N, qN) < 0.85 || length(pos - qPos) > 0.45) continue;
+
+            Reservoir qR = unpackReservoir(textureLod(inReservoir, qUV, 0.0));
+            qR.M = min(qR.M, 20.0);
+            float pHatQ = (qR.y >= 0) ? luminance(evalLightContribution(qR.y, pos, N, V, alb, metal, rough)) : 0.0;
+            combineReservoirs(merged, qR, pHatQ, rand01(rng));
+        }
+
+        vec3 directCol = vec3(0.0);
+        if (merged.y >= 0) {
+            vec3  fSel = evalLightContribution(merged.y, pos, N, V, alb, metal, rough);
+            float pSel = luminance(fSel);
+            finalizeReservoir(merged, pSel);
+            directCol = sanitizeRGB(fSel * merged.W * max(pc.camPosAndScale.w, 0.0));
+        }
+
+        imageStore(outReservoir,   px, packReservoir(merged));
+        imageStore(outDirectLight, px, vec4(directCol, 1.0));
+    }
+}

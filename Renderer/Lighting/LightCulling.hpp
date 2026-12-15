@@ -54,6 +54,7 @@ public:
     
     VkDescriptorSet getDescriptorSet(uint32_t frameIndex = 0) const { return descriptorSets[frameIndex % MAX_FRAMES]; }
     VkDescriptorSetLayout getDescriptorSetLayout() const { return descriptorSetLayout; }
+    VkBuffer getLightBuffer(uint32_t frameIndex = 0) const { return lightBuffers[frameIndex % MAX_FRAMES]; }
 
 private:
     void createBuffers();

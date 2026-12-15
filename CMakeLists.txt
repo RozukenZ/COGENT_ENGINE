@@ -69,6 +69,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HiZOcclusionPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RadianceCascadesPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RadianceCascadesPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ReSTIRPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ReSTIRPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp

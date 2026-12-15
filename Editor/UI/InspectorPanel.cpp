@@ -2146,6 +2146,14 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     Cogent::UI::PropertyRow("Interval d0");
                     Cogent::UI::GoldSliderFloat("##RadGiD0", &settings.radianceGiBaseInterval, 1.0f, 6.0f, "%.1f px");
                 }
+                Cogent::UI::PropertyRow("ReSTIR DI (Many Lights)");
+                Cogent::UI::ToggleSwitch("##RestirT", &settings.enableReSTIRDI);
+                if (settings.enableReSTIRDI) {
+                    Cogent::UI::PropertyRow("RIS Candidates (K)");
+                    Cogent::UI::GoldSliderInt("##RestirK", &settings.restirDiCandidates, 4, 64, "%d");
+                    Cogent::UI::PropertyRow("ReSTIR Intensity");
+                    Cogent::UI::GoldSliderFloat("##RestirI", &settings.restirDiIntensity, 0.0f, 3.0f, "%.2f");
+                }
                 Cogent::UI::EndPropertyTable();
             }
             ImGui::Dummy(ImVec2(0.0f, 4.0f));

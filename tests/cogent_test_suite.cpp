@@ -46,6 +46,7 @@
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
 #include "../Renderer/RadianceCascadesPass.hpp"
+#include "../Renderer/ReSTIRPass.hpp"
 #include "../Renderer/Graph/RenderGraph.hpp"
 #include "../Renderer/ShaderStyleConfig.hpp"
 #include "../AI/GOAPPlanner.hpp"
@@ -647,6 +648,17 @@ void RunUnitSuite() {
         detail = buf;
         return b.passed;
     });
+
+    // U18: ReSTIR DI Weighted Reservoir Sampling Unbiased Estimator on 128 Lights / 10,000 Samples (Fix-71)
+    RunTest("UNIT", "U18", "ReSTIR_WRS_128Lights_Unbiased", [](std::string& detail) {
+        using namespace Cogent::Renderer::ReSTIRMath;
+        auto b = RunWRS128LightBenchmark(128, 10000, 16);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "GT=%.2f, WRSBias=%.2f%% (<3%%), ReuseBias=%.2f%%, VarDrop=%.1f%%, 0NaN=%d",
+            b.groundTruthLum, b.wrsBiasPct, b.mergedBiasPct, b.varianceDropPct, b.zeroNaN ? 1 : 0);
+        detail = buf;
+        return b.passed;
+    });
 }
 
 // ============================================================================
@@ -841,7 +853,7 @@ void RunFeatureSuite() {
             "gbuffer.vert.spv", "gbuffer.frag.spv",
             "lighting.frag.spv", "tonemap.frag.spv",
             "rt_reflect.comp.spv", "rt_denoise.comp.spv", "rt_svgf_atrous.comp.spv",
-            "radiance_cascades.comp.spv",
+            "radiance_cascades.comp.spv", "restir_di.comp.spv",
             "volumetric_inject.comp.spv", "volumetric_integrate.comp.spv",
             "hiz_build.comp.spv", "light_culling.comp.spv",
             "sprite2d.vert.spv", "sprite2d.frag.spv",
@@ -934,6 +946,38 @@ void RunFeatureSuite() {
             monoSmooth ? 1 : 0, bench.furnaceMaxErr, bench.emissiveBleedNear, bench.emissiveBleedFar, bench.zeroNaN ? 1 : 0);
         detail = buf;
         return monoSmooth && bench.passed;
+    });
+
+    // F09: ReSTIR DI Spatiotemporal M-Clamping & Zero-Contribution Light Robustness (Fix-71)
+    RunTest("FEATURE", "F09", "ReSTIR_SpatialTemporal_MClamp", [](std::string& detail) {
+        using namespace Cogent::Renderer::ReSTIRMath;
+        // Ensure zero-weight & NaN candidate weights never poison Reservoir or produce NaN!
+        Reservoir r{};
+        UpdateReservoir(r, 0, 0.0f, 0.5f);
+        UpdateReservoir(r, 1, std::numeric_limits<float>::quiet_NaN(), 0.5f);
+        UpdateReservoir(r, 2, -5.0f, 0.5f);
+        FinalizeReservoir(r, 0.0f);
+        bool safeZero = (r.W == 0.0f) && std::isfinite(r.wSum);
+
+        // Verify temporal M clamping (prev.M capped to 20 * curr.M) preserves responsiveness & finite W
+        Reservoir curr{};
+        UpdateReservoir(curr, 5, 10.0f, 0.1f);
+        FinalizeReservoir(curr, 2.0f);
+        Reservoir prev{};
+        prev.y = 7; prev.wSum = 5000.0f; prev.M = 9999.0f; prev.W = 1.5f;
+        prev.M = std::min(prev.M, 20.0f * curr.M);
+        Reservoir comb{};
+        CombineReservoirs(comb, curr, 2.0f, 0.2f);
+        CombineReservoirs(comb, prev, 2.5f, 0.8f);
+        FinalizeReservoir(comb, (comb.y == 5) ? 2.0f : 2.5f);
+        bool clampOk = (comb.M <= 21.01f) && std::isfinite(comb.W) && (comb.W > 0.0f);
+
+        auto b = RunWRS128LightBenchmark(128, 10000, 16);
+        char buf[180];
+        snprintf(buf, sizeof(buf), "SafeZero=%d, MClamp=%.0f<=21, W=%.2f, Bias=%.2f%%, VarDrop=%.1f%%",
+            safeZero ? 1 : 0, comb.M, comb.W, b.mergedBiasPct, b.varianceDropPct);
+        detail = buf;
+        return safeZero && clampOk && b.passed;
     });
 }
 

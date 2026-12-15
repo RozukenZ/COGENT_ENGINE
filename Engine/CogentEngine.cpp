@@ -345,6 +345,10 @@ void CogentEngine::initResources() {
     radianceCascadesPass = std::make_unique<Cogent::Renderer::RadianceCascadesPass>(graphicsDevice, swapchainExtent);
     radianceCascadesPass->init();
 
+    // [FIX-71] ReSTIR DI — Weighted Reservoir Sampling for Many Dynamic Lights (0 MB VRAM until toggled ON!)
+    restirPass = std::make_unique<Cogent::Renderer::ReSTIRPass>(graphicsDevice, swapchainExtent);
+    restirPass->init();
+
     // Initialize Deferred Lighting Pass (with GBuffer + SSS + SSAO + CSM ShadowMap + ShadowUBO + RT Reflection + VolumetricFog + RadianceGI)
     deferredLightingPass = std::make_unique<DeferredLightingPass>(graphicsDevice, hdrPipeline->getHDRRenderPass(), swapchainExtent);
     deferredLightingPass->init(descriptorSetLayout, lightCulling->getDescriptorSetLayout());
@@ -502,6 +506,19 @@ void CogentEngine::initResources() {
         "Radiance Cascades GI Indirect Bounce Multiplier (0.0..3.0)",
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.radianceGiIntensity = std::clamp(e.floatVal, 0.0f, 3.0f);
+        });
+    // [FIX-71] ReSTIR DI — Weighted Reservoir Sampling Toggle (0 = 0 MB VRAM / 0 ms when OFF!)
+    cvarSystem.registerBool("r.restir_di", editorUI.settings.enableReSTIRDI,
+        "Toggle ReSTIR DI Weighted Reservoir Sampling for Many Dynamic Lights (0 = 0 MB / 0 ms, 1 = ON)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableReSTIRDI = e.boolVal;
+            Cogent::Renderer::ReSTIRPass::GlobalEnabled() = e.boolVal;
+            syncReSTIRState();
+        });
+    cvarSystem.registerInt("r.restir_di_candidates", editorUI.settings.restirDiCandidates,
+        "ReSTIR DI initial RIS light candidates K per pixel (4..64)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.restirDiCandidates = std::clamp(e.intVal, 4, 64);
         });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
@@ -2434,6 +2451,52 @@ void CogentEngine::initResources() {
                 bench.zeroNaN ? 1 : 0);
             LOG_INFO(std::string(f70Buf));
         }
+
+        // [FIX-71] Targeted Self-Test: ReSTIR DI Weighted Reservoir Sampling (Bitterli et al., SIGGRAPH 2020)
+        {
+            auto spvRS = EmbeddedShaders::GetShader("restir_di.comp.spv");
+            uint32_t magic = 0u;
+            if (spvRS.size() >= 20u) std::memcpy(&magic, spvRS.data(), sizeof(uint32_t));
+            const bool spvOk = (spvRS.size() >= 20u) && ((spvRS.size() % 4u) == 0u) && (magic == 0x07230203u);
+
+            const uint64_t offBytes = restirPass ? restirPass->getAllocatedVramBytes() : 999ULL;
+            const bool offZeroOk = (offBytes == 0ULL);
+
+            auto cOn = cvarSystem.executeCommand("r.restir_di 1");
+            const uint64_t onBytes = restirPass ? restirPass->getAllocatedVramBytes() : 0ULL;
+            const double onMB = static_cast<double>(onBytes) / (1024.0 * 1024.0);
+            const bool onVramOk = cOn.ok && (onBytes > 0ULL) && (onMB < 24.0);
+
+            auto cOff = cvarSystem.executeCommand("r.restir_di 0");
+            const uint64_t freedBytes = restirPass ? restirPass->getAllocatedVramBytes() : 999ULL;
+            const bool freedOk = cOff.ok && (freedBytes == 0ULL);
+
+            // 128-Light, 10,000-sample WRS unbiased estimator + 4-neighbor spatial/temporal reuse test
+            const auto bench = Cogent::Renderer::ReSTIRMath::RunWRS128LightBenchmark(128, 10000, 16);
+
+            const bool f71Pass = spvOk && offZeroOk && onVramOk && freedOk && bench.passed;
+            char f71Buf[420];
+            snprintf(f71Buf, sizeof(f71Buf),
+                "[TEST-UI] FIX-71 RESTIR-DI %s: SPIRV=%zuB | VRAM(OFF=%lluB,ON=%.2fMB<24MB,Freed=%lluB) | 128Lights/10k(GT=%.2f,WRSBias=%.2f%%,ReuseBias=%.2f%%,VarDrop=%.1f%%,0NaN=%d)",
+                f71Pass ? "PASS" : "FAIL",
+                spvRS.size(),
+                static_cast<unsigned long long>(offBytes), onMB, static_cast<unsigned long long>(freedBytes),
+                bench.groundTruthLum, bench.wrsBiasPct, bench.mergedBiasPct, bench.varianceDropPct,
+                bench.zeroNaN ? 1 : 0);
+            LOG_INFO(std::string(f71Buf));
+        }
+    }
+}
+
+void CogentEngine::syncReSTIRState() {
+    if (!restirPass || !lightCulling) return;
+    const bool wantOn = editorUI.settings.enableReSTIRDI;
+    Cogent::Renderer::ReSTIRPass::GlobalEnabled() = wantOn;
+    if (wantOn && !restirPass->isAllocated()) {
+        vkDeviceWaitIdle(graphicsDevice.getDevice());
+        restirPass->ensureAllocated(gBuffer, lightCulling->getLightBuffer(0), lightCulling->getLightBuffer(1));
+    } else if (!wantOn && restirPass->isAllocated()) {
+        restirPass->releaseResources();
     }
 }
 
@@ -7938,6 +8001,7 @@ void CogentEngine::cleanup() {
     volumetricFogPass.reset();
     hiZOcclusionPass.reset();
     radianceCascadesPass.reset();
+    restirPass.reset();
     sprite2DPass.reset();
     deferredLightingPass.reset();
     lightCulling.reset();
@@ -8262,6 +8326,9 @@ void CogentEngine::recreateSwapchain() {
     }
     if (radianceCascadesPass) {
         radianceCascadesPass->resize(swapchainExtent, &gBuffer);
+    }
+    if (restirPass && lightCulling) {
+        restirPass->resize(swapchainExtent, &gBuffer, lightCulling->getLightBuffer(0), lightCulling->getLightBuffer(1));
     }
     if (deferredLightingPass && hdrPipeline && lightCulling && ssao && screenSpaceShadows && shadowPass) {
         deferredLightingPass.reset();
@@ -8662,6 +8729,7 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         lcUBO.zFar = ubo.zFar;
         lightCulling->updateUBO(lcUBO, frameIndex);
         lightCulling->updateLights(activeLights, frameIndex);
+        lastActiveDynamicLightCount = static_cast<uint32_t>(activeLights.size());
     }
 
     // [PHASE C + FIX-27] Sync Per-Mesh Triangle BLAS + Morton-sorted Instance TLAS for Triangle-Accurate RT Reflections
@@ -8671,6 +8739,8 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     }
     // [FIX-70] Lazy-allocate (<24MB) or release (0MB) Radiance Cascades GI on Inspector/CVar toggle
     syncRadianceCascadesState();
+    // [FIX-71] Lazy-allocate (<14MB) or release (0MB) ReSTIR DI on Inspector/CVar toggle
+    syncReSTIRState();
 }
 
 void CogentEngine::createTextureDescriptors() {
@@ -9149,6 +9219,19 @@ void CogentEngine::buildRenderGraph() {
                 dirTowardSun,
                 editorUI.settings.sunIntensity,
                 skyAmb
+            );
+        }
+
+        // [FIX-71] Dispatch ReSTIR DI Spatiotemporal Reservoir Sampling (0 ms when OFF!)
+        if (restirPass && editorUI.settings.enableReSTIRDI && restirPass->isAllocated()) {
+            restirPass->execute(
+                cmd,
+                currentFrame,
+                true,
+                lastActiveDynamicLightCount,
+                static_cast<uint32_t>(std::clamp(editorUI.settings.restirDiCandidates, 4, 64)),
+                editorUI.settings.restirDiIntensity,
+                mainCamera.position
             );
         }
 

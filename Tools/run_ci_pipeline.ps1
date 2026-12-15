@@ -51,7 +51,7 @@ Write-Host "====================================================================
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 if (-not $SkipShaderCompile) {
     Push-Location $RootDir
-    $shaderFiles = @("Shaders/rt_denoise.comp", "Shaders/rt_svgf_atrous.comp", "Shaders/rt_reflect.comp", "Shaders/radiance_cascades.comp", "Shaders/lighting.frag")
+    $shaderFiles = @("Shaders/rt_denoise.comp", "Shaders/rt_svgf_atrous.comp", "Shaders/rt_reflect.comp", "Shaders/radiance_cascades.comp", "Shaders/restir_di.comp", "Shaders/lighting.frag")
     $shOk = $true
     $shCompiled = 0
     foreach ($sf in $shaderFiles) {
@@ -127,7 +127,7 @@ $unitOut = & ctest -C $testConfig -R "^Cogent_Unit_Tests$" --output-on-failure 2
 $unitOk = ($LASTEXITCODE -eq 0)
 Pop-Location
 $sw.Stop()
-Record-Stage "Stage 3: Tier 1 Unit Tests (CTest)" $unitOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 17 Unit Suites"
+Record-Stage "Stage 3: Tier 1 Unit Tests (CTest)" $unitOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 18 Unit Suites"
 if (-not $unitOk) { $unitOut | ForEach-Object { Write-Host $_ -ForegroundColor Yellow } }
 
 # ----------------------------------------------------------------------------
@@ -145,7 +145,7 @@ if (Test-Path $suiteExe) {
     if ($LASTEXITCODE -ne 0) { $featOk = $false }
 }
 $sw.Stop()
-Record-Stage "Stage 4: Tier 2 Feature Tests (CTest)" $featOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 8 Feature Suites + Scorecard"
+Record-Stage "Stage 4: Tier 2 Feature Tests (CTest)" $featOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 9 Feature Suites + Scorecard"
 if (-not $featOk) { $featOut | ForEach-Object { Write-Host $_ -ForegroundColor Yellow } }
 
 # ----------------------------------------------------------------------------

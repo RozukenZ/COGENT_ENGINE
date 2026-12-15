@@ -89,6 +89,11 @@ struct EngineSettings {
     float radianceGiBaseInterval = 2.0f;  // d0 base interval (px) for [d0*4^c, d0*4^(c+1)]
     float radianceGiBounceScale  = 1.0f;  // 0.2..2.5 surface sunlit bounce weight
 
+    // [FIX-71] ReSTIR DI — Weighted Reservoir Sampling for Many Dynamic Lights (Default OFF: 0 MB / 0 ms!)
+    bool  enableReSTIRDI         = false;
+    int   restirDiCandidates     = 32;    // K initial RIS candidates per pixel (4..64)
+    float restirDiIntensity      = 1.0f;  // Direct lighting multiplier (0.0..3.0)
+
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed
     float mouseSensitivity  = 0.18f; // LIVE: mainCamera.mouseSensitivity
