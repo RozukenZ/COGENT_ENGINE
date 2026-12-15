@@ -4407,16 +4407,18 @@ void EditorUI::RenderFolderBrowserModal() {
         );
     }
     if (settings.panelTerrain && terrainGenerator) {
-        auto tAct = terrainPanel.RenderImGui(&settings.panelTerrain, *terrainGenerator, gameObjects, selectedIndex, wfcGenerator);
+        auto tAct = terrainPanel.RenderImGui(&settings.panelTerrain, *terrainGenerator, gameObjects, selectedIndex, wfcGenerator, marchingCubes);
         if (tAct.selectActorIndex >= 0 && tAct.selectActorIndex < static_cast<int>(gameObjects.size())) {
             selectedIndex = tAct.selectActorIndex;
             selectedIndices = { tAct.selectActorIndex };
         }
-        if (tAct.generateRequested)    pendingTerrainActions.generateRequested    = true;
-        if (tAct.resculptRequested)    pendingTerrainActions.resculptRequested    = true;
-        if (tAct.clearRequested)       pendingTerrainActions.clearRequested       = true;
-        if (tAct.generateWFCRequested) pendingTerrainActions.generateWFCRequested = true;
-        if (tAct.clearWFCRequested)    pendingTerrainActions.clearWFCRequested    = true;
+        if (tAct.generateRequested)        pendingTerrainActions.generateRequested        = true;
+        if (tAct.resculptRequested)        pendingTerrainActions.resculptRequested        = true;
+        if (tAct.clearRequested)           pendingTerrainActions.clearRequested           = true;
+        if (tAct.generateWFCRequested)     pendingTerrainActions.generateWFCRequested     = true;
+        if (tAct.clearWFCRequested)        pendingTerrainActions.clearWFCRequested        = true;
+        if (tAct.generateVoxelCaveRequest) pendingTerrainActions.generateVoxelCaveRequest = true;
+        if (tAct.clearVoxelCaveRequest)    pendingTerrainActions.clearVoxelCaveRequest    = true;
         if (tAct.addNodeRequested) {
             pendingTerrainActions.addNodeRequested = true;
             pendingTerrainActions.addNodeShape     = tAct.addNodeShape;

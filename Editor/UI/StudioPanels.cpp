@@ -35,7 +35,8 @@ TerrainPanelActions TerrainPanel::RenderImGui(
     Cogent::Geometry::TerrainGenerator& terrain,
     std::vector<GameObject>& gameObjects,
     int& selectedIndex,
-    Cogent::Geometry::WFCGenerator* wfcGen)
+    Cogent::Geometry::WFCGenerator* wfcGen,
+    Cogent::Geometry::MarchingCubesGenerator* mcGen)
 {
     TerrainPanelActions act{};
     if (pOpen && !*pOpen) return act;
@@ -289,6 +290,77 @@ TerrainPanelActions TerrainPanel::RenderImGui(
                         wSt.width, wSt.height, wSt.walkableCells, wSt.solveTimeMs);
                     ImGui::TextColored(C::TextMuted, "Sockets %.0f%% | Backtracks %d | %u tris (NavGrid Ready)",
                         wSt.socketMatchRatio * 100.0f, wSt.backtracks, wSt.triangleCount);
+                }
+            }
+            UI::StudioGroupEnd();
+        }
+
+        // [FIX-75] Marching Cubes 3D Voxel Caves & Overhang Terrain
+        if (mcGen) {
+            if (UI::StudioGroupBegin("TerVoxelCave", "3D Voxel Caves & Overhangs (Fix-75)", false)) {
+                auto& mcCfg = mcGen->GetConfig();
+                const auto& mcSt = mcGen->GetStats();
+                if (UI::BeginPropertyTable("##MCTbl")) {
+                    const char* mcPresets[] = {
+                        "Subterranean Cave Tunnel",
+                        "Overhang Cliff Arch",
+                        "Floating Asteroid",
+                        "Analytic Sphere SDF"
+                    };
+                    int mpIdx = static_cast<int>(mcCfg.preset);
+                    UI::PropertyRow("Preset");
+                    if (ImGui::Combo("##MCPreset", &mpIdx, mcPresets, IM_ARRAYSIZE(mcPresets))) {
+                        mcCfg.preset = static_cast<Cogent::Geometry::VoxelCavePreset>(mpIdx);
+                    }
+
+                    UI::PropertyRow("Voxel Res");
+                    UI::GoldSliderInt("MCRes", &mcCfg.resolution, 16, 48, "%d^3");
+
+                    UI::PropertyRow("Volume Size");
+                    UI::GoldSliderFloat("MCSize", &mcCfg.worldSize, 12.0f, 44.0f, "%.1f m");
+
+                    UI::PropertyRow("Tunnel Radius");
+                    UI::GoldSliderFloat("MCTun", &mcCfg.caveTunnelRadius, 1.5f, 6.5f, "%.1f m");
+
+                    UI::PropertyRow("Overhang");
+                    UI::GoldSliderFloat("MCOver", &mcCfg.overhangStrength, 0.2f, 2.0f, "%.2f");
+
+                    UI::PropertyRow("Seed");
+                    {
+                        float rw = ImGui::GetContentRegionAvail().x;
+                        ImGui::SetNextItemWidth(std::max(50.0f, rw - 54.0f));
+                        int sInt = static_cast<int>(mcCfg.seed);
+                        if (ImGui::InputInt("##MCSeed", &sInt, 0, 0)) {
+                            mcCfg.seed = static_cast<uint32_t>(std::max(1, sInt));
+                        }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (UI::SecondaryButton("Rnd##MC", ImVec2(48.0f, 22.0f))) {
+                            mcCfg.seed = static_cast<uint32_t>(100 + (std::rand() % 99000));
+                        }
+                    }
+
+                    UI::PropertyRow("Jolt Collider");
+                    UI::ToggleSwitch("##MCCol", &mcCfg.autoCollider);
+
+                    UI::EndPropertyTable();
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                float mcBtnW = std::max(80.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.68f);
+                if (UI::OutlineButton("Spawn Voxel Cave (MC)", ImVec2(mcBtnW, 26.0f), true)) {
+                    act.generateVoxelCaveRequest = true;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (UI::SecondaryButton("Clear##MC", ImVec2(-FLT_MIN, 26.0f))) {
+                    act.clearVoxelCaveRequest = true;
+                }
+
+                if (mcSt.triangleCount > 0) {
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                    ImGui::TextColored(C::GoldHover, "%d^3 Grid | %u Tris | %.2f ms",
+                        mcSt.resolution, mcSt.triangleCount, mcSt.extractTimeMs);
+                    ImGui::TextColored(C::TextMuted, "Verts %u | Active %u | 0 NaN / 0 Deg (Jolt Ready)",
+                        mcSt.vertexCount, mcSt.activeCells);
                 }
             }
             UI::StudioGroupEnd();

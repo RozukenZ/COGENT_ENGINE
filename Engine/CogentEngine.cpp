@@ -579,6 +579,21 @@ void CogentEngine::initResources() {
             clearWFCDungeon();
             return std::string("WFC Dungeon cleared.");
         });
+    // [FIX-75] Marching Cubes 3D Voxel Caves & Overhang Terrain Commands
+    cvarSystem.registerCommand("world.voxel_cave", "Spawn 3D Marching Cubes Voxel Cave / Overhang Mesh (32^3 + Jolt Collider)",
+        [this](const std::vector<std::string>&) {
+            const bool ok = generateVoxelCave(false);
+            const auto& st = marchingCubes.GetStats();
+            return ok
+                ? ("Voxel Cave generated: " + std::to_string(st.resolution) + "^3, tris=" +
+                   std::to_string(st.triangleCount) + ", time=" + std::to_string(st.extractTimeMs) + "ms")
+                : std::string("Voxel Cave generation failed!");
+        });
+    cvarSystem.registerCommand("world.voxel_clear", "Clear active Marching Cubes Voxel Cave from Scene",
+        [this](const std::vector<std::string>&) {
+            clearVoxelCave();
+            return std::string("Voxel Cave cleared.");
+        });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
             float fps = (deltaTime > 1e-5f) ? (1.0f / deltaTime) : 0.0f;
@@ -826,7 +841,8 @@ void CogentEngine::initResources() {
     // [PHASE 11] Wire Automatic Play Optimizer & Build Cooker
     editorUI.playAutoOptimizer = &playAutoOptimizer;
     editorUI.terrainGenerator  = &terrainGenerator;
-    editorUI.wfcGenerator      = &wfcGenerator; // [FIX-74] WFC Modular Level & Dungeon Generator
+    editorUI.wfcGenerator      = &wfcGenerator;  // [FIX-74] WFC Modular Level & Dungeon Generator
+    editorUI.marchingCubes     = &marchingCubes; // [FIX-75] Marching Cubes 3D Voxel Caves & Overhangs
     editorUI.windSystem        = &windSystem;
     editorUI.sceneMeshes       = &meshes;
     editorUI.waterSystem       = &waterSystem;
@@ -2653,6 +2669,54 @@ void CogentEngine::initResources() {
                 st.triangleCount, clearedOk ? 1 : 0);
             LOG_INFO(std::string(f74Buf));
         }
+
+        // [FIX-75] Marching Cubes 3D Voxel Caves & Overhang Terrain Verification:
+        //   32^3 Analytic Sphere (R=6.0m -> every vertex R +- 0.05m, 0 NaN, 0 degenerate tris)
+        //   + 32^3 Subterranean Voxel Cave GPU upload + static Jolt MeshShape collider + clean release!
+        {
+            auto savedMcCfg = marchingCubes.GetConfig();
+
+            // 1. Analytic Sphere SDF on 32^3 grid (R = 6.0m -> worldSize = 20.0m, R = 0.6 * 10 = 6.0m)
+            Cogent::Geometry::MarchingCubesConfig sphCfg{};
+            sphCfg.resolution = 32;
+            sphCfg.worldSize  = 20.0f;
+            sphCfg.preset     = Cogent::Geometry::VoxelCavePreset::AnalyticSphere;
+            sphCfg.origin     = glm::vec3(0.0f);
+            auto sphOut = marchingCubes.GeneratePreset(sphCfg);
+            const bool sphOk = (sphOut.stats.triangleCount > 1000u) &&
+                               (sphOut.stats.nanCount == 0u) &&
+                               (sphOut.stats.degenerateCount == 0u) &&
+                               (sphOut.stats.maxSphereRadiusErr <= 0.05f);
+
+            // 2. Live 32^3 Subterranean Voxel Cave GPU mesh upload + Jolt collider + clean clear
+            auto& caveCfg = marchingCubes.GetConfig();
+            caveCfg.resolution       = 32;
+            caveCfg.worldSize        = 22.0f;
+            caveCfg.caveTunnelRadius = 3.4f;
+            caveCfg.preset           = Cogent::Geometry::VoxelCavePreset::SubterraneanCave;
+            caveCfg.autoCollider     = true;
+            const bool caveGenOk = generateVoxelCave(true);
+            const auto caveSt = marchingCubes.GetStats();
+            const bool caveActorOk = (voxelCaveActorUuid != 0);
+            const bool caveMeshOk = (caveSt.triangleCount > 1000u) &&
+                                    (caveSt.nanCount == 0u) &&
+                                    (caveSt.degenerateCount == 0u);
+
+            clearVoxelCave();
+            const bool caveClearedOk = (voxelCaveActorUuid == 0 && !marchingCubes.GetStats().hasActiveCave);
+            marchingCubes.GetConfig() = savedMcCfg;
+
+            const bool f75Pass = sphOk && caveGenOk && caveActorOk && caveMeshOk && caveClearedOk;
+            char f75Buf[384];
+            snprintf(f75Buf, sizeof(f75Buf),
+                "[TEST-UI] FIX-75 MARCHING-CUBES %s: Sphere32^3(Tris=%u,RadErr=%.4fm<=0.05,NaN=%u,Deg=%u) | Cave32^3(Tris=%u,Verts=%u,Time=%.2fms,NaN=%u,Deg=%u) | Clear=%d",
+                f75Pass ? "PASS" : "FAIL",
+                sphOut.stats.triangleCount, sphOut.stats.maxSphereRadiusErr,
+                sphOut.stats.nanCount, sphOut.stats.degenerateCount,
+                caveSt.triangleCount, caveSt.vertexCount, caveSt.extractTimeMs,
+                caveSt.nanCount, caveSt.degenerateCount, caveClearedOk ? 1 : 0);
+            LOG_INFO(std::string(f75Buf));
+        }
     }
 }
 
@@ -2748,6 +2812,95 @@ void CogentEngine::clearWFCDungeon() {
         meshes[wfcMeshSlot].cleanup(dev);
     }
     wfcGenerator.SetActiveDungeonFlag(false);
+    updateSceneHierarchyAndAABBs();
+}
+
+bool CogentEngine::generateVoxelCave(bool silent) {
+    const auto& cfg = marchingCubes.GetConfig();
+    auto mcOut = marchingCubes.GeneratePreset(cfg);
+    if (mcOut.vertices.empty() || mcOut.indices.empty() || mcOut.stats.nanCount > 0 || mcOut.stats.degenerateCount > 0) {
+        if (!silent) editorUI.NotifyToast("Voxel Cave Failed", "Empty or invalid Marching Cubes isosurface", 2);
+        return false;
+    }
+
+    VkDevice dev = graphicsDevice.getDevice();
+    if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
+
+    if (voxelCaveMeshSlot < 0 || static_cast<size_t>(voxelCaveMeshSlot) >= meshes.size()) {
+        voxelCaveMeshSlot = static_cast<int>(meshes.size());
+        meshes.emplace_back();
+    } else if (dev != VK_NULL_HANDLE) {
+        meshes[voxelCaveMeshSlot].cleanup(dev);
+    }
+    meshes[voxelCaveMeshSlot].loadFromMesh(graphicsDevice, mcOut.vertices, mcOut.indices);
+
+    GameObject* caveObj = nullptr;
+    for (auto& g : gameObjects) {
+        if (voxelCaveActorUuid != 0 && g.uuid == voxelCaveActorUuid) {
+            caveObj = &g;
+            break;
+        }
+    }
+    if (!caveObj) {
+        int nextId = 0;
+        for (const auto& g : gameObjects) nextId = std::max(nextId, g.id + 1);
+        GameObject obj{};
+        obj.id = nextId;
+        gameObjects.push_back(std::move(obj));
+        caveObj = &gameObjects.back();
+        voxelCaveActorUuid = caveObj->uuid;
+    }
+
+    const auto& st = marchingCubes.GetStats();
+    caveObj->name                = "Voxel Cave (MC " + std::to_string(st.resolution) + "^3)";
+    caveObj->meshID              = voxelCaveMeshSlot;
+    caveObj->model               = glm::mat4(1.0f);
+    caveObj->localModel          = glm::mat4(1.0f);
+    caveObj->prevModel           = glm::mat4(1.0f);
+    caveObj->color               = glm::vec4(1.0f); // Uses geological biome vertex colors!
+    caveObj->metallic            = 0.04f;
+    caveObj->roughness           = 0.88f;
+    caveObj->visible             = true;
+    caveObj->castShadows         = true;
+    caveObj->surface.tag         = SurfaceTagType::Ground;
+    caveObj->surface.autoStitch  = false;
+    caveObj->physics.enabled     = cfg.autoCollider;
+    caveObj->physics.motionType  = PhysicsMotionType::Static;
+    caveObj->physics.shapeType   = ColliderShapeType::Mesh;
+    caveObj->physics.friction    = 0.85f;
+    caveObj->physics.restitution = 0.15f;
+    caveObj->updateWorldAABB(meshes[voxelCaveMeshSlot].getLocalAabbMin(), meshes[voxelCaveMeshSlot].getLocalAabbMax());
+
+    marchingCubes.SetActiveCaveFlag(true);
+    updateSceneHierarchyAndAABBs();
+
+    if (!silent) {
+        selectedObjectIndex = static_cast<int>(caveObj - gameObjects.data());
+        selectedObject      = caveObj->getPushConstant();
+        editorUI.NotifyToast("Voxel Cave Spawned",
+            std::to_string(st.resolution) + "^3 Marching Cubes (" +
+            std::to_string(st.triangleCount) + " tris, " +
+            std::to_string(static_cast<int>(st.extractTimeMs)) + " ms)", 0);
+    }
+    return true;
+}
+
+void CogentEngine::clearVoxelCave() {
+    VkDevice dev = graphicsDevice.getDevice();
+    if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
+
+    if (voxelCaveActorUuid != 0) {
+        gameObjects.erase(
+            std::remove_if(gameObjects.begin(), gameObjects.end(),
+                [&](const GameObject& g) { return g.uuid == voxelCaveActorUuid; }),
+            gameObjects.end());
+        voxelCaveActorUuid = 0;
+        selectedObjectIndex = -1;
+    }
+    if (voxelCaveMeshSlot >= 0 && static_cast<size_t>(voxelCaveMeshSlot) < meshes.size() && dev != VK_NULL_HANDLE) {
+        meshes[voxelCaveMeshSlot].cleanup(dev);
+    }
+    marchingCubes.SetActiveCaveFlag(false);
     updateSceneHierarchyAndAABBs();
 }
 
@@ -7147,6 +7300,13 @@ void CogentEngine::mainLoop() {
                 clearWFCDungeon();
                 editorUI.NotifyToast("WFC Dungeon Cleared", "", 0);
             }
+            if (tAct.generateVoxelCaveRequest) {
+                generateVoxelCave(false);
+            }
+            if (tAct.clearVoxelCaveRequest) {
+                clearVoxelCave();
+                editorUI.NotifyToast("Voxel Cave Cleared", "", 0);
+            }
         }
         if (reflectionPass) {
             editorUI.rtTelemetry = reflectionPass->getTelemetry();
@@ -8199,6 +8359,9 @@ void CogentEngine::mainLoop() {
             } else if (meshID == SPAWN_WFC_DUNGEON) {
                 // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
                 generateWFCDungeon(false);
+            } else if (meshID == SPAWN_VOXEL_CAVE) {
+                // [FIX-75] Spawn 32^3 Marching Cubes 3D Voxel Cave & Overhang Terrain (Jolt Ready!)
+                generateVoxelCave(false);
             } else {
                 spawnObject(meshID, spPos);
             }

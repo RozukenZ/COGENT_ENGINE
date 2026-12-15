@@ -44,6 +44,7 @@
 #include "../Geometry/MeshSimplifier.hpp"
 #include "../Geometry/SplineSystem.hpp"
 #include "../Geometry/WFCGenerator.hpp"
+#include "../Geometry/MarchingCubes.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -738,6 +739,49 @@ void RunUnitSuite() {
         detail = buf;
         return entOk && rotOk && propOk && detectContra;
     });
+
+    // U22: Marching Cubes — 256-Case Disambiguated Tables, Linear Edge Interp & Gradient Normals (Fix-75)
+    RunTest("UNIT", "U22", "MarchingCubes_IsoInterp_Tables_Normals", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // 1. Validate all 256 table entries: edge symmetry, valid edge ids 0..11, multiple of 3 terminated by -1
+        bool tablesOk = (MarchingCubesGenerator::GetEdgeMask(0) == 0u) &&
+                        (MarchingCubesGenerator::GetEdgeMask(255) == 0u);
+        int totalTableTris = 0;
+        for (int ci = 0; ci < 256; ++ci) {
+            const uint16_t em  = MarchingCubesGenerator::GetEdgeMask(static_cast<uint8_t>(ci));
+            const uint16_t emC = MarchingCubesGenerator::GetEdgeMask(static_cast<uint8_t>(255 - ci));
+            if (em != emC) tablesOk = false;
+            const int8_t* row = MarchingCubesGenerator::GetTriRow(static_cast<uint8_t>(ci));
+            int count = 0;
+            while (count < 16 && row[count] != -1) {
+                if (row[count] < 0 || row[count] > 11 || ((em & (1u << row[count])) == 0u)) {
+                    tablesOk = false;
+                }
+                ++count;
+            }
+            if ((count % 3) != 0 || count > 15) tablesOk = false;
+            totalTableTris += (count / 3);
+        }
+
+        // 2. Exact linear edge interpolation: p = p1 + ((tau - v1)/(v2 - v1))*(p2 - p1), plus NaN-safe degenerate guard
+        const glm::vec3 pInterp = MarchingCubesGenerator::InterpolateEdge({0, 0, 0}, {4, 0, 0}, -1.0f, 3.0f, 0.0f);
+        const glm::vec3 pDegen  = MarchingCubesGenerator::InterpolateEdge({1, 2, 3}, {5, 2, 3},  2.0f, 2.0f, 2.0f);
+        const bool interpOk = (std::abs(pInterp.x - 1.0f) < 1e-5f) &&
+                              std::isfinite(pDegen.x) && (std::abs(pDegen.x - 3.0f) < 1e-5f);
+
+        // 3. Analytic outward gradient normal on sphere density f(p) = 5 - ||p|| -> n = -grad(f)/||grad(f)|| = +normalize(p)
+        auto sphFn = [](const glm::vec3& p) { return 5.0f - glm::length(p); };
+        const glm::vec3 probe = glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)) * 5.0f;
+        const glm::vec3 n = MarchingCubesGenerator::ComputeGradientNormal(sphFn, probe, 0.01f);
+        const float nDot = glm::dot(n, glm::normalize(probe));
+        const bool gradOk = (nDot > 0.9999f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Tables256=%d(Tris=%d), Interp(x=%.2f,Safe=%d), GradDot=%.5f",
+            tablesOk ? 1 : 0, totalTableTris, pInterp.x, interpOk ? 1 : 0, nDot);
+        detail = buf;
+        return tablesOk && interpOk && gradOk;
+    });
 }
 
 // ============================================================================
@@ -1129,6 +1173,68 @@ void RunFeatureSuite() {
             mainChecked, maxSolveMs, mainWalk, mainTris, totalBadMesh);
         detail = buf;
         return allOk;
+    });
+
+    // F13: Marching Cubes 32^3 Analytic Sphere (R +- 0.05m) + 3D Cave & Overhang Presets (Fix-75)
+    RunTest("FEATURE", "F13", "MarchingCubes_32Cube_Sphere_Cave_Mesh", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        MarchingCubesGenerator mc;
+
+        // 1. 32^3 Sphere SDF (R = 6.0m): every vertex must lie within R +- 0.05m, outward winding > 0.98
+        MarchingCubesConfig sphCfg{};
+        sphCfg.resolution = 32;
+        sphCfg.worldSize  = 20.0f; // R = 0.6 * 10.0 = 6.0m
+        sphCfg.preset     = VoxelCavePreset::AnalyticSphere;
+        sphCfg.origin     = glm::vec3(0.0f);
+        auto sphOut = mc.GeneratePreset(sphCfg);
+
+        double sumWindDot = 0.0;
+        for (size_t i = 0; i + 2 < sphOut.indices.size(); i += 3) {
+            const glm::vec3& a = sphOut.vertices[sphOut.indices[i + 0]].pos;
+            const glm::vec3& b = sphOut.vertices[sphOut.indices[i + 1]].pos;
+            const glm::vec3& c = sphOut.vertices[sphOut.indices[i + 2]].pos;
+            const glm::vec3 triN = glm::normalize(glm::cross(b - a, c - a));
+            const glm::vec3 radN = glm::normalize((a + b + c) / 3.0f);
+            sumWindDot += static_cast<double>(glm::dot(triN, radN));
+        }
+        const float avgWindDot = (sphOut.stats.triangleCount > 0u)
+            ? static_cast<float>(sumWindDot / static_cast<double>(sphOut.stats.triangleCount))
+            : 0.0f;
+        const bool sphOk = (sphOut.stats.triangleCount > 1000u) &&
+                           (sphOut.stats.nanCount == 0u) &&
+                           (sphOut.stats.degenerateCount == 0u) &&
+                           (sphOut.stats.maxSphereRadiusErr <= 0.05f) &&
+                           (avgWindDot > 0.98f);
+
+        // 2. All 3 volumetric 3D cave/overhang/asteroid presets on 32^3 grid
+        const VoxelCavePreset presets[3] = {
+            VoxelCavePreset::SubterraneanCave,
+            VoxelCavePreset::OverhangCliffArch,
+            VoxelCavePreset::FloatingAsteroid
+        };
+        bool cavesOk = true;
+        uint32_t caveTris = 0;
+        float maxCaveMs = 0.0f;
+        uint32_t badTotal = sphOut.stats.nanCount + sphOut.stats.degenerateCount;
+        for (int i = 0; i < 3; ++i) {
+            MarchingCubesConfig cCfg{};
+            cCfg.resolution = 32;
+            cCfg.worldSize  = 22.0f;
+            cCfg.preset     = presets[i];
+            auto out = mc.GeneratePreset(cCfg);
+            maxCaveMs = std::max(maxCaveMs, out.stats.extractTimeMs);
+            badTotal += out.stats.nanCount + out.stats.degenerateCount;
+            if (out.stats.triangleCount < 800u || out.stats.nanCount > 0u || out.stats.degenerateCount > 0u) {
+                cavesOk = false;
+            }
+            if (i == 0) caveTris = out.stats.triangleCount;
+        }
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Sphere32^3(RadErr=%.4fm<=0.05,Wind=%.4f), 3xCave(Tris=%u,Max=%.1fms), Bad=%u",
+            sphOut.stats.maxSphereRadiusErr, avgWindDot, caveTris, maxCaveMs, badTotal);
+        detail = buf;
+        return sphOk && cavesOk;
     });
 }
 

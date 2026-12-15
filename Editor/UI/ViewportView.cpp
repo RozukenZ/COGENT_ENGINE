@@ -678,6 +678,7 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("Spline Path / Road Mesh"))         { PushUndoState(gameObjects); onSpawn(SPAWN_SPLINE_ACTOR);     sceneDirty = true; }
                 if (ImGui::MenuItem("Instanced Foliage Patch (24x)"))   { PushUndoState(gameObjects); onSpawn(SPAWN_FOLIAGE_PATCH);    sceneDirty = true; }
                 if (ImGui::MenuItem("WFC Modular Dungeon (16x16)"))     { PushUndoState(gameObjects); onSpawn(SPAWN_WFC_DUNGEON);      sceneDirty = true; }
+                if (ImGui::MenuItem("Voxel Cave (Marching Cubes)"))     { PushUndoState(gameObjects); onSpawn(SPAWN_VOXEL_CAVE);       sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {

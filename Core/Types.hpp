@@ -350,7 +350,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_FOLIAGE_PATCH     = -120,
     SPAWN_AUDIO_REVERB_ZONE = -121,
     SPAWN_SPRITE_2D         = -122,
-    SPAWN_WFC_DUNGEON       = -123
+    SPAWN_WFC_DUNGEON       = -123,
+    SPAWN_VOXEL_CAVE        = -124
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)

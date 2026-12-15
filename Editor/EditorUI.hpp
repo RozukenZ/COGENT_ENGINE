@@ -143,8 +143,9 @@ public:
     Cogent::Geometry::SurfaceStitchStats surfaceStats{};
 
     // [PHASE E - v0.6.0] Procedural & Node-Sculptable Terrain Studio Bridge
-    Cogent::Geometry::TerrainGenerator* terrainGenerator = nullptr;
-    Cogent::Geometry::WFCGenerator*     wfcGenerator     = nullptr; // [FIX-74] WFC Modular Level & Dungeon Generator
+    Cogent::Geometry::TerrainGenerator*       terrainGenerator = nullptr;
+    Cogent::Geometry::WFCGenerator*           wfcGenerator     = nullptr; // [FIX-74] WFC Modular Level & Dungeon Generator
+    Cogent::Geometry::MarchingCubesGenerator* marchingCubes    = nullptr; // [FIX-75] Marching Cubes 3D Voxel Caves & Overhangs
     Cogent::Editor::UI::TerrainPanelActions pendingTerrainActions{};
     bool requestSpawnStressTerrain = false;
 

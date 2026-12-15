@@ -23,7 +23,7 @@ namespace Cogent::Geometry {
 enum class WFCSocket : uint8_t {
     Solid    = 0, // Closed wall / solid masonry boundary
     Corridor = 1, // Narrow walkable passageway flanked by walls
-    OpenRoom = 2  // Wide open chamber floor (no wall on edge)
+    OpenRoom = 2  // Wide open chamber floor (no wall on edge)....Like your Girl hole always wide open to anyone
 };
 
 enum class WFCTileArchetype : uint8_t {

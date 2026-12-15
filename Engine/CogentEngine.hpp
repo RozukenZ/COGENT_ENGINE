@@ -70,6 +70,7 @@
 #include "../Geometry/MeshSimplifier.hpp"
 #include "../Geometry/SplineSystem.hpp"
 #include "../Geometry/WFCGenerator.hpp"
+#include "../Geometry/MarchingCubes.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
@@ -343,11 +344,16 @@ private:
     void runPhysicsFix58SelfTest();
     Cogent::Geometry::SmartSurfaceStitcher surfaceStitcher;
     Cogent::Geometry::TerrainGenerator     terrainGenerator;
-    Cogent::Geometry::WFCGenerator         wfcGenerator;        // [FIX-74] WFC Modular Level & Dungeon Generator
-    int                                    wfcMeshSlot = -1;
-    uint64_t                               wfcActorUuid = 0;
+    Cogent::Geometry::WFCGenerator           wfcGenerator;        // [FIX-74] WFC Modular Level & Dungeon Generator
+    int                                      wfcMeshSlot = -1;
+    uint64_t                                 wfcActorUuid = 0;
     bool generateWFCDungeon(bool silent = false);
     void clearWFCDungeon();
+    Cogent::Geometry::MarchingCubesGenerator marchingCubes;       // [FIX-75] Marching Cubes 3D Voxel Caves & Overhangs
+    int                                      voxelCaveMeshSlot = -1;
+    uint64_t                                 voxelCaveActorUuid = 0;
+    bool generateVoxelCave(bool silent = false);
+    void clearVoxelCave();
     Cogent::Physics::WindSystem            windSystem;
     Cogent::Physics::WaterSystem           waterSystem;
     Cogent::Animation::SkeletonSystem      skeletonSystem;
