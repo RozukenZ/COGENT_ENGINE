@@ -309,6 +309,22 @@ public:
                 }
                 out << "\n";
             }
+            if (obj.rigidBody2D.enabled) {
+                const auto& rb = obj.rigidBody2D;
+                out << "RB_2D " << rb.bodyType << " " << rb.shape << " "
+                    << rb.halfExtents.x << " " << rb.halfExtents.y << " "
+                    << rb.radius << " " << rb.capsuleHalfHeight << " "
+                    << rb.mass << " " << rb.gravityScale << " "
+                    << rb.restitution << " " << rb.friction << " "
+                    << (rb.isOneWayPlatform ? 1 : 0) << " " << (rb.isTrigger ? 1 : 0) << "\n";
+            }
+            if (obj.character2D.enabled) {
+                const auto& cc = obj.character2D;
+                out << "CHAR_2D " << cc.radius << " " << cc.capsuleHalfHeight << " "
+                    << cc.moveSpeed << " " << cc.jumpSpeed << " " << cc.gravity << " "
+                    << cc.coyoteTimeSec << " " << cc.jumpBufferSec << " "
+                    << cc.jumpCutMultiplier << " " << cc.maxSlopeDeg << "\n";
+            }
             // [FIX-62] Prefab Asset Reference
             if (!obj.prefabSourcePath.empty()) {
                 out << "PREFAB_SRC " << obj.prefabRootUuid << " " << obj.prefabSourcePath << "\n";
@@ -353,6 +369,22 @@ public:
                     out << v << (k + 1 < n ? " " : "");
                 }
                 out << "\n";
+            }
+            if (obj.rigidBody2D.enabled) {
+                const auto& rb = obj.rigidBody2D;
+                out << "RB_2D " << rb.bodyType << " " << rb.shape << " "
+                    << rb.halfExtents.x << " " << rb.halfExtents.y << " "
+                    << rb.radius << " " << rb.capsuleHalfHeight << " "
+                    << rb.mass << " " << rb.gravityScale << " "
+                    << rb.restitution << " " << rb.friction << " "
+                    << (rb.isOneWayPlatform ? 1 : 0) << " " << (rb.isTrigger ? 1 : 0) << "\n";
+            }
+            if (obj.character2D.enabled) {
+                const auto& cc = obj.character2D;
+                out << "CHAR_2D " << cc.radius << " " << cc.capsuleHalfHeight << " "
+                    << cc.moveSpeed << " " << cc.jumpSpeed << " " << cc.gravity << " "
+                    << cc.coyoteTimeSec << " " << cc.jumpBufferSec << " "
+                    << cc.jumpCutMultiplier << " " << cc.maxSlopeDeg << "\n";
             }
         }
     }
@@ -752,6 +784,21 @@ public:
                     unsigned v = 0;
                     if (ss >> v) tm.cells[k] = static_cast<uint8_t>(v);
                 }
+            } else if (tag == "RB_2D" && hasCurrent) {
+                int ow = 0, tr = 0;
+                auto& rb = current.rigidBody2D;
+                ss >> rb.bodyType >> rb.shape >> rb.halfExtents.x >> rb.halfExtents.y
+                   >> rb.radius >> rb.capsuleHalfHeight >> rb.mass >> rb.gravityScale
+                   >> rb.restitution >> rb.friction >> ow >> tr;
+                rb.enabled          = true;
+                rb.isOneWayPlatform = (ow != 0);
+                rb.isTrigger        = (tr != 0);
+            } else if (tag == "CHAR_2D" && hasCurrent) {
+                auto& cc = current.character2D;
+                ss >> cc.radius >> cc.capsuleHalfHeight >> cc.moveSpeed >> cc.jumpSpeed
+                   >> cc.gravity >> cc.coyoteTimeSec >> cc.jumpBufferSec
+                   >> cc.jumpCutMultiplier >> cc.maxSlopeDeg;
+                cc.enabled = true;
             }
         }
         if (hasCurrent) loaded.push_back(current);

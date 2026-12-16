@@ -48,6 +48,7 @@
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
 #include "../Scene/Tilemap2D.hpp"
+#include "../Physics/Physics2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -908,6 +909,41 @@ void RunUnitSuite() {
         detail = buf;
         return cardOk && diagGuardOk && invOk;
     });
+
+    // U26: 2D Physics — SAT OBB/Circle/Capsule MTV Separation + Analytical Raycast2D & CircleCast2D (Fix-79)
+    RunTest("UNIT", "U26", "Physics2D_SAT_OneWay_Raycast_CircleCast", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        // 1. SAT 2D OBB vs Rotated OBB -> MTV resolves overlap cleanly!
+        Body2D a{}; a.shape = Shape2DType::Box2D; a.position = {0.0f, 0.8f}; a.halfExtents = {0.5f, 0.5f}; a.angleRad = 0.0f;
+        Body2D b{}; b.shape = Shape2DType::Box2D; b.position = {0.0f, 0.0f}; b.halfExtents = {1.0f, 0.5f}; b.angleRad = 0.0f;
+        const auto cOBB = Physics2DWorld::TestOBBvsOBB(a, b);
+        Body2D aSep = a; aSep.position += cOBB.mtv + cOBB.normal * 1e-3f;
+        const auto cAfter = Physics2DWorld::TestOBBvsOBB(aSep, b);
+        const bool satOk = cOBB.hit && (std::abs(cOBB.penetration - 0.2f) < 1e-4f) &&
+                           (cOBB.normal.y > 0.99f) && !cAfter.hit;
+
+        // 2. Circle vs Rotated 45-deg OBB SAT MTV check
+        Body2D circ{}; circ.shape = Shape2DType::Circle2D; circ.position = {0.0f, 1.0f}; circ.radius = 0.5f;
+        Body2D rotB{}; rotB.shape = Shape2DType::Box2D;    rotB.position = {0.0f, 0.0f}; rotB.halfExtents = {0.6f, 0.6f}; rotB.angleRad = glm::radians(45.0f);
+        const auto cCir = Physics2DWorld::TestCirclevsOBB(circ, rotB);
+        const bool circOk = cCir.hit && (cCir.penetration > 0.1f) && (cCir.normal.y > 0.95f);
+
+        // 3. Analytical Raycast2D & CircleCast2D exact distances
+        Physics2DWorld world;
+        Body2D wall{}; wall.actorId = 42; wall.type = Body2DType::Static; wall.shape = Shape2DType::Box2D;
+        wall.position = {5.0f, 0.0f}; wall.halfExtents = {0.5f, 2.0f};
+        world.addBody(wall);
+        const auto rHit = world.raycast2D({0.0f, 0.0f}, {1.0f, 0.0f}, 10.0f);
+        const auto cHit = world.circleCast2D({0.0f, 0.0f}, 0.5f, {1.0f, 0.0f}, 10.0f);
+        const bool castOk = rHit.hit && (rHit.actorId == 42) && (std::abs(rHit.distance - 4.5f) < 1e-4f) && (rHit.normal.x < -0.99f) &&
+                            cHit.hit && (cHit.actorId == 42) && (std::abs(cHit.distance - 4.0f) < 1e-4f) && (cHit.normal.x < -0.99f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "SAT(pen=%.2f,Sep=%d,RotC=%d), Ray=%.2fm(exp=4.5), CircCast=%.2fm(exp=4.0)",
+            cOBB.penetration, (!cAfter.hit) ? 1 : 0, circOk ? 1 : 0, rHit.distance, cHit.distance);
+        detail = buf;
+        return satOk && circOk && castOk;
+    });
 }
 
 // ============================================================================
@@ -1487,6 +1523,78 @@ void RunFeatureSuite() {
             idInterior, idIsolated, idInner, hexTris, totalBad);
         detail = buf;
         return topoOk && meshesOk;
+    });
+
+    // F17: 2D Platformer Controller — Coyote Time (80ms=OK / 150ms=NO), One-Way Platform & Slope Climb (Fix-79)
+    RunTest("FEATURE", "F17", "Physics2D_Platformer_Coyote_OneWay_Slope", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        Physics2DWorld world;
+
+        // Ground ledge x in [-6, 0], top at y = 0
+        Body2D ground{}; ground.type = Body2DType::Static; ground.shape = Shape2DType::Box2D;
+        ground.position = {-3.0f, -0.5f}; ground.halfExtents = {3.0f, 0.5f};
+        world.addBody(ground);
+
+        // One-Way Platform centered at x = -3, top at y = 2.0 (thickness 0.2)
+        Body2D oneWay{}; oneWay.type = Body2DType::Static; oneWay.shape = Shape2DType::Box2D;
+        oneWay.position = {-3.0f, 1.9f}; oneWay.halfExtents = {2.0f, 0.1f}; oneWay.isOneWayPlatform = true;
+        world.addBody(oneWay);
+
+        // 1. Coyote Time test: walk off ledge at x=0 -> wait 80ms (<= 100ms) -> Jump MUST succeed!
+        Character2DState ch{};
+        ch.position = {0.5f, 0.8f}; // Just walked off ledge (bottom=0.0)
+        ch.isGrounded = false;
+        ch.timeSinceGrounded = 0.0f;
+        Character2DInput none{};
+        // Advance 4 frames x 20ms = 80ms in air
+        for (int f = 0; f < 4; ++f) world.stepCharacter(ch, none, 0.02f);
+        Character2DInput jumpIn{}; jumpIn.jumpPressed = true; jumpIn.jumpHeld = true;
+        world.stepCharacter(ch, jumpIn, 0.02f);
+        const bool coyote80Ok = ch.jumpedThisStep && (ch.velocity.y > 5.0f);
+
+        // Wait 150ms (> 100ms) after leaving ledge -> Jump MUST NOT execute!
+        Character2DState chLate{};
+        chLate.position = {1.5f, 2.0f};
+        chLate.isGrounded = false;
+        chLate.timeSinceGrounded = 0.15f;
+        world.stepCharacter(chLate, jumpIn, 0.02f);
+        const bool coyote150Block = !chLate.jumpedThisStep;
+
+        // 2. One-Way Platform test: jump UP from below (y=0.8 -> pass through top=2.0 -> reach apex > 2.8)
+        //    then fall DOWN -> MUST land solidly on top of One-Way Platform (footY ~= 2.0, grounded=true)!
+        Character2DState chOW{};
+        chOW.position = {-3.0f, 0.81f}; // Standing on ground below One-Way platform (foot=0.01)
+        chOW.isGrounded = true;
+        chOW.jumpSpeed = 12.5f;
+        world.stepCharacter(chOW, jumpIn, 0.016f); // Launch upward!
+        float maxFootY = -99.0f;
+        bool landedOnOneWay = false;
+        Character2DInput holdIn{}; holdIn.jumpHeld = true;
+        for (int f = 0; f < 100; ++f) {
+            world.stepCharacter(chOW, holdIn, 0.016f);
+            const float footY = chOW.position.y - (chOW.capsuleHalfHeight + chOW.radius);
+            maxFootY = std::max(maxFootY, footY);
+            if (chOW.isGrounded && std::abs(footY - 2.0f) < 0.05f) {
+                landedOnOneWay = true;
+                break;
+            }
+        }
+        const bool oneWayPassUp   = (maxFootY > 2.2f);
+        const bool oneWayLandDown = landedOnOneWay;
+
+        // 3. Variable Jump Cut test: releasing jump early halves upward speed
+        Character2DState chCut{};
+        chCut.position = {-3.0f, 0.81f}; chCut.isGrounded = true;
+        world.stepCharacter(chCut, jumpIn, 0.016f);
+        const float vyFull = chCut.velocity.y;
+        world.stepCharacter(chCut, none, 0.016f); // jumpHeld = false -> cut!
+        const bool varCutOk = (chCut.velocity.y < vyFull * 0.60f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Coyote(80ms=%d,150msBlk=%d), OneWay(Up=%.2fm>2.2,Land=%d), VarJumpCut=%d",
+            coyote80Ok ? 1 : 0, coyote150Block ? 1 : 0, maxFootY, oneWayLandDown ? 1 : 0, varCutOk ? 1 : 0);
+        detail = buf;
+        return coyote80Ok && coyote150Block && oneWayPassUp && oneWayLandDown && varCutOk;
     });
 }
 

@@ -2903,6 +2903,65 @@ void CogentEngine::initResources() {
                 isoP.x, isoP.y, hexMesh.tileCount);
             LOG_INFO(std::string(f78Buf));
         }
+
+        // [FIX-79] 2D Physics Engine & 2D Platformer Character Controller Verification:
+        //   - Coyote Time (80ms after leaving ledge = JUMP PASS, 150ms = BLOCK)
+        //   - One-Way Platform (pass UP when vy>0, land SOLID when vy<=0)
+        //   - Analytical raycast2D & circleCast2D exact distances
+        {
+            using namespace Cogent::Physics;
+            Physics2DWorld w2d;
+
+            Body2D ground{}; ground.actorId = 1; ground.type = Body2DType::Static; ground.shape = Shape2DType::Box2D;
+            ground.position = {-3.0f, -0.5f}; ground.halfExtents = {3.0f, 0.5f};
+            w2d.addBody(ground);
+
+            Body2D oneWay{}; oneWay.actorId = 2; oneWay.type = Body2DType::Static; oneWay.shape = Shape2DType::Box2D;
+            oneWay.position = {-3.0f, 1.9f}; oneWay.halfExtents = {2.0f, 0.1f}; oneWay.isOneWayPlatform = true;
+            w2d.addBody(oneWay);
+
+            Body2D wall{}; wall.actorId = 3; wall.type = Body2DType::Static; wall.shape = Shape2DType::Box2D;
+            wall.position = {5.0f, 0.0f}; wall.halfExtents = {0.5f, 2.0f};
+            w2d.addBody(wall);
+
+            // Coyote Time 80ms test
+            Character2DState chCoy{};
+            chCoy.position = {0.5f, 0.8f}; chCoy.isGrounded = false; chCoy.timeSinceGrounded = 0.0f;
+            Character2DInput none{};
+            for (int f = 0; f < 4; ++f) w2d.stepCharacter(chCoy, none, 0.02f); // 80 ms off ledge
+            Character2DInput jumpIn{}; jumpIn.jumpPressed = true; jumpIn.jumpHeld = true;
+            w2d.stepCharacter(chCoy, jumpIn, 0.02f);
+            const bool coy80Ok = chCoy.jumpedThisStep && (chCoy.velocity.y > 5.0f);
+
+            // One-Way Platform pass UP & land SOLID from above
+            Character2DState chOW{};
+            chOW.position = {-3.0f, 0.81f}; chOW.isGrounded = true; chOW.jumpSpeed = 12.5f;
+            w2d.stepCharacter(chOW, jumpIn, 0.016f);
+            float maxFootY = -99.0f;
+            bool landedOW = false;
+            Character2DInput holdIn{}; holdIn.jumpHeld = true;
+            for (int f = 0; f < 100; ++f) {
+                w2d.stepCharacter(chOW, holdIn, 0.016f);
+                const float footY = chOW.position.y - (chOW.capsuleHalfHeight + chOW.radius);
+                maxFootY = std::max(maxFootY, footY);
+                if (chOW.isGrounded && std::abs(footY - 2.0f) < 0.05f) { landedOW = true; break; }
+            }
+            const bool owOk = (maxFootY > 2.2f) && landedOW;
+
+            // Exact raycast2D & circleCast2D
+            const auto rHit = w2d.raycast2D({0.0f, 1.0f}, {1.0f, 0.0f}, 10.0f);
+            const auto cHit = w2d.circleCast2D({0.0f, 1.0f}, 0.5f, {1.0f, 0.0f}, 10.0f);
+            const bool castsOk = rHit.hit && (std::abs(rHit.distance - 4.5f) < 1e-4f) &&
+                                 cHit.hit && (std::abs(cHit.distance - 4.0f) < 1e-4f);
+
+            const bool f79Pass = coy80Ok && owOk && castsOk;
+            char f79Buf[384];
+            snprintf(f79Buf, sizeof(f79Buf),
+                "[TEST-UI] FIX-79 PHYSICS2D-CTRL %s: Coyote80ms=%d(vy=%.1f) | OneWay(UpPass=%.2fm>2.2,LandDown=%d) | Ray2D=%.2fm | CircleCast2D=%.2fm",
+                f79Pass ? "PASS" : "FAIL",
+                coy80Ok ? 1 : 0, chCoy.velocity.y, maxFootY, landedOW ? 1 : 0, rHit.distance, cHit.distance);
+            LOG_INFO(std::string(f79Buf));
+        }
     }
 }
 
@@ -8162,6 +8221,16 @@ void CogentEngine::mainLoop() {
                 gameObjects[3].model = glm::translate(glm::mat4(1.0f), glm::vec3(x, y, 1.3f));
                 gameObjects[3].model = glm::scale(gameObjects[3].model, glm::vec3(0.22f));
                 gameObjects[3].localModel = gameObjects[3].model;
+            }
+
+            // [FIX-79] Step 2D Physics Engine & 2D Platformer Character Controller (0 ms if no RigidBody2D/Character2D!)
+            {
+                Cogent::Physics::Character2DInput c2dIn{};
+                c2dIn.moveX       = inputActions.getAxis("MoveX");
+                c2dIn.jumpPressed = inputActions.consumeBuffered("Jump");
+                c2dIn.jumpHeld    = inputActions.isDown("Jump");
+                c2dIn.dropThrough = inputActions.isDown("Crouch");
+                physics2DWorld.stepScene(gameObjects, deltaTime, c2dIn);
             }
 
             std::vector<Cogent::Physics::CollisionEvent> frameCols;

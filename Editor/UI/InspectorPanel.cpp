@@ -2307,6 +2307,79 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 24. [FIX-79] 2D RIGIDBODY & ONE-WAY PLATFORM COLLIDER CARD ---
+        if (curObj.rigidBody2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompRB2D", Icons::Cube, "RigidBody 2D & Collider (Fix-79)", &curObj.rigidBody2D.enabled, nullptr, true)) {
+                auto& rb = curObj.rigidBody2D;
+                if (Cogent::UI::BeginPropertyTable("##RB2DTbl")) {
+                    const char* bTypes[] = { "Static", "Dynamic", "Kinematic" };
+                    Cogent::UI::PropertyRow("Body Type");
+                    if (ImGui::Combo("##RB2DType", &rb.bodyType, bTypes, IM_ARRAYSIZE(bTypes))) sceneDirty = true;
+
+                    const char* sTypes[] = { "Box2D (OBB)", "Circle2D", "Capsule2D" };
+                    Cogent::UI::PropertyRow("Shape 2D");
+                    if (ImGui::Combo("##RB2DShp", &rb.shape, sTypes, IM_ARRAYSIZE(sTypes))) sceneDirty = true;
+
+                    if (rb.shape == 0) {
+                        Cogent::UI::PropertyRow("Half Extents");
+                        if (ImGui::DragFloat2("##RB2DExt", glm::value_ptr(rb.halfExtents), 0.05f, 0.05f, 50.0f, "%.2f")) sceneDirty = true;
+                    } else {
+                        Cogent::UI::PropertyRow("Radius");
+                        if (Cogent::UI::GoldSliderFloat("RB2DRad", &rb.radius, 0.1f, 5.0f, "%.2f m")) sceneDirty = true;
+                        if (rb.shape == 2) {
+                            Cogent::UI::PropertyRow("Half Height");
+                            if (Cogent::UI::GoldSliderFloat("RB2DHH", &rb.capsuleHalfHeight, 0.1f, 5.0f, "%.2f m")) sceneDirty = true;
+                        }
+                    }
+
+                    Cogent::UI::PropertyRow("One-Way Plat");
+                    if (Cogent::UI::ToggleSwitch("##RB2DOneWay", &rb.isOneWayPlatform)) sceneDirty = true;
+
+                    Cogent::UI::PropertyRow("Trigger Only");
+                    if (Cogent::UI::ToggleSwitch("##RB2DTrig", &rb.isTrigger)) sceneDirty = true;
+
+                    if (rb.bodyType == 1) {
+                        Cogent::UI::PropertyRow("Mass (kg)");
+                        if (Cogent::UI::GoldSliderFloat("RB2DMass", &rb.mass, 0.1f, 50.0f, "%.1f kg")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Gravity Scale");
+                        if (Cogent::UI::GoldSliderFloat("RB2DGrav", &rb.gravityScale, 0.0f, 3.0f, "%.2fx")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Restitution");
+                        if (Cogent::UI::GoldSliderFloat("RB2DBnc", &rb.restitution, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 25. [FIX-79] 2D PLATFORMER CHARACTER CONTROLLER CARD ---
+        if (curObj.character2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompChar2D", Icons::Person, "2D Character Controller (Fix-79)", &curObj.character2D.enabled, nullptr, true)) {
+                auto& cc = curObj.character2D;
+                if (Cogent::UI::BeginPropertyTable("##Char2DTbl")) {
+                    Cogent::UI::PropertyRow("Move Speed");
+                    if (Cogent::UI::GoldSliderFloat("C2DSpd", &cc.moveSpeed, 1.0f, 20.0f, "%.1f m/s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Jump Speed");
+                    if (Cogent::UI::GoldSliderFloat("C2DJmp", &cc.jumpSpeed, 2.0f, 25.0f, "%.1f m/s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Gravity");
+                    if (Cogent::UI::GoldSliderFloat("C2DGrv", &cc.gravity, -60.0f, -5.0f, "%.1f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Coyote Time");
+                    if (Cogent::UI::GoldSliderFloat("C2DCoy", &cc.coyoteTimeSec, 0.0f, 0.25f, "%.3f s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Jump Buffer");
+                    if (Cogent::UI::GoldSliderFloat("C2DBuf", &cc.jumpBufferSec, 0.0f, 0.25f, "%.3f s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Var Jump Cut");
+                    if (Cogent::UI::GoldSliderFloat("C2DCut", &cc.jumpCutMultiplier, 0.15f, 1.0f, "%.2fx")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Max Slope");
+                    if (Cogent::UI::GoldSliderFloat("C2DSlp", &cc.maxSlopeDeg, 15.0f, 65.0f, "%.0f deg")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::TextColored(cc.isGrounded ? C::Success : C::TextMuted,
+                    "Grounded: %s | Vel: (%.1f, %.1f) | Coyote: %.0f ms",
+                    cc.isGrounded ? "YES" : "AIR", cc.velocity.x, cc.velocity.y, cc.timeSinceGrounded * 1000.0f);
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2473,6 +2546,15 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Force Field (Explosion/Gravity/Vortex)")) {
                     curObj.forceField.enabled = true;
                     curObj.forceField.pulseFired = false;
+                }
+                if (compItem("RigidBody 2D & Collider (One-Way/Box/Circle)")) {
+                    curObj.rigidBody2D.enabled = true;
+                }
+                if (compItem("2D Character Controller (Coyote/Platformer)")) {
+                    curObj.character2D.enabled = true;
+                    curObj.rigidBody2D.enabled = true;
+                    curObj.rigidBody2D.bodyType = 2; // Kinematic
+                    curObj.rigidBody2D.shape    = 2; // Capsule2D
                 }
                 if (compItem("Water Volume (Gerstner Waves)")) {
                     curObj.waterVolume.enabled = true;

@@ -65,6 +65,7 @@
 #include "../Physics/PhysicsWorld.hpp"
 #include "../Physics/WindSystem.hpp"
 #include "../Physics/WaterSystem.hpp"
+#include "../Physics/Physics2D.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -360,6 +361,7 @@ private:
     bool rebuildProceduralTreeActor(GameObject& obj, bool silent = false); // [FIX-77] Live L-System / Space Col. Tree Mesh Builder
     Cogent::Physics::WindSystem            windSystem;
     Cogent::Physics::WaterSystem           waterSystem;
+    Cogent::Physics::Physics2DWorld        physics2DWorld; // [FIX-79] 2D Physics & Platformer Character Controller
     Cogent::Animation::SkeletonSystem      skeletonSystem;
     Cogent::AI::AINavSystem                aiNavSystem;
     glm::vec3 activeSunDirection = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));

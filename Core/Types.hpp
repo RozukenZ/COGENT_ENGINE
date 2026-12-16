@@ -574,6 +574,41 @@ struct Tilemap2DComponent {
     }
 };
 
+// [FIX-79] 2D Physics RigidBody2D & Collider Component (Box2D / Circle2D / Capsule2D + One-Way Platform!)
+struct RigidBody2DComponent {
+    bool      enabled           = false;
+    int       bodyType          = 0;     // 0=Static, 1=Dynamic, 2=Kinematic
+    int       shape             = 0;     // 0=Box2D, 1=Circle2D, 2=Capsule2D
+    glm::vec2 halfExtents       = glm::vec2(0.75f, 0.25f);
+    float     radius            = 0.50f;
+    float     capsuleHalfHeight = 0.45f;
+    float     mass              = 1.0f;
+    float     gravityScale      = 1.0f;
+    float     restitution       = 0.15f;
+    float     friction          = 0.60f;
+    bool      isOneWayPlatform  = false; // Pass from below (vy > 0), land solid from above (vy <= 0)!
+    bool      isTrigger         = false;
+    glm::vec2 velocity          = glm::vec2(0.0f);
+};
+
+// [FIX-79] 2D Platformer Character Controller Component (Coyote Time, Jump Buffer, Variable Jump, Slopes!)
+struct CharacterController2DComponent {
+    bool      enabled           = false;
+    float     radius            = 0.35f;
+    float     capsuleHalfHeight = 0.45f;
+    float     moveSpeed         = 7.0f;
+    float     jumpSpeed         = 11.5f;
+    float     gravity           = -26.0f;
+    float     coyoteTimeSec     = 0.10f; // 100 ms grace period after stepping off ledge
+    float     jumpBufferSec     = 0.12f; // 120 ms pre-landing jump buffer
+    float     jumpCutMultiplier = 0.45f; // Variable jump cut on early release
+    float     maxSlopeDeg       = 46.0f;
+    bool      isGrounded        = false;
+    float     timeSinceGrounded = 10.0f;
+    float     jumpBufferTimer   = 0.0f;
+    glm::vec2 velocity          = glm::vec2(0.0f);
+};
+
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
 enum class SurfaceTagType : int {
     None   = 0,
@@ -1344,6 +1379,9 @@ struct GameObject {
     ProceduralTreeComponent              proceduralTree{};
     // [FIX-78] 2D Tilemap & 47-Tile Blob Auto-Tiling Component
     Tilemap2DComponent                   tilemap2D{};
+    // [FIX-79] 2D Physics Engine & 2D Platformer Character Controller
+    RigidBody2DComponent                 rigidBody2D{};
+    CharacterController2DComponent       character2D{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
