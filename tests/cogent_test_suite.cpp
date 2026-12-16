@@ -47,6 +47,7 @@
 #include "../Geometry/MarchingCubes.hpp"
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
+#include "../Scene/Tilemap2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -860,6 +861,53 @@ void RunUnitSuite() {
         detail = buf;
         return pipeOk && lsysOk && dirOk;
     });
+
+    // U25: 2D Tilemap — 256->47 Blob LUT Exact Cardinality, Diagonal Guard & 3 Grid Projections (Fix-78)
+    RunTest("UNIT", "U25", "Tilemap2D_Blob47LUT_Projections", [](std::string& detail) {
+        using namespace Cogent::Scene;
+        const auto& lut = Tilemap2DSystem::GetBlob47LUT();
+
+        // 1. Verify EXACTLY 47 unique valid IDs [0..46], isolated(0)=0, full(255)=46
+        bool seen[47] = {};
+        int uniqueCnt = 0;
+        bool rangeOk = (lut[0] == 0u) && (lut[255] == 46u);
+        for (int m = 0; m < 256; ++m) {
+            const uint8_t id = lut[static_cast<size_t>(m)];
+            if (id >= 47u) { rangeOk = false; continue; }
+            if (!seen[id]) { seen[id] = true; ++uniqueCnt; }
+        }
+        const bool cardOk = rangeOk && (uniqueCnt == 47);
+
+        // 2. Verify diagonal gating: NE(2) without both N(1)&E(4) MUST collapse to isolated(0) or N-only!
+        using namespace TileDirBits;
+        const bool diagGuardOk =
+            (Tilemap2DSystem::MaskDiagonals(NE) == 0u) &&
+            (Tilemap2DSystem::MaskDiagonals(N | NE) == N) &&
+            (Tilemap2DSystem::MaskDiagonals(N | E | NE) == (N | E | NE)) &&
+            (Tilemap2DSystem::LookupBlob47(N | E) != Tilemap2DSystem::LookupBlob47(N | E | NE)) && // Outer vs filled corner
+            (Tilemap2DSystem::LookupBlob47(Cardinals | NE | SE | SW) != 46u); // Missing NW -> inner corner != 46!
+
+        // 3. Exact Rectangular, Isometric ((c-r)*W/2, (c+r)*H/2) & Hexagonal round-trip inverse picking
+        const glm::vec2 isoP = Tilemap2DSystem::GridToLocal2D(5, 2, 2.0f, 1.0f, TileGridMode::Isometric);
+        const bool isoFormulaOk = (std::abs(isoP.x - 3.0f) < 1e-5f) && (std::abs(isoP.y - 3.5f) < 1e-5f);
+        bool invOk = isoFormulaOk;
+        for (int modeIdx = 0; modeIdx < 3; ++modeIdx) {
+            const auto mode = static_cast<TileGridMode>(modeIdx);
+            for (int r = 0; r < 6; ++r) {
+                for (int c = 0; c < 6; ++c) {
+                    const glm::vec2 p = Tilemap2DSystem::GridToLocal2D(c, r, 2.0f, 1.5f, mode);
+                    const glm::ivec2 back = Tilemap2DSystem::Local2DToGrid(p, 2.0f, 1.5f, mode);
+                    if (back.x != c || back.y != r) invOk = false;
+                }
+            }
+        }
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "BlobLUT(Unique=%d/47,Iso0=%u,Full255=%u), DiagGuard=%d, ProjInv3Modes=%d",
+            uniqueCnt, lut[0], lut[255], diagGuardOk ? 1 : 0, invOk ? 1 : 0);
+        detail = buf;
+        return cardOk && diagGuardOk && invOk;
+    });
 }
 
 // ============================================================================
@@ -1401,6 +1449,44 @@ void RunFeatureSuite() {
             scOut.stats.nanCount + scOut.stats.degenerateCount + lsOut.stats.nanCount + lsOut.stats.degenerateCount);
         detail = buf;
         return scOk && lsOk;
+    });
+
+    // F16: 2D Tilemap Auto-Tile Demo Map + Batched Watertight Meshes Across Rect / Iso / Hex (Fix-78)
+    RunTest("FEATURE", "F16", "Tilemap2D_AutoTile_Grid_Mesh_RoundTrip", [](std::string& detail) {
+        using namespace Cogent::Scene;
+        std::vector<uint8_t> cells;
+        Tilemap2DSystem::PopulateDemoPattern(cells, 12, 12);
+
+        // Verify interior grass cell (3,3) == Blob ID 46, isolated gold pillar (10,10) == Blob ID 0,
+        // and inner-corner grass cell (4,4) has all 4 cardinals (N,E,S,W) but missing NE -> Blob ID != 46!
+        const uint8_t idInterior = Tilemap2DSystem::LookupBlob47(
+            Tilemap2DSystem::ComputeCellRawMask(cells, 12, 12, 3, 3, true));
+        const uint8_t idIsolated = Tilemap2DSystem::LookupBlob47(
+            Tilemap2DSystem::ComputeCellRawMask(cells, 12, 12, 10, 10, true));
+        const uint8_t rawInner = Tilemap2DSystem::ComputeCellRawMask(cells, 12, 12, 4, 4, true);
+        const uint8_t idInner  = Tilemap2DSystem::LookupBlob47(rawInner);
+        const bool topoOk = (idInterior == 46u) && (idIsolated == 0u) &&
+                            ((rawInner & TileDirBits::Cardinals) == TileDirBits::Cardinals) &&
+                            ((rawInner & TileDirBits::NE) == 0u) && (idInner != 46u);
+
+        // Build watertight batched meshes for all 3 grid modes (Rect, Iso, Hex)
+        uint32_t totalBad = 0;
+        uint32_t hexTris = 0;
+        bool meshesOk = true;
+        for (int m = 0; m < 3; ++m) {
+            auto mo = Tilemap2DSystem::BuildBatchedMesh(cells, 12, 12, 1.5f, 1.0f, static_cast<TileGridMode>(m));
+            totalBad += mo.nanCount + mo.degenerateCount;
+            if (mo.tileCount < 30u || mo.vertices.empty() || mo.indices.empty() || mo.nanCount > 0u || mo.degenerateCount > 0u) {
+                meshesOk = false;
+            }
+            if (m == 2) hexTris = static_cast<uint32_t>(mo.indices.size() / 3u);
+        }
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "AutoTile(Int=%u==46,Iso=%u==0,Inner=%u!=46), 3ModesMesh(HexTris=%u,Bad=%u)",
+            idInterior, idIsolated, idInner, hexTris, totalBad);
+        detail = buf;
+        return topoOk && meshesOk;
     });
 }
 

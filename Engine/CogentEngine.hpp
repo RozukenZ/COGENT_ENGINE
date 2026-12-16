@@ -73,6 +73,7 @@
 #include "../Geometry/MarchingCubes.hpp"
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
+#include "../Scene/Tilemap2D.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"

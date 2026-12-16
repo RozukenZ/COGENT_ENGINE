@@ -6,6 +6,7 @@
 #include "../../Animation/AnimatorController.hpp"
 #include "../../Animation/SkeletonSystem.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
+#include "../../Scene/Tilemap2D.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -2168,6 +2169,144 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 23. [FIX-78] 2D TILEMAP & 47-TILE BLOB AUTO-TILING PAINT TOOL CARD ---
+        if (curObj.tilemap2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompTilemap2D", Icons::Cube, "2D Tilemap & Auto-Tile Paint (Fix-78)", &curObj.tilemap2D.enabled, nullptr, true)) {
+                auto& tm = curObj.tilemap2D;
+                tm.ensureSize();
+
+                if (Cogent::UI::BeginPropertyTable("##Tilemap2DTbl")) {
+                    const char* modes[] = { "Rectangular (Grid)", "Isometric (Diamond)", "Hexagonal (Pointy-Top)" };
+                    Cogent::UI::PropertyRow("Grid Mode");
+                    if (ImGui::Combo("##TMMode", &tm.gridMode, modes, IM_ARRAYSIZE(modes))) sceneDirty = true;
+
+                    int newW = tm.width;
+                    int newH = tm.height;
+                    Cogent::UI::PropertyRow("Grid Size");
+                    {
+                        float halfW = std::max(40.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                        ImGui::SetNextItemWidth(halfW);
+                        bool chW = ImGui::SliderInt("##TMW", &newW, 4, 24, "W:%d");
+                        ImGui::SameLine(0.0f, 6.0f);
+                        ImGui::SetNextItemWidth(halfW);
+                        bool chH = ImGui::SliderInt("##TMH", &newH, 4, 24, "H:%d");
+                        if (chW || chH) {
+                            std::vector<uint8_t> oldCells = tm.cells;
+                            int oldW = tm.width, oldH = tm.height;
+                            tm.width = newW; tm.height = newH;
+                            tm.cells.assign(static_cast<size_t>(newW * newH), 0u);
+                            for (int r = 0; r < std::min(oldH, newH); ++r) {
+                                for (int c = 0; c < std::min(oldW, newW); ++c) {
+                                    tm.cells[static_cast<size_t>(r) * newW + c] = oldCells[static_cast<size_t>(r) * oldW + c];
+                                }
+                            }
+                            sceneDirty = true;
+                        }
+                    }
+
+                    Cogent::UI::PropertyRow("Tile Size (m)");
+                    {
+                        float halfW = std::max(40.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                        ImGui::SetNextItemWidth(halfW);
+                        if (ImGui::DragFloat("##TMTW", &tm.tileWidth, 0.05f, 0.25f, 8.0f, "W:%.2f")) sceneDirty = true;
+                        ImGui::SameLine(0.0f, 6.0f);
+                        ImGui::SetNextItemWidth(halfW);
+                        if (ImGui::DragFloat("##TMTH", &tm.tileHeight, 0.05f, 0.25f, 8.0f, "H:%.2f")) sceneDirty = true;
+                    }
+
+                    Cogent::UI::PropertyRow("Flat Ground XY");
+                    if (Cogent::UI::ToggleSwitch("##TMFlat", &tm.flatOnGround)) sceneDirty = true;
+
+                    Cogent::UI::PropertyRow("Sort Layer");
+                    if (ImGui::InputInt("##TMSort", &tm.sortingLayer)) sceneDirty = true;
+
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                // Brush Palette Strip
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                const char* brushNames[5] = { "Erase", "Stone", "Grass", "Water", "Gold" };
+                const float bW = std::max(34.0f, (ImGui::GetContentRegionAvail().x - 16.0f) / 5.0f);
+                for (int b = 0; b < 5; ++b) {
+                    if (b > 0) ImGui::SameLine(0.0f, 4.0f);
+                    bool sel = (tm.activeBrushTile == b);
+                    if (Cogent::UI::OutlineButton(brushNames[b], ImVec2(bW, 22.0f), sel)) {
+                        tm.activeBrushTile = b;
+                    }
+                }
+
+                // Interactive Live Auto-Tile Paint Canvas (Left-Click/Drag = Paint, Right-Click/Drag = Erase)
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                const float availW = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+                const float cellPx = std::clamp(availW / static_cast<float>(std::max(1, tm.width)), 8.0f, 20.0f);
+                const float canvasW = cellPx * static_cast<float>(tm.width);
+                const float canvasH = cellPx * static_cast<float>(tm.height);
+                const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                ImGui::InvisibleButton("##TilemapPaintCanvas", ImVec2(canvasW, canvasH));
+                const bool hovered = ImGui::IsItemHovered();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(p0, ImVec2(p0.x + canvasW, p0.y + canvasH), IM_COL32(18, 20, 26, 255), 3.0f);
+
+                if (hovered) {
+                    const ImVec2 mp = ImGui::GetIO().MousePos;
+                    const int hc = std::clamp(static_cast<int>((mp.x - p0.x) / cellPx), 0, tm.width - 1);
+                    const int hr = std::clamp(tm.height - 1 - static_cast<int>((mp.y - p0.y) / cellPx), 0, tm.height - 1);
+                    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                        tm.cells[static_cast<size_t>(hr) * tm.width + hc] = static_cast<uint8_t>(tm.activeBrushTile);
+                        sceneDirty = true;
+                    } else if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                        tm.cells[static_cast<size_t>(hr) * tm.width + hc] = 0u;
+                        sceneDirty = true;
+                    }
+                }
+
+                int paintedCount = 0;
+                for (int r = 0; r < tm.height; ++r) {
+                    for (int c = 0; c < tm.width; ++c) {
+                        const uint8_t tVal = tm.cells[static_cast<size_t>(r) * tm.width + c];
+                        const float x0 = p0.x + static_cast<float>(c) * cellPx;
+                        const float y0 = p0.y + static_cast<float>(tm.height - 1 - r) * cellPx;
+                        const ImVec2 cMin(x0 + 1.0f, y0 + 1.0f);
+                        const ImVec2 cMax(x0 + cellPx - 1.0f, y0 + cellPx - 1.0f);
+                        if (tVal > 0u) {
+                            ++paintedCount;
+                            const glm::vec4 pc = Cogent::Scene::Tilemap2DSystem::GetTilePaletteColor(tVal);
+                            const ImU32 fillCol = IM_COL32(
+                                static_cast<int>(pc.r * 255.0f),
+                                static_cast<int>(pc.g * 255.0f),
+                                static_cast<int>(pc.b * 255.0f), 235);
+                            dl->AddRectFilled(cMin, cMax, fillCol, 1.5f);
+                            // Draw crisp auto-tile exposed edge lines right on the mini paint grid!
+                            const uint8_t raw = Cogent::Scene::Tilemap2DSystem::ComputeCellRawMask(
+                                tm.cells, tm.width, tm.height, c, r, tm.matchSameType);
+                            const ImU32 edgeCol = IM_COL32(248, 224, 150, 230);
+                            if ((raw & Cogent::Scene::TileDirBits::N) == 0u) dl->AddLine(ImVec2(cMin.x, cMin.y), ImVec2(cMax.x, cMin.y), edgeCol, 1.5f);
+                            if ((raw & Cogent::Scene::TileDirBits::S) == 0u) dl->AddLine(ImVec2(cMin.x, cMax.y), ImVec2(cMax.x, cMax.y), edgeCol, 1.5f);
+                            if ((raw & Cogent::Scene::TileDirBits::W) == 0u) dl->AddLine(ImVec2(cMin.x, cMin.y), ImVec2(cMin.x, cMax.y), edgeCol, 1.5f);
+                            if ((raw & Cogent::Scene::TileDirBits::E) == 0u) dl->AddLine(ImVec2(cMax.x, cMin.y), ImVec2(cMax.x, cMax.y), edgeCol, 1.5f);
+                        } else {
+                            dl->AddRect(cMin, cMax, IM_COL32(42, 46, 56, 120));
+                        }
+                    }
+                }
+                dl->AddRect(p0, ImVec2(p0.x + canvasW, p0.y + canvasH), IM_COL32(95, 84, 52, 200), 3.0f);
+
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                float aBtnW = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                if (Cogent::UI::OutlineButton("Fill Demo Map", ImVec2(aBtnW, 23.0f), false)) {
+                    Cogent::Scene::Tilemap2DSystem::PopulateDemoPattern(tm.cells, tm.width, tm.height);
+                    sceneDirty = true;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::SecondaryButton("Clear Tiles", ImVec2(-FLT_MIN, 23.0f))) {
+                    tm.cells.assign(static_cast<size_t>(tm.width * tm.height), 0u);
+                    sceneDirty = true;
+                }
+                ImGui::TextColored(C::TextMuted, "LMB: Paint | RMB: Erase | Painted: %d tiles (47-Blob Auto-Tile)", paintedCount);
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2405,6 +2544,12 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     curObj.proceduralTree.enabled = true;
                     curObj.proceduralTree.dirty   = true;
                     curObj.color                  = glm::vec4(1.0f);
+                }
+                if (compItem("2D Tilemap (47-Tile Auto-Tile)")) {
+                    curObj.tilemap2D.enabled = true;
+                    curObj.tilemap2D.ensureSize();
+                    Cogent::Scene::Tilemap2DSystem::PopulateDemoPattern(
+                        curObj.tilemap2D.cells, curObj.tilemap2D.width, curObj.tilemap2D.height);
                 }
 
                 drawCat(Icons::Audio, "Audio");

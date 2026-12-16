@@ -352,7 +352,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_SPRITE_2D         = -122,
     SPAWN_WFC_DUNGEON       = -123,
     SPAWN_VOXEL_CAVE        = -124,
-    SPAWN_PROCEDURAL_TREE   = -125
+    SPAWN_PROCEDURAL_TREE   = -125,
+    SPAWN_TILEMAP_2D        = -126
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -549,6 +550,28 @@ struct ProceduralTreeComponent {
     int      lastLeafClusters  = 0;
     int      dedicatedMeshSlot = -1;    // Recycled per-actor GPU Model slot (0 VRAM leak on live edits!)
     bool     dirty             = false; // True triggers live GPU mesh rebuild next frame
+};
+
+// [FIX-78] 2D Tilemap & 47-Tile Blob Auto-Tiling Component (Rectangular / Isometric / Hexagonal)
+struct Tilemap2DComponent {
+    bool                 enabled         = false;
+    int                  gridMode        = 0;     // 0=Rectangular, 1=Isometric, 2=Hexagonal (Pointy-Top)
+    int                  width           = 12;    // Columns (4..32)
+    int                  height          = 12;    // Rows (4..32)
+    float                tileWidth       = 1.25f; // World meters per tile X
+    float                tileHeight      = 1.25f; // World meters per tile Y
+    int                  sortingLayer    = -1;    // Render behind characters/sprites by default
+    bool                 flatOnGround    = true;  // True = horizontal XY ground plane (Z-up), False = upright XZ 2D plane
+    bool                 matchSameType   = true;  // Auto-tile connects matching terrain IDs
+    int                  activeBrushTile = 2;     // Inspector Paint Brush (0=Erase, 1=Stone, 2=Grass, 3=Water, 4=Gold)
+    std::vector<uint8_t> cells;                   // Flat row-major grid [row * width + col]
+
+    void ensureSize() {
+        const size_t need = static_cast<size_t>((std::max)(1, width) * (std::max)(1, height));
+        if (cells.size() != need) {
+            cells.assign(need, 0u);
+        }
+    }
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1319,6 +1342,8 @@ struct GameObject {
     SpriteRendererComponent              sprite2D{};
     // [FIX-77] L-Systems & Space Colonization Procedural Tree Component
     ProceduralTreeComponent              proceduralTree{};
+    // [FIX-78] 2D Tilemap & 47-Tile Blob Auto-Tiling Component
+    Tilemap2DComponent                   tilemap2D{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

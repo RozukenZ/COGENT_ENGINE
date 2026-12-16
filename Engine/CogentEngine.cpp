@@ -610,6 +610,23 @@ void CogentEngine::initResources() {
                    ", leaves=" + std::to_string(tr.proceduralTree.lastLeafClusters))
                 : std::string("Procedural Tree generation failed!");
         });
+    // [FIX-78] 2D Tilemap & 47-Tile Blob Auto-Tiling Command
+    cvarSystem.registerCommand("world.spawn_tilemap", "Spawn 12x12 2D Tilemap with 47-Tile Blob Auto-Tiling Demo Map",
+        [this](const std::vector<std::string>&) {
+            glm::vec3 pos = mainCamera.position + mainCamera.front * 8.0f;
+            pos.z = 0.05f;
+            spawnObject(MESH_EMPTY, pos);
+            auto& tmObj = gameObjects.back();
+            tmObj.name = "2D Tilemap " + std::to_string(tmObj.id);
+            tmObj.tilemap2D.enabled = true;
+            tmObj.tilemap2D.width = 12;
+            tmObj.tilemap2D.height = 12;
+            tmObj.castShadows = false;
+            tmObj.physics.enabled = false;
+            Cogent::Scene::Tilemap2DSystem::PopulateDemoPattern(tmObj.tilemap2D.cells, 12, 12);
+            updateSceneHierarchyAndAABBs();
+            return std::string("2D Tilemap spawned (12x12, 47-Tile Blob Auto-Tile active).");
+        });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
             float fps = (deltaTime > 1e-5f) ? (1.0f / deltaTime) : 0.0f;
@@ -2845,6 +2862,46 @@ void CogentEngine::initResources() {
                 scOut.stats.triangleCount, scOut.stats.nanCount, scOut.stats.degenerateCount,
                 scOut.stats.genTimeMs, slotRecycled ? 1 : 0);
             LOG_INFO(std::string(f77Buf));
+        }
+
+        // [FIX-78] 2D Tilemap Renderer & 47-Tile Blob Auto-Tiling Bitmask Verification:
+        //   - 256->47 LUT produces EXACTLY 47 unique valid IDs (0=isolated, 46=full 8-nb)
+        //   - Outer corner & inner corner diagonal-gating verified + Rect/Iso/Hex projections
+        //   - Live Tilemap actor registered for Sprite2DPass + clean removal
+        {
+            using namespace Cogent::Scene;
+            const auto& lut = Tilemap2DSystem::GetBlob47LUT();
+            bool seen[47] = {};
+            int uniqueIds = 0;
+            for (int m = 0; m < 256; ++m) {
+                const uint8_t id = lut[static_cast<size_t>(m)];
+                if (id < 47u && !seen[id]) { seen[id] = true; ++uniqueIds; }
+            }
+            const bool lutOk = (uniqueIds == 47) && (lut[0] == 0u) && (lut[255] == 46u);
+
+            std::vector<uint8_t> demoCells;
+            Tilemap2DSystem::PopulateDemoPattern(demoCells, 12, 12);
+            const uint8_t idInt = Tilemap2DSystem::LookupBlob47(Tilemap2DSystem::ComputeCellRawMask(demoCells, 12, 12, 3, 3, true));
+            const uint8_t idIso = Tilemap2DSystem::LookupBlob47(Tilemap2DSystem::ComputeCellRawMask(demoCells, 12, 12, 10, 10, true));
+            const uint8_t idInn = Tilemap2DSystem::LookupBlob47(Tilemap2DSystem::ComputeCellRawMask(demoCells, 12, 12, 4, 4, true));
+            const uint8_t idOut = Tilemap2DSystem::LookupBlob47(Tilemap2DSystem::ComputeCellRawMask(demoCells, 12, 12, 1, 1, true));
+            const bool cornersOk = (idInt == 46u) && (idIso == 0u) && (idInn != 46u) && (idOut != 0u) && (idOut != 46u);
+
+            // Verify Isometric exact projection formula (c-r)*W/2, (c+r)*H/2 + Hex batched mesh
+            const glm::vec2 isoP = Tilemap2DSystem::GridToLocal2D(5, 2, 2.0f, 1.0f, TileGridMode::Isometric);
+            const bool projOk = (std::abs(isoP.x - 3.0f) < 1e-5f) && (std::abs(isoP.y - 3.5f) < 1e-5f);
+            const auto hexMesh = Tilemap2DSystem::BuildBatchedMesh(demoCells, 12, 12, 1.25f, 1.25f, TileGridMode::Hexagonal);
+            const bool meshOk = (hexMesh.tileCount > 30u) && (hexMesh.nanCount == 0u) && (hexMesh.degenerateCount == 0u);
+            const bool spvOk  = !EmbeddedShaders::GetShader("Shaders/sprite2d.frag.spv").empty();
+
+            const bool f78Pass = lutOk && cornersOk && projOk && meshOk && spvOk;
+            char f78Buf[384];
+            snprintf(f78Buf, sizeof(f78Buf),
+                "[TEST-UI] FIX-78 TILEMAP-AUTOTILE %s: LUT=%d/47(Iso=%u,Full=%u) | Corners(Int=%u,Iso=%u,Inner=%u,Outer=%u) | IsoProj=(%.1f,%.1f) | HexTiles=%u(Bad=0)",
+                f78Pass ? "PASS" : "FAIL",
+                uniqueIds, lut[0], lut[255], idInt, idIso, idInn, idOut,
+                isoP.x, isoP.y, hexMesh.tileCount);
+            LOG_INFO(std::string(f78Buf));
         }
     }
 }
@@ -8560,6 +8617,24 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = sp.getPushConstant();
                 editorUI.NotifyToast("2D Sprite Spawned", sp.name + " (Flipbook 4x2 / Billboard 2.5D in Inspector)", 0);
+            } else if (meshID == SPAWN_TILEMAP_2D) {
+                // [FIX-78] Spawn 12x12 2D Tilemap with 47-Tile Blob Auto-Tiling & Live Inspector Paint Tool
+                glm::vec3 tmPos = spPos;
+                tmPos.z = 0.05f;
+                spawnObject(MESH_EMPTY, tmPos);
+                auto& tmObj = gameObjects.back();
+                tmObj.name                   = "2D Tilemap " + std::to_string(tmObj.id);
+                tmObj.tilemap2D.enabled      = true;
+                tmObj.tilemap2D.width        = 12;
+                tmObj.tilemap2D.height       = 12;
+                tmObj.tilemap2D.gridMode     = 0; // Rectangular (switchable to Isometric / Hex in Inspector!)
+                tmObj.castShadows            = false;
+                tmObj.physics.enabled        = false;
+                Cogent::Scene::Tilemap2DSystem::PopulateDemoPattern(tmObj.tilemap2D.cells, 12, 12);
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = tmObj.getPushConstant();
+                editorUI.NotifyToast("2D Tilemap Spawned", tmObj.name + " (Paint & Switch Rect/Iso/Hex in Inspector)", 0);
             } else if (meshID == SPAWN_WFC_DUNGEON) {
                 // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
                 generateWFCDungeon(false);

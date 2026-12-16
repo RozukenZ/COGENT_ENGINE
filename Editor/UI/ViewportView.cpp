@@ -663,6 +663,7 @@ void EditorUI::RenderViewportPanel(
             if (ImGui::MenuItem("Cylinder")) { PushUndoState(gameObjects); onSpawn(MESH_CYLINDER); sceneDirty = true; }
             if (ImGui::MenuItem("Plane"))    { PushUndoState(gameObjects); onSpawn(MESH_PLANE); sceneDirty = true; }
             if (ImGui::MenuItem("2D Sprite / Flipbook")) { PushUndoState(gameObjects); onSpawn(SPAWN_SPRITE_2D); sceneDirty = true; }
+            if (ImGui::MenuItem("2D Tilemap (47-Tile Auto-Tile)")) { PushUndoState(gameObjects); onSpawn(SPAWN_TILEMAP_2D); sceneDirty = true; }
             if (ImGui::MenuItem("Empty Actor")) { PushUndoState(gameObjects); onSpawn(MESH_EMPTY); sceneDirty = true; }
             ImGui::Separator();
             if (ImGui::BeginMenu("Light")) {

@@ -99,6 +99,7 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
             if (ImGui::MenuItem("Plane"))    { PushUndoState(objects); onSpawn(MESH_PLANE); sceneDirty = true; }
             if (ImGui::MenuItem("Cylinder")) { PushUndoState(objects); onSpawn(MESH_CYLINDER); sceneDirty = true; }
             if (ImGui::MenuItem("2D Sprite / Flipbook")) { PushUndoState(objects); onSpawn(SPAWN_SPRITE_2D); sceneDirty = true; }
+            if (ImGui::MenuItem("2D Tilemap (47-Tile Auto-Tile)")) { PushUndoState(objects); onSpawn(SPAWN_TILEMAP_2D); sceneDirty = true; }
             if (ImGui::MenuItem("Empty Actor")) { PushUndoState(objects); onSpawn(MESH_EMPTY); sceneDirty = true; }
             ImGui::Separator();
             if (ImGui::BeginMenu("Light")) {

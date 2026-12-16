@@ -96,6 +96,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/Tilemap2D.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/Tilemap2D.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
@@ -386,6 +388,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/Tilemap2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
@@ -537,6 +540,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/Tilemap2D.cpp
 )
 target_include_directories(cogent_test_suite PRIVATE
     ${Vulkan_INCLUDE_DIRS}

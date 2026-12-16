@@ -1,6 +1,7 @@
 #include "Sprite2DPass.hpp"
 #include "../Core/EmbeddedShaders.hpp"
 #include "../Core/Logger.hpp"
+#include "../Scene/Tilemap2D.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -263,20 +264,70 @@ void Sprite2DPass::buildPipeline(VkRenderPass hdrRenderPass, VkDescriptorSetLayo
 void Sprite2DPass::render(VkCommandBuffer cmd, VkDescriptorSet cameraSet, const std::vector<GameObject>& objects) const {
     if (!m_initialized || m_pipeline == VK_NULL_HANDLE || m_descSet == VK_NULL_HANDLE) return;
 
-    // Collect & sort enabled sprites by sortingLayer (zero cost if none exist!)
+    // Collect & sort enabled sprites & 2D tilemaps by sortingLayer (zero cost if none exist!)
     std::vector<const GameObject*> sprites;
+    std::vector<const GameObject*> tilemaps;
     for (const auto& obj : objects) {
-        if (obj.visible && obj.sprite2D.enabled) sprites.push_back(&obj);
+        if (!obj.visible) continue;
+        if (obj.sprite2D.enabled)  sprites.push_back(&obj);
+        if (obj.tilemap2D.enabled) tilemaps.push_back(&obj);
     }
-    if (sprites.empty()) return;
+    if (sprites.empty() && tilemaps.empty()) return;
 
     std::stable_sort(sprites.begin(), sprites.end(), [](const GameObject* a, const GameObject* b) {
         return a->sprite2D.sortingLayer < b->sprite2D.sortingLayer;
+    });
+    std::stable_sort(tilemaps.begin(), tilemaps.end(), [](const GameObject* a, const GameObject* b) {
+        return a->tilemap2D.sortingLayer < b->tilemap2D.sortingLayer;
     });
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
     VkDescriptorSet sets[2] = { cameraSet, m_descSet };
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeLayout, 0, 2, sets, 0, nullptr);
+
+    // [FIX-78] Render 2D Tilemaps (Rectangular / Isometric / Hexagonal with 47-Tile Blob Auto-Tiling)
+    for (const GameObject* tmObj : tilemaps) {
+        const auto& tm = tmObj->tilemap2D;
+        if (tm.width <= 0 || tm.height <= 0 || tm.cells.size() < static_cast<size_t>(tm.width * tm.height)) continue;
+
+        glm::vec3 origin(tmObj->model[3]);
+        glm::vec3 axisRight = glm::vec3(tmObj->model[0]);
+        glm::vec3 axisPlaneUp = tm.flatOnGround ? glm::vec3(tmObj->model[1]) : glm::vec3(tmObj->model[2]);
+        const float sx = glm::length(axisRight);
+        const float sy = glm::length(axisPlaneUp);
+        axisRight   = (sx > 1e-4f) ? (axisRight / sx) : glm::vec3(1.0f, 0.0f, 0.0f);
+        axisPlaneUp = (sy > 1e-4f) ? (axisPlaneUp / sy) : (tm.flatOnGround ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f));
+
+        const auto mode = static_cast<Cogent::Scene::TileGridMode>(std::clamp(tm.gridMode, 0, 2));
+        const float tw = std::max(0.1f, tm.tileWidth * sx);
+        const float th = std::max(0.1f, tm.tileHeight * sy);
+        const auto cells = Cogent::Scene::Tilemap2DSystem::EvaluateAllCells(
+            tm.cells, tm.width, tm.height, tw, th, mode, tm.matchSameType);
+
+        // Center grid nicely around actor transform origin
+        const glm::vec2 centerOff = Cogent::Scene::Tilemap2DSystem::GridToLocal2D(
+            tm.width / 2, tm.height / 2, tw, th, mode);
+
+        const float hexScaleW = (mode == Cogent::Scene::TileGridMode::Hexagonal) ? 1.1547005f : 1.0f;
+        for (const auto& cell : cells) {
+            const glm::vec2 rel = cell.localCenter - centerOff;
+            const glm::vec3 worldPos = origin + axisRight * rel.x + axisPlaneUp * rel.y;
+
+            Sprite2DPushConstant pc{};
+            pc.posAndWidth    = glm::vec4(worldPos, tw * hexScaleW);
+            pc.uvRect         = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+            pc.tintColor      = Cogent::Scene::Tilemap2DSystem::GetTilePaletteColor(cell.tileType);
+            pc.rightAndHeight = glm::vec4(axisRight, th);
+            pc.upAndFlags     = glm::vec4(axisPlaneUp, 0.0f);
+            pc.params         = glm::vec4(0.05f, 2.0f + static_cast<float>(tm.gridMode),
+                                          static_cast<float>(cell.maskedBits),
+                                          static_cast<float>(cell.blobId));
+
+            vkCmdPushConstants(cmd, m_pipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(Sprite2DPushConstant), &pc);
+            vkCmdDraw(cmd, 6, 1, 0, 0);
+        }
+    }
 
     for (const GameObject* o : sprites) {
         const auto& s = o->sprite2D;

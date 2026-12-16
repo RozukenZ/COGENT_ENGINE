@@ -342,6 +342,18 @@ public:
                     << t.lsystemIterations << " " << t.branchAngleDeg << " " << t.pipeExponent << " "
                     << (t.includeLeaves ? 1 : 0) << "\n";
             }
+            if (obj.tilemap2D.enabled) {
+                const auto& tm = obj.tilemap2D;
+                out << "TILEMAP_2D " << tm.gridMode << " " << tm.width << " " << tm.height << " "
+                    << tm.tileWidth << " " << tm.tileHeight << " " << tm.sortingLayer << " "
+                    << (tm.flatOnGround ? 1 : 0) << " " << (tm.matchSameType ? 1 : 0) << " ";
+                const size_t n = static_cast<size_t>((std::max)(0, tm.width) * (std::max)(0, tm.height));
+                for (size_t k = 0; k < n; ++k) {
+                    const unsigned v = (k < tm.cells.size()) ? static_cast<unsigned>(tm.cells[k]) : 0u;
+                    out << v << (k + 1 < n ? " " : "");
+                }
+                out << "\n";
+            }
         }
     }
 
@@ -727,6 +739,19 @@ public:
                 t.enabled       = true;
                 t.includeLeaves = (lv != 0);
                 t.dirty         = true;
+            } else if (tag == "TILEMAP_2D" && hasCurrent) {
+                int flat = 1, same = 1;
+                auto& tm = current.tilemap2D;
+                ss >> tm.gridMode >> tm.width >> tm.height >> tm.tileWidth >> tm.tileHeight
+                   >> tm.sortingLayer >> flat >> same;
+                tm.enabled       = true;
+                tm.flatOnGround  = (flat != 0);
+                tm.matchSameType = (same != 0);
+                tm.ensureSize();
+                for (size_t k = 0; k < tm.cells.size(); ++k) {
+                    unsigned v = 0;
+                    if (ss >> v) tm.cells[k] = static_cast<uint8_t>(v);
+                }
             }
         }
         if (hasCurrent) loaded.push_back(current);
