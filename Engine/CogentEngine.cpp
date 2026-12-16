@@ -594,6 +594,22 @@ void CogentEngine::initResources() {
             clearVoxelCave();
             return std::string("Voxel Cave cleared.");
         });
+    // [FIX-77] L-Systems & Space Colonization Procedural Tree Command
+    cvarSystem.registerCommand("world.spawn_tree", "Spawn 3D Procedural Tree (Space Colonization 120 Attractors + Pipe Model)",
+        [this](const std::vector<std::string>&) {
+            glm::vec3 spPos = mainCamera.position + mainCamera.front * 8.0f;
+            spPos.z = terrainGenerator.GetStats().hasActiveTerrain ? terrainGenerator.SampleHeightAt(spPos.x, spPos.y) : 0.0f;
+            spawnObject(MESH_EMPTY, spPos);
+            auto& tr = gameObjects.back();
+            tr.name = "Procedural Tree " + std::to_string(tr.id);
+            tr.proceduralTree.enabled = true;
+            tr.proceduralTree.seed = static_cast<uint32_t>(7700 + tr.id * 13);
+            const bool ok = rebuildProceduralTreeActor(tr, false);
+            return ok
+                ? ("Procedural Tree spawned: branches=" + std::to_string(tr.proceduralTree.lastBranchCount) +
+                   ", leaves=" + std::to_string(tr.proceduralTree.lastLeafClusters))
+                : std::string("Procedural Tree generation failed!");
+        });
     cvarSystem.registerCommand("stat.fps", "Print live FPS, frame time, draw calls & actor count",
         [this](const std::vector<std::string>&) -> std::string {
             float fps = (deltaTime > 1e-5f) ? (1.0f / deltaTime) : 0.0f;
@@ -2770,6 +2786,66 @@ void CogentEngine::initResources() {
                 tSt.triangleCount, tSt.thermalInitialSlope, tSt.thermalFinalSlope);
             LOG_INFO(std::string(f76Buf));
         }
+
+        // [FIX-77] L-Systems & Space Colonization Procedural Trees Verification:
+        //   - Space Colonization with 120 attractors -> branches > 30, strictly monotonic root->tip radius taper,
+        //     0 NaN, 0 degenerate tris, live GPU upload + live Inspector seed-mutation rebuild + clean removal!
+        {
+            using namespace Cogent::Geometry;
+            TreeConfig scCfg{};
+            scCfg.algorithm      = TreeAlgorithm::SpaceColonization;
+            scCfg.species        = TreeSpeciesPreset::OakBroadleaf;
+            scCfg.attractorCount = 120;
+            scCfg.height         = 7.5f;
+            scCfg.crownRadius    = 3.0f;
+            scCfg.seed           = 7701u;
+            auto scOut = TreeGenerator::GenerateTree(scCfg);
+
+            // Live Actor spawn + GPU upload + seed mutation rebuild (same mesh slot recycled!)
+            spawnObject(MESH_EMPTY, glm::vec3(0.0f, 0.0f, 0.0f));
+            auto& treeObj = gameObjects.back();
+            const uint64_t tmpUuid = treeObj.uuid;
+            treeObj.name                          = "Test_ProceduralTree_Fix77";
+            treeObj.proceduralTree.enabled        = true;
+            treeObj.proceduralTree.algorithm      = 0;
+            treeObj.proceduralTree.attractorCount = 120;
+            treeObj.proceduralTree.seed           = 7701u;
+            const bool liveBuild1 = rebuildProceduralTreeActor(treeObj, true);
+            const int slot1 = treeObj.proceduralTree.dedicatedMeshSlot;
+            treeObj.proceduralTree.seed = 7799u;
+            const bool liveBuild2 = rebuildProceduralTreeActor(treeObj, true);
+            const int slot2 = treeObj.proceduralTree.dedicatedMeshSlot;
+            const bool slotRecycled = liveBuild1 && liveBuild2 && (slot1 >= 0) && (slot1 == slot2);
+
+            // Clean up test actor & recycle GPU slot cleanly
+            VkDevice dev = graphicsDevice.getDevice();
+            if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
+            if (slot1 >= 0 && static_cast<size_t>(slot1) < meshes.size() && dev != VK_NULL_HANDLE) {
+                meshes[static_cast<size_t>(slot1)].cleanup(dev);
+            }
+            gameObjects.erase(
+                std::remove_if(gameObjects.begin(), gameObjects.end(),
+                    [&](const GameObject& g) { return g.uuid == tmpUuid; }),
+                gameObjects.end());
+            updateSceneHierarchyAndAABBs();
+
+            const bool f77Pass = (scOut.stats.branchCount > 30) &&
+                                 scOut.stats.monotonicTaper &&
+                                 (scOut.stats.rootRadius > scOut.stats.minTipRadius) &&
+                                 (scOut.stats.nanCount == 0u) &&
+                                 (scOut.stats.degenerateCount == 0u) &&
+                                 slotRecycled;
+            char f77Buf[384];
+            snprintf(f77Buf, sizeof(f77Buf),
+                "[TEST-UI] FIX-77 PROCEDURAL-TREE %s: SpaceCol120(Branches=%d>30,Leaves=%d,Radius=%.3f->%.3fm,Mono=%d) | Mesh=%uTris(NaN=%u,Deg=%u,Time=%.2fms) | LiveRegenSlot=%d",
+                f77Pass ? "PASS" : "FAIL",
+                scOut.stats.branchCount, scOut.stats.leafClusterCount,
+                scOut.stats.rootRadius, scOut.stats.minTipRadius,
+                scOut.stats.monotonicTaper ? 1 : 0,
+                scOut.stats.triangleCount, scOut.stats.nanCount, scOut.stats.degenerateCount,
+                scOut.stats.genTimeMs, slotRecycled ? 1 : 0);
+            LOG_INFO(std::string(f77Buf));
+        }
     }
 }
 
@@ -2955,6 +3031,67 @@ void CogentEngine::clearVoxelCave() {
     }
     marchingCubes.SetActiveCaveFlag(false);
     updateSceneHierarchyAndAABBs();
+}
+
+bool CogentEngine::rebuildProceduralTreeActor(GameObject& obj, bool silent) {
+    if (!obj.proceduralTree.enabled) return false;
+    auto& tr = obj.proceduralTree;
+
+    Cogent::Geometry::TreeConfig cfg{};
+    cfg.algorithm         = static_cast<Cogent::Geometry::TreeAlgorithm>(std::clamp(tr.algorithm, 0, 1));
+    cfg.species           = static_cast<Cogent::Geometry::TreeSpeciesPreset>(std::clamp(tr.species, 0, 3));
+    cfg.seed              = tr.seed;
+    cfg.height            = std::clamp(tr.height, 2.5f, 24.0f);
+    cfg.crownRadius       = std::clamp(tr.crownRadius, 1.0f, 10.0f);
+    cfg.attractorCount    = std::clamp(tr.attractorCount, 24, 400);
+    cfg.lsystemIterations = std::clamp(tr.lsystemIterations, 2, 4);
+    cfg.branchAngleDeg    = std::clamp(tr.branchAngleDeg, 12.0f, 55.0f);
+    cfg.pipeExponent      = std::clamp(tr.pipeExponent, 1.8f, 3.0f);
+    cfg.includeLeaves     = tr.includeLeaves;
+
+    auto treeOut = Cogent::Geometry::TreeGenerator::GenerateTree(cfg);
+    if (treeOut.vertices.empty() || treeOut.indices.empty() ||
+        treeOut.stats.nanCount > 0u || treeOut.stats.degenerateCount > 0u)
+    {
+        if (!silent) editorUI.NotifyToast("Procedural Tree Failed", "Invalid tree geometry generated", 2);
+        return false;
+    }
+
+    VkDevice dev = graphicsDevice.getDevice();
+    if (dev != VK_NULL_HANDLE) vkDeviceWaitIdle(dev);
+
+    if (tr.dedicatedMeshSlot < 0 || static_cast<size_t>(tr.dedicatedMeshSlot) >= meshes.size()) {
+        tr.dedicatedMeshSlot = static_cast<int>(meshes.size());
+        meshes.emplace_back();
+    } else if (dev != VK_NULL_HANDLE) {
+        meshes[static_cast<size_t>(tr.dedicatedMeshSlot)].cleanup(dev);
+    }
+    meshes[static_cast<size_t>(tr.dedicatedMeshSlot)].loadFromMesh(graphicsDevice, treeOut.vertices, treeOut.indices);
+
+    obj.meshID               = tr.dedicatedMeshSlot;
+    obj.color                = glm::vec4(1.0f); // Uses bark & sunlit canopy vertex colors!
+    obj.metallic             = 0.02f;
+    obj.roughness            = 0.86f;
+    obj.castShadows          = true;
+    obj.visible              = true;
+    obj.physics.enabled      = true;
+    obj.physics.motionType   = PhysicsMotionType::Static;
+    obj.physics.shapeType    = ColliderShapeType::Mesh;
+    obj.updateWorldAABB(
+        meshes[static_cast<size_t>(tr.dedicatedMeshSlot)].getLocalAabbMin(),
+        meshes[static_cast<size_t>(tr.dedicatedMeshSlot)].getLocalAabbMax());
+
+    tr.lastBranchCount  = treeOut.stats.branchCount;
+    tr.lastLeafClusters = treeOut.stats.leafClusterCount;
+    tr.dirty            = false;
+    updateSceneHierarchyAndAABBs();
+
+    if (!silent) {
+        editorUI.NotifyToast("Procedural Tree Ready",
+            std::to_string(tr.lastBranchCount) + " branches, " +
+            std::to_string(treeOut.stats.triangleCount) + " tris (Seed " + std::to_string(tr.seed) + ")", 0);
+    }
+    return true;
 }
 
 void CogentEngine::syncSDFGIState() {
@@ -6990,6 +7127,13 @@ void CogentEngine::mainLoop() {
                 lastVCamPose.valid = false;
             }
 
+            // [FIX-77] Live-regenerate any Procedural Tree whose Inspector params changed (0 VRAM leak!)
+            for (auto& obj : gameObjects) {
+                if (obj.proceduralTree.enabled && obj.proceduralTree.dirty) {
+                    rebuildProceduralTreeActor(obj, true);
+                }
+            }
+
             // [FIX-64] Advance 2D Sprite Flipbooks smoothly (honoring live time.scale CVar!)
             const float scaledDt = deltaTime * std::clamp(editorUI.settings.timeScale, 0.0f, 4.0f);
             for (auto& obj : gameObjects) {
@@ -8422,6 +8566,20 @@ void CogentEngine::mainLoop() {
             } else if (meshID == SPAWN_VOXEL_CAVE) {
                 // [FIX-75] Spawn 32^3 Marching Cubes 3D Voxel Cave & Overhang Terrain (Jolt Ready!)
                 generateVoxelCave(false);
+            } else if (meshID == SPAWN_PROCEDURAL_TREE) {
+                // [FIX-77] Spawn Organic 3D Procedural Tree (Space Colonization + Da Vinci Pipe Model)
+                glm::vec3 treePos = spPos;
+                treePos.z = terrainGenerator.GetStats().hasActiveTerrain
+                    ? terrainGenerator.SampleHeightAt(treePos.x, treePos.y)
+                    : 0.0f;
+                spawnObject(MESH_EMPTY, treePos);
+                auto& trObj = gameObjects.back();
+                trObj.name = "Procedural Tree " + std::to_string(trObj.id);
+                trObj.proceduralTree.enabled = true;
+                trObj.proceduralTree.seed    = static_cast<uint32_t>(7700 + trObj.id * 17);
+                rebuildProceduralTreeActor(trObj, false);
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = trObj.getPushConstant();
             } else {
                 spawnObject(meshID, spPos);
             }

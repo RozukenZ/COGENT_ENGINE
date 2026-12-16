@@ -72,6 +72,7 @@
 #include "../Geometry/WFCGenerator.hpp"
 #include "../Geometry/MarchingCubes.hpp"
 #include "../Geometry/ProceduralNoise.hpp"
+#include "../Geometry/TreeGenerator.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
@@ -355,6 +356,7 @@ private:
     uint64_t                                 voxelCaveActorUuid = 0;
     bool generateVoxelCave(bool silent = false);
     void clearVoxelCave();
+    bool rebuildProceduralTreeActor(GameObject& obj, bool silent = false); // [FIX-77] Live L-System / Space Col. Tree Mesh Builder
     Cogent::Physics::WindSystem            windSystem;
     Cogent::Physics::WaterSystem           waterSystem;
     Cogent::Animation::SkeletonSystem      skeletonSystem;

@@ -46,6 +46,7 @@
 #include "../Geometry/WFCGenerator.hpp"
 #include "../Geometry/MarchingCubes.hpp"
 #include "../Geometry/ProceduralNoise.hpp"
+#include "../Geometry/TreeGenerator.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -829,6 +830,36 @@ void RunUnitSuite() {
         detail = buf;
         return bridsonOk && thermalOk && noiseOk;
     });
+
+    // U24: Procedural Tree — Da Vinci Pipe Model (n=2.2), L-System Grammar & Space Colonization Dir (Fix-77)
+    RunTest("UNIT", "U24", "TreeGenerator_PipeModel_LSystem_SpaceCol", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // 1. Exact Da Vinci Pipe Model: r_p = (r1^2.2 + r2^2.2)^(1/2.2)
+        const float r1 = 0.20f, r2 = 0.15f, n = 2.2f;
+        const float rPipe = TreeGenerator::ComputePipeModelRadius({r1, r2}, n);
+        const float rExp  = static_cast<float>(std::pow(std::pow(double(r1), double(n)) + std::pow(double(r2), double(n)), 1.0 / double(n)));
+        const bool pipeOk = (std::abs(rPipe - rExp) < 1e-5f) && (rPipe > r1) && (rPipe > r2);
+
+        // 2. Deterministic L-System rewrite F -> F[+F]F[-F]F (balanced brackets + exact expansion)
+        const std::string ls1 = TreeGenerator::ExpandLSystem("F", 1, 7701u, false);
+        const std::string ls2 = TreeGenerator::ExpandLSystem("F", 2, 7701u, false);
+        int bal = 0;
+        for (char c : ls2) { if (c == '[') ++bal; else if (c == ']') --bal; }
+        const bool lsysOk = (ls1 == "F[+F]F[-F]F") && (ls2.size() > ls1.size() * 3u) && (bal == 0);
+
+        // 3. Space Colonization exact normalized pull direction d_new = normalize(sum (a - v)/||a - v||)
+        const glm::vec3 dPull = TreeGenerator::ComputeColonizationDirection(
+            {0.0f, 0.0f, 0.0f},
+            { {1.0f, 0.0f, 1.0f}, {-1.0f, 0.0f, 1.0f} }
+        );
+        const bool dirOk = (glm::length(dPull - glm::vec3(0.0f, 0.0f, 1.0f)) < 1e-5f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Pipe(r=%.4f==%.4f), LSystem(len2=%zu,bal=%d), SpaceColDir=(%.2f,%.2f,%.2f)",
+            rPipe, rExp, ls2.size(), bal, dPull.x, dPull.y, dPull.z);
+        detail = buf;
+        return pipeOk && lsysOk && dirOk;
+    });
 }
 
 // ============================================================================
@@ -1327,6 +1358,49 @@ void RunFeatureSuite() {
             maxH - minH, tRep.initialMaxSlope, tRep.finalMaxSlope, tRep.monotonicDrop ? 1 : 0, foliage.size(), fViol);
         detail = buf;
         return canyonOk && folOk;
+    });
+
+    // F15: Space Colonization (120 Attractors) + 3D L-System Procedural Trees & Watertight Mesh (Fix-77)
+    RunTest("FEATURE", "F15", "TreeGenerator_SpaceCol120_LSystem_Mesh", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // 1. Space Colonization with 120 attractors -> >30 branches, strictly monotonic taper, 0 NaN, 0 degenerate
+        TreeConfig scCfg{};
+        scCfg.algorithm      = TreeAlgorithm::SpaceColonization;
+        scCfg.species        = TreeSpeciesPreset::OakBroadleaf;
+        scCfg.attractorCount = 120;
+        scCfg.height         = 7.5f;
+        scCfg.crownRadius    = 3.0f;
+        scCfg.seed           = 7701u;
+        auto scOut = TreeGenerator::GenerateTree(scCfg);
+        const bool scOk = (scOut.stats.branchCount > 30) &&
+                          scOut.stats.monotonicTaper &&
+                          (scOut.stats.rootRadius > scOut.stats.minTipRadius) &&
+                          (scOut.stats.leafClusterCount > 0) &&
+                          (scOut.stats.triangleCount > 200u) &&
+                          (scOut.stats.nanCount == 0u) &&
+                          (scOut.stats.degenerateCount == 0u);
+
+        // 2. 3D Stochastic L-System tree (iterations = 3) -> >30 branches, strictly monotonic taper, 0 NaN/Deg
+        TreeConfig lsCfg{};
+        lsCfg.algorithm         = TreeAlgorithm::LSystem;
+        lsCfg.species           = TreeSpeciesPreset::SakuraBloom;
+        lsCfg.lsystemIterations = 3;
+        lsCfg.seed              = 7702u;
+        auto lsOut = TreeGenerator::GenerateTree(lsCfg);
+        const bool lsOk = (lsOut.stats.branchCount > 30) &&
+                          lsOut.stats.monotonicTaper &&
+                          (lsOut.stats.triangleCount > 200u) &&
+                          (lsOut.stats.nanCount == 0u) &&
+                          (lsOut.stats.degenerateCount == 0u);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "SpaceCol120(Br=%d>30,r=%.2f->%.3f,Mono=%d,Tris=%u), LSys(Br=%d,Tris=%u), Bad=%u",
+            scOut.stats.branchCount, scOut.stats.rootRadius, scOut.stats.minTipRadius,
+            scOut.stats.monotonicTaper ? 1 : 0, scOut.stats.triangleCount,
+            lsOut.stats.branchCount, lsOut.stats.triangleCount,
+            scOut.stats.nanCount + scOut.stats.degenerateCount + lsOut.stats.nanCount + lsOut.stats.degenerateCount);
+        detail = buf;
+        return scOk && lsOk;
     });
 }
 

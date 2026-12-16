@@ -227,6 +227,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
@@ -383,6 +385,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
@@ -523,6 +526,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SplineSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp

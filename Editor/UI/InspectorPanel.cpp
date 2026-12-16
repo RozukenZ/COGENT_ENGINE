@@ -2095,6 +2095,79 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 22. [FIX-77] PROCEDURAL TREE (L-SYSTEM & SPACE COLONIZATION) CARD ---
+        if (curObj.proceduralTree.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompProcTree", Icons::Globe, "Procedural Tree (L-System / Space Col.)", &curObj.proceduralTree.enabled, nullptr, true)) {
+                auto& tr = curObj.proceduralTree;
+                bool changed = false;
+                if (Cogent::UI::BeginPropertyTable("##ProcTreeTbl")) {
+                    const char* algos[] = { "Space Colonization (Runions 2007)", "3D L-System (Lindenmayer 1968)" };
+                    Cogent::UI::PropertyRow("Algorithm");
+                    if (ImGui::Combo("##TreeAlgo", &tr.algorithm, algos, IM_ARRAYSIZE(algos))) changed = true;
+
+                    const char* species[] = { "Oak Broadleaf", "Alpine Pine", "Autumn Maple", "Sakura Bloom" };
+                    Cogent::UI::PropertyRow("Species");
+                    if (ImGui::Combo("##TreeSp", &tr.species, species, IM_ARRAYSIZE(species))) changed = true;
+
+                    Cogent::UI::PropertyRow("Seed");
+                    {
+                        float rw = ImGui::GetContentRegionAvail().x;
+                        ImGui::SetNextItemWidth(std::max(50.0f, rw - 54.0f));
+                        int sInt = static_cast<int>(tr.seed);
+                        if (ImGui::InputInt("##TreeSeed", &sInt, 0, 0)) {
+                            tr.seed = static_cast<uint32_t>(std::max(1, sInt));
+                            changed = true;
+                        }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (Cogent::UI::SecondaryButton("Rnd##Tr", ImVec2(48.0f, 22.0f))) {
+                            tr.seed = static_cast<uint32_t>(100 + (std::rand() % 99000));
+                            changed = true;
+                        }
+                    }
+
+                    Cogent::UI::PropertyRow("Height");
+                    if (Cogent::UI::GoldSliderFloat("TreeH", &tr.height, 3.0f, 18.0f, "%.1f m")) changed = true;
+
+                    Cogent::UI::PropertyRow("Crown Radius");
+                    if (Cogent::UI::GoldSliderFloat("TreeCR", &tr.crownRadius, 1.2f, 7.0f, "%.1f m")) changed = true;
+
+                    if (tr.algorithm == 0) {
+                        Cogent::UI::PropertyRow("Attractors");
+                        if (Cogent::UI::GoldSliderInt("TreeAttr", &tr.attractorCount, 40, 300, "%d pts")) changed = true;
+                    } else {
+                        Cogent::UI::PropertyRow("Iterations");
+                        if (Cogent::UI::GoldSliderInt("TreeIter", &tr.lsystemIterations, 2, 4, "%d")) changed = true;
+                        Cogent::UI::PropertyRow("Branch Angle");
+                        if (Cogent::UI::GoldSliderFloat("TreeAng", &tr.branchAngleDeg, 14.0f, 48.0f, "%.1f deg")) changed = true;
+                    }
+
+                    Cogent::UI::PropertyRow("Pipe Exp (n)");
+                    if (Cogent::UI::GoldSliderFloat("TreePipe", &tr.pipeExponent, 1.8f, 2.8f, "%.2f")) changed = true;
+
+                    Cogent::UI::PropertyRow("Leaf Canopy");
+                    if (Cogent::UI::ToggleSwitch("##TreeLv", &tr.includeLeaves)) changed = true;
+
+                    Cogent::UI::EndPropertyTable();
+                }
+
+                if (changed) {
+                    tr.dirty = true;
+                    sceneDirty = true;
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                if (Cogent::UI::OutlineButton("Regenerate Tree Mesh", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    tr.dirty = true;
+                    sceneDirty = true;
+                }
+                if (tr.lastBranchCount > 0) {
+                    ImGui::TextColored(C::TextMuted, "Branches: %d | Leaf Clusters: %d (Da Vinci Pipe Taper)",
+                        tr.lastBranchCount, tr.lastLeafClusters);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2327,6 +2400,11 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("2D Sprite & Flipbook Renderer")) {
                     curObj.sprite2D.enabled = true;
                     curObj.castShadows = false;
+                }
+                if (compItem("Procedural Tree (L-System / Space Col.)")) {
+                    curObj.proceduralTree.enabled = true;
+                    curObj.proceduralTree.dirty   = true;
+                    curObj.color                  = glm::vec4(1.0f);
                 }
 
                 drawCat(Icons::Audio, "Audio");

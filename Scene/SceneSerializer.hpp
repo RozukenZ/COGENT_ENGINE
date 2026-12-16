@@ -335,6 +335,13 @@ public:
                     << (s.billboard ? 1 : 0) << " " << s.sortingLayer << " " << s.alphaCutoff << " "
                     << (s.flipX ? 1 : 0) << " " << (s.flipY ? 1 : 0) << "\n";
             }
+            if (obj.proceduralTree.enabled) {
+                const auto& t = obj.proceduralTree;
+                out << "PROC_TREE " << t.algorithm << " " << t.species << " " << t.seed << " "
+                    << t.height << " " << t.crownRadius << " " << t.attractorCount << " "
+                    << t.lsystemIterations << " " << t.branchAngleDeg << " " << t.pipeExponent << " "
+                    << (t.includeLeaves ? 1 : 0) << "\n";
+            }
         }
     }
 
@@ -712,6 +719,14 @@ public:
                 s.billboard = (bb != 0);
                 s.flipX     = (fx != 0);
                 s.flipY     = (fy != 0);
+            } else if (tag == "PROC_TREE" && hasCurrent) {
+                int lv = 1;
+                auto& t = current.proceduralTree;
+                ss >> t.algorithm >> t.species >> t.seed >> t.height >> t.crownRadius
+                   >> t.attractorCount >> t.lsystemIterations >> t.branchAngleDeg >> t.pipeExponent >> lv;
+                t.enabled       = true;
+                t.includeLeaves = (lv != 0);
+                t.dirty         = true;
             }
         }
         if (hasCurrent) loaded.push_back(current);

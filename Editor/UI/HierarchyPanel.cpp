@@ -115,6 +115,7 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("Instanced Foliage Patch (24x)"))  { PushUndoState(objects); onSpawn(SPAWN_FOLIAGE_PATCH);    sceneDirty = true; }
                 if (ImGui::MenuItem("WFC Modular Dungeon (16x16)"))    { PushUndoState(objects); onSpawn(SPAWN_WFC_DUNGEON);      sceneDirty = true; }
                 if (ImGui::MenuItem("Voxel Cave (Marching Cubes)"))    { PushUndoState(objects); onSpawn(SPAWN_VOXEL_CAVE);       sceneDirty = true; }
+                if (ImGui::MenuItem("Procedural Tree"))                { PushUndoState(objects); onSpawn(SPAWN_PROCEDURAL_TREE);  sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {

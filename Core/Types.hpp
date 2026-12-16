@@ -351,7 +351,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_AUDIO_REVERB_ZONE = -121,
     SPAWN_SPRITE_2D         = -122,
     SPAWN_WFC_DUNGEON       = -123,
-    SPAWN_VOXEL_CAVE        = -124
+    SPAWN_VOXEL_CAVE        = -124,
+    SPAWN_PROCEDURAL_TREE   = -125
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -529,6 +530,25 @@ struct SpriteRendererComponent {
             }
         }
     }
+};
+
+// [FIX-77] L-Systems & Space Colonization Procedural Tree Component (Live Inspector Regeneration!)
+struct ProceduralTreeComponent {
+    bool     enabled           = false;
+    int      algorithm         = 0;     // 0=SpaceColonization (Runions 2007), 1=LSystem (Lindenmayer 1968)
+    int      species           = 0;     // 0=Oak, 1=AlpinePine, 2=AutumnMaple, 3=SakuraBloom
+    uint32_t seed              = 7701u;
+    float    height            = 7.5f;  // Tree height in meters (+Z)
+    float    crownRadius       = 3.0f;  // Crown envelope radius (m)
+    int      attractorCount    = 120;   // Space Colonization attraction points (40..300)
+    int      lsystemIterations = 3;     // L-System rewrite depth (2..4)
+    float    branchAngleDeg    = 26.0f; // 3D turtle branching angle (deg)
+    float    pipeExponent      = 2.2f;  // Da Vinci Pipe Model exponent n (~2.2)
+    bool     includeLeaves     = true;
+    int      lastBranchCount   = 0;
+    int      lastLeafClusters  = 0;
+    int      dedicatedMeshSlot = -1;    // Recycled per-actor GPU Model slot (0 VRAM leak on live edits!)
+    bool     dirty             = false; // True triggers live GPU mesh rebuild next frame
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1297,6 +1317,8 @@ struct GameObject {
 
     // [FIX-64] 2D Sprite & Flipbook Renderer Component
     SpriteRendererComponent              sprite2D{};
+    // [FIX-77] L-Systems & Space Colonization Procedural Tree Component
+    ProceduralTreeComponent              proceduralTree{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
