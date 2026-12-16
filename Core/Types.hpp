@@ -355,7 +355,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_PROCEDURAL_TREE   = -125,
     SPAWN_TILEMAP_2D        = -126,
     SPAWN_LIGHT_2D          = -127,
-    SPAWN_SHADOW_CASTER_2D  = -128
+    SPAWN_SHADOW_CASTER_2D  = -128,
+    SPAWN_CAMERA_2D         = -129
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -628,6 +629,27 @@ struct Light2DComponent {
 struct ShadowCaster2DComponent {
     bool      enabled     = false;
     glm::vec2 halfExtents = glm::vec2(1.2f, 0.25f);
+};
+
+// [FIX-81] 2D Pixel-Perfect Camera, Room Confining & Hitstop Component
+struct Camera2DComponent {
+    bool      enabled          = false;
+    bool      pixelPerfectSnap = true;
+    float     pixelsPerUnit    = 16.0f; // PPU grid (8..64 px/m)
+    float     orthoSize        = 8.0f;  // Half-height in world units
+    bool      confineToRoom    = false;
+    glm::vec2 roomMin          = glm::vec2(-20.0f, -12.0f);
+    glm::vec2 roomMax          = glm::vec2( 20.0f,  12.0f);
+    float     followSmooth     = 0.12f;
+    int       followTargetId   = -1;
+};
+
+// [FIX-81] 2D Multi-Layer Parallax Scrolling Component
+struct ParallaxLayer2DComponent {
+    bool      enabled        = false;
+    float     parallaxFactor = 0.25f; // 0.0 = Distant Sky (fixed on screen), 1.0 = Foreground (1:1 world)
+    glm::vec2 baseOrigin     = glm::vec2(0.0f);
+    bool      originCaptured = false;
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1406,6 +1428,9 @@ struct GameObject {
     // [FIX-80] 2D Dynamic Lighting, Visibility Polygon Shadows & Fog of War
     Light2DComponent                     light2D{};
     ShadowCaster2DComponent              shadowCaster2D{};
+    // [FIX-81] 2D Pixel-Perfect Camera, Multi-Layer Parallax & Hitstop
+    Camera2DComponent                    camera2D{};
+    ParallaxLayer2DComponent             parallax2D{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

@@ -406,6 +406,18 @@ public:
                 const auto& sc = obj.shadowCaster2D;
                 out << "CASTER_2D " << sc.halfExtents.x << " " << sc.halfExtents.y << "\n";
             }
+            if (obj.camera2D.enabled) {
+                const auto& c2 = obj.camera2D;
+                out << "CAM_2D " << (c2.pixelPerfectSnap ? 1 : 0) << " " << c2.pixelsPerUnit << " "
+                    << c2.orthoSize << " " << (c2.confineToRoom ? 1 : 0) << " "
+                    << c2.roomMin.x << " " << c2.roomMin.y << " "
+                    << c2.roomMax.x << " " << c2.roomMax.y << " "
+                    << c2.followSmooth << " " << c2.followTargetId << "\n";
+            }
+            if (obj.parallax2D.enabled) {
+                const auto& pl = obj.parallax2D;
+                out << "PARALLAX_2D " << pl.parallaxFactor << "\n";
+            }
         }
     }
 
@@ -831,6 +843,20 @@ public:
                 auto& sc = current.shadowCaster2D;
                 ss >> sc.halfExtents.x >> sc.halfExtents.y;
                 sc.enabled = true;
+            } else if (tag == "CAM_2D" && hasCurrent) {
+                int snap = 1, conf = 0;
+                auto& c2 = current.camera2D;
+                ss >> snap >> c2.pixelsPerUnit >> c2.orthoSize >> conf
+                   >> c2.roomMin.x >> c2.roomMin.y >> c2.roomMax.x >> c2.roomMax.y
+                   >> c2.followSmooth >> c2.followTargetId;
+                c2.enabled          = true;
+                c2.pixelPerfectSnap = (snap != 0);
+                c2.confineToRoom    = (conf != 0);
+            } else if (tag == "PARALLAX_2D" && hasCurrent) {
+                auto& pl = current.parallax2D;
+                ss >> pl.parallaxFactor;
+                pl.enabled        = true;
+                pl.originCaptured = false;
             }
         }
         if (hasCurrent) loaded.push_back(current);

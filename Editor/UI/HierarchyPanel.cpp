@@ -123,7 +123,8 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {
-                if (ImGui::MenuItem("Virtual Camera (Cinemachine)")) { PushUndoState(objects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
+                if (ImGui::MenuItem("Virtual Camera (Cinemachine)"))    { PushUndoState(objects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
+                if (ImGui::MenuItem("2D Pixel-Perfect Camera (Fix-81)")) { PushUndoState(objects); onSpawn(SPAWN_CAMERA_2D);      sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {

@@ -573,6 +573,16 @@ void CogentEngine::initResources() {
             editorUI.settings.enableLight2D = e.boolVal;
             Cogent::Renderer::Lighting2DPass::GlobalEnabled() = e.boolVal;
         });
+    // [FIX-81] Combat Hitstop / Freeze Frame Command (game.hitstop <seconds>, default 0.06s)
+    cvarSystem.registerCommand("game.hitstop", "Trigger combat Hitstop freeze frame (seconds, default 0.06)",
+        [this](const std::vector<std::string>& args) {
+            float sec = 0.06f;
+            if (!args.empty()) {
+                try { sec = std::clamp(std::stof(args[0]), 0.0f, 2.0f); } catch (...) { sec = 0.06f; }
+            }
+            hitstopController.triggerHitstop(sec);
+            return "Hitstop triggered for " + std::to_string(static_cast<int>(sec * 1000.0f + 0.5f)) + " ms";
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3012,6 +3022,54 @@ void CogentEngine::initResources() {
                 frontLit, behindShad, gapLit, poly.vertices.size(), poly.computeTimeMs,
                 fowOk ? 1 : 0, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f80Buf));
+        }
+
+        // [FIX-81] 2D Pixel-Perfect Camera, Multi-Layer Parallax, Room Confining & Hitstop Verification:
+        //   - Pixel-Perfect Snap: (1.2345, 2.7891) at PPU=16 -> exact multiple of 1/16 (err = 0.000 px)
+        //   - Parallax f=0.25: 10m camera move -> 2.5m apparent screen motion (7.5m world shift)
+        //   - Room Confining clamps camera cleanly to [roomMin + halfView, roomMax - halfView]
+        //   - Hitstop 60ms freezes 3x20ms frames (dt=0.0), then recovers full 16ms + CVar game.hitstop ok
+        {
+            using namespace Cogent::Core;
+            const glm::vec2 rawPos(1.2345f, 2.7891f);
+            const glm::vec2 snapped = Camera2DController::SnapPixelPerfect(rawPos, 16.0f);
+            const float subPxErr    = Camera2DController::ComputeSubPixelErrorPx(snapped, 16.0f);
+            const bool snapOk       = (subPxErr < 1e-4f) &&
+                                      (std::abs(snapped.x - 1.25f) < 1e-4f) &&
+                                      (std::abs(snapped.y - 2.8125f) < 1e-4f);
+
+            const glm::vec2 camDelta(10.0f, 0.0f);
+            const glm::vec2 parShift    = Camera2DController::ComputeParallaxWorldOffset(camDelta, 0.25f);
+            const glm::vec2 parApparent = Camera2DController::ComputeParallaxApparentMotion(camDelta, 0.25f);
+            const bool parOk = (std::abs(parShift.x - 7.5f) < 1e-4f) && (std::abs(parApparent.x - 2.5f) < 1e-4f);
+
+            const glm::vec2 confined = Camera2DController::ConfineToRoomBounds(
+                {25.0f, -15.0f}, {4.0f, 3.0f}, {-10.0f, -6.0f}, {10.0f, 6.0f});
+            const bool roomOk = (std::abs(confined.x - 6.0f) < 1e-4f) && (std::abs(confined.y - (-3.0f)) < 1e-4f);
+
+            HitstopController hs;
+            hs.triggerHitstop(0.06f);
+            const float d0 = hs.update(0.02f);
+            const float d1 = hs.update(0.02f);
+            const float d2 = hs.update(0.02f);
+            const float d3 = hs.update(0.016f);
+            const bool hsOk = (d0 == 0.0f) && (d1 == 0.0f) && (d2 == 0.0f) &&
+                              (!hs.isFrozen()) && (std::abs(d3 - 0.016f) < 1e-4f);
+
+            const bool cvarOk = cvarSystem.executeCommand("game.hitstop 0.06").ok && hitstopController.isFrozen();
+            hitstopController.reset();
+
+            const bool f81Pass = snapOk && parOk && roomOk && hsOk && cvarOk;
+            char f81Buf[384];
+            snprintf(f81Buf, sizeof(f81Buf),
+                "[TEST-UI] FIX-81 CAM2D-PARALLAX %s: Snap16=(%.4f,%.4f,err=%.4fpx) | Parallax0.25=(Apparent=%.2fm,Shift=%.2fm) | Room=(%.1f,%.1f) | Hitstop60ms=(Frozen3=%d,Rec=%.3fs) | CVar=%d",
+                f81Pass ? "PASS" : "FAIL",
+                snapped.x, snapped.y, subPxErr,
+                parApparent.x, parShift.x,
+                confined.x, confined.y,
+                (d0 == 0.0f && d1 == 0.0f && d2 == 0.0f) ? 1 : 0, d3,
+                cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f81Buf));
         }
     }
 }
@@ -7195,6 +7253,10 @@ void CogentEngine::mainLoop() {
                 cameraBrain.addShakeTrauma(editorUI.pendingCameraShakeTrauma);
                 editorUI.pendingCameraShakeTrauma = 0.0f;
             }
+            if (editorUI.pendingHitstopSec > 0.0001f) {
+                hitstopController.triggerHitstop(editorUI.pendingHitstopSec);
+                editorUI.pendingHitstopSec = 0.0f;
+            }
             // [FIX-61] Process Inspector Deferred Actions: Auto QEM LODs, Spline Extrusion & Instanced Foliage Paint
             if (editorUI.pendingGenerateLodActorIdx >= 0 &&
                 editorUI.pendingGenerateLodActorIdx < static_cast<int>(gameObjects.size())) {
@@ -7301,8 +7363,37 @@ void CogentEngine::mainLoop() {
                 }
             }
 
-            // [FIX-64] Advance 2D Sprite Flipbooks smoothly (honoring live time.scale CVar!)
-            const float scaledDt = deltaTime * std::clamp(editorUI.settings.timeScale, 0.0f, 4.0f);
+            // [FIX-81] Sync active 2D Pixel-Perfect Camera, Room Confining, Multi-Layer Parallax & Hitstop Freeze Frame
+            frameGameplayDt = hitstopController.update(deltaTime);
+            {
+                bool foundCam2D = false;
+                for (const auto& obj : gameObjects) {
+                    if (!obj.visible || !obj.camera2D.enabled) continue;
+                    foundCam2D = true;
+                    mainCamera.pixelPerfectSnap = obj.camera2D.pixelPerfectSnap;
+                    mainCamera.pixelsPerUnit    = obj.camera2D.pixelsPerUnit;
+                    if (editorUI.isPlaying && obj.camera2D.confineToRoom) {
+                        const float aspect = (renderingViewportSize.y > 1.0f)
+                            ? (renderingViewportSize.x / renderingViewportSize.y) : (16.0f / 9.0f);
+                        const glm::vec2 halfView(obj.camera2D.orthoSize * aspect, obj.camera2D.orthoSize);
+                        const glm::vec2 clamped = Cogent::Core::Camera2DController::ConfineToRoomBounds(
+                            glm::vec2(mainCamera.position.x, mainCamera.position.z),
+                            halfView, obj.camera2D.roomMin, obj.camera2D.roomMax);
+                        mainCamera.position.x = clamped.x;
+                        mainCamera.position.z = clamped.y;
+                    }
+                    break;
+                }
+                if (!foundCam2D) {
+                    mainCamera.pixelPerfectSnap = false;
+                }
+                Cogent::Core::Camera2DController::ApplyParallaxLayers(
+                    gameObjects, glm::vec2(mainCamera.position.x, mainCamera.position.z), parallaxAnchor2D);
+            }
+
+            // [FIX-64] Advance 2D Sprite Flipbooks smoothly (honoring live time.scale CVar & Fix-81 Hitstop!)
+            // [OLD CODE] const float scaledDt = deltaTime * std::clamp(editorUI.settings.timeScale, 0.0f, 4.0f);
+            const float scaledDt = frameGameplayDt * std::clamp(editorUI.settings.timeScale, 0.0f, 4.0f);
             for (auto& obj : gameObjects) {
                 if (obj.visible && obj.sprite2D.enabled) {
                     obj.sprite2D.advanceFlipbook(scaledDt);
@@ -8274,19 +8365,21 @@ void CogentEngine::mainLoop() {
                 gameObjects[3].localModel = gameObjects[3].model;
             }
 
-            // [FIX-79] Step 2D Physics Engine & 2D Platformer Character Controller (0 ms if no RigidBody2D/Character2D!)
-            {
+            // [FIX-79 / FIX-81] Step 2D Physics Engine & 2D Platformer Character Controller (paused cleanly during Hitstop!)
+            if (frameGameplayDt > 0.0f) {
                 Cogent::Physics::Character2DInput c2dIn{};
                 c2dIn.moveX       = inputActions.getAxis("MoveX");
                 c2dIn.jumpPressed = inputActions.consumeBuffered("Jump");
                 c2dIn.jumpHeld    = inputActions.isDown("Jump");
                 c2dIn.dropThrough = inputActions.isDown("Crouch");
-                physics2DWorld.stepScene(gameObjects, deltaTime, c2dIn);
+                // [OLD CODE] physics2DWorld.stepScene(gameObjects, deltaTime, c2dIn);
+                physics2DWorld.stepScene(gameObjects, frameGameplayDt, c2dIn);
             }
 
             std::vector<Cogent::Physics::CollisionEvent> frameCols;
-            if (cfg.enablePhysicsInPlay && physicsWorld && physicsWorld->isSimulating()) {
-                physicsWorld->step(deltaTime, gameObjects, cfg);
+            if (frameGameplayDt > 0.0f && cfg.enablePhysicsInPlay && physicsWorld && physicsWorld->isSimulating()) {
+                // [OLD CODE] physicsWorld->step(deltaTime, gameObjects, cfg);
+                physicsWorld->step(frameGameplayDt, gameObjects, cfg);
                 frameCols = physicsWorld->consumeCollisionEvents();
                 editorUI.lastPhysicsBodyCount    = physicsWorld->getActiveBodyCount();
                 editorUI.lastPhysicsDynamicCount = physicsWorld->getDynamicBodyCount();
@@ -8789,6 +8882,25 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = scObj.getPushConstant();
                 editorUI.NotifyToast("2D Shadow Wall Spawned", scObj.name + " (Casts real-time 2D Visibility Shadows)", 0);
+            } else if (meshID == SPAWN_CAMERA_2D) {
+                // [FIX-81] Spawn 2D Pixel-Perfect Camera (Sub-Pixel Snap, Room Confining & Hitstop)
+                glm::vec3 camPos = spPos;
+                camPos.z = 2.0f;
+                spawnObject(MESH_EMPTY, camPos);
+                auto& cObj = gameObjects.back();
+                cObj.name                      = "2D Pixel-Perfect Camera " + std::to_string(cObj.id);
+                cObj.camera2D.enabled          = true;
+                cObj.camera2D.pixelPerfectSnap = true;
+                cObj.camera2D.pixelsPerUnit    = 16.0f;
+                cObj.camera2D.orthoSize        = 8.0f;
+                cObj.camera2D.confineToRoom    = false;
+                cObj.physics.enabled           = false;
+                cObj.castShadows               = false;
+                parallaxAnchor2D = glm::vec2(mainCamera.position.x, mainCamera.position.z);
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = cObj.getPushConstant();
+                editorUI.NotifyToast("2D Pixel-Perfect Camera Spawned", cObj.name + " (PPU=16 Snap + Parallax + Hitstop)", 0);
             } else if (meshID == SPAWN_WFC_DUNGEON) {
                 // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
                 generateWFCDungeon(false);

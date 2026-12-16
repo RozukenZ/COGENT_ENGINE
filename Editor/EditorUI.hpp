@@ -223,6 +223,7 @@ public:
     Cogent::Editor::UI::AnimStateMachineScene& GetAnimStateMachineScene() { return animStateMachineScene; }
     Cogent::Editor::UI::AnimBehaviorSyncScene& GetAnimBehaviorSyncScene() { return animBehaviorSyncScene; }
     float                                      pendingCameraShakeTrauma   = 0.0f; // [FIX-59] Inspector shake impulse trigger
+    float                                      pendingHitstopSec          = 0.0f; // [FIX-81] Inspector 60ms Hitstop test trigger
     int                                        pendingGenerateLodActorIdx = -1;   // [FIX-61] Inspector QEM Auto LOD generator trigger
     int                                        pendingRebuildSplineActorIdx = -1; // [FIX-61] Inspector Spline Mesh rebuild trigger
     bool                                       pendingPaintFoliagePatch   = false;// [FIX-61] Inspector Instanced Foliage cluster scatter trigger

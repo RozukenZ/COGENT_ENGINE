@@ -35,6 +35,7 @@
 #include "../Renderer/ANSR/ANSRPass.hpp"
 #include "../Resources/Texture.hpp"
 #include "../Core/Camera.hpp"
+#include "../Core/Camera2DController.hpp"
 #include "../Editor/EditorUI.hpp"
 #include "../Geometry/PrimitiveMesh.hpp"
 #include "../Core/Logger.hpp"
@@ -438,6 +439,9 @@ private:
     // Time
     float deltaTime = 0.0f;
     float lastFrame = 0.0f;
+    float frameGameplayDt = 0.0f; // [FIX-81] Hitstop-modulated gameplay dt (0.0 during freeze frame)
+    Cogent::Core::HitstopController hitstopController;
+    glm::vec2 parallaxAnchor2D = glm::vec2(0.0f);
     
     // Viewport & Display Mode State
     glm::vec2 renderingViewportSize = {1920, 1080};

@@ -687,7 +687,8 @@ void EditorUI::RenderViewportPanel(
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {
-                if (ImGui::MenuItem("Virtual Camera (Cinemachine)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
+                if (ImGui::MenuItem("Virtual Camera (Cinemachine)"))    { PushUndoState(gameObjects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
+                if (ImGui::MenuItem("2D Pixel-Perfect Camera (Fix-81)")) { PushUndoState(gameObjects); onSpawn(SPAWN_CAMERA_2D);      sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Effects")) {

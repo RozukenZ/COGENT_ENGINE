@@ -30,6 +30,7 @@
 
 #include "../Core/Types.hpp"
 #include "../Core/Camera.hpp"
+#include "../Core/Camera2DController.hpp"
 #include "../Core/HashedString.hpp"
 #include "../Core/VirtualFileSystem.hpp"
 #include "../Core/CPakArchive.hpp"
@@ -973,6 +974,50 @@ void RunUnitSuite() {
         detail = buf;
         return segOk && attenOk && pipOk;
     });
+
+    // U28: 2D Pixel-Perfect Camera Snapping, Parallax Math & Room Confining (Fix-81)
+    RunTest("UNIT", "U28", "Camera2D_PixelSnap_Parallax_Confine", [](std::string& detail) {
+        using namespace Cogent::Core;
+        // 1. Exact Pixel-Perfect Snapping at PPU = 16: round((1.2345, 2.7891)*16)/16 = (20/16, 45/16) = (1.25, 2.8125)
+        const glm::vec2 snapped = Camera2DController::SnapPixelPerfect({1.2345f, 2.7891f}, 16.0f);
+        const float errPx       = Camera2DController::ComputeSubPixelErrorPx(snapped, 16.0f);
+        const bool snapOk       = (errPx < 1e-5f) &&
+                                  (std::abs(snapped.x - 1.25f) < 1e-5f) &&
+                                  (std::abs(snapped.y - 2.8125f) < 1e-5f);
+
+        // 2. Verify Camera::getViewMatrix() honors pixelPerfectSnap = true without sub-pixel jitter
+        Camera cam(glm::vec3(1.2345f, -5.0f, 2.7891f));
+        cam.pixelPerfectSnap = true;
+        cam.pixelsPerUnit    = 16.0f;
+        Camera refCam(glm::vec3(1.25f, -5.0f, 2.8125f));
+        const glm::mat4 vSnap = cam.getViewMatrix();
+        const glm::mat4 vRef  = refCam.getViewMatrix();
+        float maxDiff = 0.0f;
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+                maxDiff = std::max(maxDiff, std::abs(vSnap[c][r] - vRef[c][r]));
+        const bool viewOk = (maxDiff < 1e-4f);
+
+        // 3. Multi-Layer Parallax factors: f=0 (sky stationary), f=0.25 (quarter speed), f=1.0 (1:1 world)
+        const glm::vec2 delta(10.0f, 4.0f);
+        const glm::vec2 skyApp = Camera2DController::ComputeParallaxApparentMotion(delta, 0.0f);
+        const glm::vec2 midApp = Camera2DController::ComputeParallaxApparentMotion(delta, 0.25f);
+        const glm::vec2 fgApp  = Camera2DController::ComputeParallaxApparentMotion(delta, 1.0f);
+        const bool parOk = (glm::length(skyApp) < 1e-5f) &&
+                           (std::abs(midApp.x - 2.5f) < 1e-5f && std::abs(midApp.y - 1.0f) < 1e-5f) &&
+                           (std::abs(fgApp.x - 10.0f) < 1e-5f && std::abs(fgApp.y - 4.0f) < 1e-5f);
+
+        // 4. Camera Room Confining: clamp camera inside [roomMin+half, roomMax-half]
+        const glm::vec2 conf = Camera2DController::ConfineToRoomBounds(
+            {30.0f, -20.0f}, {4.0f, 3.0f}, {-10.0f, -6.0f}, {10.0f, 6.0f});
+        const bool confOk = (std::abs(conf.x - 6.0f) < 1e-5f) && (std::abs(conf.y - (-3.0f)) < 1e-5f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Snap16=(%.4f,%.4f,err=%.4fpx,View=%d), Par0.25=(%.2f,%.2f), Room=(%.1f,%.1f)",
+            snapped.x, snapped.y, errPx, viewOk ? 1 : 0, midApp.x, midApp.y, conf.x, conf.y);
+        detail = buf;
+        return snapOk && viewOk && parOk && confOk;
+    });
 }
 
 // ============================================================================
@@ -1668,6 +1713,48 @@ void RunFeatureSuite() {
             frontN, behindN, diagGap, poly.vertices.size(), poly.computeTimeMs, fowVisOk ? 1 : 0, fowMemOk ? 1 : 0);
         detail = buf;
         return shadowOk && fastOk && fowVisOk && fowMemOk;
+    });
+
+    // F19: 2D Multi-Layer Parallax Scene Sync + Combat Hitstop 60ms Freeze & Seamless Recovery (Fix-81)
+    RunTest("FEATURE", "F19", "Camera2D_Hitstop60ms_SceneParallax", [](std::string& detail) {
+        using namespace Cogent::Core;
+        // 1. Multi-Layer Parallax Scene Actor test (Sky f=0.0, Mountains f=0.25, Foreground f=1.0)
+        std::vector<GameObject> actors(3);
+        actors[0].name = "SkyLayer";  actors[0].parallax2D.enabled = true; actors[0].parallax2D.parallaxFactor = 0.0f;
+        actors[1].name = "MtnLayer";  actors[1].parallax2D.enabled = true; actors[1].parallax2D.parallaxFactor = 0.25f;
+        actors[2].name = "FgLayer";   actors[2].parallax2D.enabled = true; actors[2].parallax2D.parallaxFactor = 1.0f;
+        for (auto& a : actors) { a.visible = true; a.model = glm::mat4(1.0f); a.localModel = glm::mat4(1.0f); }
+
+        Camera2DController::ApplyParallaxLayers(actors, {0.0f, 0.0f},  {0.0f, 0.0f}); // Capture origins at (0,0)
+        Camera2DController::ApplyParallaxLayers(actors, {10.0f, 0.0f}, {0.0f, 0.0f}); // Camera moves +10m X!
+
+        const float skyX = actors[0].model[3].x; // 10.0m world shift -> 0.0m apparent motion on screen
+        const float mtnX = actors[1].model[3].x; // 7.5m world shift  -> 2.5m apparent motion on screen
+        const float fgX  = actors[2].model[3].x; // 0.0m world shift  -> 10.0m apparent motion on screen
+        const bool parSceneOk = (std::abs(skyX - 10.0f) < 1e-4f) &&
+                                (std::abs(mtnX -  7.5f) < 1e-4f) &&
+                                (std::abs(fgX  -  0.0f) < 1e-4f);
+
+        // 2. Combat Hitstop 60 ms freeze frame -> freezes gameplay dt=0.0 for exact 60ms, then resumes cleanly!
+        HitstopController hs;
+        hs.triggerHitstop(0.06f);
+        float simTime = 0.0f;
+        int frozenFrames = 0;
+        for (int f = 0; f < 3; ++f) {
+            const float dt = hs.update(0.02f); // 3 x 20ms = 60ms frozen
+            if (dt == 0.0f) ++frozenFrames;
+            simTime += dt;
+        }
+        const bool frozenOk = (frozenFrames == 3) && (simTime == 0.0f) && !hs.isFrozen();
+        const float recDt   = hs.update(0.016f);
+        simTime += recDt;
+        const bool recoverOk = (std::abs(recDt - 0.016f) < 1e-5f) && (std::abs(simTime - 0.016f) < 1e-5f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "ParallaxScene(Sky=%.1f,Mtn=%.1f,FG=%.1f), Hitstop60ms(Frozen=%d/3,TotalFrz=%.0fms,Rec=%.3fs)",
+            skyX, mtnX, fgX, frozenFrames, hs.totalFreezeCountSec * 1000.0f, recDt);
+        detail = buf;
+        return parSceneOk && frozenOk && recoverOk;
     });
 }
 

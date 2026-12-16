@@ -28,6 +28,9 @@ public:
     // 2D Options
     bool isOrthographic;
     float orthographicSize;
+    // [FIX-81] 2D Pixel-Perfect Sub-Pixel Snapping (p_snap = round(p * PPU) / PPU)
+    bool pixelPerfectSnap = false;
+    float pixelsPerUnit   = 16.0f;
 
     // [OLD BUG] Started at (0,5,5) looking -Y (so +X pointed LEFT!) with sluggish movementSpeed=2.5f:
     // Camera(glm::vec3 startPosition = glm::vec3(0.0f, 5.0f, 5.0f)) {
@@ -54,7 +57,15 @@ public:
     }
 
     glm::mat4 getViewMatrix() {
+        /* [OLD CODE - Raw unsnapped camera position caused sub-pixel shimmer on 2D pixel-art sprites]
         return glm::lookAt(position, position + front, up);
+        */
+        glm::vec3 eye = position;
+        if (pixelPerfectSnap && pixelsPerUnit > 0.5f) {
+            eye.x = std::round(eye.x * pixelsPerUnit) / pixelsPerUnit;
+            eye.z = std::round(eye.z * pixelsPerUnit) / pixelsPerUnit;
+        }
+        return glm::lookAt(eye, eye + front, up);
     }
 
     glm::mat4 getProjectionMatrix(float aspectRatio = 1.777f) {

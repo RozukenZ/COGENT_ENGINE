@@ -2421,6 +2421,53 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 28. [FIX-81] 2D PIXEL-PERFECT CAMERA, ROOM CONFINER & HITSTOP CARD ---
+        if (curObj.camera2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompCam2D", Icons::Light, "2D Pixel-Perfect Camera (Fix-81)", &curObj.camera2D.enabled, nullptr, true)) {
+                auto& c2 = curObj.camera2D;
+                if (Cogent::UI::BeginPropertyTable("##Cam2DTbl")) {
+                    Cogent::UI::PropertyRow("Pixel-Perfect Snap");
+                    if (Cogent::UI::ToggleSwitch("##C2DSnap", &c2.pixelPerfectSnap)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Pixels Per Unit");
+                    if (Cogent::UI::GoldSliderFloat("##C2DPPU", &c2.pixelsPerUnit, 8.0f, 64.0f, "%.0f PPU")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Ortho Size");
+                    if (Cogent::UI::GoldSliderFloat("##C2DOrtho", &c2.orthoSize, 2.0f, 32.0f, "%.1f u")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Confine to Room");
+                    if (Cogent::UI::ToggleSwitch("##C2DConf", &c2.confineToRoom)) sceneDirty = true;
+                    if (c2.confineToRoom) {
+                        Cogent::UI::PropertyRow("Room Min");
+                        if (ImGui::DragFloat2("##C2DRMin", glm::value_ptr(c2.roomMin), 0.5f, -500.0f, 500.0f, "%.1f")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Room Max");
+                        if (ImGui::DragFloat2("##C2DRMax", glm::value_ptr(c2.roomMax), 0.5f, -500.0f, 500.0f, "%.1f")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                if (Cogent::UI::OutlineButton("Test Hitstop (60ms)", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    pendingHitstopSec = 0.06f;
+                    PushToast("Hitstop Triggered", "60 ms freeze frame queued (CVar: game.hitstop 0.06)", 0);
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 29. [FIX-81] 2D MULTI-LAYER PARALLAX SCROLLING CARD ---
+        if (curObj.parallax2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompParallax2D", Icons::Layers, "2D Parallax Layer (Fix-81)", &curObj.parallax2D.enabled, nullptr, true)) {
+                auto& pl = curObj.parallax2D;
+                if (Cogent::UI::BeginPropertyTable("##Par2DTbl")) {
+                    Cogent::UI::PropertyRow("Parallax Factor");
+                    if (Cogent::UI::GoldSliderFloat("##Par2DFac", &pl.parallaxFactor, 0.0f, 1.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::TextColored(C::TextMuted, "0.00 = Distant Sky (Fixed) | 0.25 = Far BG | 1.00 = 1:1 World");
+                if (Cogent::UI::SecondaryButton("Reset Base Origin##Par2D", ImVec2(-FLT_MIN, 22.0f))) {
+                    pl.originCaptured = false;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2680,6 +2727,16 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 }
                 if (compItem("2D Shadow Caster Wall")) {
                     curObj.shadowCaster2D.enabled = true;
+                }
+                if (compItem("2D Pixel-Perfect Camera (Snap / Room / Hitstop)")) {
+                    curObj.camera2D.enabled          = true;
+                    curObj.camera2D.pixelPerfectSnap = true;
+                    curObj.camera2D.pixelsPerUnit    = 16.0f;
+                }
+                if (compItem("2D Parallax Layer (Multi-Layer Scroll)")) {
+                    curObj.parallax2D.enabled        = true;
+                    curObj.parallax2D.parallaxFactor = 0.25f;
+                    curObj.parallax2D.originCaptured = false;
                 }
 
                 drawCat(Icons::Audio, "Audio");
