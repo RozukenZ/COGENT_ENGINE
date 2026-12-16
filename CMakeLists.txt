@@ -75,6 +75,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/SDFGIPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Sprite2DPass.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2DPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2DPass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
@@ -184,6 +188,7 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
@@ -253,6 +258,7 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Diagnostics/GpuBreadcrumbs.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/ShaderSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HDRPipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.cpp
@@ -381,6 +387,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Visibility/VisibilitySystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/InstanceBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetRegistry.cpp
@@ -536,6 +543,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.cpp

@@ -353,7 +353,9 @@ enum EditorSpawnPresetID : int {
     SPAWN_WFC_DUNGEON       = -123,
     SPAWN_VOXEL_CAVE        = -124,
     SPAWN_PROCEDURAL_TREE   = -125,
-    SPAWN_TILEMAP_2D        = -126
+    SPAWN_TILEMAP_2D        = -126,
+    SPAWN_LIGHT_2D          = -127,
+    SPAWN_SHADOW_CASTER_2D  = -128
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -607,6 +609,25 @@ struct CharacterController2DComponent {
     float     timeSinceGrounded = 10.0f;
     float     jumpBufferTimer   = 0.0f;
     glm::vec2 velocity          = glm::vec2(0.0f);
+};
+
+// [FIX-80] 2D Dynamic Light (Point / Spot / Global) + Visibility Polygon Shadows & Fog of War
+struct Light2DComponent {
+    bool      enabled        = false;
+    int       lightType      = 0;     // 0=Point, 1=Spot, 2=Global
+    glm::vec3 color          = glm::vec3(1.0f, 0.88f, 0.58f);
+    float     intensity      = 1.4f;
+    float     radius         = 8.0f;
+    float     spotAngleDeg   = 0.0f;  // World XY direction angle (degrees) for Spot Light
+    float     spotConeDeg    = 65.0f; // Full cone angle (degrees) for Spot Light
+    float     softness       = 0.25f;
+    bool      enableFogOfWar = true;
+};
+
+// [FIX-80] 2D Shadow Caster Occluder Box (generates 4 wall segments for Amit Patel Visibility Polygon)
+struct ShadowCaster2DComponent {
+    bool      enabled     = false;
+    glm::vec2 halfExtents = glm::vec2(1.2f, 0.25f);
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1382,6 +1403,9 @@ struct GameObject {
     // [FIX-79] 2D Physics Engine & 2D Platformer Character Controller
     RigidBody2DComponent                 rigidBody2D{};
     CharacterController2DComponent       character2D{};
+    // [FIX-80] 2D Dynamic Lighting, Visibility Polygon Shadows & Fog of War
+    Light2DComponent                     light2D{};
+    ShadowCaster2DComponent              shadowCaster2D{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

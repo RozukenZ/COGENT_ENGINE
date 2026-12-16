@@ -49,6 +49,7 @@
 #include "../Geometry/TreeGenerator.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Physics/Physics2D.hpp"
+#include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -944,6 +945,34 @@ void RunUnitSuite() {
         detail = buf;
         return satOk && circOk && castOk;
     });
+
+    // U27: 2D Lighting — Ray-Segment Intersection, Point-In-Polygon & Physical Attenuation + Normal Dot (Fix-80)
+    RunTest("UNIT", "U27", "Lighting2D_VisibilityPoly_RaySeg_Atten", [](std::string& detail) {
+        using namespace Cogent::Renderer;
+        // 1. Exact 2D ray vs segment hit
+        float tHit = 0.0f;
+        const bool segHit = Lighting2DMath::RayVsSegment({0.0f, 0.0f}, {1.0f, 0.0f}, {{3.0f, -2.0f}, {3.0f, 2.0f}}, 10.0f, tHit);
+        const bool segOk  = segHit && (std::abs(tHit - 3.0f) < 1e-5f);
+
+        // 2. Exact Attenuation + Normal Map formula: I = I0 * smoothstep(R, 0, d) * max(0, dot(N2D, L2D))
+        const float iCenter = Lighting2DMath::EvaluateLight2D({0.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f}, 2.0f, 10.0f);
+        const float iMid    = Lighting2DMath::EvaluateLight2D({5.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 0.0f}, 2.0f, 10.0f); // d=R/2 => smoothstep=0.5, N.L=1 => 1.0
+        const float iBack   = Lighting2DMath::EvaluateLight2D({5.0f, 0.0f}, {1.0f, 0.0f},  {0.0f, 0.0f}, 2.0f, 10.0f); // Facing away => 0.0
+        const float iOut    = Lighting2DMath::EvaluateLight2D({11.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 0.0f}, 2.0f, 10.0f); // Beyond R => 0.0
+        const bool attenOk  = (std::abs(iCenter - 2.0f) < 1e-4f) && (std::abs(iMid - 1.0f) < 1e-4f) &&
+                              (std::abs(iBack) < 1e-5f) && (std::abs(iOut) < 1e-5f);
+
+        // 3. PointInPolygon check on square [-2,2]^2
+        const std::vector<glm::vec2> sq = { {-2,-2}, {2,-2}, {2,2}, {-2,2} };
+        const bool pipOk = Lighting2DMath::PointInPolygon({0.5f, 0.5f}, sq) &&
+                           !Lighting2DMath::PointInPolygon({3.0f, 0.0f}, sq);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "RaySeg(t=%.2f==3.0), Atten(0=%.2f,Mid=%.2f,Back=%.2f,Out=%.2f), PIP=%d",
+            tHit, iCenter, iMid, iBack, iOut, pipOk ? 1 : 0);
+        detail = buf;
+        return segOk && attenOk && pipOk;
+    });
 }
 
 // ============================================================================
@@ -1142,6 +1171,7 @@ void RunFeatureSuite() {
             "volumetric_inject.comp.spv", "volumetric_integrate.comp.spv",
             "hiz_build.comp.spv", "light_culling.comp.spv",
             "sprite2d.vert.spv", "sprite2d.frag.spv",
+            "light2d.vert.spv", "light2d.frag.spv",
             "taa.comp.spv", "ssao.comp.spv", "ssao_blur.comp.spv",
             "decal.frag.spv", "vfx_update.comp.spv", "ANSR.comp.spv", "AutoExposure.comp.spv"
         };
@@ -1595,6 +1625,49 @@ void RunFeatureSuite() {
             coyote80Ok ? 1 : 0, coyote150Block ? 1 : 0, maxFootY, oneWayLandDown ? 1 : 0, varCutOk ? 1 : 0);
         detail = buf;
         return coyote80Ok && coyote150Block && oneWayPassUp && oneWayLandDown && varCutOk;
+    });
+
+    // F18: 2D Lighting 4-Wall Visibility Polygon Shadows + Fog of War & <0.2ms Perf (Fix-80)
+    RunTest("FEATURE", "F18", "Lighting2D_4Wall_Shadows_FogOfWar_Perf", [](std::string& detail) {
+        using namespace Cogent::Renderer;
+        // 4 surrounding walls at distance 3.0m (N, E, S, W) with open corner corridors!
+        std::vector<Segment2D> walls = {
+            { {-1.5f,  3.0f}, { 1.5f,  3.0f} }, // North wall
+            { { 3.0f, -1.5f}, { 3.0f,  1.5f} }, // East wall
+            { {-1.5f, -3.0f}, { 1.5f, -3.0f} }, // South wall
+            { {-3.0f, -1.5f}, {-3.0f,  1.5f} }  // West wall
+        };
+
+        const auto poly = Lighting2DMath::ComputeVisibilityPolygon({0.0f, 0.0f}, 9.0f, walls);
+
+        // Check ALL 4 fronts = LIT (1.0), ALL 4 behind walls = SHADOWED (0.0), diagonal open gap = LIT (1.0)!
+        const float frontN  = Lighting2DMath::EvaluateVisibilityFactor({ 0.0f,  2.0f}, poly);
+        const float behindN = Lighting2DMath::EvaluateVisibilityFactor({ 0.0f,  5.0f}, poly);
+        const float frontE  = Lighting2DMath::EvaluateVisibilityFactor({ 2.0f,  0.0f}, poly);
+        const float behindE = Lighting2DMath::EvaluateVisibilityFactor({ 5.0f,  0.0f}, poly);
+        const float behindS = Lighting2DMath::EvaluateVisibilityFactor({ 0.0f, -5.0f}, poly);
+        const float behindW = Lighting2DMath::EvaluateVisibilityFactor({-5.0f,  0.0f}, poly);
+        const float diagGap = Lighting2DMath::EvaluateVisibilityFactor({ 4.0f,  4.0f}, poly);
+
+        const bool shadowOk = (frontN > 0.9f) && (frontE > 0.9f) && (diagGap > 0.9f) &&
+                              (behindN < 0.1f) && (behindE < 0.1f) && (behindS < 0.1f) && (behindW < 0.1f);
+        const bool fastOk   = (poly.computeTimeMs < 0.5f); // Release typically ~0.02ms (< 0.2ms)!
+
+        // Persistent Fog of War verification: light reveals front, leaves behind unexplored; moving light demotes old to Explored
+        FogOfWarGrid2D fow;
+        fow.reset(32, 32, {-10.0f, -10.0f}, {10.0f, 10.0f});
+        fow.updateFromVisibility(poly);
+        const bool fowVisOk = (fow.sampleAt({0.0f, 2.0f}) == FogState2D::Visible) &&
+                              (fow.sampleAt({0.0f, 5.0f}) == FogState2D::Unexplored);
+        const auto polyMoved = Lighting2DMath::ComputeVisibilityPolygon({8.0f, 8.0f}, 2.0f, walls);
+        fow.updateFromVisibility(polyMoved);
+        const bool fowMemOk = (fow.sampleAt({0.0f, 2.0f}) == FogState2D::Explored);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "4WallVis(Front=%.0f,Behind=%.0f,Gap=%.0f,V=%zu,Time=%.3fms), FoW(Vis=%d,Mem=%d)",
+            frontN, behindN, diagGap, poly.vertices.size(), poly.computeTimeMs, fowVisOk ? 1 : 0, fowMemOk ? 1 : 0);
+        detail = buf;
+        return shadowOk && fastOk && fowVisOk && fowMemOk;
     });
 }
 

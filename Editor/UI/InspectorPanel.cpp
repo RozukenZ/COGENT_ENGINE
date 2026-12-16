@@ -2380,6 +2380,47 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 26. [FIX-80] 2D DYNAMIC LIGHT & VISIBILITY POLYGON SHADOWS CARD ---
+        if (curObj.light2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompLight2D", Icons::Sparkle, "2D Light & Fog of War (Fix-80)", &curObj.light2D.enabled, nullptr, true)) {
+                auto& l = curObj.light2D;
+                if (Cogent::UI::BeginPropertyTable("##L2DTbl")) {
+                    const char* lTypes[] = { "Point Light 2D", "Spot Light 2D", "Global 2D" };
+                    Cogent::UI::PropertyRow("Light Type");
+                    if (ImGui::Combo("##L2DType", &l.lightType, lTypes, IM_ARRAYSIZE(lTypes))) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Color");
+                    if (ImGui::ColorEdit3("##L2DCol", glm::value_ptr(l.color), ImGuiColorEditFlags_NoInputs)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Intensity");
+                    if (Cogent::UI::GoldSliderFloat("L2DInt", &l.intensity, 0.0f, 5.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Radius (m)");
+                    if (Cogent::UI::GoldSliderFloat("L2DRad", &l.radius, 1.0f, 30.0f, "%.1f m")) sceneDirty = true;
+                    if (l.lightType == 1) {
+                        Cogent::UI::PropertyRow("Spot Angle");
+                        if (Cogent::UI::GoldSliderFloat("L2DAng", &l.spotAngleDeg, -180.0f, 180.0f, "%.0f deg")) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Cone Width");
+                        if (Cogent::UI::GoldSliderFloat("L2DCone", &l.spotConeDeg, 15.0f, 160.0f, "%.0f deg")) sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Fog of War");
+                    if (Cogent::UI::ToggleSwitch("##L2DFoW", &l.enableFogOfWar)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
+
+        // --- 27. [FIX-80] 2D SHADOW CASTER WALL CARD ---
+        if (curObj.shadowCaster2D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompSC2D", Icons::Cube, "2D Shadow Caster Wall (Fix-80)", &curObj.shadowCaster2D.enabled, nullptr, true)) {
+                auto& sc = curObj.shadowCaster2D;
+                if (Cogent::UI::BeginPropertyTable("##SC2DTbl")) {
+                    Cogent::UI::PropertyRow("Half Extents");
+                    if (ImGui::DragFloat2("##SC2DExt", glm::value_ptr(sc.halfExtents), 0.05f, 0.05f, 30.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2632,6 +2673,13 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     curObj.tilemap2D.ensureSize();
                     Cogent::Scene::Tilemap2DSystem::PopulateDemoPattern(
                         curObj.tilemap2D.cells, curObj.tilemap2D.width, curObj.tilemap2D.height);
+                }
+                if (compItem("2D Light (Visibility Shadows & Fog of War)")) {
+                    curObj.light2D.enabled = true;
+                    curObj.castShadows = false;
+                }
+                if (compItem("2D Shadow Caster Wall")) {
+                    curObj.shadowCaster2D.enabled = true;
                 }
 
                 drawCat(Icons::Audio, "Audio");

@@ -58,6 +58,7 @@
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/SDFGIPass.hpp"
 #include "../Renderer/Sprite2DPass.hpp"
+#include "../Renderer/Lighting2DPass.hpp"
 #include "../Renderer/TAAPass.hpp"
 #include "../Renderer/InstanceBuffer.hpp"
 #include "../Resources/AssetRegistry.hpp"
@@ -279,6 +280,7 @@ private:
     std::unique_ptr<Cogent::Renderer::SDFGIPass>            sdfgiPass;            // [FIX-73] Lazy-Allocated SVO & 3D SDFGI Pass
     uint32_t                                                lastActiveDynamicLightCount = 0;
     std::unique_ptr<Cogent::Renderer::Sprite2DPass>      sprite2DPass;      // [FIX-64] Batched 2D & 2.5D HD-2D Sprite/Flipbook Pass
+    std::unique_ptr<Cogent::Renderer::Lighting2DPass>    lighting2DPass;    // [FIX-80] 2D Visibility Polygon Lighting & Fog of War Pass
     std::unique_ptr<DeferredLightingPass> deferredLightingPass;
     std::unique_ptr<ShadowPass> shadowPass;
     std::unique_ptr<ScreenSpaceShadows> screenSpaceShadows;

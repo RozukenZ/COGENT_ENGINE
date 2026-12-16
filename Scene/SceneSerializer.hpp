@@ -325,6 +325,16 @@ public:
                     << cc.coyoteTimeSec << " " << cc.jumpBufferSec << " "
                     << cc.jumpCutMultiplier << " " << cc.maxSlopeDeg << "\n";
             }
+            if (obj.light2D.enabled) {
+                const auto& l = obj.light2D;
+                out << "LIGHT_2D " << l.lightType << " " << l.color.r << " " << l.color.g << " " << l.color.b << " "
+                    << l.intensity << " " << l.radius << " " << l.spotAngleDeg << " " << l.spotConeDeg << " "
+                    << l.softness << " " << (l.enableFogOfWar ? 1 : 0) << "\n";
+            }
+            if (obj.shadowCaster2D.enabled) {
+                const auto& sc = obj.shadowCaster2D;
+                out << "CASTER_2D " << sc.halfExtents.x << " " << sc.halfExtents.y << "\n";
+            }
             // [FIX-62] Prefab Asset Reference
             if (!obj.prefabSourcePath.empty()) {
                 out << "PREFAB_SRC " << obj.prefabRootUuid << " " << obj.prefabSourcePath << "\n";
@@ -385,6 +395,16 @@ public:
                     << cc.moveSpeed << " " << cc.jumpSpeed << " " << cc.gravity << " "
                     << cc.coyoteTimeSec << " " << cc.jumpBufferSec << " "
                     << cc.jumpCutMultiplier << " " << cc.maxSlopeDeg << "\n";
+            }
+            if (obj.light2D.enabled) {
+                const auto& l = obj.light2D;
+                out << "LIGHT_2D " << l.lightType << " " << l.color.r << " " << l.color.g << " " << l.color.b << " "
+                    << l.intensity << " " << l.radius << " " << l.spotAngleDeg << " " << l.spotConeDeg << " "
+                    << l.softness << " " << (l.enableFogOfWar ? 1 : 0) << "\n";
+            }
+            if (obj.shadowCaster2D.enabled) {
+                const auto& sc = obj.shadowCaster2D;
+                out << "CASTER_2D " << sc.halfExtents.x << " " << sc.halfExtents.y << "\n";
             }
         }
     }
@@ -799,6 +819,18 @@ public:
                    >> cc.gravity >> cc.coyoteTimeSec >> cc.jumpBufferSec
                    >> cc.jumpCutMultiplier >> cc.maxSlopeDeg;
                 cc.enabled = true;
+            } else if (tag == "LIGHT_2D" && hasCurrent) {
+                int fow = 1;
+                auto& l = current.light2D;
+                ss >> l.lightType >> l.color.r >> l.color.g >> l.color.b
+                   >> l.intensity >> l.radius >> l.spotAngleDeg >> l.spotConeDeg
+                   >> l.softness >> fow;
+                l.enabled        = true;
+                l.enableFogOfWar = (fow != 0);
+            } else if (tag == "CASTER_2D" && hasCurrent) {
+                auto& sc = current.shadowCaster2D;
+                ss >> sc.halfExtents.x >> sc.halfExtents.y;
+                sc.enabled = true;
             }
         }
         if (hasCurrent) loaded.push_back(current);

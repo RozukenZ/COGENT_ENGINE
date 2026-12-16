@@ -102,6 +102,8 @@ struct EngineSettings {
     bool  enableSDFGI            = false;
     float sdfgiIntensity         = 1.0f;  // 0.0..3.0 cone-traced indirect bounce intensity
     float sdfgiDfaoStrength      = 0.85f; // 0.0..1.0 distance field ambient occlusion weight
+    // [FIX-80] 2D Lighting, Visibility Polygon Shadows & Fog of War (0 MB VRAM, 0 ms when no Light2D actors!)
+    bool  enableLight2D          = true;
 
     // 2. EDITOR
     float cameraSpeed       = 6.0f;  // LIVE: mainCamera.movementSpeed

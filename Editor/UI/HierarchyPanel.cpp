@@ -107,6 +107,9 @@ void EditorUI::RenderHierarchy(std::vector<GameObject>& objects, int& selectedIn
                 if (ImGui::MenuItem("Point Light"))             { PushUndoState(objects); onSpawn(SPAWN_LIGHT_POINT); sceneDirty = true; }
                 if (ImGui::MenuItem("Spot Light"))              { PushUndoState(objects); onSpawn(SPAWN_LIGHT_SPOT); sceneDirty = true; }
                 if (ImGui::MenuItem("Area Light"))              { PushUndoState(objects); onSpawn(SPAWN_LIGHT_AREA); sceneDirty = true; }
+                ImGui::Separator();
+                if (ImGui::MenuItem("2D Light (Visibility Shadows)")) { PushUndoState(objects); onSpawn(SPAWN_LIGHT_2D); sceneDirty = true; }
+                if (ImGui::MenuItem("2D Shadow Caster Wall"))         { PushUndoState(objects); onSpawn(SPAWN_SHADOW_CASTER_2D); sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Environment")) {
