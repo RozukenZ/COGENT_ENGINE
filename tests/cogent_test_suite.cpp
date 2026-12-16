@@ -45,6 +45,7 @@
 #include "../Geometry/SplineSystem.hpp"
 #include "../Geometry/WFCGenerator.hpp"
 #include "../Geometry/MarchingCubes.hpp"
+#include "../Geometry/ProceduralNoise.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
@@ -782,6 +783,52 @@ void RunUnitSuite() {
         detail = buf;
         return tablesOk && interpOk && gradOk;
     });
+
+    // U23: Bridson Fast Poisson Disk (r=1.5m on 20x20m), Thermal Erosion Monotonic Drop & Worley/Warp (Fix-76)
+    RunTest("UNIT", "U23", "ProceduralNoise_Bridson_Thermal_Worley", [](std::string& detail) {
+        using namespace Cogent::Geometry::ProceduralNoise;
+        // 1. Bridson Fast Poisson Disk Sampling: r = 1.5m on 20x20m -> 100% pairs >= 1.5m!
+        const float rMin = 1.5f;
+        const auto pts = BridsonPoissonDisk2D(20.0f, 20.0f, rMin, 7601u, 30);
+        int violations = 0;
+        float minDistFound = 1e9f;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            for (size_t j = i + 1; j < pts.size(); ++j) {
+                const float d = glm::length(pts[i] - pts[j]);
+                minDistFound = std::min(minDistFound, d);
+                if (d < rMin - 1e-4f) ++violations;
+            }
+        }
+        const bool bridsonOk = (pts.size() >= 60u) && (violations == 0) && (minDistFound >= rMin - 1e-4f);
+
+        // 2. Musgrave Thermal Erosion: steep 33x33 synthetic spire -> monotonic max-slope drop + mass conservation
+        const int res = 33;
+        std::vector<float> h(static_cast<size_t>(res * res), 0.0f);
+        for (int y = 0; y < res; ++y) {
+            for (int x = 0; x < res; ++x) {
+                const float dx = static_cast<float>(x - res / 2);
+                const float dy = static_cast<float>(y - res / 2);
+                h[static_cast<size_t>(y) * res + x] = std::max(0.0f, 18.0f - 2.6f * std::hypot(dx, dy));
+            }
+        }
+        const auto rep = ApplyThermalErosion(h, res, res, 1.0f, 30.0f, 0.12f, 40);
+        const bool thermalOk = rep.monotonicDrop &&
+                               (rep.finalMaxSlope < rep.initialMaxSlope * 0.85f) &&
+                               (rep.massDeltaAbs < 1e-2f);
+
+        // 3. Domain Warping (IQ) & Worley Cellular Noise sanity
+        const float wVal = DomainWarp2D({1.7f, 2.3f}, 7601u, 4.0f, 4);
+        const auto cell  = Worley2D({3.4f, 5.1f}, 7601u);
+        const bool noiseOk = std::isfinite(wVal) && (wVal >= 0.0f && wVal <= 1.0f) &&
+                             (cell.f1 >= 0.0f) && (cell.f2 >= cell.f1) && (cell.edgeDist >= 0.0f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Bridson(N=%zu,MinD=%.3fm>=1.5,Viol=%d), Thermal(%.2f->%.2f,Mono=%d,dM=%.1e), Warp=%.2f",
+            pts.size(), minDistFound, violations, rep.initialMaxSlope, rep.finalMaxSlope,
+            rep.monotonicDrop ? 1 : 0, rep.massDeltaAbs, wVal);
+        detail = buf;
+        return bridsonOk && thermalOk && noiseOk;
+    });
 }
 
 // ============================================================================
@@ -1235,6 +1282,51 @@ void RunFeatureSuite() {
             sphOut.stats.maxSphereRadiusErr, avgWindDot, caveTris, maxCaveMs, badTotal);
         detail = buf;
         return sphOk && cavesOk;
+    });
+
+    // F14: Warped Canyon + Thermal Erosion 65x65 Heightfield & Bridson Foliage Disk Scatter (Fix-76)
+    RunTest("FEATURE", "F14", "Terrain_WarpedCanyon_Thermal_Foliage", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        using namespace Cogent::Geometry::ProceduralNoise;
+        const int res = 65;
+        const float worldSize = 60.0f;
+        const float cellSize = worldSize / static_cast<float>(res - 1);
+        std::vector<float> hf(static_cast<size_t>(res * res), 0.0f);
+        float minH = 1e9f, maxH = -1e9f;
+        int nanCnt = 0;
+        for (int y = 0; y < res; ++y) {
+            for (int x = 0; x < res; ++x) {
+                const float wx = (static_cast<float>(x) / (res - 1) - 0.5f) * worldSize;
+                const float wy = (static_cast<float>(y) / (res - 1) - 0.5f) * worldSize;
+                const float hVal = EvaluateWarpedCanyonHeight({wx, wy}, 1337u, 0.055f, 3.6f, 0.40f, 5) * 26.0f;
+                if (!std::isfinite(hVal)) ++nanCnt;
+                hf[static_cast<size_t>(y) * res + x] = hVal;
+                minH = std::min(minH, hVal);
+                maxH = std::max(maxH, hVal);
+            }
+        }
+        const auto tRep = ApplyThermalErosion(hf, res, res, cellSize, 25.0f, 0.12f, 45);
+        const bool canyonOk = (nanCnt == 0) && ((maxH - minH) > 4.0f) &&
+                              tRep.monotonicDrop && (tRep.finalMaxSlope <= tRep.initialMaxSlope) &&
+                              (tRep.massDeltaAbs < 1e-2f);
+
+        // Foliage scatter via SplineSystem::ScatterFoliageBridsonPoisson
+        const auto foliage = SplineSystem::ScatterFoliageBridsonPoisson({0, 0, 0}, 10.0f, 1.5f, 64, 0.6f, 1.4f, 7601u);
+        int fViol = 0;
+        for (size_t i = 0; i < foliage.size(); ++i) {
+            for (size_t j = i + 1; j < foliage.size(); ++j) {
+                if (glm::length(glm::vec2(foliage[i].position) - glm::vec2(foliage[j].position)) < 1.5f - 1e-4f) {
+                    ++fViol;
+                }
+            }
+        }
+        const bool folOk = (foliage.size() >= 24u) && (fViol == 0);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Canyon65^2(dH=%.1fm,Slope=%.2f->%.2f,Mono=%d), BridsonFoliage(N=%zu,Viol=%d)",
+            maxH - minH, tRep.initialMaxSlope, tRep.finalMaxSlope, tRep.monotonicDrop ? 1 : 0, foliage.size(), fViol);
+        detail = buf;
+        return canyonOk && folOk;
     });
 }
 

@@ -85,6 +85,18 @@ public:
         float            maxScale,
         uint32_t         seed
     );
+
+    // [FIX-76] Bridson Fast Poisson Disk Sampling (SIGGRAPH 2007):
+    // Guarantees forall i != j, ||pos_i - pos_j|| >= minSpacing inside brush disk!
+    static std::vector<FoliagePlacement> ScatterFoliageBridsonPoisson(
+        const glm::vec3& center,
+        float            brushRadius,
+        float            minSpacing,
+        int              maxCount,
+        float            minScale,
+        float            maxScale,
+        uint32_t         seed
+    );
 };
 
 } // namespace Cogent::Geometry

@@ -65,8 +65,10 @@ TerrainPanelActions TerrainPanel::RenderImGui(
     UI::StudioHeader(UI::Icons::Globe, "Terrain Studio");
 
     // Layer 2: Preset Strip
-    const char* presets[5] = { "Hills", "Alpine", "Plateau", "Erosion", "Island" };
-    int clickedPreset = UI::StudioPresetStrip("Preset Strip", presets, 5, static_cast<int>(cfg.algorithm));
+    // [OLD CODE] const char* presets[5] = { "Hills", "Alpine", "Plateau", "Erosion", "Island" };
+    // [OLD CODE] int clickedPreset = UI::StudioPresetStrip("Preset Strip", presets, 5, static_cast<int>(cfg.algorithm));
+    const char* presets[6] = { "Hills", "Alpine", "Plateau", "Erosion", "Island", "Warped" };
+    int clickedPreset = UI::StudioPresetStrip("Preset Strip", presets, 6, static_cast<int>(cfg.algorithm));
     if (clickedPreset >= 0) {
         cfg.algorithm = static_cast<Cogent::Geometry::TerrainAlgorithm>(clickedPreset);
     }
@@ -89,6 +91,20 @@ TerrainPanelActions TerrainPanel::RenderImGui(
     {
         if (UI::StudioGroupBegin("TerPrimary", "Primary Settings", true)) {
             if (UI::BeginPropertyTable("##TerPrimTbl")) {
+                const char* algoLabels[] = {
+                    "Perlin / Gradient fBm (Hills)",
+                    "Ridged Multifractal (Alpine)",
+                    "Logarithmic Plateau (Mesas)",
+                    "Hydraulic Erosion (Rivers)",
+                    "Island Archipelago (Coast)",
+                    "Warped Canyon + Thermal Erosion"
+                };
+                int algoIdx = static_cast<int>(cfg.algorithm);
+                UI::PropertyRow("Algorithm");
+                if (ImGui::Combo("##TerAlgoCmb", &algoIdx, algoLabels, IM_ARRAYSIZE(algoLabels))) {
+                    cfg.algorithm = static_cast<Cogent::Geometry::TerrainAlgorithm>(algoIdx);
+                }
+
                 const char* resLabels[] = {
                     "33x33 (Ultra-Light)",
                     "65x65 (Fast)",
@@ -151,7 +167,26 @@ TerrainPanelActions TerrainPanel::RenderImGui(
                     UI::PropertyRow("Droplets");
                     UI::GoldSliderInt("TerErode", &cfg.erosionDrops, 0, 10000, "%d");
                 }
+                if (cfg.algorithm == Cogent::Geometry::TerrainAlgorithm::WarpedCanyonThermal) {
+                    UI::PropertyRow("Warp Factor");
+                    UI::GoldSliderFloat("TerWarp", &cfg.warpStrength, 0.5f, 6.0f, "%.2f");
+                    UI::PropertyRow("Worley Blend");
+                    UI::GoldSliderFloat("TerWorley", &cfg.worleyBlend, 0.0f, 0.9f, "%.2f");
+                    UI::PropertyRow("Thermal Iters");
+                    UI::GoldSliderInt("TerThIter", &cfg.thermalIterations, 0, 100, "%d");
+                    UI::PropertyRow("Talus Angle");
+                    UI::GoldSliderFloat("TerTalus", &cfg.thermalTalusDeg, 15.0f, 60.0f, "%.1f deg");
+                }
+                UI::PropertyRow("Poisson Dist");
+                UI::GoldSliderFloat("TerPoisR", &cfg.poissonRadius, 0.5f, 4.0f, "%.2f m");
                 UI::EndPropertyTable();
+            }
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            if (UI::OutlineButton("Paint Foliage (Bridson Poisson)", ImVec2(-FLT_MIN, 25.0f), false)) {
+                act.paintFoliageRequested = true;
+            }
+            if (cfg.algorithm == Cogent::Geometry::TerrainAlgorithm::WarpedCanyonThermal && st.thermalInitialSlope > 0.0f) {
+                ImGui::TextColored(C::TextMuted, "Thermal Slope: %.2f -> %.2f (monotonic)", st.thermalInitialSlope, st.thermalFinalSlope);
             }
         }
         UI::StudioGroupEnd();

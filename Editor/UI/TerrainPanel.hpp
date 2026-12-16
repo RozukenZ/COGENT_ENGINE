@@ -20,6 +20,7 @@ struct TerrainPanelActions {
     bool clearWFCRequested        = false;
     bool generateVoxelCaveRequest = false;
     bool clearVoxelCaveRequest    = false;
+    bool paintFoliageRequested    = false; // [FIX-76] Paint Foliage (Bridson Poisson Disk)
     Cogent::Geometry::TerrainNodeShape addNodeShape = Cogent::Geometry::TerrainNodeShape::SmoothPeak;
     int  selectActorIndex         = -1;
 };

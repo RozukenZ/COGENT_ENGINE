@@ -71,6 +71,7 @@
 #include "../Geometry/SplineSystem.hpp"
 #include "../Geometry/WFCGenerator.hpp"
 #include "../Geometry/MarchingCubes.hpp"
+#include "../Geometry/ProceduralNoise.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"

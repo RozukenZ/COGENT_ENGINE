@@ -14,11 +14,12 @@
 namespace Cogent::Geometry {
 
 enum class TerrainAlgorithm : int {
-    PerlinFBM          = 0, // Smooth multi-octave gradient/value fBm hills
-    RidgedMountain     = 1, // Sharp alpine ridged multifractal peaks
-    LogarithmicPlateau = 2, // Logarithmic curve log(1 + k*h)/log(1 + k) mesas & canyons
-    HydraulicErosion   = 3, // Ridged/fBm + droplet hydraulic erosion river valleys
-    IslandArchipelago  = 4  // Coastal radial falloff + logarithmic shelf + central peak
+    PerlinFBM           = 0, // Smooth multi-octave gradient/value fBm hills
+    RidgedMountain      = 1, // Sharp alpine ridged multifractal peaks
+    LogarithmicPlateau  = 2, // Logarithmic curve log(1 + k*h)/log(1 + k) mesas & canyons
+    HydraulicErosion    = 3, // Ridged/fBm + droplet hydraulic erosion river valleys
+    IslandArchipelago   = 4, // Coastal radial falloff + logarithmic shelf + central peak
+    WarpedCanyonThermal = 5  // [FIX-76] IQ Domain Warping + Worley Cellular Canyon + Musgrave Thermal Erosion
 };
 
 enum class TerrainNodeShape : int {
@@ -47,9 +48,16 @@ struct TerrainConfig {
     float            frequency      = 0.045f;
     float            lacunarity     = 2.05f;
     float            gain           = 0.48f;
-    float            logStrength    = 6.0f;  // Logarithmic shaping factor k
-    int              erosionDrops   = 2500;  // Droplets when HydraulicErosion enabled (or extra pass)
-    bool             spawnWater     = true;
+    float            logStrength       = 6.0f;  // Logarithmic shaping factor k
+    int              erosionDrops      = 2500;  // Droplets when HydraulicErosion enabled (or extra pass)
+    // [FIX-76] Thermal Erosion, Domain Warping & Worley Cellular Canyon Parameters
+    int              thermalIterations = 35;    // Musgrave (1989) talus relaxation iterations
+    float            thermalTalusDeg   = 32.0f; // Angle of repose threshold (degrees)
+    float            thermalRate       = 0.12f; // <= 0.125 guarantees strict monotonic max-slope reduction
+    float            warpStrength      = 3.2f;  // IQ Domain Warping displacement factor
+    float            worleyBlend       = 0.35f; // Worley cellular ridge/fissure contribution
+    float            poissonRadius     = 1.5f;  // Bridson Poisson Disk minimum foliage spacing (m)
+    bool             spawnWater        = true;
     float            waterLevel     = 1.8f;
     bool             autoCollider   = true;
     bool             showNodeHandles = true;
@@ -68,9 +76,11 @@ struct TerrainStats {
     uint32_t nodeCount      = 0;
     float    minHeight      = 0.0f;
     float    maxHeight      = 0.0f;
-    float    genTimeMs      = 0.0f;
-    float    lastSculptMs   = 0.0f;
-    bool     hasActiveTerrain = false;
+    float    genTimeMs            = 0.0f;
+    float    lastSculptMs         = 0.0f;
+    float    thermalInitialSlope  = 0.0f; // [FIX-76]
+    float    thermalFinalSlope    = 0.0f; // [FIX-76]
+    bool     hasActiveTerrain     = false;
 };
 
 // [PHASE E - v0.6.0-alpha] Procedural & Node-Sculptable Terrain / Map Generator

@@ -2717,6 +2717,59 @@ void CogentEngine::initResources() {
                 caveSt.nanCount, caveSt.degenerateCount, caveClearedOk ? 1 : 0);
             LOG_INFO(std::string(f75Buf));
         }
+
+        // [FIX-76] Thermal Erosion, IQ Domain Warping, Worley Cellular Noise & Bridson Fast Poisson Disk Verification:
+        //   - Bridson r=1.5m on 20x20m -> 100% pairs >= 1.5m (0 violations)
+        //   - Thermal Erosion (Musgrave 1989) -> monotonic max-slope drop + mass conservation
+        //   - Live WarpedCanyonThermal 65x65 Terrain generation + clean teardown
+        {
+            using namespace Cogent::Geometry::ProceduralNoise;
+            const auto pts = BridsonPoissonDisk2D(20.0f, 20.0f, 1.5f, 7601u, 30);
+            int pViol = 0;
+            float pMinD = 1e9f;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                for (size_t j = i + 1; j < pts.size(); ++j) {
+                    const float d = glm::length(pts[i] - pts[j]);
+                    pMinD = std::min(pMinD, d);
+                    if (d < 1.5f - 1e-4f) ++pViol;
+                }
+            }
+            const bool bridsonOk = (pts.size() >= 60u) && (pViol == 0) && (pMinD >= 1.5f - 1e-4f);
+
+            // Steep 33x33 cone thermal relaxation check
+            std::vector<float> spire(33u * 33u, 0.0f);
+            for (int y = 0; y < 33; ++y) {
+                for (int x = 0; x < 33; ++x) {
+                    spire[static_cast<size_t>(y) * 33u + x] = std::max(0.0f, 18.0f - 2.6f * std::hypot(float(x - 16), float(y - 16)));
+                }
+            }
+            const auto tRep = ApplyThermalErosion(spire, 33, 33, 1.0f, 30.0f, 0.12f, 40);
+            const bool thermalOk = tRep.monotonicDrop && (tRep.finalMaxSlope < tRep.initialMaxSlope * 0.85f) && (tRep.massDeltaAbs < 1e-2f);
+
+            // Live WarpedCanyonThermal terrain build & cleanup
+            auto savedTerCfg = terrainGenerator.GetConfig();
+            auto& tc = terrainGenerator.GetConfig();
+            tc.algorithm         = Cogent::Geometry::TerrainAlgorithm::WarpedCanyonThermal;
+            tc.resolutionIdx     = 1; // 65x65
+            tc.thermalIterations = 30;
+            tc.spawnWater        = false;
+            tc.autoCollider      = true;
+            auto tSt = terrainGenerator.GenerateTerrain(graphicsDevice, gameObjects, meshes, false);
+            const bool terLiveOk = tSt.hasActiveTerrain && (tSt.triangleCount == 8192u) &&
+                                   (tSt.thermalFinalSlope <= tSt.thermalInitialSlope);
+            terrainGenerator.ClearTerrain(graphicsDevice, gameObjects, meshes);
+            terrainGenerator.GetConfig() = savedTerCfg;
+
+            const bool f76Pass = bridsonOk && thermalOk && terLiveOk;
+            char f76Buf[384];
+            snprintf(f76Buf, sizeof(f76Buf),
+                "[TEST-UI] FIX-76 TERRAIN-POISSON %s: Bridson20x20(N=%zu,MinD=%.3fm>=1.5,Viol=%d) | Thermal(Slope=%.2f->%.2f,Mono=%d,dM=%.1e) | WarpedCanyon65^2(Tris=%u,Slope=%.2f->%.2f)",
+                f76Pass ? "PASS" : "FAIL",
+                pts.size(), pMinD, pViol,
+                tRep.initialMaxSlope, tRep.finalMaxSlope, tRep.monotonicDrop ? 1 : 0, tRep.massDeltaAbs,
+                tSt.triangleCount, tSt.thermalInitialSlope, tSt.thermalFinalSlope);
+            LOG_INFO(std::string(f76Buf));
+        }
     }
 }
 
@@ -6898,8 +6951,15 @@ void CogentEngine::mainLoop() {
                 glm::vec3 center = mainCamera.position + mainCamera.front * 8.0f;
                 center.z = 0.0f;
                 static uint32_t foliageSeed = 6100u;
+                /* [OLD CODE - Replaced by Bridson Fast Poisson Disk + Terrain Z-snap (Fix-76)]
                 auto pts = Cogent::Geometry::SplineSystem::ScatterFoliageCluster(center, 6.0f, 24, 0.55f, 1.35f, ++foliageSeed);
+                */
+                const float pRad = std::clamp(terrainGenerator.GetConfig().poissonRadius, 0.5f, 4.0f);
+                auto pts = Cogent::Geometry::SplineSystem::ScatterFoliageBridsonPoisson(center, 8.5f, pRad, 32, 0.55f, 1.35f, ++foliageSeed);
                 for (size_t fi = 0; fi < pts.size(); ++fi) {
+                    if (terrainGenerator.GetStats().hasActiveTerrain) {
+                        pts[fi].position.z = terrainGenerator.SampleHeightAt(pts[fi].position.x, pts[fi].position.y);
+                    }
                     spawnObject(MESH_CAPSULE, pts[fi].position + glm::vec3(0.0f, 0.0f, pts[fi].scale * 0.45f));
                     auto& fol = gameObjects.back();
                     fol.name              = "Foliage_" + std::to_string(fol.id);

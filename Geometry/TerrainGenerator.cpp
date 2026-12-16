@@ -3,6 +3,7 @@
 #endif
 
 #include "TerrainGenerator.hpp"
+#include "ProceduralNoise.hpp"
 #include "../Core/Logger.hpp"
 #include <algorithm>
 #include <chrono>
@@ -189,6 +190,18 @@ void TerrainGenerator::computeBaseHeightfield() {
                     hNorm = logged * mask;
                     break;
                 }
+                case TerrainAlgorithm::WarpedCanyonThermal: {
+                    // [FIX-76] IQ Domain Warping + Worley Voronoi Canyon Strata
+                    hNorm = ProceduralNoise::EvaluateWarpedCanyonHeight(
+                        glm::vec2(wx, wy),
+                        static_cast<uint32_t>(std::max(1, config.seed)),
+                        config.frequency,
+                        config.warpStrength,
+                        config.worleyBlend,
+                        oct
+                    );
+                    break;
+                }
             }
 
             baseHeightfield[static_cast<size_t>(iy) * res + ix] = hNorm * config.maxHeight;
@@ -197,6 +210,16 @@ void TerrainGenerator::computeBaseHeightfield() {
 
     if (config.algorithm == TerrainAlgorithm::HydraulicErosion && config.erosionDrops > 0) {
         applyHydraulicErosion(std::clamp(config.erosionDrops, 0, 12000));
+    }
+    if (config.algorithm == TerrainAlgorithm::WarpedCanyonThermal && config.thermalIterations > 0) {
+        const float cellSize = config.worldSize / static_cast<float>(std::max(1, res - 1));
+        auto rep = ProceduralNoise::ApplyThermalErosion(
+            baseHeightfield, res, res, cellSize,
+            config.thermalTalusDeg, config.thermalRate,
+            std::clamp(config.thermalIterations, 1, 120)
+        );
+        stats.thermalInitialSlope = rep.initialMaxSlope;
+        stats.thermalFinalSlope   = rep.finalMaxSlope;
     }
 }
 

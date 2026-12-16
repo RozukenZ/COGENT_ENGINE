@@ -4419,6 +4419,7 @@ void EditorUI::RenderFolderBrowserModal() {
         if (tAct.clearWFCRequested)        pendingTerrainActions.clearWFCRequested        = true;
         if (tAct.generateVoxelCaveRequest) pendingTerrainActions.generateVoxelCaveRequest = true;
         if (tAct.clearVoxelCaveRequest)    pendingTerrainActions.clearVoxelCaveRequest    = true;
+        if (tAct.paintFoliageRequested)    pendingPaintFoliagePatch                       = true;
         if (tAct.addNodeRequested) {
             pendingTerrainActions.addNodeRequested = true;
             pendingTerrainActions.addNodeShape     = tAct.addNodeShape;

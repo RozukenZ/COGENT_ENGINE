@@ -1,4 +1,5 @@
 #include "SplineSystem.hpp"
+#include "ProceduralNoise.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -233,6 +234,7 @@ std::vector<FoliagePlacement> SplineSystem::ScatterFoliageCluster(
     float            maxScale,
     uint32_t         seed
 ) {
+    /* [OLD CODE - Vogel sunflower spiral replaced by Bridson Fast Poisson Disk Sampling (Fix-76)]
     std::vector<FoliagePlacement> out;
     const int n = std::clamp(count, 1, 256);
     out.reserve(static_cast<size_t>(n));
@@ -241,11 +243,9 @@ std::vector<FoliagePlacement> SplineSystem::ScatterFoliageCluster(
         state = state * 1664525u + 1013904223u;
         return static_cast<float>((state >> 8u) & 0x00FFFFFFu) / 16777215.0f;
     };
-
     constexpr float kGoldenAngle = 2.39996323f;
     const float rMax = std::max(0.1f, brushRadius);
     for (int i = 0; i < n; ++i) {
-        // Vogel sunflower spiral + jitter for even organic coverage with zero clumping!
         float frac = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
         float r = rMax * std::sqrt(frac) * (0.85f + 0.25f * nextFloat());
         float ang = static_cast<float>(i) * kGoldenAngle + nextFloat() * 0.4f;
@@ -254,6 +254,50 @@ std::vector<FoliagePlacement> SplineSystem::ScatterFoliageCluster(
         fp.yawDeg   = nextFloat() * 360.0f;
         fp.scale    = minScale + (maxScale - minScale) * nextFloat();
         out.push_back(fp);
+    }
+    return out;
+    */
+    const int n = std::clamp(count, 1, 256);
+    const float rMax = std::max(0.5f, brushRadius);
+    const float autoRadius = std::max(0.25f, rMax * 1.15f / std::sqrt(static_cast<float>(n)));
+    return ScatterFoliageBridsonPoisson(center, rMax, autoRadius, n, minScale, maxScale, seed);
+}
+
+std::vector<FoliagePlacement> SplineSystem::ScatterFoliageBridsonPoisson(
+    const glm::vec3& center,
+    float            brushRadius,
+    float            minSpacing,
+    int              maxCount,
+    float            minScale,
+    float            maxScale,
+    uint32_t         seed
+) {
+    std::vector<FoliagePlacement> out;
+    const float rMax = std::max(0.5f, brushRadius);
+    const float spacing = std::max(0.15f, minSpacing);
+    const int limit = std::clamp(maxCount, 1, 512);
+
+    const float boxSize = rMax * 2.0f;
+    auto pts = ProceduralNoise::BridsonPoissonDisk2D(boxSize, boxSize, spacing, seed, 30);
+
+    uint32_t state = seed * 1664525u + 1013904223u;
+    auto nextFloat = [&]() -> float {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>((state >> 8u) & 0x00FFFFFFu) / 16777215.0f;
+    };
+
+    const float rMaxSq = rMax * rMax;
+    out.reserve(std::min(static_cast<size_t>(limit), pts.size()));
+    for (const auto& pt : pts) {
+        const float dx = pt.x - rMax;
+        const float dy = pt.y - rMax;
+        if (dx * dx + dy * dy > rMaxSq) continue;
+        FoliagePlacement fp{};
+        fp.position = center + glm::vec3(dx, dy, 0.0f);
+        fp.yawDeg   = nextFloat() * 360.0f;
+        fp.scale    = minScale + (maxScale - minScale) * nextFloat();
+        out.push_back(fp);
+        if (static_cast<int>(out.size()) >= limit) break;
     }
     return out;
 }
