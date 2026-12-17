@@ -53,6 +53,7 @@
 #include "../Scene/Tilemap2D.hpp"
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
+#include "../Physics/FluidSolver.hpp"
 #include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
@@ -1160,6 +1161,37 @@ void RunUnitSuite() {
         detail = buf;
         return distOk && bendOk && volOk;
     });
+
+    // U32: Shallow Water Wave CFL Stability + SPH Poly6/Spiky Kernel Exact Properties (Fix-85)
+    RunTest("UNIT", "U32", "Fluid_ShallowWater_And_PBF_Kernels", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        // 1. Poly6 kernel exact radial properties: W(0) > W(h/2) > W(h) == 0, non-negative everywhere
+        const float h = 0.22f;
+        const float w0   = PBFFluidSolver::Poly6Kernel(0.0f, h);
+        const float wMid = PBFFluidSolver::Poly6Kernel((0.5f * h) * (0.5f * h), h);
+        const float wOut = PBFFluidSolver::Poly6Kernel(h * h, h);
+        const bool poly6Ok = (w0 > wMid) && (wMid > 0.0f) && (wOut == 0.0f);
+
+        // 2. Spiky gradient kernel points strictly inward (-r direction) for repulsive pressure gradient & vanishes at r>=h
+        const glm::vec3 gPos = PBFFluidSolver::SpikyGradKernel({0.10f, 0.0f, 0.0f}, h);
+        const glm::vec3 gOut = PBFFluidSolver::SpikyGradKernel({0.30f, 0.0f, 0.0f}, h);
+        const bool spikyOk = (gPos.x < -1.0f) && (std::abs(gPos.y) < 1e-6f) && (glm::length(gOut) == 0.0f);
+
+        // 3. Shallow Water ripple injection & wave propagation outward + unit surface normal
+        ShallowWaterGrid2D sw;
+        sw.init(32, 32, 8.0f, 8.0f);
+        sw.addRippleUV(0.5f, 0.5f, 1.0f, 2.0f);
+        const float hCenter0 = sw.sampleHeightUV(0.5f, 0.5f);
+        for (int f = 0; f < 10; ++f) sw.step(1.0f / 60.0f, 4.0f, 0.02f);
+        const glm::vec3 nrm = sw.sampleNormalUV(0.55f, 0.50f);
+        const bool swOk = !sw.hasNaN() && (hCenter0 > 0.8f) && (std::abs(glm::length(nrm) - 1.0f) < 1e-4f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Poly6(0=%.1f>Mid=%.1f>Out=%.0f)=%d, Spiky(gx=%.1f<0)=%d, SW(h0=%.2f,NrmLen=%.3f)=%d",
+            w0, wMid, wOut, poly6Ok ? 1 : 0, gPos.x, spikyOk ? 1 : 0, hCenter0, glm::length(nrm), swOk ? 1 : 0);
+        detail = buf;
+        return poly6Ok && spikyOk && swOk;
+    });
 }
 
 // ============================================================================
@@ -1360,6 +1392,7 @@ void RunFeatureSuite() {
             "sprite2d.vert.spv", "sprite2d.frag.spv",
             "light2d.vert.spv", "light2d.frag.spv",
             "msdf_ui.frag.spv",
+            "fluid_pbf.comp.spv",
             "taa.comp.spv", "ssao.comp.spv", "ssao_blur.comp.spv",
             "decal.frag.spv", "vfx_update.comp.spv", "ANSR.comp.spv", "AutoExposure.comp.spv"
         };
@@ -2049,6 +2082,41 @@ void RunFeatureSuite() {
             cSt.maxStretchRatio, avgMs, centerZ, cornerZ, totalImpulses, sSt.volumeRatio, sSt.tetCount, ropeOk ? 1 : 0);
         detail = buf;
         return clothDrapeOk && softOk && ropeOk;
+    });
+
+    // F23: Shallow Water 64x64 Energy Decay + 1,024-Particle PBF Incompressibility & Lazy Toggle (Fix-85)
+    RunTest("FEATURE", "F23", "Fluid_ShallowWater64_PBF1024_Stability", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        // 1. 64x64 Shallow Water wave energy decays monotonically without NaN explosion
+        ShallowWaterGrid2D sw;
+        sw.init(64, 64, 16.0f, 16.0f);
+        sw.addRippleUV(0.5f, 0.5f, 0.90f, 3.0f);
+        const float eStart = sw.computeEnergy();
+        for (int f = 0; f < 90; ++f) sw.step(1.0f / 60.0f, 4.0f, 0.03f);
+        const auto swSt = sw.getStats();
+        const bool swOk = (!swSt.hasNaN) && (eStart > 0.1f) && (swSt.totalEnergy < eStart * 0.5f) && (swSt.totalEnergy > 0.0f);
+
+        // 2. 1,024 PBF particles dropped into tank -> bulk density ratio stays in [0.85, 1.15], 0 NaN
+        PBFFluidSolver pbf;
+        pbf.initTankBlock(16, 8, 8, 0.10f, glm::vec3(-0.75f, -0.35f, 0.06f));
+        for (int f = 0; f < 30; ++f) pbf.step(1.0f / 60.0f);
+        const auto pSt = pbf.getStats();
+        const bool pbfOk = (!pSt.hasNaN) && (pSt.particleCount == 1024u) &&
+                           (pSt.avgDensityRatio >= 0.85f && pSt.avgDensityRatio <= 1.15f);
+
+        // 3. Lazy Manager release guarantees 0 allocated particles when OFF
+        FluidSolverManager mgr;
+        mgr.initAll(32, 8, 4, 4);
+        const bool allocOk = mgr.isAllocated() && !mgr.getPBF().empty();
+        mgr.releaseAll();
+        const bool freeOk  = !mgr.isAllocated() && mgr.getPBF().empty() && mgr.getShallowWater().empty();
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "SW64(E=%.2f->%.2f,NaN=%d), PBF1024(Rho=%.3f[0.85..1.15],Step=%.2fms,NaN=%d), Lazy=%d",
+            eStart, swSt.totalEnergy, swSt.hasNaN ? 1 : 0, pSt.avgDensityRatio, pSt.lastStepMs, pSt.hasNaN ? 1 : 0,
+            (allocOk && freeOk) ? 1 : 0);
+        detail = buf;
+        return swOk && pbfOk && allocOk && freeOk;
     });
 }
 

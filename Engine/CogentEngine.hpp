@@ -71,6 +71,7 @@
 #include "../Physics/WaterSystem.hpp"
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
+#include "../Physics/FluidSolver.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -460,6 +461,10 @@ private:
     // [FIX-84] Per-Actor XPBD Cloth / Rope / Soft Body Solver Registry (keyed by GameObject::uuid)
     std::unordered_map<uint64_t, Cogent::Physics::XPBDSolver> xpbdSolvers;
     void stepAndSyncXPBDActors(float dt, bool isPlaying);
+
+    // [FIX-85] Lazy-Allocated Shallow Water 2D Ripples & SPH/PBF Fluid Solver (nullptr = 0 MB / 0 ms when OFF!)
+    std::unique_ptr<Cogent::Physics::FluidSolverManager> fluidSolver;
+    void syncFluidSimState();
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

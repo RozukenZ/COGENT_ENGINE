@@ -605,6 +605,14 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.xpbdSubsteps = std::clamp(e.intVal, 0, 16);
         });
+    // [FIX-85] Toggleable GPU Shallow Water Ripples & SPH/PBF Fluid Simulation (default OFF -> 0 MB / 0 ms!)
+    cvarSystem.registerBool("phys.fluid", editorUI.settings.enableFluidSim,
+        "Toggle 2D Shallow Water Ripples & 3D SPH/PBF Particle Fluid Simulation (0=Off, 1=On)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableFluidSim = e.boolVal;
+            Cogent::Physics::FluidSolverManager::GlobalEnabled() = e.boolVal;
+            syncFluidSimState();
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3248,6 +3256,66 @@ void CogentEngine::initResources() {
                 sSt.volumeRatio, volErr, sSt.tetCount, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f84Buf));
         }
+
+        // [FIX-85] GPU Shallow Water 64x64 Ripples & 1,024-Particle SPH/PBF Fluid Simulation (Toggleable):
+        //   - Embedded Shaders/fluid_pbf.comp.spv valid SPIR-V magic
+        //   - 64x64 Shallow Water ripple wave energy decays cleanly with 0 NaN
+        //   - 1,024 PBF particles settle in tank with bulk density ratio rho/rho0 in [0.85, 1.15] & 0 NaN
+        //   - CVar phys.fluid 1 -> allocates; phys.fluid 0 -> releases cleanly (0 MB when OFF!)
+        {
+            using namespace Cogent::Physics;
+            const auto pbfSpv = EmbeddedShaders::GetShader("Shaders/fluid_pbf.comp.spv");
+            uint32_t magic = 0;
+            if (pbfSpv.size() >= 4) std::memcpy(&magic, pbfSpv.data(), sizeof(uint32_t));
+            const bool spvOk = !pbfSpv.empty() && (magic == 0x07230203u);
+
+            ShallowWaterGrid2D sw;
+            sw.init(64, 64, 16.0f, 16.0f);
+            sw.addRippleUV(0.5f, 0.5f, 0.85f, 3.0f);
+            const float eStart = sw.computeEnergy();
+            for (int f = 0; f < 60; ++f) sw.step(1.0f / 60.0f, 4.0f, 0.03f);
+            const auto swSt = sw.getStats();
+            const bool swOk = (!swSt.hasNaN) && (eStart > 0.1f) && (swSt.totalEnergy < eStart) && (swSt.totalEnergy > 0.0f);
+
+            PBFFluidSolver pbf;
+            pbf.initTankBlock(16, 8, 8, 0.10f, glm::vec3(-0.75f, -0.35f, 0.06f)); // Exact 1,024 particles!
+            for (int f = 0; f < 25; ++f) pbf.step(1.0f / 60.0f);
+            const auto pSt = pbf.getStats();
+            const bool pbfOk = (!pSt.hasNaN) && (pSt.particleCount == 1024u) &&
+                               (pSt.avgDensityRatio >= 0.85f && pSt.avgDensityRatio <= 1.15f);
+
+            const bool cvarOnOk  = cvarSystem.executeCommand("phys.fluid 1").ok && (fluidSolver != nullptr) && fluidSolver->isAllocated();
+            const bool cvarOffOk = cvarSystem.executeCommand("phys.fluid 0").ok && (fluidSolver == nullptr);
+            const bool cvarOk    = cvarOnOk && cvarOffOk;
+
+            const bool f85Pass = spvOk && swOk && pbfOk && cvarOk;
+            char f85Buf[384];
+            snprintf(f85Buf, sizeof(f85Buf),
+                "[TEST-UI] FIX-85 FLUID-PBF %s: SPIRV=%zuB(ok=%d) | Shallow64(E=%.2f->%.2f,NaN=%d) | PBF1024(N=%u,RhoRatio=%.3f[0.85..1.15],Step=%.2fms,NaN=%d) | CVarLazy=%d",
+                f85Pass ? "PASS" : "FAIL",
+                pbfSpv.size(), spvOk ? 1 : 0,
+                eStart, swSt.totalEnergy, swSt.hasNaN ? 1 : 0,
+                pSt.particleCount, pSt.avgDensityRatio, pSt.lastStepMs, pSt.hasNaN ? 1 : 0,
+                cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f85Buf));
+        }
+    }
+}
+
+void CogentEngine::syncFluidSimState() {
+    const bool wantOn = editorUI.settings.enableFluidSim || Cogent::Physics::FluidSolverManager::GlobalEnabled();
+    editorUI.settings.enableFluidSim = wantOn;
+    Cogent::Physics::FluidSolverManager::GlobalEnabled() = wantOn;
+    if (wantOn) {
+        if (!fluidSolver) {
+            fluidSolver = std::make_unique<Cogent::Physics::FluidSolverManager>();
+            fluidSolver->initAll(64, 16, 8, 8);
+            LOG_INFO("[FIX-85] FluidSolver lazy-allocated (64x64 ShallowWater + 1024 PBF particles)");
+        }
+    } else if (fluidSolver) {
+        fluidSolver->releaseAll();
+        fluidSolver.reset();
+        LOG_INFO("[FIX-85] FluidSolver released cleanly (0 MB RAM/VRAM)");
     }
 }
 
@@ -7636,6 +7704,21 @@ void CogentEngine::mainLoop() {
             }
             // [FIX-84] Live XPBD Cloth / Rope / Soft Body Simulation & Recycled GPU Mesh Sync (0 ms if none active!)
             stepAndSyncXPBDActors(frameGameplayDt, editorUI.isPlaying);
+            // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
+            if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
+                editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
+                syncFluidSimState();
+            }
+            if (fluidSolver && editorUI.isPlaying && frameGameplayDt > 0.0f) {
+                for (const auto& obj : gameObjects) {
+                    if (obj.visible && obj.buoyancy.inWater) {
+                        const glm::vec3 p(obj.model[3]);
+                        fluidSolver->getShallowWater().addRippleWorld(p.x, p.y, {0.0f, 0.0f}, 0.15f, 0.6f);
+                    }
+                }
+                fluidSolver->getShallowWater().step(frameGameplayDt);
+                fluidSolver->getPBF().step(frameGameplayDt);
+            }
 
             // [FIX-81] Sync active 2D Pixel-Perfect Camera, Room Confining, Multi-Layer Parallax & Hitstop Freeze Frame
             frameGameplayDt = hitstopController.update(deltaTime);

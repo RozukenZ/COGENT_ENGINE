@@ -4,6 +4,7 @@
 
 #include "AeroWaterDock.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Physics/FluidSolver.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -810,6 +811,10 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
 
                         UI::PropertyRow("Auto-Splash SFX");
                         UI::ToggleSwitch("##AWAud", &wtCfg.autoSplashAudio);
+
+                        UI::PropertyRow("GPU Fluid / Ripples");
+                        bool& fluidOn = Cogent::Physics::FluidSolverManager::GlobalEnabled();
+                        UI::ToggleSwitch("##AWFluidPBF", &fluidOn);
                         UI::EndPropertyTable();
                     }
                     ImGui::Dummy(ImVec2(0.0f, 4.0f));

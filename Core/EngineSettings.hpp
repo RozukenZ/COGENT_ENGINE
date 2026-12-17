@@ -119,6 +119,7 @@ struct EngineSettings {
     int   activeTonemapper    = 0;   // [FIX-64] Live r.tonemapper CVar override (0=ACES, 1=AgX, 2=Khronos, 3=Uncharted2, 4=Reinhard)
     int   colorblindMode      = 0;   // [FIX-83] Live ui.colorblind CVar (0=Off, 1=Protanopia, 2=Deuteranopia, 3=Tritanopia)
     int   xpbdSubsteps        = 4;   // [FIX-84] Live phys.xpbd_substeps CVar (0=Off, 1..16 substeps/frame)
+    bool  enableFluidSim      = false; // [FIX-85] Live phys.fluid CVar (default OFF -> 0 MB / 0 ms when OFF!)
     Cogent::Renderer::SceneShaderStyle shaderStyle{}; // [FIX-46] Live Scene Shader & LookDev Studio Config
     bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
     float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size
