@@ -57,6 +57,7 @@
 #include "../Physics/FluidSolver.hpp"
 #include "../Physics/VehicleController.hpp"
 #include "../Gameplay/CharacterController3D.hpp"
+#include "../Gameplay/GameplayAbilitySystem.hpp"
 #include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
@@ -1294,6 +1295,47 @@ void RunUnitSuite() {
         detail = buf;
         return slideOk && slopeOk && sunOk;
     });
+
+    // U36: GAS Hierarchical Tags, Damage Mitigation Formula & Analytic Ballistic Trajectory (Fix-89)
+    RunTest("UNIT", "U36", "GAS_Tags_Mitigation_Ballistic_PN", [](std::string& detail) {
+        using namespace Cogent::Gameplay;
+
+        // 1. Hierarchical Gameplay Tags ("Status.Stunned" matches "Status", NOT "Status.Stun")
+        GameplayTagContainer tags;
+        tags.addTag("Status.Stunned");
+        const bool tagOk = tags.hasExactTag("Status.Stunned") &&
+                           tags.hasTag("Status") &&
+                          !tags.hasTag("Status.Stun") &&
+                          !tags.hasTag("Ability");
+
+        // 2. Exact Armor Mitigation: D_final = D_base * M_weakpoint * (100 / (100 + max(0, Armor)))
+        //    Headshot 2.0x + Armor 100 on Base 100 => 100 * 2.0 * (100/200) = 100.0 (50% mitigation!)
+        //    Negative armor clamped to 0 => 50 * 1.0 * (100/100) = 50.0
+        const float dHeadArm100 = CombatSystem::ComputeMitigatedDamage(100.0f, 2.0f, 100.0f);
+        const float dBodyArm0   = CombatSystem::ComputeMitigatedDamage(50.0f, 1.0f, -25.0f);
+        const float dLimbArm300 = CombatSystem::ComputeMitigatedDamage(100.0f, 0.75f, 300.0f); // 75 * 0.25 = 18.75
+        const bool dmgOk = (std::abs(dHeadArm100 - 100.0f) < 1e-4f) &&
+                           (std::abs(dBodyArm0   -  50.0f) < 1e-4f) &&
+                           (std::abs(dLimbArm300 -  18.75f) < 1e-4f);
+
+        // 3. Analytic Ballistic Trajectory: p(t) = p0 + v0*t + 0.5*g*t^2 at t=2.0s
+        const glm::vec3 p2 = CombatSystem::EvaluateBallisticPosition(
+            glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f, 15.0f, 10.0f), glm::vec3(0.0f, 0.0f, -10.0f), 2.0f);
+        // Expected: y = 30.0, z = 10 + 20 - 0.5*10*4 = 10.0
+        const bool ballOk = (std::abs(p2.y - 30.0f) < 1e-4f) && (std::abs(p2.z - 10.0f) < 1e-4f);
+
+        // 4. Proportional Navigation steering acceleration points toward offset target
+        const glm::vec3 aPN = CombatSystem::ComputeProportionalNavAccel(
+            glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 20.0f, 0.0f),
+            glm::vec3(6.0f, 10.0f, 1.0f), glm::vec3(0.0f), 4.0f, 80.0f);
+        const bool pnOk = (aPN.x > 5.0f) && std::isfinite(aPN.x) && std::isfinite(aPN.y) && std::isfinite(aPN.z);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Tags(Hier)=%d, Mitig(HS100=%.1f,Limb=%.2f)=%d, Ballistic(Y=%.1f,Z=%.1f)=%d, PN(Ax=%.1f>5)=%d",
+            tagOk ? 1 : 0, dHeadArm100, dLimbArm300, dmgOk ? 1 : 0, p2.y, p2.z, ballOk ? 1 : 0, aPN.x, pnOk ? 1 : 0);
+        detail = buf;
+        return tagOk && dmgOk && ballOk && pnOk;
+    });
 }
 
 // ============================================================================
@@ -2362,6 +2404,79 @@ void RunFeatureSuite() {
             ccVault.getState().position.z, vaultOk ? 1 : 0);
         detail = buf;
         return stepOk && steepOk && platOk && vaultOk;
+    });
+
+    // F27: GAS Fireball Cost/Cooldown/Stun-Block, Timed Buff/DoT, Headshot Weakpoint & Homing/Ballistic Projectiles (Fix-89)
+    RunTest("FEATURE", "F27", "GAS_Fireball_Cooldown_Stun_Headshot_Homing", [](std::string& detail) {
+        using namespace Cogent::Gameplay;
+
+        // 1. Fireball activation: MP 100 -> 80, 2nd cast rejected OnCooldown, Stun tag blocks cast after CD expires
+        AbilitySystemComponent asc;
+        const auto cast1 = asc.tryActivateAbility("Fireball");
+        const float mpAfter1 = asc.attributes().getCurrent(AttributeId::MP);
+        const auto cast2 = asc.tryActivateAbility("Fireball"); // OnCooldown
+        asc.tick(2.1f); // Expire 2.0s cooldown
+        GameplayEffectSpec stunDebuff{};
+        stunDebuff.id = "Stun2s";
+        stunDebuff.attribute = AttributeId::MoveSpeedScale;
+        stunDebuff.op = EffectModifierOp::Override;
+        stunDebuff.magnitude = 0.0f;
+        stunDebuff.durationSec = 1.0f;
+        stunDebuff.grantedTags = { "Status.Stunned" };
+        asc.applyEffect(stunDebuff);
+        const auto cast3 = asc.tryActivateAbility("Fireball"); // BlockedByTag
+        asc.tick(1.1f); // Stun expires & cleans up Status.Stunned tag automatically!
+        const bool stunCleaned = !asc.tags().hasTag("Status.Stunned");
+        const auto cast4 = asc.tryActivateAbility("Fireball"); // Succeeds again -> MP 80 -> 60!
+        const float mpAfter4 = asc.attributes().getCurrent(AttributeId::MP);
+        const bool gasOk = cast1.succeeded && (std::abs(mpAfter1 - 80.0f) < 1e-3f) &&
+                           (!cast2.succeeded && cast2.failReason == AbilityFailReason::OnCooldown) &&
+                           (!cast3.succeeded && cast3.failReason == AbilityFailReason::BlockedByTag) &&
+                           stunCleaned && cast4.succeeded && (std::abs(mpAfter4 - 60.0f) < 1e-3f);
+
+        // 2. Weapon Sweep & Hitscan Headshot (2.0x) vs Armor 100 (50% mitigation -> 50 * 2.0 * 0.5 = 50.0)
+        const auto hbs = CombatSystem::BuildHumanoidHurtboxes(42u, glm::vec3(0.0f, 8.0f, 0.0f), 1.80f);
+        const float headZ = 1.80f * 0.89f;
+        const auto hs = CombatSystem::CastHitscan(
+            glm::vec3(0.0f, 0.0f, headZ), glm::vec3(0.0f, 1.0f, 0.0f), 20.0f, hbs, 1u, 50.0f, 100.0f);
+        const auto sw = CombatSystem::SweepWeaponHitbox(
+            glm::vec3(-1.0f, 8.0f, headZ), glm::vec3(1.0f, 8.0f, headZ), 0.15f, hbs, 1u, 60.0f, 100.0f);
+        const bool combatOk = hs.hit && (hs.zone == HurtboxZone::Head) && (std::abs(hs.finalDamage - 50.0f) < 1e-3f) &&
+                              sw.hit && (sw.zone == HurtboxZone::Head) && (std::abs(sw.finalDamage - 60.0f) < 1e-3f);
+
+        // 3. Homing Proportional Navigation projectile intercepts moving target & applies damage to Victim ASC
+        GameplayCombatManager mgr;
+        auto& victimAsc = mgr.getOrCreateASC(42u);
+        victimAsc.attributes().setBase(AttributeId::Armor, 100.0f); // 50% mitigation
+        for (const auto& hb : hbs) mgr.addHurtbox(hb);
+
+        ProjectileSpec hSpec{};
+        hSpec.kind = ProjectileKind::Homing;
+        hSpec.ownerId = 1u;
+        hSpec.targetId = 42u;
+        hSpec.origin = glm::vec3(0.0f, 0.0f, 1.05f);
+        hSpec.direction = glm::normalize(glm::vec3(0.55f, 0.83f, 0.05f)); // Initially aimed 33 deg off-target!
+        hSpec.speed = 24.0f;
+        hSpec.baseDamage = 60.0f;
+        hSpec.radius = 0.22f;
+        mgr.projectiles().spawn(hSpec);
+
+        std::unordered_map<uint64_t, glm::vec3> tPos = { { 42u, glm::vec3(0.0f, 8.0f, 1.05f) } };
+        std::unordered_map<uint64_t, glm::vec3> tVel = { { 42u, glm::vec3(0.0f) } };
+        std::vector<CombatHitResult> hits;
+        for (int i = 0; i < 60 && hits.empty(); ++i) {
+            mgr.tickAll(1.0f / 60.0f, tPos, tVel, hits, 0.0f);
+        }
+        const float victimHp = victimAsc.attributes().getCurrent(AttributeId::HP);
+        const bool homingOk = !hits.empty() && (hits[0].targetId == 42u) && (victimHp < 100.0f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "GAS(MP 100->%.0f->%.0f,CD=1,StunExp=%d)=%d, Headshot(HS=%.1f,Sw=%.1f)=%d, Homing(Hit=%d,VHP=%.1f)=%d",
+            mpAfter1, mpAfter4, stunCleaned ? 1 : 0, gasOk ? 1 : 0,
+            hs.finalDamage, sw.finalDamage, combatOk ? 1 : 0,
+            !hits.empty() ? 1 : 0, victimHp, homingOk ? 1 : 0);
+        detail = buf;
+        return gasOk && combatOk && homingOk;
     });
 }
 

@@ -252,6 +252,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
@@ -291,6 +293,9 @@ set(SOURCE_FILES
 
 # 3. Create Executable
 add_executable(${PROJECT_NAME} ${SOURCE_FILES})
+if(MSVC)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/Engine/CogentEngine.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
 
 # 4. INCLUDE DIRECTORIES (Agar #include tidak error)
 # Ini trik agar kamu tetap bisa nulis #include "GBuffer.hpp" tanpa nulis folder-nya
@@ -420,6 +425,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
@@ -576,6 +582,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp

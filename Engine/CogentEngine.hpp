@@ -74,6 +74,7 @@
 #include "../Physics/FluidSolver.hpp"
 #include "../Physics/VehicleController.hpp"
 #include "../Gameplay/CharacterController3D.hpp"
+#include "../Gameplay/GameplayAbilitySystem.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -482,6 +483,10 @@ private:
     std::unordered_map<uint64_t, glm::vec3> prevActorPosForChar3D;
     void stepCharacter3DActors(float dt, bool isPlaying);
     void updateDayNightCycle(float dt, bool isPlaying);
+
+    // [FIX-89] Gameplay Ability System (GAS), Combat Hurtboxes & Ballistic/Homing Projectiles
+    Cogent::Gameplay::GameplayCombatManager gasCombatManager;
+    void stepGASAndCombat(float dt, bool isPlaying);
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

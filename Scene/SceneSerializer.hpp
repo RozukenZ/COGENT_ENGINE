@@ -441,6 +441,12 @@ public:
                     << c.gravity << " " << c.stepOffset << " " << c.maxSlopeDeg << " "
                     << (c.enableParkourVault ? 1 : 0) << " " << c.vaultMinHeight << " " << c.vaultMaxHeight << "\n";
             }
+            if (obj.gas.enabled) {
+                const auto& g = obj.gas;
+                out << "GAS_COMP " << g.hp << " " << g.maxHp << " " << g.mp << " " << g.maxMp << " "
+                    << g.stamina << " " << g.maxStamina << " " << g.armor << " " << g.attackPower << " "
+                    << (g.enableHurtboxes ? 1 : 0) << "\n";
+            }
         }
     }
 
@@ -908,6 +914,13 @@ public:
                    >> vaultOn >> c.vaultMinHeight >> c.vaultMaxHeight;
                 c.enabled            = true;
                 c.enableParkourVault = (vaultOn != 0);
+            } else if (tag == "GAS_COMP" && hasCurrent) {
+                int hbOn = 1;
+                auto& g = current.gas;
+                ss >> g.hp >> g.maxHp >> g.mp >> g.maxMp >> g.stamina >> g.maxStamina
+                   >> g.armor >> g.attackPower >> hbOn;
+                g.enabled         = true;
+                g.enableHurtboxes = (hbOn != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

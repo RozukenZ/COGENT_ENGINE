@@ -11,6 +11,7 @@
 #include "../../Core/ObjectPool.hpp"
 #include "../../Editor/UI/NodeCanvas.hpp"
 #include "../../Physics/PhysicsWorld.hpp"
+#include "../../Gameplay/GameplayAbilitySystem.hpp"
 
 struct GLFWwindow;
 
@@ -31,6 +32,7 @@ struct LuauExecContext {
     Cogent::Physics::PhysicsWorld* physicsWorld = nullptr;
     Cogent::Core::InputActionSystem*       inputActions = nullptr; // [FIX-62] Enhanced Input Actions
     Cogent::Core::ScriptObjectPoolManager* objectPools  = nullptr; // [FIX-62] Zero-Alloc Object Pool
+    Cogent::Gameplay::GameplayCombatManager* gasManager = nullptr; // [FIX-89] Gameplay Ability System & Combat
     float                          deltaTime    = 0.0f;
     float                          elapsedTime  = 0.0f;
     std::function<void(const std::string&, const std::string&, int)> onToast;

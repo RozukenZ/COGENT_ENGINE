@@ -3500,6 +3500,79 @@ void CogentEngine::initResources() {
                 cvarOk ? 1 : 0);
             LOG_INFO(std::string(f88Buf));
         }
+        // [FIX-89] Gameplay Ability System (GAS), Combat Hurtbox Weakpoint & Ballistic/Homing Projectiles
+        {
+            using namespace Cogent::Gameplay;
+
+            AbilitySystemComponent asc;
+            const float mpBefore = asc.attributes().getCurrent(AttributeId::MP);
+            const auto r1 = asc.tryActivateAbility("Fireball");
+            const float mpAfter = asc.attributes().getCurrent(AttributeId::MP);
+            const auto r2 = asc.tryActivateAbility("Fireball"); // Must fail: OnCooldown!
+
+            asc.tick(2.1f); // Expire 2.0s cooldown
+            asc.tags().addTag("Status.Stunned");
+            const auto r3 = asc.tryActivateAbility("Fireball"); // Must fail: BlockedByTag!
+            const bool tagHierOk = asc.tags().hasTag("Status") && asc.tags().hasExactTag("Status.Stunned");
+
+            // Headshot weakpoint (2.0x) + Armor 100 -> exact 50% mitigation (50 * 2.0 * 100/200 = 50.0)
+            const auto hbs = CombatSystem::BuildHumanoidHurtboxes(999u, glm::vec3(0.0f, 10.0f, 0.0f), 1.80f);
+            const float headZ = 1.80f * 0.89f;
+            const auto hsHit = CombatSystem::CastHitscan(
+                glm::vec3(0.0f, 0.0f, headZ), glm::vec3(0.0f, 1.0f, 0.0f), 30.0f, hbs, 1u, 50.0f, 100.0f);
+            const bool hsOk = hsHit.hit && (hsHit.zone == HurtboxZone::Head) &&
+                              (std::abs(hsHit.weakpointMult - 2.0f) < 1e-4f) &&
+                              (std::abs(hsHit.finalDamage - 50.0f) < 1e-3f);
+
+            // Homing Proportional Navigation projectile hits offset target
+            ProjectileSystem ps;
+            ProjectileSpec hSpec{};
+            hSpec.kind = ProjectileKind::Homing;
+            hSpec.ownerId = 1u;
+            hSpec.targetId = 999u;
+            hSpec.origin = glm::vec3(0.0f, 0.0f, 1.0f);
+            hSpec.direction = glm::normalize(glm::vec3(0.6f, 0.8f, 0.1f));
+            hSpec.speed = 24.0f;
+            hSpec.baseDamage = 60.0f;
+            hSpec.radius = 0.20f;
+            ps.spawn(hSpec);
+            std::unordered_map<uint64_t, glm::vec3> tPos = { { 999u, glm::vec3(0.0f, 10.0f, 1.04f) } };
+            std::unordered_map<uint64_t, glm::vec3> tVel = { { 999u, glm::vec3(0.0f) } };
+            std::unordered_map<uint64_t, float>     tArm = { { 999u, 100.0f } };
+            std::vector<CombatHitResult> pHits;
+            for (int st = 0; st < 60 && pHits.empty(); ++st) {
+                ps.step(1.0f / 60.0f, hbs, tPos, tVel, tArm, pHits, 0.0f);
+            }
+            const bool homingOk = !pHits.empty() && (pHits[0].targetId == 999u) && (pHits[0].finalDamage > 0.0f);
+
+            // Validate Luau GAS.* & Combat.* script syntax compiles cleanly
+            std::string luaErr;
+            const bool luauOk = luauRuntime.validateSource(
+                "function onTick(self, dt)\n"
+                "  local ok, reason = GAS.activate(self:getIndex(), 'Fireball')\n"
+                "  local dmg = Combat.calcDamage(50, 2.0, 100)\n"
+                "end\n",
+                "Fix89_GAS_Test.luau", luaErr);
+
+            const bool gasOk = r1.succeeded && (std::abs(mpBefore - 100.0f) < 1e-3f) &&
+                               (std::abs(mpAfter - 80.0f) < 1e-3f) &&
+                               (!r2.succeeded && r2.failReason == AbilityFailReason::OnCooldown) &&
+                               (!r3.succeeded && r3.failReason == AbilityFailReason::BlockedByTag) &&
+                               tagHierOk;
+            const bool f89Pass = gasOk && hsOk && homingOk && luauOk;
+
+            char f89Buf[384];
+            snprintf(f89Buf, sizeof(f89Buf),
+                "[TEST-UI] FIX-89 GAS-COMBAT %s: Fireball(MP %.0f->%.0f,CDBlk=%d,StunBlk=%d,Hier=%d)=%d | Headshot(2x+Arm100=%.1f)=%d | HomingHit=%d | Luau=%d",
+                f89Pass ? "PASS" : "FAIL",
+                mpBefore, mpAfter,
+                (!r2.succeeded && r2.failReason == AbilityFailReason::OnCooldown) ? 1 : 0,
+                (!r3.succeeded && r3.failReason == AbilityFailReason::BlockedByTag) ? 1 : 0,
+                tagHierOk ? 1 : 0, gasOk ? 1 : 0,
+                hsHit.finalDamage, hsOk ? 1 : 0,
+                homingOk ? 1 : 0, luauOk ? 1 : 0);
+            LOG_INFO(std::string(f89Buf));
+        }
     }
 }
 
@@ -3721,6 +3794,105 @@ void CogentEngine::updateDayNightCycle(float dt, bool isPlaying) {
             obj.lightColor     = dn.sunColor;
             obj.lightIntensity = dn.sunIntensity;
             break;
+        }
+    }
+}
+
+void CogentEngine::stepGASAndCombat(float dt, bool isPlaying) {
+    bool anyGas = false;
+    for (const auto& obj : gameObjects) {
+        if (obj.visible && obj.gas.enabled) { anyGas = true; break; }
+    }
+    if (!anyGas && gasCombatManager.projectiles().activeCount() == 0) return;
+
+    gasCombatManager.clearSceneHurtboxes();
+    std::unordered_map<uint64_t, glm::vec3> actorPos;
+    std::unordered_map<uint64_t, glm::vec3> actorVel;
+
+    for (auto& obj : gameObjects) {
+        if (!obj.visible || !obj.gas.enabled) continue;
+        auto& gc  = obj.gas;
+        auto& asc = gasCombatManager.getOrCreateASC(obj.uuid);
+
+        if (gc.pendingReset) {
+            gc.pendingReset = false;
+            gc.hp = gc.maxHp;
+            gc.mp = gc.maxMp;
+            gc.stamina = gc.maxStamina;
+            gc.stunned = false;
+            asc.resetAllCooldowns();
+            asc.tags().clear();
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::MaxHP, gc.maxHp);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::HP, gc.hp);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::MaxMP, gc.maxMp);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::MP, gc.mp);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::MaxStamina, gc.maxStamina);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::Stamina, gc.stamina);
+            gc.lastStatusMsg = "Vitals & cooldowns reset.";
+        }
+
+        // Sync Inspector-edited baseline attributes & Stunned tag
+        asc.attributes().setBase(Cogent::Gameplay::AttributeId::MaxHP, gc.maxHp);
+        asc.attributes().setBase(Cogent::Gameplay::AttributeId::MaxMP, gc.maxMp);
+        asc.attributes().setBase(Cogent::Gameplay::AttributeId::MaxStamina, gc.maxStamina);
+        asc.attributes().setBase(Cogent::Gameplay::AttributeId::Armor, gc.armor);
+        asc.attributes().setBase(Cogent::Gameplay::AttributeId::AttackPower, gc.attackPower);
+        if (!isPlaying) {
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::HP, gc.hp);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::MP, gc.mp);
+            asc.attributes().setBase(Cogent::Gameplay::AttributeId::Stamina, gc.stamina);
+        }
+        if (gc.stunned) asc.tags().addTag("Status.Stunned");
+        else            asc.tags().removeTag("Status.Stunned");
+
+        // Handle Inspector Quick-Cast button
+        if (!gc.pendingAbility.empty()) {
+            const std::string ab = gc.pendingAbility;
+            gc.pendingAbility.clear();
+            const auto res = asc.tryActivateAbility(ab);
+            if (res.succeeded) {
+                gc.lastStatusMsg = ab + " cast OK! (CD: " + std::to_string(static_cast<int>(res.remainingCooldown * 10.0f) / 10.0f) + "s)";
+                if (ab == "Fireball") {
+                    Cogent::Gameplay::ProjectileSpec ps{};
+                    ps.kind       = Cogent::Gameplay::ProjectileKind::Ballistic;
+                    ps.ownerId    = obj.uuid;
+                    ps.origin     = glm::vec3(obj.model[3]) + glm::vec3(0.0f, 0.0f, 0.5f);
+                    ps.direction  = glm::normalize(glm::vec3(obj.model[1]));
+                    ps.speed      = 26.0f;
+                    ps.baseDamage = 50.0f;
+                    gasCombatManager.projectiles().spawn(ps);
+                }
+            } else {
+                gc.lastStatusMsg = ab + " blocked: " + Cogent::Gameplay::AbilitySystemComponent::FailReasonName(res.failReason);
+            }
+        }
+
+        const glm::vec3 center(obj.model[3]);
+        actorPos[obj.uuid] = center;
+        actorVel[obj.uuid] = glm::vec3(0.0f);
+        if (gc.enableHurtboxes) {
+            const float h = std::max(0.8f, obj.aabbMax.z - obj.aabbMin.z);
+            const glm::vec3 foot(center.x, center.y, obj.aabbMin.z);
+            for (const auto& hb : Cogent::Gameplay::CombatSystem::BuildHumanoidHurtboxes(obj.uuid, foot, h)) {
+                gasCombatManager.addHurtbox(hb);
+            }
+        }
+    }
+
+    const float tickDt = (dt > 0.0f) ? dt : 0.0f;
+    std::vector<Cogent::Gameplay::CombatHitResult> hits;
+    if (tickDt > 0.0f) {
+        gasCombatManager.tickAll(tickDt, actorPos, actorVel, hits, 0.0f);
+    }
+
+    // Write live runtime HP/MP/Stamina/CD back to Inspector GASComponent
+    for (auto& obj : gameObjects) {
+        if (!obj.visible || !obj.gas.enabled) continue;
+        if (const auto* asc = gasCombatManager.findASC(obj.uuid)) {
+            obj.gas.hp             = asc->attributes().getCurrent(Cogent::Gameplay::AttributeId::HP);
+            obj.gas.mp             = asc->attributes().getCurrent(Cogent::Gameplay::AttributeId::MP);
+            obj.gas.stamina        = asc->attributes().getCurrent(Cogent::Gameplay::AttributeId::Stamina);
+            obj.gas.liveFireballCd = asc->getCooldownRemaining("Fireball");
         }
     }
 }
@@ -8197,6 +8369,8 @@ void CogentEngine::mainLoop() {
             // [FIX-88] Live 3D Kinematic Character Controller & Continuous Solar Day-Night Cycle
             updateDayNightCycle(frameGameplayDt, editorUI.isPlaying);
             stepCharacter3DActors(frameGameplayDt, editorUI.isPlaying);
+            // [FIX-89] Live Gameplay Ability System (GAS), Hurtboxes & Ballistic/Homing Projectiles
+            stepGASAndCombat(frameGameplayDt, editorUI.isPlaying);
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
@@ -9120,6 +9294,7 @@ void CogentEngine::mainLoop() {
         luauCtx.physicsWorld = physicsWorld.get();
         luauCtx.inputActions = &inputActions;      // [FIX-62]
         luauCtx.objectPools  = &scriptPoolManager; // [FIX-62]
+        luauCtx.gasManager   = &gasCombatManager;  // [FIX-89]
         luauCtx.deltaTime    = deltaTime;
         luauCtx.elapsedTime  = currentFrame;
         luauCtx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };

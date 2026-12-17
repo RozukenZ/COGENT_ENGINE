@@ -723,6 +723,25 @@ struct CharacterController3DComponent {
     uint32_t liveVaultCount     = 0;
 };
 
+// [FIX-89] Gameplay Ability System (GAS) & Combat Hurtbox Component
+struct GASComponent {
+    bool        enabled          = false;
+    float       hp               = 100.0f;
+    float       maxHp            = 100.0f;
+    float       mp               = 100.0f;
+    float       maxMp            = 100.0f;
+    float       stamina          = 100.0f;
+    float       maxStamina       = 100.0f;
+    float       armor            = 0.0f;
+    float       attackPower      = 25.0f;
+    bool        stunned          = false; // Grants/removes "Status.Stunned" tag
+    bool        enableHurtboxes  = true;  // Generates Head(2.0x)/Body(1.0x)/Limb(0.75x) hurtboxes
+    float       liveFireballCd   = 0.0f;
+    std::string pendingAbility;           // Triggered from Inspector quick-cast button
+    bool        pendingReset     = false;
+    std::string lastStatusMsg;
+};
+
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
 enum class SurfaceTagType : int {
     None   = 0,
@@ -1508,6 +1527,8 @@ struct GameObject {
     VehicleComponent                     vehicle{};
     // [FIX-88] 3D Kinematic Character Controller & Parkour Vault
     CharacterController3DComponent       character3D{};
+    // [FIX-89] Gameplay Ability System (GAS) & Combat Hurtbox
+    GASComponent                         gas{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

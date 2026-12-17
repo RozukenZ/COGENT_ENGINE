@@ -2697,6 +2697,52 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 33. [FIX-89] GAMEPLAY ABILITY SYSTEM (GAS) & COMBAT HURTBOX CARD ---
+        if (curObj.gas.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompGAS", Icons::Code, "Gameplay Ability Set (GAS — Fix-89)", &curObj.gas.enabled, nullptr, true)) {
+                auto& g = curObj.gas;
+                if (Cogent::UI::BeginPropertyTable("##GASTbl")) {
+                    Cogent::UI::PropertyRow("HP / MaxHP");
+                    if (ImGui::DragFloat2("##GASHP", &g.hp, 1.0f, 0.0f, 10000.0f, "%.0f")) {
+                        g.hp = std::clamp(g.hp, 0.0f, std::max(1.0f, g.maxHp));
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("MP / MaxMP");
+                    if (ImGui::DragFloat2("##GASMP", &g.mp, 1.0f, 0.0f, 10000.0f, "%.0f")) {
+                        g.mp = std::clamp(g.mp, 0.0f, std::max(0.0f, g.maxMp));
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Stamina");
+                    if (ImGui::DragFloat2("##GASSP", &g.stamina, 1.0f, 0.0f, 10000.0f, "%.0f")) {
+                        g.stamina = std::clamp(g.stamina, 0.0f, std::max(0.0f, g.maxStamina));
+                        sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Armor");
+                    if (Cogent::UI::GoldSliderFloat("##GASArm", &g.armor, 0.0f, 500.0f, "%.0f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Attack Power");
+                    if (Cogent::UI::GoldSliderFloat("##GASAtk", &g.attackPower, 1.0f, 500.0f, "%.0f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Bone Hurtboxes");
+                    if (Cogent::UI::ToggleSwitch("##GASHb", &g.enableHurtboxes)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Status.Stunned");
+                    if (Cogent::UI::ToggleSwitch("##GASStun", &g.stunned)) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                if (Cogent::UI::OutlineButton("Cast Fireball (-20 MP, 2s CD)", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    g.pendingAbility = "Fireball";
+                }
+                if (Cogent::UI::SecondaryButton("Reset Vitals & Cooldowns##GAS", ImVec2(-FLT_MIN, 22.0f))) {
+                    g.pendingReset = true;
+                }
+                ImGui::TextColored(C::GoldHover, "Fireball CD: %.2fs | Mitig(Armor %.0f): %.0f%%",
+                    g.liveFireballCd, g.armor, (100.0f / (100.0f + std::max(0.0f, g.armor))) * 100.0f);
+                if (!g.lastStatusMsg.empty()) {
+                    ImGui::TextColored(C::TextMuted, "%s", g.lastStatusMsg.c_str());
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -3022,6 +3068,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 }
                 if (compItem("Luau Script (.luau)")) {
                     curObj.scriptPath = "Scripts/PatrolDemo.luau";
+                }
+                if (compItem("Gameplay Ability Set (GAS / Combat)")) {
+                    curObj.gas.enabled = true;
+                    curObj.gas.enableHurtboxes = true;
                 }
 
                 drawCat(Icons::Graph, "AI & Pure ML");

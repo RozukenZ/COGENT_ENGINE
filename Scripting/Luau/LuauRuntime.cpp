@@ -673,6 +673,250 @@ int l_anim_setTime(lua_State* L) {
     return 0;
 }
 
+// ======================= [FIX-89] GAS.* & Combat.* LIBRARIES =======================
+uint64_t ResolveActorUuidFromLua(LuauExecContext* ctx, int actorIdx) {
+    if (!ctx || !ctx->gameObjects || actorIdx < 0 || static_cast<size_t>(actorIdx) >= ctx->gameObjects->size()) {
+        return 0;
+    }
+    return (*ctx->gameObjects)[static_cast<size_t>(actorIdx)].uuid;
+}
+
+int FindActorIdxByUuid(LuauExecContext* ctx, uint64_t uuid) {
+    if (!ctx || !ctx->gameObjects || uuid == 0) return -1;
+    for (size_t i = 0; i < ctx->gameObjects->size(); ++i) {
+        if ((*ctx->gameObjects)[i].uuid == uuid) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int l_gas_activate(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* name = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    if (!ctx || !ctx->gasManager || uuid == 0) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, "InvalidActor");
+        lua_pushnumber(L, 0.0);
+        return 3;
+    }
+    auto& asc = ctx->gasManager->getOrCreateASC(uuid);
+    const auto res = asc.tryActivateAbility(name);
+    lua_pushboolean(L, res.succeeded ? 1 : 0);
+    lua_pushstring(L, Cogent::Gameplay::AbilitySystemComponent::FailReasonName(res.failReason));
+    lua_pushnumber(L, res.remainingCooldown);
+    return 3;
+}
+
+int l_gas_getAttr(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* attrName = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    Cogent::Gameplay::AttributeId aid{};
+    if (ctx && ctx->gasManager && uuid != 0 && Cogent::Gameplay::AttributeSet::ParseAttributeName(attrName, aid)) {
+        lua_pushnumber(L, ctx->gasManager->getOrCreateASC(uuid).attributes().getCurrent(aid));
+        return 1;
+    }
+    lua_pushnumber(L, 0.0);
+    return 1;
+}
+
+int l_gas_setAttr(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* attrName = luaL_checkstring(L, 2);
+    const float val = static_cast<float>(luaL_checknumber(L, 3));
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    Cogent::Gameplay::AttributeId aid{};
+    if (ctx && ctx->gasManager && uuid != 0 && Cogent::Gameplay::AttributeSet::ParseAttributeName(attrName, aid)) {
+        ctx->gasManager->getOrCreateASC(uuid).attributes().setBase(aid, val);
+    }
+    return 0;
+}
+
+int l_gas_addTag(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* tag = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    if (ctx && ctx->gasManager && uuid != 0) {
+        ctx->gasManager->getOrCreateASC(uuid).tags().addTag(tag);
+    }
+    return 0;
+}
+
+int l_gas_removeTag(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* tag = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    if (ctx && ctx->gasManager && uuid != 0) {
+        ctx->gasManager->getOrCreateASC(uuid).tags().removeTag(tag);
+    }
+    return 0;
+}
+
+int l_gas_hasTag(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* tag = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    bool has = false;
+    if (ctx && ctx->gasManager && uuid != 0) {
+        has = ctx->gasManager->getOrCreateASC(uuid).tags().hasTag(tag);
+    }
+    lua_pushboolean(L, has ? 1 : 0);
+    return 1;
+}
+
+int l_gas_getCooldown(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* name = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    float cd = 0.0f;
+    if (ctx && ctx->gasManager && uuid != 0) {
+        cd = ctx->gasManager->getOrCreateASC(uuid).getCooldownRemaining(name);
+    }
+    lua_pushnumber(L, cd);
+    return 1;
+}
+
+int l_gas_applyBuff(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* id = luaL_checkstring(L, 2);
+    const char* attrName = luaL_checkstring(L, 3);
+    const float mag = static_cast<float>(luaL_checknumber(L, 4));
+    const float dur = static_cast<float>(luaL_checknumber(L, 5));
+    const char* grantedTag = luaL_optstring(L, 6, "");
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    Cogent::Gameplay::AttributeId aid{};
+    if (ctx && ctx->gasManager && uuid != 0 && Cogent::Gameplay::AttributeSet::ParseAttributeName(attrName, aid)) {
+        Cogent::Gameplay::GameplayEffectSpec eff{};
+        eff.id = id;
+        eff.attribute = aid;
+        eff.op = Cogent::Gameplay::EffectModifierOp::Add;
+        eff.magnitude = mag;
+        eff.durationSec = dur;
+        if (grantedTag && grantedTag[0]) eff.grantedTags.push_back(grantedTag);
+        ctx->gasManager->getOrCreateASC(uuid).applyEffect(eff);
+    }
+    return 0;
+}
+
+int l_combat_calcDamage(lua_State* L) {
+    const float base = static_cast<float>(luaL_checknumber(L, 1));
+    const float wp   = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    const float arm  = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+    lua_pushnumber(L, Cogent::Gameplay::CombatSystem::ComputeMitigatedDamage(base, wp, arm));
+    return 1;
+}
+
+int l_combat_hitscan(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int ownerIdx = static_cast<int>(luaL_checkinteger(L, 1));
+    const glm::vec3 origin(
+        static_cast<float>(luaL_checknumber(L, 2)),
+        static_cast<float>(luaL_checknumber(L, 3)),
+        static_cast<float>(luaL_checknumber(L, 4)));
+    const glm::vec3 dir(
+        static_cast<float>(luaL_checknumber(L, 5)),
+        static_cast<float>(luaL_checknumber(L, 6)),
+        static_cast<float>(luaL_checknumber(L, 7)));
+    const float maxDist = static_cast<float>(luaL_optnumber(L, 8, 50.0));
+    const float baseDmg = static_cast<float>(luaL_optnumber(L, 9, 25.0));
+
+    if (!ctx || !ctx->gasManager) {
+        lua_pushboolean(L, 0); lua_pushinteger(L, -1); lua_pushstring(L, "None"); lua_pushnumber(L, 0.0);
+        return 4;
+    }
+    const uint64_t ownerUuid = ResolveActorUuidFromLua(ctx, ownerIdx);
+    auto hit = Cogent::Gameplay::CombatSystem::CastHitscan(
+        origin, dir, maxDist, ctx->gasManager->getHurtboxes(), ownerUuid, baseDmg, 0.0f);
+    if (hit.hit) {
+        float armor = 0.0f;
+        if (auto* victim = ctx->gasManager->findASC(hit.targetId)) {
+            armor = victim->attributes().getCurrent(Cogent::Gameplay::AttributeId::Armor);
+            hit.finalDamage = Cogent::Gameplay::CombatSystem::ComputeMitigatedDamage(baseDmg, hit.weakpointMult, armor);
+            victim->attributes().modifyBase(Cogent::Gameplay::AttributeId::HP, -hit.finalDamage);
+        }
+    }
+    lua_pushboolean(L, hit.hit ? 1 : 0);
+    lua_pushinteger(L, FindActorIdxByUuid(ctx, hit.targetId));
+    lua_pushstring(L, Cogent::Gameplay::CombatSystem::ZoneName(hit.zone));
+    lua_pushnumber(L, hit.finalDamage);
+    return 4;
+}
+
+int l_combat_weaponSweep(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int ownerIdx = static_cast<int>(luaL_checkinteger(L, 1));
+    const glm::vec3 segA(
+        static_cast<float>(luaL_checknumber(L, 2)),
+        static_cast<float>(luaL_checknumber(L, 3)),
+        static_cast<float>(luaL_checknumber(L, 4)));
+    const glm::vec3 segB(
+        static_cast<float>(luaL_checknumber(L, 5)),
+        static_cast<float>(luaL_checknumber(L, 6)),
+        static_cast<float>(luaL_checknumber(L, 7)));
+    const float radius  = static_cast<float>(luaL_optnumber(L, 8, 0.25));
+    const float baseDmg = static_cast<float>(luaL_optnumber(L, 9, 30.0));
+
+    if (!ctx || !ctx->gasManager) {
+        lua_pushboolean(L, 0); lua_pushinteger(L, -1); lua_pushstring(L, "None"); lua_pushnumber(L, 0.0);
+        return 4;
+    }
+    const uint64_t ownerUuid = ResolveActorUuidFromLua(ctx, ownerIdx);
+    auto hit = Cogent::Gameplay::CombatSystem::SweepWeaponHitbox(
+        segA, segB, radius, ctx->gasManager->getHurtboxes(), ownerUuid, baseDmg, 0.0f);
+    if (hit.hit) {
+        if (auto* victim = ctx->gasManager->findASC(hit.targetId)) {
+            const float armor = victim->attributes().getCurrent(Cogent::Gameplay::AttributeId::Armor);
+            hit.finalDamage = Cogent::Gameplay::CombatSystem::ComputeMitigatedDamage(baseDmg, hit.weakpointMult, armor);
+            victim->attributes().modifyBase(Cogent::Gameplay::AttributeId::HP, -hit.finalDamage);
+        }
+    }
+    lua_pushboolean(L, hit.hit ? 1 : 0);
+    lua_pushinteger(L, FindActorIdxByUuid(ctx, hit.targetId));
+    lua_pushstring(L, Cogent::Gameplay::CombatSystem::ZoneName(hit.zone));
+    lua_pushnumber(L, hit.finalDamage);
+    return 4;
+}
+
+int l_combat_spawnProjectile(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int ownerIdx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* kindStr = luaL_optstring(L, 2, "ballistic");
+    Cogent::Gameplay::ProjectileSpec spec{};
+    spec.ownerId = ResolveActorUuidFromLua(ctx, ownerIdx);
+    std::string k(kindStr);
+    for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (k == "homing")       spec.kind = Cogent::Gameplay::ProjectileKind::Homing;
+    else if (k == "hitscan") spec.kind = Cogent::Gameplay::ProjectileKind::Hitscan;
+    else                     spec.kind = Cogent::Gameplay::ProjectileKind::Ballistic;
+    spec.origin = glm::vec3(
+        static_cast<float>(luaL_checknumber(L, 3)),
+        static_cast<float>(luaL_checknumber(L, 4)),
+        static_cast<float>(luaL_checknumber(L, 5)));
+    spec.direction = glm::vec3(
+        static_cast<float>(luaL_checknumber(L, 6)),
+        static_cast<float>(luaL_checknumber(L, 7)),
+        static_cast<float>(luaL_checknumber(L, 8)));
+    spec.speed      = static_cast<float>(luaL_optnumber(L, 9, 25.0));
+    spec.baseDamage = static_cast<float>(luaL_optnumber(L, 10, 40.0));
+    const int targetIdx = static_cast<int>(luaL_optinteger(L, 11, -1));
+    if (targetIdx >= 0) spec.targetId = ResolveActorUuidFromLua(ctx, targetIdx);
+
+    uint64_t pid = 0;
+    if (ctx && ctx->gasManager) {
+        pid = ctx->gasManager->projectiles().spawn(spec);
+    }
+    lua_pushinteger(L, static_cast<int>(pid));
+    return 1;
+}
+
 std::string ReadFileText(const std::string& path) {
     std::ifstream in(path);
     if (!in.is_open()) return {};
@@ -881,6 +1125,31 @@ void LuauRuntime::init() {
         { nullptr,   nullptr }
     };
     luaL_register(L, "Anim", animLib);
+    lua_pop(L, 1);
+
+    // [FIX-89] Gameplay Ability System (GAS.*) & Combat (Combat.*) Global Libraries
+    static const luaL_Reg gasLib[] = {
+        { "activate",    l_gas_activate },
+        { "getAttr",     l_gas_getAttr },
+        { "setAttr",     l_gas_setAttr },
+        { "addTag",      l_gas_addTag },
+        { "removeTag",   l_gas_removeTag },
+        { "hasTag",      l_gas_hasTag },
+        { "getCooldown", l_gas_getCooldown },
+        { "applyBuff",   l_gas_applyBuff },
+        { nullptr,       nullptr }
+    };
+    luaL_register(L, "GAS", gasLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg combatLib[] = {
+        { "calcDamage",      l_combat_calcDamage },
+        { "hitscan",         l_combat_hitscan },
+        { "weaponSweep",     l_combat_weaponSweep },
+        { "spawnProjectile", l_combat_spawnProjectile },
+        { nullptr,           nullptr }
+    };
+    luaL_register(L, "Combat", combatLib);
     lua_pop(L, 1);
 
     // Shared Actor Metatable (self:getPosition(), self:rotate(), self:addImpulse(), ...)
