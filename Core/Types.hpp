@@ -663,7 +663,7 @@ struct XPBDComponent {
     float width             = 3.0f;   // Cloth width or Rope length (m)
     float height            = 3.0f;   // Cloth height (m)
     float stretchCompliance = 0.0f;   // 0 = stiff inextensible cloth/rope
-    float bendCompliance    = 0.05f;  // Dihedral bending softness (realistic cloth drape)
+    float bendCompliance    = 0.005f; // Dihedral bending softness
     float volumeCompliance  = 0.0f;   // SoftBody tetrahedral volume preservation
     float damping           = 0.02f;
     float windInfluence     = 0.65f;  // Coupling multiplier to WindSystem

@@ -238,6 +238,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/VoronoiFracture.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/VoronoiFracture.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/Physics2D.cpp
@@ -405,6 +407,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/VoronoiFracture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/Tilemap2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/Physics2D.cpp
@@ -551,6 +554,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TreeGenerator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/VoronoiFracture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp

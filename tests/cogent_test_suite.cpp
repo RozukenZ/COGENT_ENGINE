@@ -50,6 +50,7 @@
 #include "../Geometry/MarchingCubes.hpp"
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
+#include "../Geometry/VoronoiFracture.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
@@ -1192,6 +1193,36 @@ void RunUnitSuite() {
         detail = buf;
         return poly6Ok && spikyOk && swOk;
     });
+
+    // U33: Voronoi 3D Sutherland-Hodgman Half-Space Clipping, Exact Volume & Centroid (Fix-86)
+    RunTest("UNIT", "U33", "Voronoi3D_HalfSpaceClip_VolumeConservation", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // 1. Unit 2x2x2m cube has exact volume = 8.0 m^3
+        auto box = ConvexPolyhedron3D::MakeBox({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f});
+        const float vFull = box.computeVolume();
+
+        // 2. Diagonal plane x + y <= 0 cuts exact half -> volume = 4.0 m^3!
+        float capArea = 0.0f;
+        const bool alive = box.clipByPlane({1.0f, 1.0f, 0.0f}, 0.0f, 1, &capArea);
+        const float vHalf = box.computeVolume();
+        const float expCap = 2.0f * std::sqrt(2.0f) * 2.0f; // 2*sqrt(2) diagonal x 2 height = 5.65685
+        const bool halfOk = alive && !box.hasNaN() &&
+                            (std::abs(vFull - 8.0f) < 1e-4f) &&
+                            (std::abs(vHalf - 4.0f) < 1e-3f) &&
+                            (std::abs(capArea - expCap) < 1e-2f);
+
+        // 3. Bisector cut on second half (x + y >= 0) -> complementary volume = 4.0 m^3 (sum = 8.0000!)
+        auto box2 = ConvexPolyhedron3D::MakeBox({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f});
+        box2.clipByPlane({-1.0f, -1.0f, 0.0f}, 0.0f, 0);
+        const float vSum = vHalf + box2.computeVolume();
+        const bool sumOk = (std::abs(vSum - 8.0f) < 1e-3f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "BoxV=%.4f, DiagHalf=%.4f(Cap=%.3f==%.3f), Sum=%.4f==8.0",
+            vFull, vHalf, capArea, expCap, vSum);
+        detail = buf;
+        return halfOk && sumOk;
+    });
 }
 
 // ============================================================================
@@ -2117,6 +2148,48 @@ void RunFeatureSuite() {
             (allocOk && freeOk) ? 1 : 0);
         detail = buf;
         return swOk && pbfOk && allocOk && freeOk;
+    });
+
+    // F24: Voronoi 16-Cell 2x2x2m Cube (Vol=8.0+/-0.1m3, 0 NaN) + Structural BFS Collapse + ObjectPool Debris (Fix-86)
+    RunTest("FEATURE", "F24", "Voronoi16_Cube8m3_StructuralBFS_DebrisPool", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // 1. Fracture 2x2x2m cube into 16 Voronoi cells -> exact 8.0 +/- 0.1 m^3, 0 NaN, all valid meshes
+        const auto frac = VoronoiFractureGenerator::FractureBox({-1.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 2.0f}, 16, 8601u);
+        const float volErr = std::abs(frac.totalShardVol - 8.0f);
+        bool meshesOk = (frac.shards.size() == 16) && !frac.bonds.empty();
+        for (const auto& s : frac.shards) {
+            if (s.localVertices.empty() || s.localIndices.empty() || s.volume <= 0.0f) meshesOk = false;
+        }
+        const bool cubeOk = !frac.hasNaN && meshesOk && (volErr <= 0.1f);
+
+        // 2. Structural Connectivity Graph: 2-tier 4-cell wall (2 base anchored + 2 upper)
+        //    Deleting 1 base cell leaves upper supported via side bond; deleting BOTH base cells detaches both uppers!
+        std::vector<glm::vec3> wallSeeds = {
+            {-0.5f, 0.0f, 0.5f}, { 0.5f, 0.0f, 0.5f},
+            {-0.5f, 0.0f, 1.5f}, { 0.5f, 0.0f, 1.5f}
+        };
+        auto wall = VoronoiFractureGenerator::FractureBoxWithSeeds({-1.0f, -0.5f, 0.0f}, {1.0f, 0.5f, 2.0f}, wallSeeds);
+        StructuralConnectivityGraph graph;
+        graph.build(wall.shards, wall.bonds, 0.05f);
+        std::vector<int> baseCells;
+        for (const auto& s : graph.getShards()) if (s.anchored) baseCells.push_back(s.cellIndex);
+        const auto detAfter1 = graph.destroyCellsAndEvaluate({ baseCells[0] });
+        const auto detAfter2 = graph.destroyCellsAndEvaluate({ baseCells[1] });
+        const bool bfsOk = (baseCells.size() == 2) && detAfter1.empty() && (detAfter2.size() == 2);
+
+        // 3. ObjectPool Debris lifecycle check (zero-alloc acquire/release + generation guard)
+        Cogent::Core::ObjectPool<DebrisRecord> pool(32);
+        std::vector<Cogent::Core::PoolHandle> handles;
+        for (int i = 0; i < 16; ++i) handles.push_back(pool.acquire(DebrisRecord{ i, 0.0f, 12.0f, false }));
+        bool poolOk = (handles.size() == 16);
+        for (auto h : handles) if (!pool.release(h)) poolOk = false;
+        if (pool.get(handles[0]) != nullptr) poolOk = false; // Stale handle rejected!
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Vor16(Vol=%.4fm3/8.0,Bonds=%zu,Time=%.2fms), BFS(Del1->%zu,Del2->%zu), Pool=%d",
+            frac.totalShardVol, frac.bonds.size(), frac.generateMs, detAfter1.size(), detAfter2.size(), poolOk ? 1 : 0);
+        detail = buf;
+        return cubeOk && bfsOk && poolOk;
     });
 }
 

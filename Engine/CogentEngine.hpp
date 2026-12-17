@@ -80,6 +80,7 @@
 #include "../Geometry/MarchingCubes.hpp"
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
+#include "../Geometry/VoronoiFracture.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
@@ -465,6 +466,10 @@ private:
     // [FIX-85] Lazy-Allocated Shallow Water 2D Ripples & SPH/PBF Fluid Solver (nullptr = 0 MB / 0 ms when OFF!)
     std::unique_ptr<Cogent::Physics::FluidSolverManager> fluidSolver;
     void syncFluidSimState();
+
+    // [FIX-86] Voronoi 3D Pre-Fracture & Structural Connectivity Debris Pool
+    Cogent::Core::ObjectPool<Cogent::Geometry::DebrisRecord> debrisPool{ 256 };
+    int fractureActorVoronoi(int actorIdx, int cellCount);
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

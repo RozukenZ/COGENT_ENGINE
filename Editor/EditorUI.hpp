@@ -225,6 +225,8 @@ public:
     float                                      pendingCameraShakeTrauma   = 0.0f; // [FIX-59] Inspector shake impulse trigger
     float                                      pendingHitstopSec          = 0.0f; // [FIX-81] Inspector 60ms Hitstop test trigger
     int                                        pendingGenerateLodActorIdx = -1;   // [FIX-61] Inspector QEM Auto LOD generator trigger
+    int                                        pendingFractureActorIdx    = -1;   // [FIX-86] Inspector Voronoi 3D Fracture trigger
+    int                                        pendingFractureCellCount   = 16;   // [FIX-86] Voronoi cell count (8..32)
     int                                        pendingRebuildSplineActorIdx = -1; // [FIX-61] Inspector Spline Mesh rebuild trigger
     bool                                       pendingPaintFoliagePatch   = false;// [FIX-61] Inspector Instanced Foliage cluster scatter trigger
     // [FIX-62] Enhanced Input Mapping & Reusable Prefab (.cprefab) Actions

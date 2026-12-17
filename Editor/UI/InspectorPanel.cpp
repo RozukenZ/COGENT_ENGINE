@@ -796,6 +796,20 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         pendingGenerateLodActorIdx = selectedIndex;
                     }
                 }
+                // [FIX-86] Voronoi 3D Pre-Fracture & Structural Connectivity Destruction
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                if (ImGui::CollapsingHeader("Voronoi 3D Destruction (Fix-86)##Fix86Vor")) {
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    ImGui::SliderInt("Cells##VorCnt", &pendingFractureCellCount, 4, 32, "%d Voronoi Shards");
+                    char fracLbl[64];
+                    snprintf(fracLbl, sizeof(fracLbl), "Fracture Mesh (%d Cells)", pendingFractureCellCount);
+                    if (Cogent::UI::OutlineButton(fracLbl, ImVec2(-FLT_MIN, 24.0f), true)) {
+                        PushUndoState(gameObjects);
+                        pendingFractureActorIdx = selectedIndex;
+                        sceneDirty = true;
+                    }
+                    ImGui::TextColored(C::TextMuted, "Splits into watertight Jolt RigidBody shards + Anchor BFS!");
+                }
 
                 ImGui::Dummy(ImVec2(0.0f, 3.0f));
                 if (Cogent::UI::SecondaryButton("Remove Mesh Component", ImVec2(-FLT_MIN, 22.0f))) {

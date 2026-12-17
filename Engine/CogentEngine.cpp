@@ -613,6 +613,19 @@ void CogentEngine::initResources() {
             Cogent::Physics::FluidSolverManager::GlobalEnabled() = e.boolVal;
             syncFluidSimState();
         });
+    // [FIX-86] Voronoi 3D Pre-Fracture Command (phys.fracture [cells], default 16)
+    cvarSystem.registerCommand("phys.fracture", "Fracture selected actor into watertight 3D Voronoi shards (default 16)",
+        [this](const std::vector<std::string>& args) {
+            int cells = 16;
+            if (!args.empty()) {
+                try { cells = std::clamp(std::stoi(args[0]), 4, 32); } catch (...) { cells = 16; }
+            }
+            if (selectedObjectIndex < 0 || selectedObjectIndex >= static_cast<int>(gameObjects.size())) {
+                return std::string("Select an actor first before calling phys.fracture.");
+            }
+            const int spawned = fractureActorVoronoi(selectedObjectIndex, cells);
+            return "Fractured actor into " + std::to_string(spawned) + " 3D Voronoi RigidBody shards.";
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3299,7 +3312,110 @@ void CogentEngine::initResources() {
                 cvarOk ? 1 : 0);
             LOG_INFO(std::string(f85Buf));
         }
+
+        // [FIX-86] Voronoi 3D Pre-Fracture (2x2x2m Cube -> 16 Cells = 8.0 +/- 0.1 m^3) & Anchor BFS Collapse:
+        //   - 16 Voronoi cells partition [-1,1]^3 with total volume = 8.0 +/- 0.1 m^3, 0 NaN
+        //   - Removing 2 base anchored cells in a 2x1x2 stack -> BFS detaches 2 upper unsupported cells!
+        //   - ObjectPool debris lifecycle acquire/release with zero stale leaks
+        {
+            using namespace Cogent::Geometry;
+            const auto frac = VoronoiFractureGenerator::FractureBox({-1.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 2.0f}, 16, 8601u);
+            const float volErr = std::abs(frac.totalShardVol - 8.0f);
+            bool allMeshOk = (frac.shards.size() == 16);
+            for (const auto& s : frac.shards) {
+                if (s.localVertices.empty() || s.localIndices.empty()) allMeshOk = false;
+            }
+
+            // Deterministic 4-cell 2-story wall (2 base cells z=0.5, 2 upper cells z=1.5)
+            std::vector<glm::vec3> wallSeeds = {
+                {-0.5f, 0.0f, 0.5f}, { 0.5f, 0.0f, 0.5f},
+                {-0.5f, 0.0f, 1.5f}, { 0.5f, 0.0f, 1.5f}
+            };
+            auto wallFrac = VoronoiFractureGenerator::FractureBoxWithSeeds({-1.0f, -0.5f, 0.0f}, {1.0f, 0.5f, 2.0f}, wallSeeds);
+            StructuralConnectivityGraph graph;
+            graph.build(wallFrac.shards, wallFrac.bonds, 0.05f);
+            // Collect the 2 anchored base cells and destroy them -> upper 2 cells MUST detach via BFS!
+            std::vector<int> baseCells;
+            for (const auto& s : graph.getShards()) {
+                if (s.anchored) baseCells.push_back(s.cellIndex);
+            }
+            const auto detached = graph.destroyCellsAndEvaluate(baseCells);
+            const bool bfsOk = (baseCells.size() == 2) && (detached.size() == 2);
+
+            Cogent::Core::ObjectPool<DebrisRecord> testPool(32);
+            auto h0 = testPool.acquire(DebrisRecord{ 101, 0.0f, 10.0f, false });
+            const bool poolOk = h0.valid() && (testPool.get(h0) != nullptr) && testPool.release(h0) && (testPool.get(h0) == nullptr);
+
+            const bool f86Pass = (!frac.hasNaN) && allMeshOk && (volErr <= 0.1f) && bfsOk && poolOk;
+            char f86Buf[384];
+            snprintf(f86Buf, sizeof(f86Buf),
+                "[TEST-UI] FIX-86 VORONOI-DESTRUCT %s: Cube2m(Cells=%zu,Vol=%.4fm3/8.0,Err=%.4f,Time=%.2fms,NaN=%d) | BFS(BaseDel=%zu->Detached=%zu) | Pool=%d",
+                f86Pass ? "PASS" : "FAIL",
+                frac.shards.size(), frac.totalShardVol, volErr, frac.generateMs, frac.hasNaN ? 1 : 0,
+                baseCells.size(), detached.size(), poolOk ? 1 : 0);
+            LOG_INFO(std::string(f86Buf));
+        }
     }
+}
+
+int CogentEngine::fractureActorVoronoi(int actorIdx, int cellCount) {
+    if (actorIdx < 0 || actorIdx >= static_cast<int>(gameObjects.size())) return 0;
+    const auto srcCopy = gameObjects[static_cast<size_t>(actorIdx)];
+    if (srcCopy.meshID < 0) return 0;
+
+    // Derive local bounding box from mesh AABB (or default unit box [-0.5, 0.5]^3)
+    glm::vec3 localMin(-0.5f), localMax(0.5f);
+    if (srcCopy.meshID >= 0 && static_cast<size_t>(srcCopy.meshID) < meshes.size()) {
+        localMin = meshes[static_cast<size_t>(srcCopy.meshID)].getLocalAabbMin();
+        localMax = meshes[static_cast<size_t>(srcCopy.meshID)].getLocalAabbMax();
+    }
+    const glm::vec3 scale(
+        std::max(0.1f, glm::length(glm::vec3(srcCopy.model[0]))),
+        std::max(0.1f, glm::length(glm::vec3(srcCopy.model[1]))),
+        std::max(0.1f, glm::length(glm::vec3(srcCopy.model[2])))
+    );
+    const glm::vec3 worldCenter(srcCopy.model[3]);
+    const glm::vec3 bMin = localMin * scale;
+    const glm::vec3 bMax = localMax * scale;
+
+    const glm::vec3 outerCol(srcCopy.color.r, srcCopy.color.g, srcCopy.color.b);
+    const glm::vec3 innerCol = outerCol * 0.72f;
+    const auto frac = Cogent::Geometry::VoronoiFractureGenerator::FractureBox(
+        bMin, bMax, std::clamp(cellCount, 4, 32), static_cast<uint32_t>(srcCopy.uuid & 0xFFFFFFFFu),
+        40.0f, outerCol, innerCol);
+    if (frac.shards.empty()) return 0;
+
+    // Non-destructively hide intact original actor and spawn watertight RigidBody shards
+    gameObjects[static_cast<size_t>(actorIdx)].visible         = false;
+    gameObjects[static_cast<size_t>(actorIdx)].physics.enabled = false;
+
+    int spawned = 0;
+    for (const auto& s : frac.shards) {
+        if (s.localVertices.empty() || s.localIndices.empty()) continue;
+        Model shardModel;
+        shardModel.loadFromMesh(graphicsDevice, s.localVertices, s.localIndices);
+        const int newMeshId = static_cast<int>(meshes.size());
+        meshes.push_back(std::move(shardModel));
+
+        const glm::vec3 shardPos = worldCenter + s.centroid;
+        spawnObject(newMeshId, shardPos);
+        auto& shObj = gameObjects.back();
+        shObj.name               = srcCopy.name + "_Shard_" + std::to_string(s.cellIndex);
+        shObj.color              = glm::vec4(1.0f);
+        shObj.roughness          = srcCopy.roughness;
+        shObj.metallic           = srcCopy.metallic;
+        shObj.physics.enabled    = true;
+        shObj.physics.motionType = s.anchored ? PhysicsMotionType::Static : PhysicsMotionType::Dynamic;
+        shObj.physics.shapeType  = ColliderShapeType::Box;
+        shObj.physics.mass       = std::max(0.25f, s.volume * 2.5f);
+        debrisPool.acquire(Cogent::Geometry::DebrisRecord{ shObj.id, 0.0f, 15.0f, false });
+        ++spawned;
+    }
+
+    updateSceneHierarchyAndAABBs();
+    editorUI.NotifyToast("Voronoi 3D Fracture Complete",
+        srcCopy.name + " -> " + std::to_string(spawned) + " shards (Vol=" + std::to_string(frac.totalShardVol).substr(0, 4) + "m3)", 0);
+    return spawned;
 }
 
 void CogentEngine::syncFluidSimState() {
@@ -7630,6 +7746,11 @@ void CogentEngine::mainLoop() {
                     }
                 }
                 editorUI.pendingGenerateLodActorIdx = -1;
+            }
+            if (editorUI.pendingFractureActorIdx >= 0 &&
+                editorUI.pendingFractureActorIdx < static_cast<int>(gameObjects.size())) {
+                fractureActorVoronoi(editorUI.pendingFractureActorIdx, editorUI.pendingFractureCellCount);
+                editorUI.pendingFractureActorIdx = -1;
             }
             if (editorUI.pendingRebuildSplineActorIdx >= 0 &&
                 editorUI.pendingRebuildSplineActorIdx < static_cast<int>(gameObjects.size())) {
