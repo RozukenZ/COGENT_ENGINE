@@ -418,6 +418,14 @@ public:
                 const auto& pl = obj.parallax2D;
                 out << "PARALLAX_2D " << pl.parallaxFactor << "\n";
             }
+            if (obj.xpbd.enabled) {
+                const auto& x = obj.xpbd;
+                out << "XPBD_SIM " << x.mode << " " << x.gridX << " " << x.gridY << " "
+                    << x.width << " " << x.height << " " << x.stretchCompliance << " "
+                    << x.bendCompliance << " " << x.volumeCompliance << " " << x.damping << " "
+                    << x.windInfluence << " " << (x.pinTopCorners ? 1 : 0) << " "
+                    << (x.verticalCurtain ? 1 : 0) << "\n";
+            }
         }
     }
 
@@ -857,6 +865,16 @@ public:
                 ss >> pl.parallaxFactor;
                 pl.enabled        = true;
                 pl.originCaptured = false;
+            } else if (tag == "XPBD_SIM" && hasCurrent) {
+                int pin = 1, vert = 0;
+                auto& x = current.xpbd;
+                ss >> x.mode >> x.gridX >> x.gridY >> x.width >> x.height
+                   >> x.stretchCompliance >> x.bendCompliance >> x.volumeCompliance
+                   >> x.damping >> x.windInfluence >> pin >> vert;
+                x.enabled         = true;
+                x.pinTopCorners   = (pin != 0);
+                x.verticalCurtain = (vert != 0);
+                x.dirtyRebuild    = true;
             }
         }
         if (hasCurrent) loaded.push_back(current);

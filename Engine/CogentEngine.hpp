@@ -70,6 +70,7 @@
 #include "../Physics/WindSystem.hpp"
 #include "../Physics/WaterSystem.hpp"
 #include "../Physics/Physics2D.hpp"
+#include "../Physics/XPBDSolver.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -456,6 +457,10 @@ private:
     bool prevF11Pressed = false;
     std::vector<float> playVelZ; // Simple Play-mode vertical physics velocity per GameObject
     
+    // [FIX-84] Per-Actor XPBD Cloth / Rope / Soft Body Solver Registry (keyed by GameObject::uuid)
+    std::unordered_map<uint64_t, Cogent::Physics::XPBDSolver> xpbdSolvers;
+    void stepAndSyncXPBDActors(float dt, bool isPlaying);
+
     // Constants
     static constexpr uint32_t WIDTH = 1920;
     static constexpr uint32_t HEIGHT = 1080;

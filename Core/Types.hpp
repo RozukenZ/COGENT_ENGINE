@@ -356,7 +356,9 @@ enum EditorSpawnPresetID : int {
     SPAWN_TILEMAP_2D        = -126,
     SPAWN_LIGHT_2D          = -127,
     SPAWN_SHADOW_CASTER_2D  = -128,
-    SPAWN_CAMERA_2D         = -129
+    SPAWN_CAMERA_2D         = -129,
+    SPAWN_XPBD_CLOTH        = -130,
+    SPAWN_XPBD_SOFTBODY     = -131
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -650,6 +652,25 @@ struct ParallaxLayer2DComponent {
     float     parallaxFactor = 0.25f; // 0.0 = Distant Sky (fixed on screen), 1.0 = Foreground (1:1 world)
     glm::vec2 baseOrigin     = glm::vec2(0.0f);
     bool      originCaptured = false;
+};
+
+// [FIX-84] XPBD Cloth, Rope & Volume-Preserving Soft Body Component
+struct XPBDComponent {
+    bool  enabled           = false;
+    int   mode              = 0;      // 0=Cloth (Grid), 1=Rope (Chain), 2=SoftBody (Tetrahedral Box)
+    int   gridX             = 16;     // Cloth columns / Rope segments / SoftBody nx
+    int   gridY             = 16;     // Cloth rows / SoftBody ny
+    float width             = 3.0f;   // Cloth width or Rope length (m)
+    float height            = 3.0f;   // Cloth height (m)
+    float stretchCompliance = 0.0f;   // 0 = stiff inextensible cloth/rope
+    float bendCompliance    = 0.05f;  // Dihedral bending softness (realistic cloth drape)
+    float volumeCompliance  = 0.0f;   // SoftBody tetrahedral volume preservation
+    float damping           = 0.02f;
+    float windInfluence     = 0.65f;  // Coupling multiplier to WindSystem
+    bool  pinTopCorners     = true;
+    bool  verticalCurtain   = false;
+    int   dedicatedMeshSlot = -1;     // Recycled GPU Model slot (0 VRAM leak!)
+    bool  dirtyRebuild      = true;   // True rebuilds initial XPBD topology next frame
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1431,6 +1452,8 @@ struct GameObject {
     // [FIX-81] 2D Pixel-Perfect Camera, Multi-Layer Parallax & Hitstop
     Camera2DComponent                    camera2D{};
     ParallaxLayer2DComponent             parallax2D{};
+    // [FIX-84] XPBD Cloth, Rope & Volume-Preserving Soft Body Simulation
+    XPBDComponent                        xpbd{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

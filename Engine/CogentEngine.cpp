@@ -599,6 +599,12 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.colorblindMode = std::clamp(e.intVal, 0, 3);
         });
+    // [FIX-84] XPBD Cloth / Rope / Soft Body Substep Count (phys.xpbd_substeps 0=Off, 1..16)
+    cvarSystem.registerInt("phys.xpbd_substeps", editorUI.settings.xpbdSubsteps,
+        "XPBD Cloth/Rope/SoftBody substeps per frame (0=Disabled, 4=Default, 1..16)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.xpbdSubsteps = std::clamp(e.intVal, 0, 16);
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3191,6 +3197,151 @@ void CogentEngine::initResources() {
                 layOk ? 1 : 0, midVal, endVal, twOk ? 1 : 0,
                 w2sOk ? 1 : 0, navOk ? 1 : 0, cbMathOk ? 1 : 0, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f83Buf));
+        }
+
+        // [FIX-84] XPBD Cloth (16x16 on R=1m Sphere for 60 frames), Soft Body Volume Preservation & CVar:
+        //   - Drop 16x16 cloth onto sphere radius 1.0m for 60 frames -> 0 NaN, maxStretch <= 1.05, < 1.0 ms/frame (Release)
+        //   - Drop tetrahedral soft body onto floor -> volume preserved within +/-5%, 0 NaN
+        //   - CVar phys.xpbd_substeps 0/4 works cleanly
+        {
+            using namespace Cogent::Physics;
+            XPBDSolver cloth;
+            cloth.buildClothGrid(16, 16, 3.0f, 3.0f, glm::vec3(0.0f, 0.0f, 1.35f), false, false, 0.0f, 0.05f);
+            std::vector<XPBDCollider> cols;
+            XPBDCollider sph{}; sph.kind = XPBDCollider::Kind::Sphere; sph.center = {0.0f, 0.0f, 0.0f}; sph.radius = 1.0f; sph.friction = 0.4f;
+            XPBDCollider flr{}; flr.kind = XPBDCollider::Kind::PlaneZ; flr.planeZ = -1.2f; flr.friction = 0.5f;
+            cols.push_back(sph); cols.push_back(flr);
+
+            double totalMs = 0.0;
+            for (int f = 0; f < 60; ++f) {
+                cloth.step(1.0f / 60.0f, 4, cols, glm::vec3(1.5f, 0.0f, 0.0f), 0.25f, 0.02f);
+                totalMs += cloth.getStats().lastStepMs;
+            }
+            const auto cSt = cloth.getStats();
+            const double avgMs = totalMs / 60.0;
+
+            XPBDSolver soft;
+            soft.buildSoftBodyBox(2, 2, 2, glm::vec3(0.5f, 0.5f, 0.5f), glm::vec3(0.0f, 0.0f, 1.2f), 0.0002f, 0.0f);
+            std::vector<XPBDCollider> sCols;
+            XPBDCollider gnd{}; gnd.kind = XPBDCollider::Kind::PlaneZ; gnd.planeZ = 0.0f; gnd.friction = 0.4f;
+            sCols.push_back(gnd);
+            for (int f = 0; f < 40; ++f) {
+                soft.step(1.0f / 60.0f, 4, sCols);
+            }
+            const auto sSt = soft.getStats();
+            const float volErr = std::abs(sSt.volumeRatio - 1.0f);
+
+            const bool cvarOk = cvarSystem.executeCommand("phys.xpbd_substeps 0").ok && (editorUI.settings.xpbdSubsteps == 0) &&
+                                cvarSystem.executeCommand("phys.xpbd_substeps 4").ok && (editorUI.settings.xpbdSubsteps == 4);
+#ifdef NDEBUG
+            const bool perfOk = (avgMs < 1.0);
+#else
+            const bool perfOk = (avgMs < 15.0);
+#endif
+            const bool f84Pass = (!cSt.hasNaN) && (cSt.maxStretchRatio <= 1.05f) && perfOk &&
+                                 (!sSt.hasNaN) && (volErr <= 0.05f) && cvarOk;
+            char f84Buf[384];
+            snprintf(f84Buf, sizeof(f84Buf),
+                "[TEST-UI] FIX-84 XPBD-CLOTH %s: Cloth16x16(NaN=%d,MaxStretch=%.4f<=1.05,Avg=%.3fms) | SoftBody(VolRatio=%.4f,Err=%.3f<=0.05,Tets=%u) | CVar=%d",
+                f84Pass ? "PASS" : "FAIL",
+                cSt.hasNaN ? 1 : 0, cSt.maxStretchRatio, avgMs,
+                sSt.volumeRatio, volErr, sSt.tetCount, cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f84Buf));
+        }
+    }
+}
+
+void CogentEngine::stepAndSyncXPBDActors(float dt, bool isPlaying) {
+    bool anyXPBD = false;
+    for (const auto& obj : gameObjects) {
+        if (obj.visible && obj.xpbd.enabled) { anyXPBD = true; break; }
+    }
+    if (!anyXPBD) return;
+
+    const float gTime = static_cast<float>(glfwGetTime());
+    const int substeps = std::clamp(editorUI.settings.xpbdSubsteps, 0, 16);
+
+    for (auto& obj : gameObjects) {
+        if (!obj.visible || !obj.xpbd.enabled) continue;
+        auto& x = obj.xpbd;
+        auto& solver = xpbdSolvers[obj.uuid];
+        bool needsUpload = false;
+
+        if (x.dirtyRebuild || solver.empty()) {
+            if (x.mode == 1) {
+                solver.buildRopeChain(x.gridX, x.width, glm::vec3(0.0f), x.pinTopCorners, false,
+                                      x.stretchCompliance, x.bendCompliance);
+            } else if (x.mode == 2) {
+                const int nx = std::clamp(x.gridX, 1, 5);
+                const int ny = std::clamp(x.gridY, 1, 5);
+                solver.buildSoftBodyBox(nx, ny, nx, glm::vec3(x.width * 0.25f, x.height * 0.25f, x.width * 0.25f),
+                                        glm::vec3(0.0f), x.stretchCompliance, x.volumeCompliance);
+            } else {
+                solver.buildClothGrid(x.gridX, x.gridY, x.width, x.height, glm::vec3(0.0f),
+                                      x.pinTopCorners, x.verticalCurtain, x.stretchCompliance, x.bendCompliance);
+            }
+            x.dirtyRebuild = false;
+            needsUpload    = true;
+        }
+
+        if (isPlaying && substeps > 0 && dt > 1e-6f) {
+            const glm::mat4 invModel = glm::inverse(obj.model);
+            const glm::vec3 worldPos = glm::vec3(obj.model[3]);
+            std::vector<Cogent::Physics::XPBDCollider> localCols;
+            // Ground plane z=0 transformed into local actor Z
+            Cogent::Physics::XPBDCollider gnd{};
+            gnd.kind   = Cogent::Physics::XPBDCollider::Kind::PlaneZ;
+            gnd.planeZ = -worldPos.z;
+            localCols.push_back(gnd);
+
+            // Scene sphere & cube rigidbody colliders for two-way cloth/softbody draping
+            for (const auto& other : gameObjects) {
+                if (&other == &obj || !other.visible || other.xpbd.enabled || other.hasUIWidget) continue;
+                if (other.meshID == MESH_SPHERE) {
+                    Cogent::Physics::XPBDCollider sc{};
+                    sc.kind    = Cogent::Physics::XPBDCollider::Kind::Sphere;
+                    sc.actorId = other.id;
+                    sc.center  = glm::vec3(invModel * glm::vec4(glm::vec3(other.model[3]), 1.0f));
+                    sc.radius  = 0.5f * std::max({ glm::length(glm::vec3(other.model[0])),
+                                                   glm::length(glm::vec3(other.model[1])),
+                                                   glm::length(glm::vec3(other.model[2])) });
+                    localCols.push_back(sc);
+                } else if (other.meshID == MESH_CUBE && other.physics.enabled) {
+                    Cogent::Physics::XPBDCollider bc{};
+                    bc.kind       = Cogent::Physics::XPBDCollider::Kind::Box;
+                    bc.actorId    = other.id;
+                    bc.center     = glm::vec3(invModel * glm::vec4(glm::vec3(other.model[3]), 1.0f));
+                    bc.halfExtent = 0.5f * glm::vec3(glm::length(glm::vec3(other.model[0])),
+                                                     glm::length(glm::vec3(other.model[1])),
+                                                     glm::length(glm::vec3(other.model[2])));
+                    localCols.push_back(bc);
+                }
+            }
+
+            const glm::vec3 windVel = windSystem.sampleWindVelocity(worldPos, gTime);
+            solver.step(dt, substeps, localCols, windVel, x.windInfluence, x.damping);
+            needsUpload = true;
+        }
+
+        if (needsUpload) {
+            std::vector<Vertex> verts;
+            std::vector<uint32_t> inds;
+            solver.exportMesh(verts, inds, glm::vec3(obj.color), true);
+            if (!verts.empty() && !inds.empty()) {
+                VkDevice dev = graphicsDevice.getDevice();
+                vkDeviceWaitIdle(dev);
+                if (x.dedicatedMeshSlot < 0 || static_cast<size_t>(x.dedicatedMeshSlot) >= meshes.size()) {
+                    x.dedicatedMeshSlot = static_cast<int>(meshes.size());
+                    meshes.emplace_back();
+                } else {
+                    meshes[static_cast<size_t>(x.dedicatedMeshSlot)].cleanup(dev);
+                }
+                meshes[static_cast<size_t>(x.dedicatedMeshSlot)].loadFromMesh(graphicsDevice, verts, inds);
+                obj.meshID = x.dedicatedMeshSlot;
+                obj.updateWorldAABB(
+                    meshes[static_cast<size_t>(x.dedicatedMeshSlot)].getLocalAabbMin(),
+                    meshes[static_cast<size_t>(x.dedicatedMeshSlot)].getLocalAabbMax());
+            }
         }
     }
 }
@@ -7483,6 +7634,8 @@ void CogentEngine::mainLoop() {
                     rebuildProceduralTreeActor(obj, true);
                 }
             }
+            // [FIX-84] Live XPBD Cloth / Rope / Soft Body Simulation & Recycled GPU Mesh Sync (0 ms if none active!)
+            stepAndSyncXPBDActors(frameGameplayDt, editorUI.isPlaying);
 
             // [FIX-81] Sync active 2D Pixel-Perfect Camera, Room Confining, Multi-Layer Parallax & Hitstop Freeze Frame
             frameGameplayDt = hitstopController.update(deltaTime);
@@ -9023,6 +9176,54 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = cObj.getPushConstant();
                 editorUI.NotifyToast("2D Pixel-Perfect Camera Spawned", cObj.name + " (PPU=16 Snap + Parallax + Hitstop)", 0);
+            } else if (meshID == SPAWN_XPBD_CLOTH) {
+                // [FIX-84] Spawn 16x16 XPBD Cloth / Flag (drapes over spheres/rigidbodies & reacts to Wind!)
+                glm::vec3 clPos = spPos;
+                clPos.z = std::max(clPos.z, 2.5f);
+                spawnObject(MESH_EMPTY, clPos);
+                auto& cl = gameObjects.back();
+                cl.name                 = "XPBD Cloth " + std::to_string(cl.id);
+                cl.color                = glm::vec4(0.84f, 0.24f, 0.22f, 1.0f);
+                cl.roughness            = 0.78f;
+                cl.physics.enabled      = false;
+                cl.xpbd.enabled         = true;
+                cl.xpbd.mode            = 0; // Cloth Grid
+                cl.xpbd.gridX           = 16;
+                cl.xpbd.gridY           = 16;
+                cl.xpbd.width           = 3.0f;
+                cl.xpbd.height          = 3.0f;
+                cl.xpbd.pinTopCorners   = true;
+                cl.xpbd.verticalCurtain = true;
+                cl.xpbd.dirtyRebuild    = true;
+                stepAndSyncXPBDActors(0.0f, false);
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = cl.getPushConstant();
+                editorUI.NotifyToast("XPBD Cloth Spawned", cl.name + " (16x16 Stretch+Dihedral Bend + Wind)", 0);
+            } else if (meshID == SPAWN_XPBD_SOFTBODY) {
+                // [FIX-84] Spawn Volume-Preserving Tetrahedral XPBD Soft Body Cube
+                glm::vec3 sbPos = spPos;
+                sbPos.z = std::max(sbPos.z, 2.0f);
+                spawnObject(MESH_EMPTY, sbPos);
+                auto& sb = gameObjects.back();
+                sb.name                  = "XPBD SoftBody " + std::to_string(sb.id);
+                sb.color                 = glm::vec4(0.22f, 0.78f, 0.56f, 1.0f);
+                sb.roughness             = 0.35f;
+                sb.physics.enabled       = false;
+                sb.xpbd.enabled          = true;
+                sb.xpbd.mode             = 2; // SoftBody Tet Box
+                sb.xpbd.gridX            = 2;
+                sb.xpbd.gridY            = 2;
+                sb.xpbd.width            = 2.0f;
+                sb.xpbd.height           = 2.0f;
+                sb.xpbd.pinTopCorners    = false;
+                sb.xpbd.volumeCompliance = 0.0f;
+                sb.xpbd.dirtyRebuild     = true;
+                stepAndSyncXPBDActors(0.0f, false);
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
+                selectedObject      = sb.getPushConstant();
+                editorUI.NotifyToast("XPBD Soft Body Spawned", sb.name + " (Volume-Preserving Tetrahedral FEM)", 0);
             } else if (meshID == SPAWN_WFC_DUNGEON) {
                 // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
                 generateWFCDungeon(false);

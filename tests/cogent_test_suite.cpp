@@ -52,6 +52,7 @@
 #include "../Geometry/TreeGenerator.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Physics/Physics2D.hpp"
+#include "../Physics/XPBDSolver.hpp"
 #include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
@@ -1112,6 +1113,53 @@ void RunUnitSuite() {
         detail = buf;
         return nineOk && twOk && w2sOk && cbOk;
     });
+
+    // U31: XPBD Exact Constraint Solvers — Distance Stretch, Dihedral Bending & Tetrahedral Volume (Fix-84)
+    RunTest("UNIT", "U31", "XPBD_Distance_DihedralBend_TetVolume", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        // 1. Exact Distance Constraint (compliance = 0 -> exact rest length in 1 solve!)
+        std::vector<glm::vec3> dPos = { {0.0f, 0.0f, 0.0f}, {1.8f, 0.0f, 0.0f} };
+        std::vector<float>     dInv = { 1.0f, 1.0f };
+        XPBDDistanceConstraint dc{}; dc.i0 = 0; dc.i1 = 1; dc.restLength = 1.0f; dc.compliance = 0.0f;
+        XPBDSolver::SolveDistanceConstraint(dPos, dInv, dc, 1.0f / (0.016f * 0.016f));
+        const float distAfter = glm::length(dPos[1] - dPos[0]);
+        const bool distOk = (std::abs(distAfter - 1.0f) < 1e-4f);
+
+        // 2. Exact Dihedral Bending Constraint: bent wing relaxes smoothly toward flat rest angle (pi)
+        std::vector<glm::vec3> bPos = {
+            {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+            {0.5f, 1.0f, 0.0f}, {0.5f, -0.7f, 0.7f} // bent up by ~45 deg
+        };
+        std::vector<float> bInv = { 0.0f, 0.0f, 0.0f, 1.0f };
+        XPBDBendingConstraint bc{}; bc.i0 = 0; bc.i1 = 1; bc.i2 = 2; bc.i3 = 3;
+        bc.restAngle = 3.14159265f; bc.compliance = 0.0f;
+        const float zBefore = bPos[3].z;
+        for (int it = 0; it < 5; ++it) {
+            bc.lambda = 0.0f;
+            XPBDSolver::SolveDihedralBendingConstraint(bPos, bInv, bc, 1.0f / (0.016f * 0.016f));
+        }
+        const bool bendOk = !std::isnan(bPos[3].z) && (bPos[3].z < zBefore - 0.15f);
+
+        // 3. Exact Tetrahedral Volume Preservation: squashed tetrahedron restores exact V0 = 1/6!
+        std::vector<glm::vec3> tPos = {
+            {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.5f} // squashed 50%!
+        };
+        std::vector<float> tInv = { 1.0f, 1.0f, 1.0f, 1.0f };
+        XPBDTetVolumeConstraint tc{}; tc.i0 = 0; tc.i1 = 1; tc.i2 = 2; tc.i3 = 3;
+        tc.restVolume = 1.0f / 6.0f; tc.compliance = 0.0f;
+        for (int it = 0; it < 4; ++it) {
+            tc.lambda = 0.0f;
+            XPBDSolver::SolveTetVolumeConstraint(tPos, tInv, tc, 1.0f / (0.016f * 0.016f));
+        }
+        const float volAfter = XPBDSolver::ComputeTetVolume(tPos[0], tPos[1], tPos[2], tPos[3]);
+        const bool volOk = (std::abs(volAfter - (1.0f / 6.0f)) < 1e-4f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Dist(1.8->%.4f==1.0)=%d, Bend(z=%.2f->%.2f)=%d, TetVol(%.4f==0.1667)=%d",
+            distAfter, distOk ? 1 : 0, zBefore, bPos[3].z, bendOk ? 1 : 0, volAfter, volOk ? 1 : 0);
+        detail = buf;
+        return distOk && bendOk && volOk;
+    });
 }
 
 // ============================================================================
@@ -1948,6 +1996,59 @@ void RunFeatureSuite() {
             hOk ? 1 : 0, vOk ? 1 : 0, gOk ? 1 : 0, fRight, fDown, fLeft, fUp, navOk ? 1 : 0);
         detail = buf;
         return hOk && vOk && gOk && navOk;
+    });
+
+    // F22: XPBD 16x16 Cloth Draping on R=1m Sphere (60 Frames, <=5% Stretch, <1ms/f) + Soft Body Volume (+/-5%) + Rope (Fix-84)
+    RunTest("FEATURE", "F22", "XPBD_Cloth16x16_SphereDrape_SoftBodyVol_Perf", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        // 1. 16x16 Cloth dropped onto R=1.0m sphere for 60 frames with aerodynamic crosswind
+        XPBDSolver cloth;
+        cloth.buildClothGrid(16, 16, 3.0f, 3.0f, glm::vec3(0.0f, 0.0f, 1.35f), false, false, 0.0f, 0.05f);
+        std::vector<XPBDCollider> cols;
+        XPBDCollider sph{}; sph.kind = XPBDCollider::Kind::Sphere; sph.actorId = 7; sph.center = {0.0f, 0.0f, 0.0f}; sph.radius = 1.0f; sph.friction = 0.45f;
+        XPBDCollider flr{}; flr.kind = XPBDCollider::Kind::PlaneZ; flr.planeZ = -1.2f; flr.friction = 0.5f;
+        cols.push_back(sph); cols.push_back(flr);
+
+        double totalMs = 0.0;
+        size_t totalImpulses = 0;
+        for (int f = 0; f < 60; ++f) {
+            auto imps = cloth.step(1.0f / 60.0f, 4, cols, glm::vec3(2.0f, 0.0f, 0.0f), 0.25f, 0.02f);
+            totalImpulses += imps.size();
+            totalMs += cloth.getStats().lastStepMs;
+        }
+        const auto cSt = cloth.getStats();
+        const double avgMs = totalMs / 60.0;
+        // Verify cloth actually draped over the sphere (center stays >= 1.0m, corners drape below 0.9m)
+        const float centerZ = cloth.getPositions()[8 * 16 + 8].z;
+        const float cornerZ = cloth.getPositions()[0].z;
+        const bool clothDrapeOk = (!cSt.hasNaN) && (cSt.maxStretchRatio <= 1.05f) &&
+                                  (centerZ >= 0.95f) && (cornerZ < centerZ - 0.15f) &&
+                                  (totalImpulses > 0) && (avgMs < 1.0);
+
+        // 2. Tetrahedral Soft Body dropped onto ground plane -> volume preserved within +/-5%
+        XPBDSolver soft;
+        soft.buildSoftBodyBox(2, 2, 2, glm::vec3(0.5f, 0.5f, 0.5f), glm::vec3(0.0f, 0.0f, 1.4f), 0.0002f, 0.0f);
+        std::vector<XPBDCollider> sCols;
+        XPBDCollider gnd{}; gnd.kind = XPBDCollider::Kind::PlaneZ; gnd.planeZ = 0.0f; gnd.friction = 0.4f;
+        sCols.push_back(gnd);
+        for (int f = 0; f < 50; ++f) soft.step(1.0f / 60.0f, 4, sCols);
+        const auto sSt = soft.getStats();
+        const float volErr = std::abs(sSt.volumeRatio - 1.0f);
+        const bool softOk = (!sSt.hasNaN) && (sSt.tetCount == 40u) && (volErr <= 0.05f);
+
+        // 3. 1D Rope Chain + Mesh export sanity (0 NaN, valid vertices & indices)
+        XPBDSolver rope;
+        rope.buildRopeChain(12, 3.0f, glm::vec3(0.0f, 0.0f, 4.0f), true, false);
+        for (int f = 0; f < 30; ++f) rope.step(1.0f / 60.0f, 4, sCols);
+        std::vector<Vertex> rv; std::vector<uint32_t> ri;
+        rope.exportMesh(rv, ri);
+        const bool ropeOk = !rope.hasNaN() && (rope.computeMaxStretchRatio() <= 1.05f) && !rv.empty() && !ri.empty();
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Cloth16x16(Stretch=%.4f,Avg=%.3fms,Drape=%.2f/%.2f,Imp=%zu), Soft(Vol=%.4f,Tets=%u), Rope=%d",
+            cSt.maxStretchRatio, avgMs, centerZ, cornerZ, totalImpulses, sSt.volumeRatio, sSt.tetCount, ropeOk ? 1 : 0);
+        detail = buf;
+        return clothDrapeOk && softOk && ropeOk;
     });
 }
 

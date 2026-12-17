@@ -2565,6 +2565,55 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 30. [FIX-84] XPBD CLOTH, ROPE & VOLUME-PRESERVING SOFT BODY CARD ---
+        if (curObj.xpbd.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompXPBD", Icons::Layers, "XPBD Cloth / Rope / Soft Body (Fix-84)", &curObj.xpbd.enabled, nullptr, true)) {
+                auto& x = curObj.xpbd;
+                bool topoChanged = false;
+                if (Cogent::UI::BeginPropertyTable("##XPBDTbl")) {
+                    const char* xModes[3] = { "Cloth Grid (Stretch + Bend)", "Rope / Chain (1D)", "Soft Body (Tet Volume)" };
+                    Cogent::UI::PropertyRow("Simulation Mode");
+                    if (ImGui::Combo("##XPBDMode", &x.mode, xModes, 3)) { topoChanged = true; sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Grid / Segs");
+                    if (ImGui::DragInt("##XPBDGX", &x.gridX, 1, 2, 32)) { topoChanged = true; sceneDirty = true; }
+                    if (x.mode != 1) {
+                        Cogent::UI::PropertyRow("Grid Rows");
+                        if (ImGui::DragInt("##XPBDGY", &x.gridY, 1, 2, 32)) { topoChanged = true; sceneDirty = true; }
+                    }
+                    Cogent::UI::PropertyRow("Width / Len");
+                    if (Cogent::UI::GoldSliderFloat("##XPBDW", &x.width, 0.4f, 10.0f, "%.2f m")) { topoChanged = true; sceneDirty = true; }
+                    if (x.mode != 1) {
+                        Cogent::UI::PropertyRow("Height");
+                        if (Cogent::UI::GoldSliderFloat("##XPBDH", &x.height, 0.4f, 10.0f, "%.2f m")) { topoChanged = true; sceneDirty = true; }
+                    }
+                    Cogent::UI::PropertyRow("Stretch Comp.");
+                    if (Cogent::UI::GoldSliderFloat("##XPBDSC", &x.stretchCompliance, 0.0f, 0.02f, "%.4f")) { topoChanged = true; sceneDirty = true; }
+                    Cogent::UI::PropertyRow("Bend Comp.");
+                    if (Cogent::UI::GoldSliderFloat("##XPBDBC", &x.bendCompliance, 0.0f, 0.10f, "%.4f")) { topoChanged = true; sceneDirty = true; }
+                    if (x.mode == 2) {
+                        Cogent::UI::PropertyRow("Volume Comp.");
+                        if (Cogent::UI::GoldSliderFloat("##XPBDVC", &x.volumeCompliance, 0.0f, 0.02f, "%.4f")) { topoChanged = true; sceneDirty = true; }
+                    }
+                    Cogent::UI::PropertyRow("Wind Coupling");
+                    if (Cogent::UI::GoldSliderFloat("##XPBDWnd", &x.windInfluence, 0.0f, 3.0f, "%.2fx")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Pin Top/Ends");
+                    if (Cogent::UI::ToggleSwitch("##XPBDPin", &x.pinTopCorners)) { topoChanged = true; sceneDirty = true; }
+                    if (x.mode == 0) {
+                        Cogent::UI::PropertyRow("Vertical Flag");
+                        if (Cogent::UI::ToggleSwitch("##XPBDVert", &x.verticalCurtain)) { topoChanged = true; sceneDirty = true; }
+                    }
+                    Cogent::UI::PropertyRow("Global Substeps");
+                    if (ImGui::SliderInt("##XPBDSub", &settings.xpbdSubsteps, 0, 12, "%d (0=Off)")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (topoChanged) x.dirtyRebuild = true;
+                if (Cogent::UI::SecondaryButton("Reset / Rebuild XPBD Mesh##XPBD", ImVec2(-FLT_MIN, 22.0f))) {
+                    x.dirtyRebuild = true;
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2731,6 +2780,11 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Force Field (Explosion/Gravity/Vortex)")) {
                     curObj.forceField.enabled = true;
                     curObj.forceField.pulseFired = false;
+                }
+                if (compItem("XPBD Cloth / Rope / Soft Body (Fix-84)")) {
+                    curObj.xpbd.enabled      = true;
+                    curObj.xpbd.dirtyRebuild = true;
+                    curObj.physics.enabled   = false;
                 }
                 if (compItem("RigidBody 2D & Collider (One-Way/Box/Circle)")) {
                     curObj.rigidBody2D.enabled = true;
