@@ -187,9 +187,41 @@ float FilmGrainHash(vec2 p, float t) {
     return fract((p3.x + p3.y) * p3.z) - 0.5;
 }
 
+// ============================================================================
+// 4. [FIX-83] MACHADO (2009) COLORBLIND ACCESSIBILITY FILTER (0=Off, 1=P, 2=D, 3=T)
+// ============================================================================
+vec3 ApplyMachadoColorblind(vec3 c, int mode) {
+    c = clamp(c, vec3(0.0), vec3(1.0));
+    if (mode == 1) {
+        return clamp(vec3(
+            dot(c, vec3( 0.152286,  1.052583, -0.204868)),
+            dot(c, vec3( 0.114503,  0.786281,  0.099216)),
+            dot(c, vec3(-0.003882, -0.048116,  1.051998))
+        ), vec3(0.0), vec3(1.0));
+    }
+    if (mode == 2) {
+        return clamp(vec3(
+            dot(c, vec3( 0.367322,  0.860646, -0.227968)),
+            dot(c, vec3( 0.280085,  0.672501,  0.047413)),
+            dot(c, vec3(-0.011820,  0.042940,  0.968881))
+        ), vec3(0.0), vec3(1.0));
+    }
+    if (mode == 3) {
+        return clamp(vec3(
+            dot(c, vec3( 1.255528, -0.076749, -0.178779)),
+            dot(c, vec3(-0.078411,  0.930809,  0.147602)),
+            dot(c, vec3( 0.004733,  0.691367,  0.303900))
+        ), vec3(0.0), vec3(1.0));
+    }
+    return c;
+}
+
 void main() {
     vec3 hdr = texture(hdrColor, inUV).rgb;
-    bool hasAux = (pp.timeAndRes.w > 0.5);
+    // [OLD CODE] bool hasAux = (pp.timeAndRes.w > 0.5);
+    int  ppFlags = int(pp.timeAndRes.w + 0.5);
+    bool hasAux  = ((ppFlags & 1) != 0);
+    int  cbMode  = (ppFlags >> 1) & 3;
 
     // 1. Thin-Lens Bokeh Depth of Field (optional, 0 cost when disabled)
     if (hasAux && pp.dofParams.x > 0.5) {
@@ -275,6 +307,11 @@ void main() {
     if (pp.camAndGrain.w > 0.001) {
         float g = FilmGrainHash(gl_FragCoord.xy, pp.timeAndRes.x);
         mapped = clamp(mapped + vec3(g * pp.camAndGrain.w * 0.065), 0.0, 1.0);
+    }
+
+    // 9. [FIX-83] Colorblind Accessibility Filter (Machado 2009, 0 cost when Off)
+    if (cbMode > 0) {
+        mapped = ApplyMachadoColorblind(mapped, cbMode);
     }
 
     outColor = vec4(clamp(mapped, 0.0, 1.0), 1.0);

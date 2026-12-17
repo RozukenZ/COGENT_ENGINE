@@ -583,6 +583,22 @@ void CogentEngine::initResources() {
             hitstopController.triggerHitstop(sec);
             return "Hitstop triggered for " + std::to_string(static_cast<int>(sec * 1000.0f + 0.5f)) + " ms";
         });
+    // [FIX-82] Localization Hot-Swap Command (ui.locale <en|id|ja>)
+    cvarSystem.registerCommand("ui.locale", "Switch active UI localization language (en | id | ja)",
+        [](const std::vector<std::string>& args) {
+            auto& loc = Cogent::Core::LocalizationManager::Global();
+            if (args.empty()) {
+                return "Active UI Locale: " + loc.getLocale() + " (use: ui.locale en|id|ja)";
+            }
+            loc.setLocale(args[0]);
+            return "UI Locale switched to '" + loc.getLocale() + "' (v" + std::to_string(loc.getVersion()) + ")";
+        });
+    // [FIX-83] Colorblind Accessibility Filter CVar (ui.colorblind 0=Off, 1=Protanopia, 2=Deuteranopia, 3=Tritanopia)
+    cvarSystem.registerInt("ui.colorblind", editorUI.settings.colorblindMode,
+        "Machado (2009) Colorblind Accessibility Filter (0=Off, 1=Protanopia, 2=Deuteranopia, 3=Tritanopia)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.colorblindMode = std::clamp(e.intVal, 0, 3);
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3070,6 +3086,111 @@ void CogentEngine::initResources() {
                 (d0 == 0.0f && d1 == 0.0f && d2 == 0.0f) ? 1 : 0, d3,
                 cvarOk ? 1 : 0);
             LOG_INFO(std::string(f81Buf));
+        }
+
+        // [FIX-82] MSDF Resolution-Independent Text/Icon & Localization (i18n) Verification:
+        //   - Embedded Shaders/msdf_ui.frag.spv valid SPIR-V
+        //   - Chlumsky median(R,G,B) preserves exact 90-deg corner (<0.02 tx err) vs 1-ch SDF rounding (>0.15 tx)
+        //   - Localization EN/ID hot-swap via ui.locale CVar + pluralization ("1 item" vs "5 items") + fallback
+        {
+            using namespace Cogent::Core;
+            const auto msdfSpv = EmbeddedShaders::GetShader("Shaders/msdf_ui.frag.spv");
+            uint32_t spvMagic = 0;
+            if (msdfSpv.size() >= 4) std::memcpy(&spvMagic, msdfSpv.data(), sizeof(uint32_t));
+            const bool spvOk = !msdfSpv.empty() && (spvMagic == 0x07230203u);
+
+            const std::vector<glm::vec2> sq = {
+                {0.25f, 0.25f}, {0.75f, 0.25f}, {0.75f, 0.75f}, {0.25f, 0.75f}
+            };
+            const auto msdf = MSDFGenerator::GeneratePolygonMSDF(sq, 16, 16, 4.0f);
+            const auto sdf  = MSDFGenerator::GeneratePolygonSDF(sq, 16, 16, 4.0f);
+            const float msdfCornerErr = std::abs(MSDFGenerator::SampleSignedDistanceTexelsMSDF(msdf, 0.75f, 0.75f));
+            const float sdfCornerErr  = std::abs(MSDFGenerator::SampleSignedDistanceTexelsSDF(sdf, 0.75f, 0.75f));
+            const bool cornerOk = (msdfCornerErr < 0.02f) && (sdfCornerErr > 0.15f);
+
+            auto& loc = LocalizationManager::Global();
+            const std::string savedLocale = loc.getLocale();
+            const bool cvarEnOk = cvarSystem.executeCommand("ui.locale en").ok && (loc.getLocale() == "en");
+            const std::string enStart = loc.resolveWidgetText("@loc:ui.start_game");
+            const std::string enPl1   = loc.resolveWidgetText("@loc:ui.items|1");
+            const std::string enPl5   = loc.resolveWidgetText("@loc:ui.items|5");
+
+            const bool cvarIdOk = cvarSystem.executeCommand("ui.locale id").ok && (loc.getLocale() == "id");
+            const std::string idStart = loc.resolveWidgetText("@loc:ui.start_game");
+            const std::string idPl5   = loc.resolveWidgetText("@loc:ui.items|5");
+            const std::string fbMiss  = loc.get("ui.missing.fallback_key");
+            loc.setLocale(savedLocale);
+
+            const bool i18nOk = cvarEnOk && cvarIdOk &&
+                                (enStart == "Start Game") && (idStart == "Mulai Permainan") &&
+                                (enPl1 == "1 item") && (enPl5 == "5 items") && (idPl5 == "5 barang") &&
+                                (fbMiss == "ui.missing.fallback_key");
+
+            const bool f82Pass = spvOk && cornerOk && i18nOk;
+            char f82Buf[384];
+            snprintf(f82Buf, sizeof(f82Buf),
+                "[TEST-UI] FIX-82 MSDF-I18N %s: SPIRV=%zuB(ok=%d) | 90degCorner(MSDF=%.4ftx<0.02,SDF=%.3ftx>0.15) | i18n(EN='%s',ID='%s',Pl='%s'/'%s',FB=%d)",
+                f82Pass ? "PASS" : "FAIL",
+                msdfSpv.size(), spvOk ? 1 : 0,
+                msdfCornerErr, sdfCornerErr,
+                enStart.c_str(), idStart.c_str(), enPl1.c_str(), enPl5.c_str(),
+                (fbMiss == "ui.missing.fallback_key") ? 1 : 0);
+            LOG_INFO(std::string(f82Buf));
+        }
+
+        // [FIX-83] Retained UI Layout Engine (HBox/Grid), 9-Slice, Tweening, World-Space UI & Machado Colorblind:
+        //   - 9-Slice keeps corner size exact (12x12 px) when box is scaled 4x (100x100 -> 400x400)
+        //   - HBox & 3x2 Grid arrange 6 children with strictly 0 px overlap
+        //   - EaseOutCubic Tween reaches exact target (1.000) at t=1.0
+        //   - World-to-Screen projects front point visible=1, behind camera visible=0
+        //   - Machado 2009 Colorblind matrices (modes 1..3) produce 0 NaN + ui.colorblind CVar ok
+        {
+            using namespace Cogent::Core;
+            const auto ns1 = NineSliceSolver::ComputePatches({{0.0f, 0.0f}, {100.0f, 100.0f}}, {12.0f, 12.0f, 12.0f, 12.0f});
+            const auto ns4 = NineSliceSolver::ComputePatches({{0.0f, 0.0f}, {400.0f, 400.0f}}, {12.0f, 12.0f, 12.0f, 12.0f});
+            const bool nineOk = (std::abs(ns4.patches[0].width()  - ns1.patches[0].width())  < 1e-4f) &&
+                                (std::abs(ns4.patches[8].height() - ns1.patches[8].height()) < 1e-4f) &&
+                                (std::abs(ns4.patches[4].width()  - 376.0f) < 1e-4f);
+
+            UILayoutGroupConfig hCfg{}; hCfg.mode = UILayoutGroupMode::Horizontal; hCfg.spacing = {8.0f, 8.0f};
+            UILayoutGroupConfig gCfg{}; gCfg.mode = UILayoutGroupMode::Grid; gCfg.gridColumns = 3; gCfg.spacing = {8.0f, 8.0f};
+            const auto hKids = UILayoutSolver::SolveChildren({{0.0f, 0.0f}, {600.0f, 120.0f}}, hCfg, 6);
+            const auto gKids = UILayoutSolver::SolveChildren({{0.0f, 0.0f}, {600.0f, 240.0f}}, gCfg, 6);
+            const bool layOk = (hKids.size() == 6) && !UILayoutSolver::HasAnyOverlap(hKids) &&
+                               (gKids.size() == 6) && !UILayoutSolver::HasAnyOverlap(gKids);
+
+            UITweenState tw{};
+            tw.start(0.0f, 100.0f, 0.40f, UIEaseType::EaseOutCubic);
+            const float midVal = tw.update(0.20f);
+            const float endVal = tw.update(0.20f);
+            const bool twOk    = (midVal > 75.0f && midVal < 95.0f) && (std::abs(endVal - 100.0f) < 1e-4f) && !tw.active;
+
+            const glm::mat4 vMat = glm::lookAt(glm::vec3(0.0f, -5.0f, 2.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+            const glm::mat4 pMat = glm::perspective(glm::radians(45.0f), 16.0f / 9.0f, 0.1f, 100.0f);
+            const auto prFront = WorldToScreenProjector::Project({0.0f,  0.0f, 1.0f}, vMat, pMat, {0.0f, 0.0f}, {1280.0f, 720.0f});
+            const auto prBack  = WorldToScreenProjector::Project({0.0f, -9.0f, 2.0f}, vMat, pMat, {0.0f, 0.0f}, {1280.0f, 720.0f});
+            const bool w2sOk   = prFront.visible && !prBack.visible;
+
+            const int nextF = UIFocusNavigator::FindNextFocus(gKids, 0, {1.0f, 0.0f});
+            const bool navOk = (nextF == 1);
+
+            bool cbMathOk = true;
+            for (int m = 1; m <= 3; ++m) {
+                const glm::vec3 cOut = ColorblindFilter::ApplyMachado2009({0.90f, 0.20f, 0.15f}, m);
+                if (std::isnan(cOut.r) || std::isnan(cOut.g) || std::isnan(cOut.b)) cbMathOk = false;
+            }
+            const bool cvarOk = cvarSystem.executeCommand("ui.colorblind 1").ok && (editorUI.settings.colorblindMode == 1) &&
+                                cvarSystem.executeCommand("ui.colorblind 0").ok && (editorUI.settings.colorblindMode == 0);
+
+            const bool f83Pass = nineOk && layOk && twOk && w2sOk && navOk && cbMathOk && cvarOk;
+            char f83Buf[384];
+            snprintf(f83Buf, sizeof(f83Buf),
+                "[TEST-UI] FIX-83 UI-LAYOUT-TWEEN %s: 9Slice4x(Corner=%.0fpx,Ctr=%.0fpx)=%d | Layout6(HBox/Grid 0-Overlap)=%d | Tween(Mid=%.1f,End=%.1f)=%d | W2S=%d | FocusNav=%d | Colorblind=%d(CVar=%d)",
+                f83Pass ? "PASS" : "FAIL",
+                ns4.patches[0].width(), ns4.patches[4].width(), nineOk ? 1 : 0,
+                layOk ? 1 : 0, midVal, endVal, twOk ? 1 : 0,
+                w2sOk ? 1 : 0, navOk ? 1 : 0, cbMathOk ? 1 : 0, cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f83Buf));
         }
     }
 }
@@ -7428,6 +7549,7 @@ void CogentEngine::mainLoop() {
                 blendedPP.dofAperture      = lastVCamPose.apertureFStop;
                 blendedPP.dofFocusDistance = lastVCamPose.focusDistance;
             }
+            blendedPP.colorblindMode = std::clamp(cfg.colorblindMode, 0, 3); // [FIX-83] Machado 2009 Colorblind Filter
             hdrPipeline->updatePostProcessSettings(blendedPP, mainCamera.position, static_cast<float>(glfwGetTime()));
         }
         if (cfg.pendingDisplayUpdate) {

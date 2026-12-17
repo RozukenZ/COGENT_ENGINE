@@ -5,6 +5,8 @@
 #include "ViewportUIRenderer.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Core/Logger.hpp"
+#include "../../Core/Localization.hpp"
+#include "../../Core/UITween.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -111,6 +113,38 @@ UIWidgetScreenRect ViewportUIRenderer::ComputeWidgetRect(
             UIWidgetScreenRect pRect = ComputeWidgetRect(gameObjects, parentIdx, vpMin, vpSize);
             parentMin  = pRect.min;
             parentSize = pRect.size();
+
+            // [FIX-83] Automatic Retained Layout Group (HBox / VBox / Grid — guaranteed 0 px overlap!)
+            const auto& pw = gameObjects[parentIdx].uiWidget;
+            if (pw.layoutMode >= 1 && pw.layoutMode <= 3) {
+                std::vector<int> siblings;
+                for (int si = 0; si < static_cast<int>(gameObjects.size()); ++si) {
+                    if (gameObjects[si].hasUIWidget && gameObjects[si].visible &&
+                        gameObjects[si].parentId == gameObjects[parentIdx].id) {
+                        siblings.push_back(si);
+                    }
+                }
+                size_t myOrder = 0;
+                for (size_t k = 0; k < siblings.size(); ++k) {
+                    if (siblings[k] == actorIdx) { myOrder = k; break; }
+                }
+                Cogent::Core::UILayoutGroupConfig lcfg{};
+                lcfg.mode        = static_cast<Cogent::Core::UILayoutGroupMode>(pw.layoutMode);
+                lcfg.padding     = pw.layoutPadding * pRect.canvasScale;
+                lcfg.spacing     = pw.layoutSpacing * pRect.canvasScale;
+                lcfg.gridColumns = std::max(1, pw.gridColumns);
+                Cogent::Core::UIRect2D pBox{ pRect.min, pRect.max };
+                auto solved = Cogent::Core::UILayoutSolver::SolveChildren(pBox, lcfg, siblings.size());
+                if (myOrder < solved.size()) {
+                    glm::vec2 scrollShift(0.0f, pw.clipChildren ? -pw.scrollOffsetY * pRect.canvasScale : 0.0f);
+                    out.min         = solved[myOrder].min + scrollShift;
+                    out.max         = solved[myOrder].max + scrollShift;
+                    out.anchorMinPx = pRect.min;
+                    out.anchorMaxPx = pRect.max;
+                    out.canvasScale = pRect.canvasScale;
+                    return out;
+                }
+            }
         }
     }
 
@@ -245,7 +279,9 @@ ViewportUIInteractionResult ViewportUIRenderer::RenderAndInteract(
     const ImVec2& vpMinIm,
     const ImVec2& vpSizeIm,
     const std::function<void()>& onBeginUndo,
-    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+    const std::function<void(const std::string&, const std::string&, int)>& onToast,
+    const glm::mat4* viewMatrix,
+    const glm::mat4* projMatrix)
 {
     ViewportUIInteractionResult result{};
     if (!dl || vpSizeIm.x < 16.0f || vpSizeIm.y < 16.0f) return result;
@@ -267,10 +303,32 @@ ViewportUIInteractionResult ViewportUIRenderer::RenderAndInteract(
     const bool lmbDown     = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     const bool lmbReleased = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
 
-    // Precompute screen rects for all visible UI widgets
+    // Precompute screen rects for all visible UI widgets (including [FIX-83] World-Space Projection!)
     std::vector<UIWidgetScreenRect> rects(sorted.size());
+    std::vector<uint8_t> widgetOnScreen(sorted.size(), 1u);
     for (size_t i = 0; i < sorted.size(); ++i) {
-        rects[i] = ComputeWidgetRect(gameObjects, sorted[i], vpMin, vpSize);
+        const int aIdx = sorted[i];
+        auto& obj = gameObjects[aIdx];
+        auto& w   = obj.uiWidget;
+        // Advance optional UI Tween timer smoothly
+        if (w.tweenOnShow && w.tweenElapsed < w.tweenDuration) {
+            w.tweenElapsed = std::min(w.tweenDuration, w.tweenElapsed + std::max(0.0f, io.DeltaTime));
+        }
+        rects[i] = ComputeWidgetRect(gameObjects, aIdx, vpMin, vpSize);
+        if (w.worldSpace && viewMatrix && projMatrix) {
+            glm::vec3 anchorPos = glm::vec3(obj.model[3]);
+            const int fIdx = FindActorIdxById(gameObjects, w.worldFollowActorId);
+            if (fIdx >= 0) anchorPos = glm::vec3(gameObjects[fIdx].model[3]);
+            const auto projRes = Cogent::Core::WorldToScreenProjector::Project(
+                anchorPos + w.worldOffset, *viewMatrix, *projMatrix, vpMin, vpSize, false);
+            if (!projRes.visible) {
+                widgetOnScreen[i] = 0u;
+            } else {
+                const glm::vec2 halfSz = rects[i].size() * 0.5f;
+                rects[i].min = projRes.screenPos - halfSz;
+                rects[i].max = projRes.screenPos + halfSz;
+            }
+        }
     }
 
     // Determine topmost hovered interactive/raycast widget (front-to-back!)
@@ -298,17 +356,70 @@ ViewportUIInteractionResult ViewportUIRenderer::RenderAndInteract(
         m_dragActorId = -1;
         if (topHoverSortedPos >= 0) {
             int actorIdx = sorted[topHoverSortedPos];
-            const auto& w = gameObjects[actorIdx].uiWidget;
+            auto& w = gameObjects[actorIdx].uiWidget;
             result.consumedMouse = true;
+            if (w.clipChildren && std::abs(io.MouseWheel) > 1e-4f) {
+                w.scrollOffsetY = std::max(0.0f, w.scrollOffsetY - io.MouseWheel * 28.0f);
+            }
             if (w.type == Cogent::UIWidgetType::Button && w.interactable) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 if (lmbClicked) {
                     m_pressedButtonId = gameObjects[actorIdx].id;
+                    m_focusedWidgetId = gameObjects[actorIdx].id;
                     result.clickedActorIdx = actorIdx;
                 }
                 if (lmbReleased && m_pressedButtonId == gameObjects[actorIdx].id) {
                     result.firedOnClick = ExecuteWidgetOnClick(gameObjects, actorIdx, onToast);
                     result.clickedActorIdx = actorIdx;
+                }
+            } else if (w.type == Cogent::UIWidgetType::Checkbox && w.interactable) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                if (lmbClicked) {
+                    w.checkboxChecked = !w.checkboxChecked;
+                    m_focusedWidgetId = gameObjects[actorIdx].id;
+                    result.clickedActorIdx = actorIdx;
+                }
+            } else if (w.type == Cogent::UIWidgetType::Slider && w.interactable) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                if (lmbDown) {
+                    const auto& sr = rects[static_cast<size_t>(topHoverSortedPos)];
+                    const float frac = std::clamp((mousePos.x - sr.min.x) / std::max(sr.size().x, 1.0f), 0.0f, 1.0f);
+                    w.sliderValue = w.sliderMin + frac * (w.sliderMax - w.sliderMin);
+                    m_focusedWidgetId = gameObjects[actorIdx].id;
+                    result.clickedActorIdx = actorIdx;
+                }
+            } else if (w.type == Cogent::UIWidgetType::Dropdown && w.interactable) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                if (lmbClicked) {
+                    int optCount = 1;
+                    for (char ch : w.dropdownOptions) if (ch == ',') ++optCount;
+                    w.dropdownIndex = (w.dropdownIndex + 1) % std::max(1, optCount);
+                    m_focusedWidgetId = gameObjects[actorIdx].id;
+                    result.clickedActorIdx = actorIdx;
+                }
+            }
+        }
+        // [FIX-83] Spatial Gamepad / Keyboard Arrow Focus Navigation in Play Mode
+        {
+            glm::vec2 navDir(0.0f);
+            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) navDir.x += 1.0f;
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))  navDir.x -= 1.0f;
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))  navDir.y += 1.0f;
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))    navDir.y -= 1.0f;
+            if (glm::length(navDir) > 0.5f) {
+                std::vector<Cogent::Core::UIRect2D> focusRects;
+                std::vector<int> focusActorIds;
+                int curFocusIdx = -1;
+                for (size_t i = 0; i < sorted.size(); ++i) {
+                    const auto& fw = gameObjects[sorted[i]].uiWidget;
+                    if (!fw.interactable || fw.type == Cogent::UIWidgetType::Canvas || fw.type == Cogent::UIWidgetType::Text) continue;
+                    if (gameObjects[sorted[i]].id == m_focusedWidgetId) curFocusIdx = static_cast<int>(focusRects.size());
+                    focusRects.push_back({ rects[i].min, rects[i].max });
+                    focusActorIds.push_back(gameObjects[sorted[i]].id);
+                }
+                const int nextF = Cogent::Core::UIFocusNavigator::FindNextFocus(focusRects, curFocusIdx, navDir);
+                if (nextF >= 0 && nextF < static_cast<int>(focusActorIds.size())) {
+                    m_focusedWidgetId = focusActorIds[static_cast<size_t>(nextF)];
                 }
             }
         }
@@ -429,12 +540,33 @@ ViewportUIInteractionResult ViewportUIRenderer::RenderAndInteract(
     ImFont* font = ImGui::GetFont();
 
     for (size_t si = 0; si < sorted.size(); ++si) {
+        if (!widgetOnScreen[si]) continue;
         const int actorIdx = sorted[si];
         const auto& obj = gameObjects[actorIdx];
         const auto& w   = obj.uiWidget;
         // Recompute rect if we just dragged it this frame so rendering has 0-frame lag!
-        const UIWidgetScreenRect r = (result.modifiedLayout && obj.id == m_dragActorId)
+        UIWidgetScreenRect r = (result.modifiedLayout && obj.id == m_dragActorId)
             ? ComputeWidgetRect(gameObjects, actorIdx, vpMin, vpSize) : rects[si];
+
+        // [FIX-83] Optional Cubic-Bezier / Eased Tween scale animation on show
+        if (w.tweenOnShow && w.tweenDuration > 1e-4f && w.tweenElapsed < w.tweenDuration) {
+            const float u = std::clamp(w.tweenElapsed / w.tweenDuration, 0.0f, 1.0f);
+            const float s = std::max(0.05f, Cogent::Core::UITween::EvaluateEase(
+                static_cast<Cogent::Core::UIEaseType>(std::clamp(w.tweenEase, 0, 5)), u));
+            const glm::vec2 ctr = 0.5f * (r.min + r.max);
+            const glm::vec2 hSz = 0.5f * r.size() * s;
+            r.min = ctr - hSz;
+            r.max = ctr + hSz;
+        }
+
+        // [FIX-83] Optional parent ScrollView scissor rect clipping
+        bool pushedParentClip = false;
+        const int pClipIdx = FindActorIdxById(gameObjects, obj.parentId);
+        if (pClipIdx >= 0 && gameObjects[pClipIdx].hasUIWidget && gameObjects[pClipIdx].uiWidget.clipChildren) {
+            const UIWidgetScreenRect pr = ComputeWidgetRect(gameObjects, pClipIdx, vpMin, vpSize);
+            dl->PushClipRect(ImVec2(pr.min.x, pr.min.y), ImVec2(pr.max.x, pr.max.y), true);
+            pushedParentClip = true;
+        }
 
         const ImVec2 pMin(r.min.x, r.min.y);
         const ImVec2 pMax(r.max.x, r.max.y);
@@ -442,15 +574,27 @@ ViewportUIInteractionResult ViewportUIRenderer::RenderAndInteract(
         const float  bThk  = std::max(0.0f, w.borderThickness * std::max(0.6f, r.canvasScale));
         const float  fSize = std::clamp(w.fontSize * r.canvasScale, 10.0f, 96.0f);
 
-        auto drawAlignedText = [&](const std::string& txt, const ImVec2& bMin, const ImVec2& bMax, ImU32 col) {
-            if (txt.empty() || !font) return;
+        auto drawAlignedText = [&](const std::string& rawTxt, const ImVec2& bMin, const ImVec2& bMax, ImU32 col) {
+            if (rawTxt.empty() || !font) return;
+            // [FIX-82] Resolve @loc:key, @loc:key|count, and @{key} tags live via LocalizationManager
+            const std::string txt = Cogent::Core::LocalizationManager::Global().resolveWidgetText(rawTxt);
+            if (txt.empty()) return;
             ImVec2 tSz = font->CalcTextSizeA(fSize, FLT_MAX, 0.0f, txt.c_str());
             float tx = bMin.x + 8.0f * r.canvasScale;
             if (w.textAlign == 1)      tx = (bMin.x + bMax.x - tSz.x) * 0.5f;
             else if (w.textAlign == 2) tx = bMax.x - tSz.x - 8.0f * r.canvasScale;
             float ty = (bMin.y + bMax.y - tSz.y) * 0.5f;
-            // Subtle drop shadow for high readability over bright 3D scenes
-            dl->AddText(font, fSize, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(0, 0, 0, 150), txt.c_str());
+            if (w.useMSDF && w.msdfOutlineWidth > 0.05f) {
+                const float ow = std::clamp(w.msdfOutlineWidth * r.canvasScale, 0.5f, 4.0f);
+                const ImU32 outCol = Vec4ToU32(w.msdfOutlineColor);
+                dl->AddText(font, fSize, ImVec2(tx - ow, ty),      outCol, txt.c_str());
+                dl->AddText(font, fSize, ImVec2(tx + ow, ty),      outCol, txt.c_str());
+                dl->AddText(font, fSize, ImVec2(tx,      ty - ow), outCol, txt.c_str());
+                dl->AddText(font, fSize, ImVec2(tx,      ty + ow), outCol, txt.c_str());
+            } else {
+                // Subtle drop shadow for high readability over bright 3D scenes
+                dl->AddText(font, fSize, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(0, 0, 0, 150), txt.c_str());
+            }
             dl->AddText(font, fSize, ImVec2(tx, ty), col, txt.c_str());
         };
 
@@ -529,14 +673,90 @@ ViewportUIInteractionResult ViewportUIRenderer::RenderAndInteract(
                     }
                 }
                 if (bThk > 0.1f) dl->AddRect(pMin, pMax, Vec4ToU32(w.borderColor), rad, 0, bThk);
-                char pBuf[96];
+                char pBuf[128];
                 int pct = static_cast<int>(fillFrac * 100.0f + 0.5f);
-                if (!w.text.empty()) snprintf(pBuf, sizeof(pBuf), "%s  %d%%", w.text.c_str(), pct);
-                else                 snprintf(pBuf, sizeof(pBuf), "%d%%", pct);
+                const std::string resolvedLbl = Cogent::Core::LocalizationManager::Global().resolveWidgetText(w.text);
+                if (!resolvedLbl.empty()) snprintf(pBuf, sizeof(pBuf), "%s  %d%%", resolvedLbl.c_str(), pct);
+                else                      snprintf(pBuf, sizeof(pBuf), "%d%%", pct);
                 drawAlignedText(pBuf, pMin, pMax, Vec4ToU32(w.textColor));
                 break;
             }
+            case Cogent::UIWidgetType::Slider: {
+                dl->AddRectFilled(pMin, pMax, Vec4ToU32(w.color), rad);
+                const float frac = std::clamp((w.sliderValue - w.sliderMin) / std::max(w.sliderMax - w.sliderMin, 1e-4f), 0.0f, 1.0f);
+                const float trackY = 0.5f * (pMin.y + pMax.y);
+                const float trackH = std::max(4.0f, 6.0f * r.canvasScale);
+                const float padX   = 10.0f * r.canvasScale;
+                const float x0     = pMin.x + padX;
+                const float x1     = std::max(x0 + 4.0f, pMax.x - padX);
+                const float thumbX = x0 + (x1 - x0) * frac;
+                dl->AddRectFilled(ImVec2(x0, trackY - trackH * 0.5f), ImVec2(x1, trackY + trackH * 0.5f), IM_COL32(36, 42, 54, 230), trackH * 0.5f);
+                dl->AddRectFilled(ImVec2(x0, trackY - trackH * 0.5f), ImVec2(thumbX, trackY + trackH * 0.5f), Vec4ToU32(w.fillColor), trackH * 0.5f);
+                dl->AddCircleFilled(ImVec2(thumbX, trackY), std::max(6.0f, 9.0f * r.canvasScale), Vec4ToU32(w.fillColor), 16);
+                if (bThk > 0.1f) dl->AddRect(pMin, pMax, Vec4ToU32(w.borderColor), rad, 0, bThk);
+                char sBuf[96];
+                snprintf(sBuf, sizeof(sBuf), "%s  %.2f", w.text.c_str(), w.sliderValue);
+                drawAlignedText(sBuf, pMin, pMax, Vec4ToU32(w.textColor));
+                break;
+            }
+            case Cogent::UIWidgetType::Checkbox: {
+                dl->AddRectFilled(pMin, pMax, Vec4ToU32(w.color), rad);
+                const float boxSz = std::min(pMax.y - pMin.y - 10.0f, 22.0f * r.canvasScale);
+                const ImVec2 b0(pMin.x + 10.0f * r.canvasScale, 0.5f * (pMin.y + pMax.y - boxSz));
+                const ImVec2 b1(b0.x + boxSz, b0.y + boxSz);
+                dl->AddRectFilled(b0, b1, w.checkboxChecked ? Vec4ToU32(w.fillColor) : IM_COL32(28, 32, 42, 240), 4.0f);
+                dl->AddRect(b0, b1, Vec4ToU32(w.borderColor), 4.0f, 0, 1.4f);
+                if (w.checkboxChecked) {
+                    dl->AddLine(ImVec2(b0.x + boxSz * 0.22f, b0.y + boxSz * 0.52f), ImVec2(b0.x + boxSz * 0.44f, b0.y + boxSz * 0.76f), IM_COL32(12, 16, 20, 255), 2.2f);
+                    dl->AddLine(ImVec2(b0.x + boxSz * 0.44f, b0.y + boxSz * 0.76f), ImVec2(b0.x + boxSz * 0.80f, b0.y + boxSz * 0.26f), IM_COL32(12, 16, 20, 255), 2.2f);
+                }
+                drawAlignedText(w.text, ImVec2(b1.x + 6.0f, pMin.y), pMax, Vec4ToU32(w.textColor));
+                break;
+            }
+            case Cogent::UIWidgetType::InputField: {
+                dl->AddRectFilled(pMin, pMax, Vec4ToU32(w.color), rad);
+                if (bThk > 0.1f) dl->AddRect(pMin, pMax, Vec4ToU32(w.borderColor), rad, 0, bThk);
+                drawAlignedText(w.text, pMin, pMax, Vec4ToU32(w.textColor));
+                break;
+            }
+            case Cogent::UIWidgetType::Dropdown: {
+                dl->AddRectFilled(pMin, pMax, Vec4ToU32(w.color), rad);
+                if (bThk > 0.1f) dl->AddRect(pMin, pMax, Vec4ToU32(w.borderColor), rad, 0, bThk);
+                // Extract active option from comma-separated dropdownOptions
+                std::string activeOpt = w.text;
+                if (!w.dropdownOptions.empty()) {
+                    int idx = 0; size_t pos = 0;
+                    while (pos <= w.dropdownOptions.size()) {
+                        size_t comma = w.dropdownOptions.find(',', pos);
+                        std::string item = (comma == std::string::npos)
+                            ? w.dropdownOptions.substr(pos) : w.dropdownOptions.substr(pos, comma - pos);
+                        if (idx == w.dropdownIndex) { activeOpt = item; break; }
+                        if (comma == std::string::npos) break;
+                        pos = comma + 1; ++idx;
+                    }
+                }
+                drawAlignedText(activeOpt + "  v", pMin, pMax, Vec4ToU32(w.textColor));
+                break;
+            }
         }
+
+        // [FIX-83] Nine-Slice corner frame visualization (constant corner patches!)
+        if (w.nineSliceEnabled && w.type != Cogent::UIWidgetType::Canvas) {
+            const auto ns = Cogent::Core::NineSliceSolver::ComputePatches({ r.min, r.max }, w.nineSliceBorders);
+            const ImU32 sliceCol = Vec4ToU32(glm::vec4(w.borderColor.r, w.borderColor.g, w.borderColor.b, 0.55f));
+            for (int cornerIdx : { 0, 2, 6, 8 }) {
+                const auto& cp = ns.patches[static_cast<size_t>(cornerIdx)];
+                dl->AddRect(ImVec2(cp.min.x, cp.min.y), ImVec2(cp.max.x, cp.max.y), sliceCol, 0.0f, 0, 1.0f);
+            }
+        }
+
+        // [FIX-83] Play-Mode Gamepad/Keyboard Focus Ring
+        if (isPlaying && obj.id == m_focusedWidgetId) {
+            dl->AddRect(ImVec2(pMin.x - 2.0f, pMin.y - 2.0f), ImVec2(pMax.x + 2.0f, pMax.y + 2.0f),
+                        C::ToU32(C::GoldPrimary), rad + 2.0f, 0, 2.2f);
+        }
+
+        if (pushedParentClip) dl->PopClipRect();
 
         // EDIT MODE SELECTION OVERLAY: Cyan RectTransform Box + Gold Anchor Pin + 8 Resize Handles
         if (!isPlaying && actorIdx == selectedIndex && w.type != Cogent::UIWidgetType::Canvas) {

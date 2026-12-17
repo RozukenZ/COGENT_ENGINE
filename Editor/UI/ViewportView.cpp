@@ -529,13 +529,20 @@ void EditorUI::RenderViewportPanel(
             auto navSnap = aiNavSystem->getNavGrid();
             Cogent::Editor::Tools::AutoPositioning::DrawAIVisuals(dl, gameObjects, navSnap.get(), settings.showNavGridOverlay, selectedIndex, camera, viewportOrigin, imgSize);
         }
-        // [FIX-53] In-Game UI Designer & Runtime UI Tester (drawn above 3D scene; consumes clicks in Play/Edit Mode!)
+        // [FIX-53 / FIX-83] In-Game Retained UI Designer, Layout Groups, 9-Slice, World-Space UI & Runtime Tester
+        const float uiAspect = (imgSize.y > 1.0f) ? (imgSize.x / imgSize.y) : (16.0f / 9.0f);
+        const glm::mat4 uiViewMat = camera.getViewMatrix();
+        const glm::mat4 uiProjMat = camera.isOrthographic
+            ? glm::ortho(-camera.orthographicSize * uiAspect, camera.orthographicSize * uiAspect,
+                         -camera.orthographicSize, camera.orthographicSize, -100.0f, 100.0f)
+            : glm::perspective(glm::radians(camera.fovDegrees), uiAspect, 0.1f, 200.0f);
         auto uiRes = viewportUIRenderer.RenderAndInteract(
             dl, gameObjects, selectedIndex, selectedIndices,
             isPlaying, isSceneViewHovered && !overFloatingOverlay,
             viewportOrigin, imgSize,
             [&]() { PushUndoState(gameObjects); },
-            [&](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+            [&](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+            &uiViewMat, &uiProjMat);
         if (uiRes.consumedMouse) {
             overFloatingOverlay = true;
             gizmoActive = true;

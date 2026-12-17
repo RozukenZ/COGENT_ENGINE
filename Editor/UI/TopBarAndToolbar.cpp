@@ -5,6 +5,7 @@
 #include "../EditorUI.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Core/Version.hpp"
+#include "../../Core/Localization.hpp"
 #include "../../Scene/SceneSerializer.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
 #include <algorithm>
@@ -516,6 +517,22 @@ void EditorUI::RenderActionToolbar(
         if (Cogent::UI::SecondaryButton(Icons::Stop, ImVec2(34.0f, btnH))) {
             isPlaying = false;
             isPaused = false;
+        }
+        // [FIX-82] Instant UI Localization Switcher (EN / ID / JP) right next to Play Controls!
+        if (vp->Size.x >= 960.0f) {
+            auto& locMgr = Cogent::Core::LocalizationManager::Global();
+            const std::string curLoc = locMgr.getLocale();
+            ImGui::SameLine(0.0f, 12.0f);
+            struct LocBtn { const char* lbl; const char* code; };
+            static const LocBtn kLocBtns[3] = { {"EN", "en"}, {"ID", "id"}, {"JP", "ja"} };
+            for (int li = 0; li < 3; ++li) {
+                if (li > 0) ImGui::SameLine(0.0f, 2.0f);
+                const bool active = (curLoc == kLocBtns[li].code);
+                if (Cogent::UI::OutlineButton(kLocBtns[li].lbl, ImVec2(28.0f, btnH), active)) {
+                    locMgr.setLocale(kLocBtns[li].code);
+                    PushToast("Locale Switched", std::string("UI Language -> ") + kLocBtns[li].lbl, 0);
+                }
+            }
         }
 
         // RIGHT: Compact Quick Tools (Learn, Collab, Build, Cmd Ctrl+K)

@@ -6,6 +6,7 @@
 #include "../../Animation/AnimatorController.hpp"
 #include "../../Animation/SkeletonSystem.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
+#include "../../Core/Localization.hpp"
 #include "../../Scene/Tilemap2D.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
@@ -1628,10 +1629,13 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
 
                 if (Cogent::UI::BeginPropertyTable("##UIWidgetRectTbl")) {
                     int wTypeInt = static_cast<int>(w.type);
-                    const char* wTypes[6] = { "Canvas", "Text", "Button", "Shape / Panel", "Image", "Progress Bar" };
+                    const char* wTypes[10] = {
+                        "Canvas", "Text", "Button", "Shape / Panel", "Image",
+                        "Progress Bar", "Slider", "Checkbox", "Input Field", "Dropdown"
+                    };
                     Cogent::UI::PropertyRow("Widget Type");
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::Combo("##UITypeCmb", &wTypeInt, wTypes, 6)) {
+                    if (ImGui::Combo("##UITypeCmb", &wTypeInt, wTypes, 10)) {
                         w.type = static_cast<Cogent::UIWidgetType>(wTypeInt);
                         sceneDirty = true;
                     }
@@ -1660,6 +1664,37 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         if (ImGui::InputText("##UITxt", txtBuf, sizeof(txtBuf))) {
                             w.text = txtBuf;
                             sceneDirty = true;
+                        }
+                        // [FIX-82] Localization @loc:key Quick Bind & Live Preview + MSDF Sharp Text Controls
+                        {
+                            auto& locMgr = Cogent::Core::LocalizationManager::Global();
+                            if (w.text.find("@loc:") != std::string::npos || w.text.find("@{") != std::string::npos) {
+                                const std::string preview = locMgr.resolveWidgetText(w.text);
+                                Cogent::UI::PropertyRow("Loc Preview");
+                                ImGui::TextColored(C::GoldPrimary, "[%s] %s", locMgr.getLocale().c_str(), preview.c_str());
+                            }
+                            static const char* kLocPresets[] = {
+                                "(Bind @loc:key...)",
+                                "@loc:ui.start_game",
+                                "@loc:ui.hud_title",
+                                "@loc:ui.settings",
+                                "@loc:ui.hp",
+                                "@loc:ui.items|1",
+                                "@loc:ui.items|5"
+                            };
+                            int locIdx = 0;
+                            Cogent::UI::PropertyRow("i18n Key");
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                            if (ImGui::Combo("##UILocPre", &locIdx, kLocPresets, IM_ARRAYSIZE(kLocPresets)) && locIdx > 0) {
+                                w.text = kLocPresets[locIdx];
+                                sceneDirty = true;
+                            }
+                            Cogent::UI::PropertyRow("MSDF Sharp");
+                            if (Cogent::UI::ToggleSwitch("##UIMsdf", &w.useMSDF)) sceneDirty = true;
+                            if (w.useMSDF) {
+                                Cogent::UI::PropertyRow("MSDF Outline");
+                                if (Cogent::UI::GoldSliderFloat("##UIMsdfO", &w.msdfOutlineWidth, 0.0f, 3.0f, "%.1f px")) sceneDirty = true;
+                            }
                         }
                         Cogent::UI::PropertyRow("Font Size");
                         if (Cogent::UI::GoldSliderFloat("##UIFontSz", &w.fontSize, 10.0f, 72.0f, "%.0f px")) sceneDirty = true;
@@ -1744,7 +1779,69 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                             sceneDirty = true;
                         }
                     }
+
+                    // [FIX-83] Extended Controls (Slider / Checkbox / Dropdown)
+                    if (w.type == Cogent::UIWidgetType::Slider) {
+                        Cogent::UI::PropertyRow("Slider Value");
+                        if (Cogent::UI::GoldSliderFloat("##UISldV", &w.sliderValue, w.sliderMin, w.sliderMax, "%.2f")) sceneDirty = true;
+                    } else if (w.type == Cogent::UIWidgetType::Checkbox) {
+                        Cogent::UI::PropertyRow("Checked");
+                        if (Cogent::UI::ToggleSwitch("##UIChkV", &w.checkboxChecked)) sceneDirty = true;
+                    } else if (w.type == Cogent::UIWidgetType::Dropdown) {
+                        char optBuf[256];
+                        snprintf(optBuf, sizeof(optBuf), "%s", w.dropdownOptions.c_str());
+                        Cogent::UI::PropertyRow("Options (CSV)");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputText("##UIDrpO", optBuf, sizeof(optBuf))) { w.dropdownOptions = optBuf; sceneDirty = true; }
+                        Cogent::UI::PropertyRow("Selected Idx");
+                        if (ImGui::DragInt("##UIDrpI", &w.dropdownIndex, 1, 0, 32)) sceneDirty = true;
+                    }
+
+                    // [FIX-83] Layout Group (HBox / VBox / Grid), 9-Slice, ScrollView, Tween & World-Space HUD
+                    const char* lModes[4] = { "None (Manual)", "Horizontal (HBox)", "Vertical (VBox)", "Grid" };
+                    Cogent::UI::PropertyRow("Layout Group");
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::Combo("##UILayM", &w.layoutMode, lModes, 4)) sceneDirty = true;
+                    if (w.layoutMode > 0) {
+                        Cogent::UI::PropertyRow("Spacing");
+                        if (ImGui::DragFloat2("##UILaySp", &w.layoutSpacing.x, 0.5f, 0.0f, 128.0f, "%.0f px")) sceneDirty = true;
+                        if (w.layoutMode == 3) {
+                            Cogent::UI::PropertyRow("Grid Columns");
+                            if (ImGui::DragInt("##UIGridC", &w.gridColumns, 1, 1, 12)) sceneDirty = true;
+                        }
+                    }
+                    Cogent::UI::PropertyRow("Scroll Clip");
+                    if (Cogent::UI::ToggleSwitch("##UIClipCh", &w.clipChildren)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("9-Slice Scale");
+                    if (Cogent::UI::ToggleSwitch("##UI9Slc", &w.nineSliceEnabled)) sceneDirty = true;
+                    if (w.nineSliceEnabled) {
+                        Cogent::UI::PropertyRow("Slice Borders");
+                        if (ImGui::DragFloat4("##UI9Bdr", &w.nineSliceBorders.x, 0.5f, 0.0f, 128.0f, "%.0f")) sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("World-Space");
+                    if (Cogent::UI::ToggleSwitch("##UIWldSp", &w.worldSpace)) sceneDirty = true;
+                    if (w.worldSpace) {
+                        Cogent::UI::PropertyRow("World Offset");
+                        if (ImGui::DragFloat3("##UIWldOff", &w.worldOffset.x, 0.05f)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Follow ID");
+                        if (ImGui::DragInt("##UIWldF", &w.worldFollowActorId, 1, -1, 100000)) sceneDirty = true;
+                    }
+                    Cogent::UI::PropertyRow("Tween OnShow");
+                    if (Cogent::UI::ToggleSwitch("##UITwnOn", &w.tweenOnShow)) sceneDirty = true;
+                    if (w.tweenOnShow) {
+                        const char* eNames[6] = { "Linear", "EaseInCubic", "EaseOutCubic", "EaseInOut", "BackOut", "BounceOut" };
+                        Cogent::UI::PropertyRow("Ease Curve");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##UITwnE", &w.tweenEase, eNames, 6)) sceneDirty = true;
+                        Cogent::UI::PropertyRow("Duration");
+                        if (Cogent::UI::GoldSliderFloat("##UITwnD", &w.tweenDuration, 0.05f, 2.0f, "%.2f s")) sceneDirty = true;
+                    }
                     Cogent::UI::EndPropertyTable();
+                }
+                if (w.tweenOnShow) {
+                    if (Cogent::UI::SecondaryButton("Replay UI Tween##UITwnRep", ImVec2(-FLT_MIN, 22.0f))) {
+                        w.tweenElapsed = 0.0f;
+                    }
                 }
 
                 if (w.type == Cogent::UIWidgetType::Button) {

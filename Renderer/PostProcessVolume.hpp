@@ -62,6 +62,7 @@ struct PostProcessSettings {
     float          vignetteIntensity   = 0.00f; // 0.0 .. 1.0
     float          vignetteSmoothness  = 0.45f; // 0.1 .. 1.0
     float          filmGrainIntensity  = 0.00f; // 0.0 .. 1.0
+    int            colorblindMode      = 0;     // [FIX-83] Machado 2009: 0=Off, 1=Protanopia, 2=Deuteranopia, 3=Tritanopia
 
     static const char* TonemapperName(TonemapperMode m) {
         switch (m) {
@@ -210,10 +211,13 @@ struct alignas(16) PostProcessUBOData {
         u.gammaAndVig   = glm::vec4(glm::max(s.gamma, glm::vec3(0.2f)), std::clamp(s.vignetteIntensity, 0.0f, 1.0f));
         u.gainAndVigSm  = glm::vec4(glm::max(s.gain, glm::vec3(0.0f)), std::clamp(s.vignetteSmoothness, 0.05f, 1.0f));
         u.camAndGrain   = glm::vec4(camPos, std::clamp(s.filmGrainIntensity, 0.0f, 1.0f));
+        // [OLD CODE] u.timeAndRes = glm::vec4(timeSec, 1.0f/w, 1.0f/h, hasAuxGBuf ? 1.0f : 0.0f);
+        // [FIX-83] Bit 0 = hasAuxGBuf, Bits 1..2 = Machado Colorblind Accessibility Mode (0..3)
+        const int packedFlags = (hasAuxGBuf ? 1 : 0) | (std::clamp(s.colorblindMode, 0, 3) << 1);
         u.timeAndRes    = glm::vec4(timeSec,
                                     1.0f / static_cast<float>(std::max(1u, width)),
                                     1.0f / static_cast<float>(std::max(1u, height)),
-                                    hasAuxGBuf ? 1.0f : 0.0f);
+                                    static_cast<float>(packedFlags));
         return u;
     }
 };

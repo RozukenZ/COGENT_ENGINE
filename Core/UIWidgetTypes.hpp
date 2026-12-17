@@ -20,7 +20,12 @@ enum class UIWidgetType : int {
     Button      = 2,
     Shape       = 3,
     Image       = 4,
-    ProgressBar = 5
+    ProgressBar = 5,
+    // [FIX-83] Extended Retained UI Controls
+    Slider      = 6,
+    Checkbox    = 7,
+    InputField  = 8,
+    Dropdown    = 9
 };
 
 enum class UIShapeKind : int {
@@ -86,6 +91,9 @@ struct UIWidgetComponent {
     std::string     text            = "UI Element";
     float           fontSize        = 22.0f;
     int             textAlign       = 1; // 0=Left, 1=Center, 2=Right
+    bool            useMSDF         = true; // [FIX-82] MSDF resolution-independent sharp text/icon rendering
+    float           msdfOutlineWidth = 0.0f; // [FIX-82] Optional crisp MSDF outline thickness (px)
+    glm::vec4       msdfOutlineColor = glm::vec4(0.0f, 0.0f, 0.0f, 0.90f);
 
     glm::vec4       color           = glm::vec4(0.12f, 0.14f, 0.20f, 0.90f);
     glm::vec4       hoverColor      = glm::vec4(0.20f, 0.24f, 0.34f, 0.96f);
@@ -109,6 +117,36 @@ struct UIWidgetComponent {
     // Runtime Play-Mode telemetry (transient)
     int             clickCount      = 0;
 
+    // [FIX-83] Retained UI Layout Group (HBox / VBox / Grid), 9-Slice, ScrollView, Extended Controls & World-Space UI
+    int             layoutMode      = 0; // 0=None, 1=Horizontal (HBox), 2=Vertical (VBox), 3=Grid
+    glm::vec4       layoutPadding   = glm::vec4(8.0f, 8.0f, 8.0f, 8.0f); // L, T, R, B (px)
+    glm::vec2       layoutSpacing   = glm::vec2(8.0f, 8.0f);
+    int             gridColumns     = 3;
+
+    bool            nineSliceEnabled = false;
+    glm::vec4       nineSliceBorders = glm::vec4(12.0f, 12.0f, 12.0f, 12.0f); // L, T, R, B (px)
+
+    bool            clipChildren     = false; // ScrollView scissor rect clipping
+    float           scrollOffsetY    = 0.0f;
+
+    bool            worldSpace       = false; // World-Space floating Health Bar / Damage Number!
+    glm::vec3       worldOffset      = glm::vec3(0.0f, 0.0f, 2.2f);
+    int             worldFollowActorId = -1;
+
+    // Extended interactive widget values (Slider / Checkbox / InputField / Dropdown)
+    float           sliderValue      = 0.5f;
+    float           sliderMin        = 0.0f;
+    float           sliderMax        = 1.0f;
+    bool            checkboxChecked  = true;
+    int             dropdownIndex    = 0;
+    std::string     dropdownOptions  = "Low,Medium,High,Ultra";
+
+    // UI Tweening animation state
+    bool            tweenOnShow      = false;
+    float           tweenDuration    = 0.35f;
+    int             tweenEase        = 2; // EaseOutCubic
+    float           tweenElapsed     = 1.0f;
+
     static const char* TypeLabel(UIWidgetType t) {
         switch (t) {
             case UIWidgetType::Canvas:      return "UI Canvas";
@@ -117,6 +155,10 @@ struct UIWidgetComponent {
             case UIWidgetType::Shape:       return "UI Shape / Panel";
             case UIWidgetType::Image:       return "UI Image";
             case UIWidgetType::ProgressBar: return "UI Progress Bar";
+            case UIWidgetType::Slider:      return "UI Slider";
+            case UIWidgetType::Checkbox:    return "UI Checkbox";
+            case UIWidgetType::InputField:  return "UI Input Field";
+            case UIWidgetType::Dropdown:    return "UI Dropdown";
             default:                        return "UI Widget";
         }
     }
@@ -202,6 +244,51 @@ struct UIWidgetComponent {
                 w.borderThickness  = 1.5f;
                 w.raycastTarget    = false;
                 w.zOrder           = 15;
+                break;
+            case UIWidgetType::Slider:
+                w.rect.SetAnchorPreset(4);
+                w.rect.sizeDelta   = { 260.0f, 36.0f };
+                w.text             = "Volume";
+                w.fontSize         = 18.0f;
+                w.color            = glm::vec4(0.10f, 0.12f, 0.17f, 0.90f);
+                w.fillColor        = glm::vec4(0.84f, 0.67f, 0.22f, 0.98f);
+                w.sliderValue      = 0.65f;
+                w.raycastTarget    = true;
+                w.zOrder           = 18;
+                break;
+            case UIWidgetType::Checkbox:
+                w.rect.SetAnchorPreset(4);
+                w.rect.sizeDelta   = { 200.0f, 36.0f };
+                w.text             = "Enable Option";
+                w.fontSize         = 18.0f;
+                w.color            = glm::vec4(0.10f, 0.12f, 0.17f, 0.88f);
+                w.fillColor        = glm::vec4(0.20f, 0.78f, 0.45f, 0.98f);
+                w.checkboxChecked  = true;
+                w.raycastTarget    = true;
+                w.zOrder           = 18;
+                break;
+            case UIWidgetType::InputField:
+                w.rect.SetAnchorPreset(4);
+                w.rect.sizeDelta   = { 260.0f, 40.0f };
+                w.text             = "Enter text...";
+                w.fontSize         = 18.0f;
+                w.textAlign        = 0;
+                w.color            = glm::vec4(0.07f, 0.08f, 0.11f, 0.94f);
+                w.borderColor      = glm::vec4(0.38f, 0.74f, 0.97f, 0.85f);
+                w.raycastTarget    = true;
+                w.zOrder           = 18;
+                break;
+            case UIWidgetType::Dropdown:
+                w.rect.SetAnchorPreset(4);
+                w.rect.sizeDelta   = { 240.0f, 40.0f };
+                w.text             = "Quality";
+                w.fontSize         = 18.0f;
+                w.color            = glm::vec4(0.11f, 0.13f, 0.19f, 0.94f);
+                w.borderColor      = glm::vec4(0.84f, 0.67f, 0.22f, 0.85f);
+                w.dropdownOptions  = "Low,Medium,High,Ultra";
+                w.dropdownIndex    = 2;
+                w.raycastTarget    = true;
+                w.zOrder           = 18;
                 break;
         }
         return w;

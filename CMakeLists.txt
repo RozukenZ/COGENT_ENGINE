@@ -95,6 +95,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/ObjectPool.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/HashedString.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.cpp
@@ -366,6 +368,8 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Runtime/CogentRuntime.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/EmbeddedShaders.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VulkanUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
@@ -529,6 +533,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualFileSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp

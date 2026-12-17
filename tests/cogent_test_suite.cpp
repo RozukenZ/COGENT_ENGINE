@@ -35,6 +35,8 @@
 #include "../Core/VirtualFileSystem.hpp"
 #include "../Core/CPakArchive.hpp"
 #include "../Core/CVarSystem.hpp"
+#include "../Core/Localization.hpp"
+#include "../Core/UITween.hpp"
 #include "../Core/ObjectPool.hpp"
 #include "../Core/InputActionSystem.hpp"
 #include "../Core/VirtualCamera.hpp"
@@ -1018,6 +1020,98 @@ void RunUnitSuite() {
         detail = buf;
         return snapOk && viewOk && parOk && confOk;
     });
+
+    // U29: MSDF Median(R,G,B) 90-Degree Sharp Corner Preservation vs 1-Channel SDF Rounding + i18n Core (Fix-82)
+    RunTest("UNIT", "U29", "MSDF_Median_CornerSharpness_And_I18n", [](std::string& detail) {
+        using namespace Cogent::Core;
+        // 1. Exact median(r,g,b) algebraic identities across all 6 permutations
+        const bool medOk =
+            (std::abs(MSDFGenerator::Median(0.2f, 0.5f, 0.9f) - 0.5f) < 1e-6f) &&
+            (std::abs(MSDFGenerator::Median(0.9f, 0.2f, 0.5f) - 0.5f) < 1e-6f) &&
+            (std::abs(MSDFGenerator::Median(0.5f, 0.9f, 0.2f) - 0.5f) < 1e-6f) &&
+            (std::abs(MSDFGenerator::Median(0.5f, 0.1f, 0.5f) - 0.5f) < 1e-6f);
+
+        // 2. Compare 3-channel MSDF vs 1-channel SDF on an exact 90-deg square [0.25, 0.75]^2 at 16x16 texels
+        const std::vector<glm::vec2> sq = {
+            {0.25f, 0.25f}, {0.75f, 0.25f}, {0.75f, 0.75f}, {0.25f, 0.75f}
+        };
+        const auto msdf = MSDFGenerator::GeneratePolygonMSDF(sq, 16, 16, 4.0f);
+        const auto sdf  = MSDFGenerator::GeneratePolygonSDF(sq, 16, 16, 4.0f);
+
+        // Evaluate all 4 exact 90-degree corners under bilinear GPU filtering!
+        const glm::vec2 corners[4] = { {0.25f,0.25f}, {0.75f,0.25f}, {0.75f,0.75f}, {0.25f,0.75f} };
+        float maxMsdfCornerErr = 0.0f;
+        float minSdfCornerErr  = 1e9f;
+        for (const auto& c : corners) {
+            maxMsdfCornerErr = std::max(maxMsdfCornerErr, std::abs(MSDFGenerator::SampleSignedDistanceTexelsMSDF(msdf, c.x, c.y)));
+            minSdfCornerErr  = std::min(minSdfCornerErr,  std::abs(MSDFGenerator::SampleSignedDistanceTexelsSDF(sdf, c.x, c.y)));
+        }
+        // Center must be solidly inside (> 0) and outer point must be solidly outside (< 0)
+        const float sdCenter = MSDFGenerator::SampleSignedDistanceTexelsMSDF(msdf, 0.50f, 0.50f);
+        const float sdOut    = MSDFGenerator::SampleSignedDistanceTexelsMSDF(msdf, 0.10f, 0.10f);
+        const bool shapeOk   = (maxMsdfCornerErr < 0.02f) && (minSdfCornerErr > 0.15f) &&
+                               (sdCenter > 1.0f) && (sdOut < -1.0f);
+
+        // 3. Anti-aliased alpha coverage + outline alpha monotonic check
+        const float aEdge = MSDFGenerator::EvaluateAlpha(0.5f, 0.05f);
+        const float aIn   = MSDFGenerator::EvaluateAlpha(0.8f, 0.05f);
+        const float aOut  = MSDFGenerator::EvaluateAlpha(0.2f, 0.05f);
+        const float aRim  = MSDFGenerator::EvaluateOutlineAlpha(0.40f, 0.15f, 0.05f);
+        const bool aaOk   = (std::abs(aEdge - 0.5f) < 1e-4f) && (aIn > 0.99f) && (aOut < 0.01f) && (aRim > 0.95f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Med=%d, 4Corners(MSDF=%.4ftx<0.02,SDF=%.3ftx>0.15), In=%.2f/Out=%.2f, AA=%d",
+            medOk ? 1 : 0, maxMsdfCornerErr, minSdfCornerErr, sdCenter, sdOut, aaOk ? 1 : 0);
+        detail = buf;
+        return medOk && shapeOk && aaOk;
+    });
+
+    // U30: 9-Slice Constant Corners (4x Scale), Cubic-Bezier Tweening, W2S Projection & Machado Colorblind (Fix-83)
+    RunTest("UNIT", "U30", "UI_NineSlice_Tween_Colorblind_W2S", [](std::string& detail) {
+        using namespace Cogent::Core;
+        // 1. Nine-Slice 4x scale preservation: corners stay exact (12x12) while center scales 76 -> 376 px
+        const auto p1 = NineSliceSolver::ComputePatches({{0.0f, 0.0f}, {100.0f, 100.0f}}, {12.0f, 12.0f, 12.0f, 12.0f});
+        const auto p4 = NineSliceSolver::ComputePatches({{0.0f, 0.0f}, {400.0f, 400.0f}}, {12.0f, 12.0f, 12.0f, 12.0f});
+        const bool nineOk = (std::abs(p4.patches[0].width()  - 12.0f)  < 1e-4f) &&
+                            (std::abs(p4.patches[0].height() - 12.0f)  < 1e-4f) &&
+                            (std::abs(p4.patches[8].width()  - 12.0f)  < 1e-4f) &&
+                            (std::abs(p4.patches[4].width()  - 376.0f) < 1e-4f) &&
+                            (std::abs(p1.patches[4].width()  - 76.0f)  < 1e-4f);
+
+        // 2. Cubic-Bezier exact endpoints & EaseOutCubic exact target arrival at t = 1.0
+        const float b0 = UITween::CubicBezier1D(0.0f, 0.0f, 0.25f, 0.75f, 1.0f);
+        const float b1 = UITween::CubicBezier1D(1.0f, 0.0f, 0.25f, 0.75f, 1.0f);
+        UITweenState tw{};
+        tw.start(10.0f, 50.0f, 0.50f, UIEaseType::EaseOutCubic);
+        const float vMid = tw.update(0.25f);
+        const float vEnd = tw.update(0.25f);
+        const bool twOk  = (std::abs(b0) < 1e-6f) && (std::abs(b1 - 1.0f) < 1e-6f) &&
+                           (vMid > 40.0f && vMid < 48.0f) && (std::abs(vEnd - 50.0f) < 1e-4f) && !tw.active;
+
+        // 3. World-to-Screen projection: front visible, behind camera culled
+        const glm::mat4 vMat = glm::lookAt(glm::vec3(0.0f, -6.0f, 2.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::mat4 pMat = glm::perspective(glm::radians(45.0f), 16.0f / 9.0f, 0.1f, 100.0f);
+        const auto rIn  = WorldToScreenProjector::Project({0.0f,  0.0f, 1.0f}, vMat, pMat, {0.0f, 0.0f}, {1920.0f, 1080.0f});
+        const auto rOut = WorldToScreenProjector::Project({0.0f, -12.0f, 2.0f}, vMat, pMat, {0.0f, 0.0f}, {1920.0f, 1080.0f});
+        const bool w2sOk = rIn.visible && (std::abs(rIn.screenPos.x - 960.0f) < 2.0f) && !rOut.visible;
+
+        // 4. Machado (2009) Colorblind matrices (0..3): white preservation (~1.0), red/green shift, 0 NaN
+        bool cbOk = true;
+        for (int m = 0; m <= 3; ++m) {
+            const glm::vec3 wOut = ColorblindFilter::ApplyMachado2009({1.0f, 1.0f, 1.0f}, m);
+            const glm::vec3 rOutC = ColorblindFilter::ApplyMachado2009({1.0f, 0.0f, 0.0f}, m);
+            if (std::isnan(wOut.r) || std::isnan(rOutC.r) || glm::length(wOut - glm::vec3(1.0f)) > 0.02f) cbOk = false;
+        }
+        const glm::vec3 protRed = ColorblindFilter::ApplyMachado2009({1.0f, 0.0f, 0.0f}, 1);
+        cbOk = cbOk && (protRed.r < 0.25f); // Protanopia strongly attenuates pure red luminance!
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "9Slice4x(C=%.0f,Ctr=%.0f)=%d, Tween(Mid=%.1f,End=%.1f)=%d, W2S=(%.0f,%.0f)=%d, Machado=%d",
+            p4.patches[0].width(), p4.patches[4].width(), nineOk ? 1 : 0,
+            vMid, vEnd, twOk ? 1 : 0, rIn.screenPos.x, rIn.screenPos.y, w2sOk ? 1 : 0, cbOk ? 1 : 0);
+        detail = buf;
+        return nineOk && twOk && w2sOk && cbOk;
+    });
 }
 
 // ============================================================================
@@ -1217,6 +1311,7 @@ void RunFeatureSuite() {
             "hiz_build.comp.spv", "light_culling.comp.spv",
             "sprite2d.vert.spv", "sprite2d.frag.spv",
             "light2d.vert.spv", "light2d.frag.spv",
+            "msdf_ui.frag.spv",
             "taa.comp.spv", "ssao.comp.spv", "ssao_blur.comp.spv",
             "decal.frag.spv", "vfx_update.comp.spv", "ANSR.comp.spv", "AutoExposure.comp.spv"
         };
@@ -1755,6 +1850,104 @@ void RunFeatureSuite() {
             skyX, mtnX, fgX, frozenFrames, hs.totalFreezeCountSec * 1000.0f, recDt);
         detail = buf;
         return parSceneOk && frozenOk && recoverOk;
+    });
+
+    // F20: Localization CSV & JSON Tables, EN/ID/JA Hot-Swap, Pluralization, Fallback & @loc: Widget Tags (Fix-82)
+    RunTest("FEATURE", "F20", "Localization_CSV_JSON_Plural_HotSwap", [](std::string& detail) {
+        using namespace Cogent::Core;
+        LocalizationManager loc;
+
+        // 1. Load custom CSV table with quoted comma string + custom JSON override
+        const std::string csv =
+            "key,en,id,ja\n"
+            "quest.greet,\"Hello, Explorer!\",\"Halo, Penjelajah!\",\"Hello (JP)\"\n"
+            "quest.en_only,English Fallback Only,,\n"
+            "inv.apples.zero,No apples,Tidak ada apel,0 apples (JP)\n"
+            "inv.apples.one,{n} apple,{n} apel,{n} apple (JP)\n"
+            "inv.apples.other,{n} apples,{n} apel,{n} apples (JP)\n";
+        const bool csvOk = loc.loadCSV(csv);
+
+        const std::string json = R"({
+            "en": { "menu.save": "Save Progress" },
+            "id": { "menu.save": "Simpan Progres" }
+        })";
+        const bool jsonOk = loc.loadJSON(json);
+
+        // 2. Verify EN -> ID hot-swap on @loc: widget tags, inline @{key}, plurals & fallback chain
+        loc.setLocale("en");
+        const uint64_t vEn = loc.getVersion();
+        const std::string greetEn  = loc.resolveWidgetText("@loc:quest.greet");
+        const std::string saveEn   = loc.resolveWidgetText("@{menu.save}");
+        const std::string pl0En    = loc.resolveWidgetText("@loc:inv.apples|0");
+        const std::string pl1En    = loc.resolveWidgetText("@loc:inv.apples|1");
+        const std::string pl5En    = loc.resolveWidgetText("@loc:inv.apples|5");
+
+        loc.setLocale("id");
+        const uint64_t vId = loc.getVersion();
+        const std::string greetId  = loc.resolveWidgetText("@loc:quest.greet");
+        const std::string saveId   = loc.resolveWidgetText("@{menu.save}");
+        const std::string pl5Id    = loc.resolveWidgetText("@loc:inv.apples|5");
+        // Missing in ID -> must fall back to EN!
+        const std::string fbEnOnly = loc.get("quest.en_only");
+        // Missing everywhere -> must return raw key safely!
+        const std::string fbRawKey = loc.get("unknown.missing.key");
+        // Plain text without @loc: must pass through untouched
+        const std::string plainTxt = loc.resolveWidgetText("HP 100/100");
+
+        const bool enOk = (greetEn == "Hello, Explorer!") && (saveEn == "Save Progress") &&
+                          (pl0En == "No apples") && (pl1En == "1 apple") && (pl5En == "5 apples");
+        const bool idOk = (vId > vEn) && (greetId == "Halo, Penjelajah!") && (saveId == "Simpan Progres") &&
+                          (pl5Id == "5 apel");
+        const bool fbOk = (fbEnOnly == "English Fallback Only") && (fbRawKey == "unknown.missing.key") &&
+                          (plainTxt == "HP 100/100");
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "CSV=%d, JSON=%d, EN(Pl='%s'/'%s')=%d, ID(Save='%s',Pl='%s')=%d, Fallback=%d",
+            csvOk ? 1 : 0, jsonOk ? 1 : 0, pl1En.c_str(), pl5En.c_str(), enOk ? 1 : 0,
+            saveId.c_str(), pl5Id.c_str(), idOk ? 1 : 0, fbOk ? 1 : 0);
+        detail = buf;
+        return csvOk && jsonOk && enOk && idOk && fbOk;
+    });
+
+    // F21: Retained UI Layout Groups (HBox / VBox / 3x2 Grid — 0 px Overlap) + Spatial Gamepad Focus Nav (Fix-83)
+    RunTest("FEATURE", "F21", "UI_LayoutGroup_HBox_VBox_Grid_FocusNav", [](std::string& detail) {
+        using namespace Cogent::Core;
+        const UIRect2D parent{ {100.0f, 100.0f}, {700.0f, 340.0f} };
+
+        UILayoutGroupConfig hCfg{}; hCfg.mode = UILayoutGroupMode::Horizontal; hCfg.padding = {10,10,10,10}; hCfg.spacing = {8,8};
+        UILayoutGroupConfig vCfg{}; vCfg.mode = UILayoutGroupMode::Vertical;   vCfg.padding = {10,10,10,10}; vCfg.spacing = {6,6};
+        UILayoutGroupConfig gCfg{}; gCfg.mode = UILayoutGroupMode::Grid;       gCfg.padding = {10,10,10,10}; gCfg.spacing = {8,8}; gCfg.gridColumns = 3;
+
+        const auto hRects = UILayoutSolver::SolveChildren(parent, hCfg, 6);
+        const auto vRects = UILayoutSolver::SolveChildren(parent, vCfg, 6);
+        const auto gRects = UILayoutSolver::SolveChildren(parent, gCfg, 6);
+
+        auto allInside = [&](const std::vector<UIRect2D>& rs) {
+            if (rs.size() != 6) return false;
+            for (const auto& r : rs) {
+                if (r.width() < 1.0f || r.height() < 1.0f) return false;
+                if (r.min.x < parent.min.x - 1e-3f || r.max.x > parent.max.x + 1e-3f) return false;
+                if (r.min.y < parent.min.y - 1e-3f || r.max.y > parent.max.y + 1e-3f) return false;
+            }
+            return !UILayoutSolver::HasAnyOverlap(rs);
+        };
+
+        const bool hOk = allInside(hRects);
+        const bool vOk = allInside(vRects);
+        const bool gOk = allInside(gRects);
+
+        // Verify 3x2 Grid Gamepad Focus Navigation: 0 -> Right(1) -> Down(4) -> Left(3) -> Up(0)
+        const int fRight = UIFocusNavigator::FindNextFocus(gRects, 0,      { 1.0f,  0.0f});
+        const int fDown  = UIFocusNavigator::FindNextFocus(gRects, fRight, { 0.0f,  1.0f});
+        const int fLeft  = UIFocusNavigator::FindNextFocus(gRects, fDown,  {-1.0f,  0.0f});
+        const int fUp    = UIFocusNavigator::FindNextFocus(gRects, fLeft,  { 0.0f, -1.0f});
+        const bool navOk = (fRight == 1) && (fDown == 4) && (fLeft == 3) && (fUp == 0);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "6Kids(HBox=%d,VBox=%d,Grid3x2=%d,0-Overlap), FocusCycle(0->%d->%d->%d->%d)=%d",
+            hOk ? 1 : 0, vOk ? 1 : 0, gOk ? 1 : 0, fRight, fDown, fLeft, fUp, navOk ? 1 : 0);
+        detail = buf;
+        return hOk && vOk && gOk && navOk;
     });
 }
 

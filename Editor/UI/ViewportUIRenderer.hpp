@@ -75,7 +75,9 @@ public:
         const ImVec2& vpMin,
         const ImVec2& vpSize,
         const std::function<void()>& onBeginUndo = nullptr,
-        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr
+        const std::function<void(const std::string&, const std::string&, int)>& onToast = nullptr,
+        const glm::mat4* viewMatrix = nullptr,
+        const glm::mat4* projMatrix = nullptr
     );
 
 private:
@@ -93,6 +95,7 @@ private:
     glm::vec2 m_dragStartPos     = { 0.0f, 0.0f };
     glm::vec2 m_dragStartSize    = { 0.0f, 0.0f };
     int       m_pressedButtonId  = -1;
+    int       m_focusedWidgetId  = -1; // [FIX-83] Gamepad/Keyboard Spatial Focus Navigation ID
 };
 
 } // namespace Cogent::Editor::UI

@@ -29,6 +29,8 @@
 #include "../Core/InputActionSystem.hpp"
 #include "../Core/ObjectPool.hpp"
 #include "../Core/CVarSystem.hpp"
+#include "../Core/Localization.hpp"
+#include "../Core/UITween.hpp"
 #include "../Core/Version.hpp"
 #include "../Core/VulkanUtils.hpp"
 #include "../Renderer/SSAO.hpp"
