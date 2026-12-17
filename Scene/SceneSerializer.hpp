@@ -426,6 +426,14 @@ public:
                     << x.windInfluence << " " << (x.pinTopCorners ? 1 : 0) << " "
                     << (x.verticalCurtain ? 1 : 0) << "\n";
             }
+            if (obj.vehicle.enabled) {
+                const auto& v = obj.vehicle;
+                out << "VEHICLE_3D " << v.massKg << " " << v.wheelbase << " " << v.trackWidth << " "
+                    << v.wheelRadius << " " << v.suspensionRestLen << " " << v.suspensionStiffness << " "
+                    << v.suspensionDamping << " " << v.peakTorqueNm << " " << v.maxSteerDeg << " "
+                    << v.pacejkaB << " " << v.pacejkaC << " " << v.pacejkaD << " " << v.pacejkaE << " "
+                    << (v.absEnabled ? 1 : 0) << " " << (v.allWheelDrive ? 1 : 0) << "\n";
+            }
         }
     }
 
@@ -875,6 +883,16 @@ public:
                 x.pinTopCorners   = (pin != 0);
                 x.verticalCurtain = (vert != 0);
                 x.dirtyRebuild    = true;
+            } else if (tag == "VEHICLE_3D" && hasCurrent) {
+                int absOn = 1, awdOn = 1;
+                auto& v = current.vehicle;
+                ss >> v.massKg >> v.wheelbase >> v.trackWidth >> v.wheelRadius
+                   >> v.suspensionRestLen >> v.suspensionStiffness >> v.suspensionDamping
+                   >> v.peakTorqueNm >> v.maxSteerDeg >> v.pacejkaB >> v.pacejkaC >> v.pacejkaD >> v.pacejkaE
+                   >> absOn >> awdOn;
+                v.enabled       = true;
+                v.absEnabled    = (absOn != 0);
+                v.allWheelDrive = (awdOn != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

@@ -72,6 +72,7 @@
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
 #include "../Physics/FluidSolver.hpp"
+#include "../Physics/VehicleController.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -470,6 +471,10 @@ private:
     // [FIX-86] Voronoi 3D Pre-Fracture & Structural Connectivity Debris Pool
     Cogent::Core::ObjectPool<Cogent::Geometry::DebrisRecord> debrisPool{ 256 };
     int fractureActorVoronoi(int actorIdx, int cellCount);
+
+    // [FIX-87] 3D Raycast Vehicle Physics Simulators (Pacejka Magic Formula + Ackermann)
+    std::unordered_map<uint64_t, Cogent::Physics::VehicleSimulator> vehicleSimulators;
+    void stepVehicleActors(float dt, bool isPlaying);
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

@@ -55,6 +55,7 @@
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
 #include "../Physics/FluidSolver.hpp"
+#include "../Physics/VehicleController.hpp"
 #include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
@@ -1223,6 +1224,37 @@ void RunUnitSuite() {
         detail = buf;
         return halfOk && sumOk;
     });
+
+    // U34: Pacejka Magic Formula Peak Slip, Exact Ackermann Geometry & Hooke Spring-Damper (Fix-87)
+    RunTest("UNIT", "U34", "Vehicle_Pacejka_Ackermann_Suspension", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        // 1. Pacejka Magic Formula: zero at k=0, peak near k ~ 0.12..0.15, post-peak drop at k=0.60, odd symmetry
+        PacejkaParams p{ 10.0f, 1.90f, 1.15f, 0.97f };
+        const float fZero  = VehicleSimulator::EvaluatePacejka( 0.00f, p);
+        const float fOpt   = VehicleSimulator::EvaluatePacejka( 0.13f, p);
+        const float fNeg   = VehicleSimulator::EvaluatePacejka(-0.13f, p);
+        const float fSlide = VehicleSimulator::EvaluatePacejka( 0.60f, p);
+        const bool pkOk = (std::abs(fZero) < 1e-6f) && (fOpt > 1.05f) && (fOpt > fSlide) && (std::abs(fOpt + fNeg) < 1e-5f);
+
+        // 2. Exact Ackermann identity: cot(delta_out) - cot(delta_in) == W / L and delta_in > delta_out
+        float dLeft = 0.0f, dRight = 0.0f;
+        VehicleSimulator::ComputeAckermannAngles(glm::radians(25.0f), 2.70f, 1.65f, dLeft, dRight);
+        const float cotDiff = (1.0f / std::tan(dLeft)) - (1.0f / std::tan(dRight));
+        const float expDiff = 1.65f / 2.70f;
+        const bool ackOk = (dRight > dLeft) && (std::abs(cotDiff - expDiff) < 1e-4f);
+
+        // 3. Hooke Spring-Damper suspension: compressing increases upward force via damper, extending decreases
+        const float fStatic = VehicleSimulator::ComputeSuspensionForce(0.42f, 0.30f, 0.30f, 0.016f, 38000.0f, 4800.0f);
+        const float fComp   = VehicleSimulator::ComputeSuspensionForce(0.42f, 0.30f, 0.32f, 0.016f, 38000.0f, 4800.0f);
+        const bool suspOk   = (std::abs(fStatic - 4560.0f) < 1.0f) && (fComp > fStatic);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Pacejka(Opt=%.2f>Slide=%.2f)=%d, Ack(In=%.1f>Out=%.1f,Err=%.5f)=%d, Susp(Static=%.0fN<Comp=%.0fN)=%d",
+            fOpt, fSlide, pkOk ? 1 : 0, glm::degrees(dRight), glm::degrees(dLeft), std::abs(cotDiff - expDiff), ackOk ? 1 : 0,
+            fStatic, fComp, suspOk ? 1 : 0);
+        detail = buf;
+        return pkOk && ackOk && suspOk;
+    });
 }
 
 // ============================================================================
@@ -2190,6 +2222,41 @@ void RunFeatureSuite() {
             frac.totalShardVol, frac.bonds.size(), frac.generateMs, detAfter1.size(), detAfter2.size(), poolOk ? 1 : 0);
         detail = buf;
         return cubeOk && bfsOk && poolOk;
+    });
+
+    // F25: 3D Raycast Vehicle 120-Step Acceleration (>10 m/s), Floor Stability, Steering & Handbrake Drift (Fix-87)
+    RunTest("FEATURE", "F25", "Vehicle3D_120Steps_Acceleration_Suspension_Drift", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        VehicleSimulator veh;
+        veh.reset({0.0f, 0.0f, 0.85f});
+        auto gnd = VehicleSimulator::MakeFlatGroundRaycast(0.0f);
+
+        // 1. 120 steps (2.0s) full straight throttle -> smooth acceleration > 10 m/s, 4/4 wheels grounded, 0 NaN!
+        VehicleInput gas{}; gas.throttle = 1.0f;
+        float minZ = 999.0f;
+        for (int i = 0; i < 120; ++i) {
+            veh.step(1.0f / 60.0f, gas, gnd);
+            minZ = std::min(minZ, veh.getState().position.z);
+        }
+        const auto sAccel = veh.getState();
+        const bool accelOk = !veh.hasNaN() && (sAccel.forwardSpeedMs > 10.0f) &&
+                             (minZ > 0.35f) && (sAccel.groundedCount == 4) &&
+                             (std::abs(sAccel.position.x) < 0.25f) && (sAccel.position.y > 10.0f);
+
+        // 2. Steer right + handbrake drift for 45 steps -> yaw turns cleanly to +X with 0 NaN!
+        VehicleInput drift{}; drift.throttle = 0.6f; drift.steer = 0.8f; drift.handbrake = true;
+        for (int i = 0; i < 45; ++i) {
+            veh.step(1.0f / 60.0f, drift, gnd);
+        }
+        const auto sDrift = veh.getState();
+        const bool driftOk = !veh.hasNaN() && (sDrift.position.x > 0.5f) && (sDrift.position.z > 0.30f);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Run120(V=%.1fm/s>10,Y=%.1fm,MinZ=%.2fm,Gnd=%d/4), DriftTurn(X=%.2fm,Z=%.2fm,NaN=%d)",
+            sAccel.forwardSpeedMs, sAccel.position.y, minZ, sAccel.groundedCount,
+            sDrift.position.x, sDrift.position.z, veh.hasNaN() ? 1 : 0);
+        detail = buf;
+        return accelOk && driftOk;
     });
 }
 

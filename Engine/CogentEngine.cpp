@@ -626,6 +626,12 @@ void CogentEngine::initResources() {
             const int spawned = fractureActorVoronoi(selectedObjectIndex, cells);
             return "Fractured actor into " + std::to_string(spawned) + " 3D Voronoi RigidBody shards.";
         });
+    // [FIX-87] 3D Raycast Vehicle Physics Visual Debugger CVar (phys.debug_vehicle 0/1)
+    cvarSystem.registerBool("phys.debug_vehicle", editorUI.settings.debugVehiclePhysics,
+        "Toggle 3D Raycast Vehicle suspension, contact normal & tire force debug overlay (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.debugVehiclePhysics = e.boolVal;
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3355,6 +3361,130 @@ void CogentEngine::initResources() {
                 baseCells.size(), detached.size(), poolOk ? 1 : 0);
             LOG_INFO(std::string(f86Buf));
         }
+
+        // [FIX-87] 3D Raycast Vehicle Physics (Pacejka Magic Formula Tire Model + Ackermann + 120-Step Run):
+        //   - Pacejka peaks near optimal slip (k ~ 0.12..0.15) and drops cleanly at post-peak slide (k = 0.60)
+        //   - Ackermann steering satisfies exact cot(out) - cot(in) == W/L and delta_in > delta_out
+        //   - 120 steps (2.0s) full throttle -> accelerates straight > 10 m/s, 0 NaN, 4/4 wheels grounded above floor!
+        //   - CVar phys.debug_vehicle 1/0 works cleanly
+        {
+            using namespace Cogent::Physics;
+            PacejkaParams pk{ 10.0f, 1.90f, 1.15f, 0.97f };
+            const float fOpt   = VehicleSimulator::EvaluatePacejka(0.13f, pk);
+            const float fSlide = VehicleSimulator::EvaluatePacejka(0.60f, pk);
+            const bool pkOk    = (fOpt > 1.05f) && (fOpt > fSlide);
+
+            float dL = 0.0f, dR = 0.0f;
+            VehicleSimulator::ComputeAckermannAngles(glm::radians(25.0f), 2.70f, 1.65f, dL, dR);
+            const float cotDiff = (1.0f / std::tan(dL)) - (1.0f / std::tan(dR));
+            const float expDiff = 1.65f / 2.70f;
+            const bool ackOk    = (dR > dL) && (std::abs(cotDiff - expDiff) < 1e-3f);
+
+            VehicleSimulator veh;
+            veh.reset({0.0f, 0.0f, 0.85f});
+            VehicleInput gas{}; gas.throttle = 1.0f;
+            auto gndProbe = VehicleSimulator::MakeFlatGroundRaycast(0.0f);
+            for (int st = 0; st < 120; ++st) {
+                veh.step(1.0f / 60.0f, gas, gndProbe);
+            }
+            const auto& vs = veh.getState();
+            const bool simOk = (!veh.hasNaN()) && (vs.forwardSpeedMs > 10.0f) &&
+                               (vs.position.z > 0.35f) && (vs.groundedCount == 4) &&
+                               (std::abs(vs.position.x) < 0.25f);
+
+            const bool cvarOk = cvarSystem.executeCommand("phys.debug_vehicle 1").ok &&  editorUI.settings.debugVehiclePhysics &&
+                                cvarSystem.executeCommand("phys.debug_vehicle 0").ok && !editorUI.settings.debugVehiclePhysics;
+
+            const bool f87Pass = pkOk && ackOk && simOk && cvarOk;
+            char f87Buf[384];
+            snprintf(f87Buf, sizeof(f87Buf),
+                "[TEST-UI] FIX-87 VEHICLE-PACEJKA %s: Pacejka(Opt=%.2f>Slide=%.2f)=%d | Ackermann(In=%.1f>Out=%.1f,CotErr=%.4f)=%d | Run120(V=%.1fm/s>10,Z=%.2fm,Gnd=%d/4,NaN=%d) | CVar=%d",
+                f87Pass ? "PASS" : "FAIL",
+                fOpt, fSlide, pkOk ? 1 : 0,
+                glm::degrees(dR), glm::degrees(dL), std::abs(cotDiff - expDiff), ackOk ? 1 : 0,
+                vs.forwardSpeedMs, vs.position.z, vs.groundedCount, veh.hasNaN() ? 1 : 0,
+                cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f87Buf));
+        }
+    }
+}
+
+void CogentEngine::stepVehicleActors(float dt, bool isPlaying) {
+    bool anyVeh = false;
+    for (const auto& obj : gameObjects) {
+        if (obj.visible && obj.vehicle.enabled) { anyVeh = true; break; }
+    }
+    if (!anyVeh) return;
+
+    const bool useTerrain = terrainGenerator.GetStats().hasActiveTerrain;
+    auto groundProbe = [this, useTerrain](const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> Cogent::Physics::GroundHit {
+        Cogent::Physics::GroundHit h{};
+        if (std::abs(dir.z) < 1e-5f) return h;
+        const float gz = useTerrain ? terrainGenerator.SampleHeightAt(origin.x, origin.y) : 0.0f;
+        const float t  = (gz - origin.z) / dir.z;
+        if (t >= 0.0f && t <= maxDist) {
+            h.hit      = true;
+            h.distance = t;
+            h.point    = origin + dir * t;
+            h.normal   = glm::vec3(0.0f, 0.0f, 1.0f);
+        }
+        return h;
+    };
+
+    for (auto& obj : gameObjects) {
+        if (!obj.visible || !obj.vehicle.enabled) continue;
+        auto& vc  = obj.vehicle;
+        auto& sim = vehicleSimulators[obj.uuid];
+        auto& cfg = sim.getConfig();
+        cfg.massKg              = vc.massKg;
+        cfg.wheelbase           = vc.wheelbase;
+        cfg.trackWidth          = vc.trackWidth;
+        cfg.wheelRadius         = vc.wheelRadius;
+        cfg.suspensionRestLen   = vc.suspensionRestLen;
+        cfg.suspensionStiffness = vc.suspensionStiffness;
+        cfg.suspensionDamping   = vc.suspensionDamping;
+        cfg.peakTorqueNm        = vc.peakTorqueNm;
+        cfg.maxSteerDeg         = vc.maxSteerDeg;
+        cfg.pacejkaLong         = { vc.pacejkaB, vc.pacejkaC, vc.pacejkaD, vc.pacejkaE };
+        cfg.pacejkaLat          = { vc.pacejkaB, vc.pacejkaC, vc.pacejkaD * 1.05f, vc.pacejkaE };
+        cfg.absEnabled          = vc.absEnabled;
+        cfg.allWheelDrive       = vc.allWheelDrive;
+
+        if (!isPlaying) {
+            sim.reset(glm::vec3(obj.model[3]), glm::quat_cast(glm::mat3(
+                glm::normalize(glm::vec3(obj.model[0])),
+                glm::normalize(glm::vec3(obj.model[1])),
+                glm::normalize(glm::vec3(obj.model[2])))));
+            vc.liveSpeedMs        = 0.0f;
+            vc.liveRpm            = 1000.0f;
+            vc.liveGear           = 1;
+            vc.liveGroundedWheels = 4;
+            continue;
+        }
+        if (dt <= 1e-6f) continue;
+
+        Cogent::Physics::VehicleInput vin{};
+        const float moveY = inputActions.getAxis("MoveY");
+        const float moveX = inputActions.getAxis("MoveX");
+        vin.throttle  = std::max(0.0f,  moveY);
+        vin.brake     = std::max(0.0f, -moveY);
+        vin.steer     = std::clamp(moveX, -1.0f, 1.0f);
+        vin.handbrake = inputActions.isDown("Jump");
+
+        sim.step(dt, vin, groundProbe);
+        const auto& st = sim.getState();
+        vc.liveSpeedMs        = st.forwardSpeedMs;
+        vc.liveRpm            = st.engineRpm;
+        vc.liveGear           = st.currentGear;
+        vc.liveGroundedWheels = st.groundedCount;
+
+        const glm::vec3 sc(
+            std::max(0.1f, glm::length(glm::vec3(obj.model[0]))),
+            std::max(0.1f, glm::length(glm::vec3(obj.model[1]))),
+            std::max(0.1f, glm::length(glm::vec3(obj.model[2]))));
+        obj.prevModel  = obj.model;
+        obj.model      = sim.getModelMatrix() * glm::scale(glm::mat4(1.0f), sc);
+        obj.localModel = obj.model;
     }
 }
 
@@ -7825,6 +7955,8 @@ void CogentEngine::mainLoop() {
             }
             // [FIX-84] Live XPBD Cloth / Rope / Soft Body Simulation & Recycled GPU Mesh Sync (0 ms if none active!)
             stepAndSyncXPBDActors(frameGameplayDt, editorUI.isPlaying);
+            // [FIX-87] Live 3D Raycast Vehicle Physics (Pacejka Magic Formula + Ackermann, 0 ms if none active!)
+            stepVehicleActors(frameGameplayDt, editorUI.isPlaying);
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
@@ -9428,6 +9560,48 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = static_cast<int>(gameObjects.size()) - 1;
                 selectedObject      = sb.getPushConstant();
                 editorUI.NotifyToast("XPBD Soft Body Spawned", sb.name + " (Volume-Preserving Tetrahedral FEM)", 0);
+            } else if (meshID == SPAWN_VEHICLE_3D) {
+                // [FIX-87] Spawn 3D Raycast Vehicle Preset (Chassis + 4 Wheel Children, WASD + Space Drift!)
+                glm::vec3 vPos = spPos;
+                vPos.z = (terrainGenerator.GetStats().hasActiveTerrain
+                    ? terrainGenerator.SampleHeightAt(vPos.x, vPos.y) : 0.0f) + 0.90f;
+                spawnObject(MESH_CUBE, vPos);
+                const int chassisIdx = static_cast<int>(gameObjects.size()) - 1;
+                auto& ch = gameObjects[static_cast<size_t>(chassisIdx)];
+                ch.name              = "3D Vehicle " + std::to_string(ch.id);
+                ch.color             = glm::vec4(0.86f, 0.22f, 0.18f, 1.0f);
+                ch.metallic          = 0.65f;
+                ch.roughness         = 0.22f;
+                ch.physics.enabled   = false;
+                ch.vehicle.enabled   = true;
+                glm::mat4 cm = glm::translate(glm::mat4(1.0f), vPos) * glm::scale(glm::mat4(1.0f), glm::vec3(1.90f, 4.30f, 0.90f));
+                ch.model = cm; ch.localModel = cm; ch.prevModel = cm;
+                const int chassisId = ch.id;
+
+                const glm::vec3 wOffs[4] = {
+                    {-0.85f,  1.35f, -0.45f}, { 0.85f,  1.35f, -0.45f},
+                    {-0.85f, -1.35f, -0.45f}, { 0.85f, -1.35f, -0.45f}
+                };
+                const char* wNames[4] = { "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR" };
+                for (int wi = 0; wi < 4; ++wi) {
+                    spawnObject(MESH_CYLINDER, vPos + wOffs[wi]);
+                    auto& wh = gameObjects.back();
+                    wh.name            = std::string(wNames[wi]) + "_" + std::to_string(chassisId);
+                    wh.parentId        = chassisId;
+                    wh.color           = glm::vec4(0.12f, 0.13f, 0.15f, 1.0f);
+                    wh.roughness       = 0.85f;
+                    wh.physics.enabled = false;
+                    glm::mat4 wm = glm::translate(glm::mat4(1.0f), wOffs[wi])
+                                 * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f))
+                                 * glm::scale(glm::mat4(1.0f), glm::vec3(0.72f, 0.72f, 0.28f));
+                    wh.localModel = wm;
+                    wh.model      = cm * wm;
+                    wh.prevModel  = wh.model;
+                }
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = chassisIdx;
+                selectedObject      = gameObjects[static_cast<size_t>(chassisIdx)].getPushConstant();
+                editorUI.NotifyToast("3D Vehicle Spawned", "Press Play -> Drive with WASD + Space (Handbrake Drift)!", 0);
             } else if (meshID == SPAWN_WFC_DUNGEON) {
                 // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
                 generateWFCDungeon(false);

@@ -358,7 +358,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_SHADOW_CASTER_2D  = -128,
     SPAWN_CAMERA_2D         = -129,
     SPAWN_XPBD_CLOTH        = -130,
-    SPAWN_XPBD_SOFTBODY     = -131
+    SPAWN_XPBD_SOFTBODY     = -131,
+    SPAWN_VEHICLE_3D        = -132
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -671,6 +672,31 @@ struct XPBDComponent {
     bool  verticalCurtain   = false;
     int   dedicatedMeshSlot = -1;     // Recycled GPU Model slot (0 VRAM leak!)
     bool  dirtyRebuild      = true;   // True rebuilds initial XPBD topology next frame
+};
+
+// [FIX-87] 3D Raycast Vehicle Physics Component (Pacejka Magic Formula + Ackermann + 4-Wheel Suspension)
+struct VehicleComponent {
+    bool  enabled             = false;
+    float massKg              = 1350.0f;
+    float wheelbase           = 2.70f;
+    float trackWidth          = 1.65f;
+    float wheelRadius         = 0.36f;
+    float suspensionRestLen   = 0.42f;
+    float suspensionStiffness = 38000.0f;
+    float suspensionDamping   = 4800.0f;
+    float peakTorqueNm        = 520.0f;
+    float maxSteerDeg         = 34.0f;
+    float pacejkaB            = 10.0f;
+    float pacejkaC            = 1.90f;
+    float pacejkaD            = 1.15f;
+    float pacejkaE            = 0.97f;
+    bool  absEnabled          = true;
+    bool  allWheelDrive       = true;
+    // Live runtime telemetry
+    float liveSpeedMs         = 0.0f;
+    float liveRpm             = 1000.0f;
+    int   liveGear            = 1;
+    int   liveGroundedWheels  = 0;
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1454,6 +1480,8 @@ struct GameObject {
     ParallaxLayer2DComponent             parallax2D{};
     // [FIX-84] XPBD Cloth, Rope & Volume-Preserving Soft Body Simulation
     XPBDComponent                        xpbd{};
+    // [FIX-87] 3D Raycast Vehicle Physics (Pacejka Magic Formula Tire Model)
+    VehicleComponent                     vehicle{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

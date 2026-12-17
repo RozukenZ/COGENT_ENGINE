@@ -248,6 +248,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XPBDSolver.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
@@ -413,6 +415,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/Physics2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XPBDSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
@@ -566,6 +569,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/Physics2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XPBDSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp

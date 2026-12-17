@@ -2628,6 +2628,40 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 31. [FIX-87] 3D RAYCAST VEHICLE CONTROLLER (PACEJKA MAGIC FORMULA) CARD ---
+        if (curObj.vehicle.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompVeh3D", Icons::Cube, "Vehicle Controller (Pacejka — Fix-87)", &curObj.vehicle.enabled, nullptr, true)) {
+                auto& v = curObj.vehicle;
+                if (Cogent::UI::BeginPropertyTable("##Veh3DTbl")) {
+                    Cogent::UI::PropertyRow("Mass (kg)");
+                    if (Cogent::UI::GoldSliderFloat("##VehMass", &v.massKg, 500.0f, 4000.0f, "%.0f kg")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Peak Torque");
+                    if (Cogent::UI::GoldSliderFloat("##VehTrq", &v.peakTorqueNm, 150.0f, 1500.0f, "%.0f Nm")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Max Steer");
+                    if (Cogent::UI::GoldSliderFloat("##VehStr", &v.maxSteerDeg, 12.0f, 50.0f, "%.0f deg")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Susp. k");
+                    if (Cogent::UI::GoldSliderFloat("##VehSk", &v.suspensionStiffness, 10000.0f, 90000.0f, "%.0f N/m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Susp. Damper");
+                    if (Cogent::UI::GoldSliderFloat("##VehSc", &v.suspensionDamping, 1000.0f, 12000.0f, "%.0f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Pacejka B/C");
+                    if (ImGui::DragFloat2("##VehPBC", &v.pacejkaB, 0.1f, 0.5f, 25.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Pacejka D/E");
+                    if (ImGui::DragFloat2("##VehPDE", &v.pacejkaD, 0.02f, 0.1f, 3.0f, "%.2f")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("ABS / AWD");
+                    if (Cogent::UI::ToggleSwitch("##VehAbs", &v.absEnabled)) sceneDirty = true;
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (ImGui::Checkbox("AWD##VehAwd", &v.allWheelDrive)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Debug Gizmos");
+                    Cogent::UI::ToggleSwitch("##VehDbg", &settings.debugVehiclePhysics);
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::TextColored(C::GoldHover, "Live: %.1f km/h | %.0f RPM | Gear %d | Wheels %d/4",
+                    std::abs(v.liveSpeedMs) * 3.6f, v.liveRpm, v.liveGear, v.liveGroundedWheels);
+                ImGui::TextColored(C::TextMuted, "Play Mode Controls: WASD Drive + Space Handbrake Drift");
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2799,6 +2833,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     curObj.xpbd.enabled      = true;
                     curObj.xpbd.dirtyRebuild = true;
                     curObj.physics.enabled   = false;
+                }
+                if (compItem("3D Vehicle Controller (Pacejka / Ackermann)")) {
+                    curObj.vehicle.enabled = true;
+                    curObj.physics.enabled = false;
                 }
                 if (compItem("RigidBody 2D & Collider (One-Way/Box/Circle)")) {
                     curObj.rigidBody2D.enabled = true;

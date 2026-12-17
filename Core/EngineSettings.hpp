@@ -120,6 +120,7 @@ struct EngineSettings {
     int   colorblindMode      = 0;   // [FIX-83] Live ui.colorblind CVar (0=Off, 1=Protanopia, 2=Deuteranopia, 3=Tritanopia)
     int   xpbdSubsteps        = 4;   // [FIX-84] Live phys.xpbd_substeps CVar (0=Off, 1..16 substeps/frame)
     bool  enableFluidSim      = false; // [FIX-85] Live phys.fluid CVar (default OFF -> 0 MB / 0 ms when OFF!)
+    bool  debugVehiclePhysics = false; // [FIX-87] Live phys.debug_vehicle CVar (suspension/tire force gizmos)
     Cogent::Renderer::SceneShaderStyle shaderStyle{}; // [FIX-46] Live Scene Shader & LookDev Studio Config
     bool  gizmoSnap         = false; // LIVE: passes snap vector to ImGuizmo::Manipulate
     float gizmoSnapStep     = 0.5f;  // LIVE: translate snap grid size
