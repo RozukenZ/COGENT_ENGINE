@@ -83,6 +83,12 @@ struct EngineSettings {
     float skyRayleighScale    = 1.0f;
     float skyMieScale         = 1.0f;
 
+    // [FIX-88] Continuous Solar Elevation Day-Night Cycle (Default OFF so static lighting stays unchanged!)
+    bool  enableDayNightCycle = false;
+    float timeOfDayHours      = 10.5f;  // 0.0..24.0 h (06:00 sunrise 0 deg, 12:00 noon 90 deg, 18:00 sunset 0 deg)
+    float dayNightSpeed       = 1.0f;   // 1.0 = 0.25 in-game h/s (full 24h cycle in 96s), 0.0 = manual scrub
+    float sunAzimuthDeg       = 18.0f;  // Solar orbital azimuth tilt (deg)
+
     // [FIX-70] Real-Time Noiseless GI — Radiance Cascades (Default OFF: 0 MB VRAM & 0 ms when OFF!)
     bool  enableRadianceGI       = false;
     float radianceGiIntensity    = 1.15f; // 0.0..3.0 indirect bounce multiplier
@@ -425,6 +431,10 @@ struct EngineSettings {
         out << "ambientVolume=" << ambientVolume << "\n";
         out << "skeletonViewMode=" << skeletonViewMode << "\n";
         out << "enablePhysicsInPlay=" << (enablePhysicsInPlay ? 1 : 0) << "\n";
+        out << "enableDayNightCycle=" << (enableDayNightCycle ? 1 : 0) << "\n";
+        out << "timeOfDayHours=" << timeOfDayHours << "\n";
+        out << "dayNightSpeed=" << dayNightSpeed << "\n";
+        out << "sunAzimuthDeg=" << sunAzimuthDeg << "\n";
         out << "gravityZ=" << gravity[2] << "\n";
         out << "defaultRestitution=" << defaultRestitution << "\n";
         out << "workerThreads=" << workerThreads << "\n";
@@ -502,6 +512,10 @@ struct EngineSettings {
                     showSkeletonOverlay = (skeletonViewMode != 0);
                 }
                 else if (k == "enablePhysicsInPlay") enablePhysicsInPlay = (std::stoi(v) != 0);
+                else if (k == "enableDayNightCycle") enableDayNightCycle = (std::stoi(v) != 0);
+                else if (k == "timeOfDayHours") timeOfDayHours = std::clamp(std::stof(v), 0.0f, 24.0f);
+                else if (k == "dayNightSpeed") dayNightSpeed = std::clamp(std::stof(v), 0.0f, 20.0f);
+                else if (k == "sunAzimuthDeg") sunAzimuthDeg = std::clamp(std::stof(v), -180.0f, 180.0f);
                 else if (k == "gravityZ") gravity[2] = std::stof(v);
                 else if (k == "defaultRestitution") defaultRestitution = std::clamp(std::stof(v), 0.0f, 0.98f);
                 else if (k == "workerThreads") workerThreads = std::max(1, std::stoi(v));

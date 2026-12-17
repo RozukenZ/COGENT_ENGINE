@@ -434,6 +434,13 @@ public:
                     << v.pacejkaB << " " << v.pacejkaC << " " << v.pacejkaD << " " << v.pacejkaE << " "
                     << (v.absEnabled ? 1 : 0) << " " << (v.allWheelDrive ? 1 : 0) << "\n";
             }
+            if (obj.character3D.enabled) {
+                const auto& c = obj.character3D;
+                out << "CHAR_3D " << c.capsuleRadius << " " << c.capsuleHeight << " "
+                    << c.moveSpeed << " " << c.sprintSpeed << " " << c.jumpSpeed << " "
+                    << c.gravity << " " << c.stepOffset << " " << c.maxSlopeDeg << " "
+                    << (c.enableParkourVault ? 1 : 0) << " " << c.vaultMinHeight << " " << c.vaultMaxHeight << "\n";
+            }
         }
     }
 
@@ -893,6 +900,14 @@ public:
                 v.enabled       = true;
                 v.absEnabled    = (absOn != 0);
                 v.allWheelDrive = (awdOn != 0);
+            } else if (tag == "CHAR_3D" && hasCurrent) {
+                int vaultOn = 1;
+                auto& c = current.character3D;
+                ss >> c.capsuleRadius >> c.capsuleHeight >> c.moveSpeed >> c.sprintSpeed
+                   >> c.jumpSpeed >> c.gravity >> c.stepOffset >> c.maxSlopeDeg
+                   >> vaultOn >> c.vaultMinHeight >> c.vaultMaxHeight;
+                c.enabled            = true;
+                c.enableParkourVault = (vaultOn != 0);
             }
         }
         if (hasCurrent) loaded.push_back(current);

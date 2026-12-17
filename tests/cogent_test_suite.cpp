@@ -56,6 +56,7 @@
 #include "../Physics/XPBDSolver.hpp"
 #include "../Physics/FluidSolver.hpp"
 #include "../Physics/VehicleController.hpp"
+#include "../Gameplay/CharacterController3D.hpp"
 #include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
@@ -1255,6 +1256,44 @@ void RunUnitSuite() {
         detail = buf;
         return pkOk && ackOk && suspOk;
     });
+
+    // U35: Collide-and-Slide Projection, Slope Threshold & Solar Elevation Day-Night Formula (Fix-88)
+    RunTest("UNIT", "U35", "Char3D_CollideSlide_Slope_SolarElevation", [](std::string& detail) {
+        using namespace Cogent::Gameplay;
+
+        // 1. Collide-and-Slide orthogonality: dot(v_slide, n) == 0
+        const glm::vec3 n = glm::normalize(glm::vec3(0.0f, -0.5f, 0.8660254f)); // 30 deg slope
+        const glm::vec3 v(3.0f, 4.0f, -2.0f);
+        const glm::vec3 vSlide = CharacterController3D::ComputeSlideVelocity(v, n);
+        const float orthoErr = std::abs(glm::dot(vSlide, n));
+        const bool slideOk = (orthoErr < 1e-5f) && (glm::length(vSlide) > 1.0f);
+
+        // 2. Slope walkability: 30 deg walkable, 60 deg blocked (maxSlope = 45 deg)
+        const glm::vec3 n60 = glm::normalize(glm::vec3(0.0f, -std::sin(glm::radians(60.0f)), std::cos(glm::radians(60.0f))));
+        const bool slopeOk = CharacterController3D::IsWalkableSlope(n, 45.0f) &&
+                            !CharacterController3D::IsWalkableSlope(n60, 45.0f) &&
+                            (std::abs(CharacterController3D::ComputeSlopeAngleDeg(n60) - 60.0f) < 0.05f);
+
+        // 3. Solar Elevation formula: 06:00 -> 0 deg, 12:00 -> 90 deg, 18:00 -> 0 deg, 00:00 -> -90 deg
+        const auto d06 = DayNightController::Evaluate(6.0f);
+        const auto d12 = DayNightController::Evaluate(12.0f);
+        const auto d18 = DayNightController::Evaluate(18.0f);
+        const auto d00 = DayNightController::Evaluate(0.0f);
+        const bool sunOk = (std::abs(d06.elevationDeg - 0.0f) < 0.05f) &&
+                           (std::abs(d12.elevationDeg - 90.0f) < 0.05f) &&
+                           (std::abs(d18.elevationDeg - 0.0f) < 0.05f) &&
+                           (std::abs(d00.elevationDeg + 90.0f) < 0.05f) &&
+                           (d06.kelvin < d12.kelvin) && d00.isNight && !d12.isNight &&
+                           (d06.mieScale > d12.mieScale);
+
+        char buf[180];
+        snprintf(buf, sizeof(buf), "Slide(Err=%.6f)=%d, Slope(30W/60B)=%d, Sun(06=%.1f,12=%.1f,18=%.1f,00=%.1f,K=%.0f<%.0f)=%d",
+            orthoErr, slideOk ? 1 : 0, slopeOk ? 1 : 0,
+            d06.elevationDeg, d12.elevationDeg, d18.elevationDeg, d00.elevationDeg,
+            d06.kelvin, d12.kelvin, sunOk ? 1 : 0);
+        detail = buf;
+        return slideOk && slopeOk && sunOk;
+    });
 }
 
 // ============================================================================
@@ -2257,6 +2296,72 @@ void RunFeatureSuite() {
             sDrift.position.x, sDrift.position.z, veh.hasNaN() ? 1 : 0);
         detail = buf;
         return accelOk && driftOk;
+    });
+
+    // F26: 3D Kinematic Character Step-Up (0.35m), Steep Slope Block (60 deg), Moving Platform & Parkour Vault (Fix-88)
+    RunTest("FEATURE", "F26", "Char3D_StepUp_SteepSlope_MovingPlatform_Vault", [](std::string& detail) {
+        using namespace Cogent::Gameplay;
+
+        Character3DConfig cfg{};
+        cfg.stepOffset = 0.40f;
+        cfg.maxSlopeDeg = 45.0f;
+
+        // 1. Climb 0.35m stair step cleanly (stepOffset = 0.40m)
+        CharacterController3D ccStep(cfg);
+        ccStep.reset(glm::vec3(0.0f, 0.0f, 0.0f));
+        CharacterCollisionWorld wStep{};
+        wStep.boxes.push_back({ 1u, glm::vec3(-2.0f, 0.8f, 0.0f), glm::vec3(2.0f, 6.0f, 0.35f), glm::vec3(0.0f) });
+        Character3DInput walkY{}; walkY.moveDirXY = glm::vec2(0.0f, 1.0f);
+        for (int i = 0; i < 45; ++i) ccStep.step(1.0f / 60.0f, walkY, wStep);
+        const bool stepOk = (ccStep.getState().position.z >= 0.34f) &&
+                            (ccStep.getState().stepsClimbed >= 1u) &&
+                            ccStep.getState().grounded;
+
+        // 2. Blocked by 60-degree steep ramp (maxSlopeDeg = 45 deg)
+        CharacterController3D ccSteep(cfg);
+        ccSteep.reset(glm::vec3(0.0f, 0.0f, 0.0f));
+        CharacterCollisionWorld wSteep{};
+        SlopedRampObstacle ramp60{};
+        ramp60.id = 2u; ramp60.minXY = glm::vec2(-3.0f, 0.8f); ramp60.maxXY = glm::vec2(3.0f, 5.0f);
+        ramp60.uphillDir = glm::vec2(0.0f, 1.0f); ramp60.startProj = 0.8f; ramp60.baseZ = 0.0f;
+        ramp60.maxZ = 6.0f; ramp60.slopeAngleDeg = 60.0f;
+        wSteep.ramps.push_back(ramp60);
+        for (int i = 0; i < 60; ++i) ccSteep.step(1.0f / 60.0f, walkY, wSteep);
+        const bool steepOk = (ccSteep.getState().position.z < 0.20f) && ccSteep.getState().onSteepSlope;
+
+        // 3. Moving Platform carrier: standing idle on platform moving +2.0 m/s in X for 1.0s -> carries character +2.0m!
+        CharacterController3D ccPlat(cfg);
+        ccPlat.reset(glm::vec3(0.0f, 0.0f, 1.0f));
+        CharacterCollisionWorld wPlat{};
+        wPlat.boxes.push_back({ 3u, glm::vec3(-2.0f, -2.0f, 0.0f), glm::vec3(2.0f, 2.0f, 1.0f), glm::vec3(2.0f, 0.0f, 0.0f) });
+        Character3DInput idleIn{};
+        for (int i = 0; i < 60; ++i) {
+            const float dt = 1.0f / 60.0f;
+            ccPlat.step(dt, idleIn, wPlat);
+            wPlat.boxes[0].aabbMin.x += 2.0f * dt;
+            wPlat.boxes[0].aabbMax.x += 2.0f * dt;
+        }
+        const bool platOk = (ccPlat.getState().position.x >= 1.85f) && ccPlat.getState().grounded;
+
+        // 4. Parkour Vault over 1.0m low obstacle onto top
+        CharacterController3D ccVault(cfg);
+        ccVault.reset(glm::vec3(0.0f, 0.0f, 0.0f));
+        CharacterCollisionWorld wVault{};
+        wVault.boxes.push_back({ 4u, glm::vec3(-2.0f, 0.65f, 0.0f), glm::vec3(2.0f, 1.85f, 1.00f), glm::vec3(0.0f) });
+        Character3DInput vIn{}; vIn.moveDirXY = glm::vec2(0.0f, 1.0f); vIn.vaultPressed = true;
+        ccVault.step(1.0f / 60.0f, vIn, wVault);
+        for (int i = 0; i < 30; ++i) ccVault.step(1.0f / 60.0f, idleIn, wVault);
+        const bool vaultOk = (ccVault.getState().vaultCount >= 1u) && (ccVault.getState().position.z >= 0.98f) &&
+                             std::isfinite(ccVault.getState().position.z);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Step0.35(Z=%.2fm)=%d, Steep60(Z=%.2fm)=%d, MovPlat(X=%.2fm)=%d, Vault1m(Z=%.2fm)=%d",
+            ccStep.getState().position.z, stepOk ? 1 : 0,
+            ccSteep.getState().position.z, steepOk ? 1 : 0,
+            ccPlat.getState().position.x, platOk ? 1 : 0,
+            ccVault.getState().position.z, vaultOk ? 1 : 0);
+        detail = buf;
+        return stepOk && steepOk && platOk && vaultOk;
     });
 }
 

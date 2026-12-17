@@ -73,6 +73,7 @@
 #include "../Physics/XPBDSolver.hpp"
 #include "../Physics/FluidSolver.hpp"
 #include "../Physics/VehicleController.hpp"
+#include "../Gameplay/CharacterController3D.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -475,6 +476,12 @@ private:
     // [FIX-87] 3D Raycast Vehicle Physics Simulators (Pacejka Magic Formula + Ackermann)
     std::unordered_map<uint64_t, Cogent::Physics::VehicleSimulator> vehicleSimulators;
     void stepVehicleActors(float dt, bool isPlaying);
+
+    // [FIX-88] 3D Kinematic Character Controllers (Step-Up, Slope Limit, Moving Platforms, Vault) & Day-Night Cycle
+    std::unordered_map<uint64_t, Cogent::Gameplay::CharacterController3D> character3DControllers;
+    std::unordered_map<uint64_t, glm::vec3> prevActorPosForChar3D;
+    void stepCharacter3DActors(float dt, bool isPlaying);
+    void updateDayNightCycle(float dt, bool isPlaying);
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

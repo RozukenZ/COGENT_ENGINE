@@ -632,6 +632,24 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.debugVehiclePhysics = e.boolVal;
         });
+    // [FIX-88] Continuous Solar Elevation Day-Night Cycle CVars
+    cvarSystem.registerBool("env.daynight", editorUI.settings.enableDayNightCycle,
+        "Toggle automatic Solar Elevation Day-Night Cycle (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableDayNightCycle = e.boolVal;
+            if (e.boolVal) updateDayNightCycle(0.0f, editorUI.isPlaying);
+        });
+    cvarSystem.registerFloat("env.time_of_day", editorUI.settings.timeOfDayHours,
+        "Set solar time of day in hours [0..24] (06:00 sunrise, 12:00 noon, 18:00 sunset)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.timeOfDayHours = std::clamp(e.floatVal, 0.0f, 24.0f);
+            if (editorUI.settings.enableDayNightCycle) updateDayNightCycle(0.0f, editorUI.isPlaying);
+        });
+    cvarSystem.registerFloat("env.daynight_speed", editorUI.settings.dayNightSpeed,
+        "Set Day-Night cycle speed multiplier (1.0 = full 24h cycle in 96s, 0 = paused)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.dayNightSpeed = std::clamp(e.floatVal, 0.0f, 20.0f);
+        });
     // [FIX-74] Wave Function Collapse (WFC) Modular Dungeon Commands
     cvarSystem.registerCommand("world.wfc_generate", "Generate 3D Modular WFC Dungeon in Scene (16x16 default, 0 contradictions)",
         [this](const std::vector<std::string>&) {
@@ -3406,6 +3424,82 @@ void CogentEngine::initResources() {
                 cvarOk ? 1 : 0);
             LOG_INFO(std::string(f87Buf));
         }
+        // [FIX-88] 3D Kinematic Character Controller (Step-Up, Slope Limit, Moving Platform, Vault) & Day-Night Cycle
+        {
+            using namespace Cogent::Gameplay;
+
+            // A. Stair Step-Up (0.35 m step with stepOffset = 0.40 m -> climbs cleanly!)
+            Character3DConfig cfg{};
+            cfg.stepOffset = 0.40f;
+            cfg.maxSlopeDeg = 45.0f;
+            CharacterController3D ccStep(cfg);
+            ccStep.reset(glm::vec3(0.0f, 0.0f, 0.0f));
+            CharacterCollisionWorld wStep{};
+            wStep.boxes.push_back({ 101u, glm::vec3(-2.0f, 0.8f, 0.0f), glm::vec3(2.0f, 6.0f, 0.35f), glm::vec3(0.0f) });
+            Character3DInput walkY{}; walkY.moveDirXY = glm::vec2(0.0f, 1.0f);
+            for (int i = 0; i < 45; ++i) ccStep.step(1.0f / 60.0f, walkY, wStep);
+            const bool stepOk = (ccStep.getState().position.z >= 0.34f) &&
+                                (ccStep.getState().stepsClimbed >= 1u) &&
+                                ccStep.getState().grounded;
+
+            // B. Steep 60-deg Slope Rejection (maxSlopeDeg = 45 deg -> blocked!)
+            CharacterController3D ccSlope(cfg);
+            ccSlope.reset(glm::vec3(0.0f, 0.0f, 0.0f));
+            CharacterCollisionWorld wSlope{};
+            SlopedRampObstacle steep{};
+            steep.id = 201u;
+            steep.minXY = glm::vec2(-3.0f, 0.8f);
+            steep.maxXY = glm::vec2( 3.0f, 5.0f);
+            steep.uphillDir = glm::vec2(0.0f, 1.0f);
+            steep.startProj = 0.8f;
+            steep.baseZ = 0.0f;
+            steep.maxZ = 6.0f;
+            steep.slopeAngleDeg = 60.0f;
+            wSlope.ramps.push_back(steep);
+            for (int i = 0; i < 60; ++i) ccSlope.step(1.0f / 60.0f, walkY, wSlope);
+            const bool slopeOk = (ccSlope.getState().position.z < 0.20f) && ccSlope.getState().onSteepSlope;
+
+            // C. Parkour Vault over 1.0 m wall
+            CharacterController3D ccVault(cfg);
+            ccVault.reset(glm::vec3(0.0f, 0.0f, 0.0f));
+            CharacterCollisionWorld wVault{};
+            wVault.boxes.push_back({ 301u, glm::vec3(-2.0f, 0.65f, 0.0f), glm::vec3(2.0f, 1.85f, 1.00f), glm::vec3(0.0f) });
+            Character3DInput vIn{}; vIn.moveDirXY = glm::vec2(0.0f, 1.0f); vIn.vaultPressed = true;
+            ccVault.step(1.0f / 60.0f, vIn, wVault);
+            Character3DInput idleIn{};
+            for (int i = 0; i < 30; ++i) ccVault.step(1.0f / 60.0f, idleIn, wVault);
+            const bool vaultOk = (ccVault.getState().vaultCount >= 1u) && (ccVault.getState().position.z >= 0.98f);
+
+            // D. Solar Elevation Day-Night Formula: 06:00=0 deg, 12:00=90 deg, 18:00=0 deg
+            const auto dn06 = DayNightController::Evaluate(6.0f);
+            const auto dn12 = DayNightController::Evaluate(12.0f);
+            const auto dn18 = DayNightController::Evaluate(18.0f);
+            const bool sunOk = (std::abs(dn06.elevationDeg - 0.0f) < 0.1f) &&
+                               (std::abs(dn12.elevationDeg - 90.0f) < 0.1f) &&
+                               (std::abs(dn18.elevationDeg - 0.0f) < 0.1f) &&
+                               (dn06.kelvin < dn12.kelvin);
+
+            // E. Live CVar round-trip (restore OFF afterwards so default scene lighting stays untouched)
+            const bool savedDN = editorUI.settings.enableDayNightCycle;
+            const float savedTod = editorUI.settings.timeOfDayHours;
+            const bool cvarOk = cvarSystem.executeCommand("env.daynight 1").ok && editorUI.settings.enableDayNightCycle &&
+                                cvarSystem.executeCommand("env.time_of_day 12.0").ok && (std::abs(editorUI.settings.timeOfDayHours - 12.0f) < 0.05f) &&
+                                cvarSystem.executeCommand("env.daynight 0").ok && !editorUI.settings.enableDayNightCycle;
+            editorUI.settings.enableDayNightCycle = savedDN;
+            editorUI.settings.timeOfDayHours = savedTod;
+
+            const bool f88Pass = stepOk && slopeOk && vaultOk && sunOk && cvarOk;
+            char f88Buf[384];
+            snprintf(f88Buf, sizeof(f88Buf),
+                "[TEST-UI] FIX-88 CHAR3D-DAYNIGHT %s: Step0.35(Z=%.2fm,Cnt=%u)=%d | Steep60(Z=%.2fm,Blk=%d)=%d | Vault1.0(Z=%.2fm,Cnt=%u)=%d | Sun(06=%.1f,12=%.1f,18=%.1f)=%d | CVar=%d",
+                f88Pass ? "PASS" : "FAIL",
+                ccStep.getState().position.z, ccStep.getState().stepsClimbed, stepOk ? 1 : 0,
+                ccSlope.getState().position.z, ccSlope.getState().onSteepSlope ? 1 : 0, slopeOk ? 1 : 0,
+                ccVault.getState().position.z, ccVault.getState().vaultCount, vaultOk ? 1 : 0,
+                dn06.elevationDeg, dn12.elevationDeg, dn18.elevationDeg, sunOk ? 1 : 0,
+                cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f88Buf));
+        }
     }
 }
 
@@ -3485,6 +3579,149 @@ void CogentEngine::stepVehicleActors(float dt, bool isPlaying) {
         obj.prevModel  = obj.model;
         obj.model      = sim.getModelMatrix() * glm::scale(glm::mat4(1.0f), sc);
         obj.localModel = obj.model;
+    }
+}
+
+void CogentEngine::stepCharacter3DActors(float dt, bool isPlaying) {
+    bool anyChar = false;
+    for (const auto& obj : gameObjects) {
+        if (obj.visible && obj.character3D.enabled) { anyChar = true; break; }
+    }
+    if (!anyChar) return;
+
+    // Build live collision world from visible scene solid actors + optional terrain heightfield
+    Cogent::Gameplay::CharacterCollisionWorld world{};
+    world.hasGroundPlane = true;
+    world.groundZ = 0.0f;
+    if (terrainGenerator.GetStats().hasActiveTerrain) {
+        world.terrainHeightFn = [this](float x, float y) -> float {
+            return terrainGenerator.SampleHeightAt(x, y);
+        };
+    }
+
+    const float invDt = (dt > 1e-5f) ? (1.0f / dt) : 0.0f;
+    for (const auto& obs : gameObjects) {
+        if (!obs.visible || obs.isLight || obs.character3D.enabled || obs.meshID < 0) continue;
+        if (obs.physics.isSensor || obs.waterVolume.enabled || obs.decal.enabled || obs.sprite2D.enabled) continue;
+        if (obs.meshID == MESH_PLANE && std::abs(obs.aabbMax.z) < 0.05f) continue; // Base floor handled by groundZ
+
+        glm::vec3 obsVel(0.0f);
+        const glm::vec3 curPos(obs.model[3]);
+        auto itPrev = prevActorPosForChar3D.find(obs.uuid);
+        if (itPrev != prevActorPosForChar3D.end() && isPlaying && invDt > 0.0f) {
+            obsVel = (curPos - itPrev->second) * invDt;
+        }
+        prevActorPosForChar3D[obs.uuid] = curPos;
+
+        Cogent::Gameplay::SolidBoxObstacle box{};
+        box.id = obs.uuid;
+        box.aabbMin = obs.aabbMin;
+        box.aabbMax = obs.aabbMax;
+        box.velocity = obsVel;
+        world.boxes.push_back(box);
+    }
+
+    for (auto& obj : gameObjects) {
+        if (!obj.visible || !obj.character3D.enabled) continue;
+        auto& cc   = obj.character3D;
+        auto& ctrl = character3DControllers[obj.uuid];
+        auto& cfg  = ctrl.getConfig();
+        cfg.capsuleRadius      = cc.capsuleRadius;
+        cfg.capsuleHeight      = cc.capsuleHeight;
+        cfg.moveSpeed          = cc.moveSpeed;
+        cfg.sprintSpeed        = cc.sprintSpeed;
+        cfg.jumpSpeed          = cc.jumpSpeed;
+        cfg.gravity            = cc.gravity;
+        cfg.stepOffset         = cc.stepOffset;
+        cfg.maxSlopeDeg        = cc.maxSlopeDeg;
+        cfg.enableParkourVault = cc.enableParkourVault;
+        cfg.vaultMinHeight     = cc.vaultMinHeight;
+        cfg.vaultMaxHeight     = cc.vaultMaxHeight;
+
+        const float halfH = std::max(0.45f, cc.capsuleHeight * 0.5f);
+        if (!isPlaying) {
+            glm::vec3 footPos(obj.model[3].x, obj.model[3].y, obj.model[3].z - halfH);
+            ctrl.reset(footPos);
+            cc.liveGrounded = true;
+            cc.liveVaulting = false;
+            cc.liveSlopeDeg = 0.0f;
+            cc.liveSpeedMs  = 0.0f;
+            continue;
+        }
+        if (dt <= 1e-6f) continue;
+
+        // Camera-relative horizontal WASD movement + Shift sprint + Space jump/vault
+        Cogent::Gameplay::Character3DInput cin{};
+        const float moveX = inputActions.getAxis("MoveX");
+        const float moveY = inputActions.getAxis("MoveY");
+        glm::vec2 camFwd(mainCamera.front.x, mainCamera.front.y);
+        if (glm::length(camFwd) > 1e-4f) camFwd = glm::normalize(camFwd);
+        else camFwd = glm::vec2(0.0f, 1.0f);
+        const glm::vec2 camRight(camFwd.y, -camFwd.x);
+        cin.moveDirXY    = camFwd * moveY + camRight * moveX;
+        cin.jumpPressed  = inputActions.wasPressed("Jump");
+        cin.vaultPressed = inputActions.isDown("Jump");
+        cin.sprintHeld   = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                            glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS);
+
+        ctrl.step(dt, cin, world);
+        const auto& st = ctrl.getState();
+        cc.liveGrounded     = st.grounded;
+        cc.liveVaulting     = (st.state == Cogent::Gameplay::LocomotionState3D::Vaulting);
+        cc.liveSlopeDeg     = st.slopeAngleDeg;
+        cc.liveSpeedMs      = glm::length(glm::vec2(st.velocity.x, st.velocity.y));
+        cc.liveStepsClimbed = st.stepsClimbed;
+        cc.liveVaultCount   = st.vaultCount;
+
+        const glm::vec3 sc(
+            std::max(0.1f, glm::length(glm::vec3(obj.model[0]))),
+            std::max(0.1f, glm::length(glm::vec3(obj.model[1]))),
+            std::max(0.1f, glm::length(glm::vec3(obj.model[2]))));
+        obj.prevModel  = obj.model;
+        obj.model      = ctrl.getActorModelMatrix(halfH, 0.0f) * glm::scale(glm::mat4(1.0f), sc);
+        obj.localModel = obj.model;
+    }
+}
+
+void CogentEngine::updateDayNightCycle(float dt, bool isPlaying) {
+    (void)isPlaying;
+    if (!editorUI.settings.enableDayNightCycle) return;
+
+    if (dt > 0.0f && editorUI.settings.dayNightSpeed > 0.0f) {
+        editorUI.settings.timeOfDayHours = Cogent::Gameplay::DayNightController::AdvanceTimeOfDay(
+            editorUI.settings.timeOfDayHours, dt, editorUI.settings.dayNightSpeed);
+    }
+
+    const auto dn = Cogent::Gameplay::DayNightController::Evaluate(
+        editorUI.settings.timeOfDayHours, editorUI.settings.sunAzimuthDeg);
+
+    // Sync Physical Sky Atmosphere (Fix-60) & Environment Gradient
+    editorUI.settings.skyZenith[0]     = dn.skyZenith.r;
+    editorUI.settings.skyZenith[1]     = dn.skyZenith.g;
+    editorUI.settings.skyZenith[2]     = dn.skyZenith.b;
+    editorUI.settings.skyHorizon[0]    = dn.skyHorizon.r;
+    editorUI.settings.skyHorizon[1]    = dn.skyHorizon.g;
+    editorUI.settings.skyHorizon[2]    = dn.skyHorizon.b;
+    editorUI.settings.skyGround[0]     = dn.skyGround.r;
+    editorUI.settings.skyGround[1]     = dn.skyGround.g;
+    editorUI.settings.skyGround[2]     = dn.skyGround.b;
+    editorUI.settings.ambientIntensity = dn.ambientIntensity;
+    editorUI.settings.skyRayleighScale = dn.rayleighScale;
+    editorUI.settings.skyMieScale      = dn.mieScale;
+    editorUI.settings.sunIntensity     = dn.sunIntensity;
+
+    // Drive primary Directional Sun actor orientation, Kelvin color & intensity live!
+    for (auto& obj : gameObjects) {
+        if (obj.isLight && obj.lightType == 0 && obj.visible) {
+            const glm::vec3 curPos(obj.model[3]);
+            const glm::mat4 m = Cogent::Gameplay::DayNightController::BuildDirectionalLightMatrix(curPos, dn.sunLightDir);
+            obj.prevModel      = obj.model;
+            obj.model          = m;
+            obj.localModel     = m;
+            obj.lightColor     = dn.sunColor;
+            obj.lightIntensity = dn.sunIntensity;
+            break;
+        }
     }
 }
 
@@ -7957,6 +8194,9 @@ void CogentEngine::mainLoop() {
             stepAndSyncXPBDActors(frameGameplayDt, editorUI.isPlaying);
             // [FIX-87] Live 3D Raycast Vehicle Physics (Pacejka Magic Formula + Ackermann, 0 ms if none active!)
             stepVehicleActors(frameGameplayDt, editorUI.isPlaying);
+            // [FIX-88] Live 3D Kinematic Character Controller & Continuous Solar Day-Night Cycle
+            updateDayNightCycle(frameGameplayDt, editorUI.isPlaying);
+            stepCharacter3DActors(frameGameplayDt, editorUI.isPlaying);
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
@@ -9602,6 +9842,51 @@ void CogentEngine::mainLoop() {
                 selectedObjectIndex = chassisIdx;
                 selectedObject      = gameObjects[static_cast<size_t>(chassisIdx)].getPushConstant();
                 editorUI.NotifyToast("3D Vehicle Spawned", "Press Play -> Drive with WASD + Space (Handbrake Drift)!", 0);
+            } else if (meshID == SPAWN_CHAR_3D_PARKOUR) {
+                // [FIX-88] Spawn 3D Parkour Character + 3-Step 0.35m Staircase + 1.0m Vault Wall!
+                const float gndZ = terrainGenerator.GetStats().hasActiveTerrain
+                    ? terrainGenerator.SampleHeightAt(spPos.x, spPos.y) : 0.0f;
+                glm::vec3 cPos(spPos.x, spPos.y, gndZ + 0.90f);
+                spawnObject(MESH_CAPSULE, cPos);
+                const int charIdx = static_cast<int>(gameObjects.size()) - 1;
+                auto& ch = gameObjects[static_cast<size_t>(charIdx)];
+                ch.name                  = "Parkour Character 3D " + std::to_string(ch.id);
+                ch.color                 = glm::vec4(0.18f, 0.72f, 0.92f, 1.0f);
+                ch.metallic              = 0.15f;
+                ch.roughness             = 0.35f;
+                ch.physics.enabled       = false;
+                ch.character3D.enabled   = true;
+                glm::mat4 cm = glm::translate(glm::mat4(1.0f), cPos) * glm::scale(glm::mat4(1.0f), glm::vec3(0.70f, 0.70f, 1.00f));
+                ch.model = cm; ch.localModel = cm; ch.prevModel = cm;
+
+                // Spawn 3-step 0.35m staircase directly ahead (+Y)
+                for (int st = 0; st < 3; ++st) {
+                    const float h = 0.35f * static_cast<float>(st + 1);
+                    const glm::vec3 stPos(spPos.x, spPos.y + 2.0f + static_cast<float>(st) * 0.85f, gndZ + h * 0.5f);
+                    spawnObject(MESH_CUBE, stPos);
+                    auto& stepObj = gameObjects.back();
+                    stepObj.name               = "Parkour_Step_" + std::to_string(st + 1);
+                    stepObj.color              = glm::vec4(0.55f, 0.58f, 0.62f, 1.0f);
+                    stepObj.physics.enabled    = true;
+                    stepObj.physics.motionType = PhysicsMotionType::Static;
+                    glm::mat4 sm = glm::translate(glm::mat4(1.0f), stPos) * glm::scale(glm::mat4(1.0f), glm::vec3(2.8f, 0.85f, h));
+                    stepObj.model = sm; stepObj.localModel = sm; stepObj.prevModel = sm;
+                }
+                // Spawn 1.0m low Parkour Vault ledge to the right (+X)
+                const glm::vec3 vPos(spPos.x + 2.8f, spPos.y + 2.2f, gndZ + 0.50f);
+                spawnObject(MESH_CUBE, vPos);
+                auto& vaultObj = gameObjects.back();
+                vaultObj.name               = "Parkour_Vault_Ledge_1m";
+                vaultObj.color              = glm::vec4(0.90f, 0.68f, 0.20f, 1.0f);
+                vaultObj.physics.enabled    = true;
+                vaultObj.physics.motionType = PhysicsMotionType::Static;
+                glm::mat4 vm = glm::translate(glm::mat4(1.0f), vPos) * glm::scale(glm::mat4(1.0f), glm::vec3(2.4f, 0.90f, 1.00f));
+                vaultObj.model = vm; vaultObj.localModel = vm; vaultObj.prevModel = vm;
+
+                updateSceneHierarchyAndAABBs();
+                selectedObjectIndex = charIdx;
+                selectedObject      = gameObjects[static_cast<size_t>(charIdx)].getPushConstant();
+                editorUI.NotifyToast("3D Parkour Character Spawned", "Press Play -> WASD walk stairs + Space vault 1m ledge!", 0);
             } else if (meshID == SPAWN_WFC_DUNGEON) {
                 // [FIX-74] Spawn 16x16 Wave Function Collapse Modular Dungeon (Jolt + NavGrid Ready!)
                 generateWFCDungeon(false);

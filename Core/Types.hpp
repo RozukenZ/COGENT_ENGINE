@@ -359,7 +359,8 @@ enum EditorSpawnPresetID : int {
     SPAWN_CAMERA_2D         = -129,
     SPAWN_XPBD_CLOTH        = -130,
     SPAWN_XPBD_SOFTBODY     = -131,
-    SPAWN_VEHICLE_3D        = -132
+    SPAWN_VEHICLE_3D        = -132,
+    SPAWN_CHAR_3D_PARKOUR   = -133
 };
 
 // [PHASE 4] Real Physics Component (Jolt Physics v5.2.0)
@@ -697,6 +698,29 @@ struct VehicleComponent {
     float liveRpm             = 1000.0f;
     int   liveGear            = 1;
     int   liveGroundedWheels  = 0;
+};
+
+// [FIX-88] 3D Kinematic Character Controller Component (Collide-and-Slide, Step-Up, Slope Limit, Moving Platforms, Parkour Vault)
+struct CharacterController3DComponent {
+    bool     enabled            = false;
+    float    capsuleRadius      = 0.35f;
+    float    capsuleHeight      = 1.80f;
+    float    moveSpeed          = 5.50f;
+    float    sprintSpeed        = 8.50f;
+    float    jumpSpeed          = 7.20f;
+    float    gravity            = -20.0f;
+    float    stepOffset         = 0.40f;
+    float    maxSlopeDeg        = 45.0f;
+    bool     enableParkourVault = true;
+    float    vaultMinHeight     = 0.45f;
+    float    vaultMaxHeight     = 1.45f;
+    // Live runtime telemetry
+    bool     liveGrounded       = false;
+    bool     liveVaulting       = false;
+    float    liveSlopeDeg       = 0.0f;
+    float    liveSpeedMs        = 0.0f;
+    uint32_t liveStepsClimbed   = 0;
+    uint32_t liveVaultCount     = 0;
 };
 
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
@@ -1482,6 +1506,8 @@ struct GameObject {
     XPBDComponent                        xpbd{};
     // [FIX-87] 3D Raycast Vehicle Physics (Pacejka Magic Formula Tire Model)
     VehicleComponent                     vehicle{};
+    // [FIX-88] 3D Kinematic Character Controller & Parkour Vault
+    CharacterController3DComponent       character3D{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

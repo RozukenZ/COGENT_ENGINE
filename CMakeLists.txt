@@ -250,6 +250,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
@@ -311,6 +313,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry
     "${CMAKE_CURRENT_SOURCE_DIR}/RayTracing"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Gameplay"
     "${CMAKE_CURRENT_SOURCE_DIR}/Scripting"
     "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
     "${CMAKE_CURRENT_SOURCE_DIR}/AI"
@@ -416,6 +419,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XPBDSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
@@ -447,6 +451,7 @@ target_include_directories(COGENT_Runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Scene"
     "${CMAKE_CURRENT_SOURCE_DIR}/Geometry"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Gameplay"
     "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
     "${CMAKE_CURRENT_SOURCE_DIR}/AI"
     "${CMAKE_CURRENT_SOURCE_DIR}/Audio"
@@ -570,6 +575,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XPBDSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/FluidSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
@@ -590,6 +596,7 @@ target_include_directories(cogent_test_suite PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Geometry"
     "${CMAKE_CURRENT_SOURCE_DIR}/RayTracing"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Gameplay"
     "${CMAKE_CURRENT_SOURCE_DIR}/Animation"
     "${CMAKE_CURRENT_SOURCE_DIR}/AI"
     "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/VMA"

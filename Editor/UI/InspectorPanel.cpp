@@ -2662,6 +2662,41 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 32. [FIX-88] 3D KINEMATIC CHARACTER CONTROLLER & PARKOUR VAULT CARD ---
+        if (curObj.character3D.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompChar3D", Icons::Person, "Character Controller 3D (Parkour — Fix-88)", &curObj.character3D.enabled, nullptr, true)) {
+                auto& c = curObj.character3D;
+                if (Cogent::UI::BeginPropertyTable("##Char3DTbl")) {
+                    Cogent::UI::PropertyRow("Capsule Radius");
+                    if (Cogent::UI::GoldSliderFloat("##C3DRad", &c.capsuleRadius, 0.15f, 1.0f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Capsule Height");
+                    if (Cogent::UI::GoldSliderFloat("##C3DHgt", &c.capsuleHeight, 0.80f, 3.0f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Move Speed");
+                    if (Cogent::UI::GoldSliderFloat("##C3DSpd", &c.moveSpeed, 1.0f, 18.0f, "%.1f m/s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Sprint Speed");
+                    if (Cogent::UI::GoldSliderFloat("##C3DSpr", &c.sprintSpeed, 2.0f, 24.0f, "%.1f m/s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Jump Speed");
+                    if (Cogent::UI::GoldSliderFloat("##C3DJmp", &c.jumpSpeed, 2.0f, 16.0f, "%.1f m/s")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Step-Up Offset");
+                    if (Cogent::UI::GoldSliderFloat("##C3DStep", &c.stepOffset, 0.05f, 0.80f, "%.2f m")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Max Slope");
+                    if (Cogent::UI::GoldSliderFloat("##C3DSlp", &c.maxSlopeDeg, 15.0f, 75.0f, "%.0f deg")) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Parkour Vault");
+                    if (Cogent::UI::ToggleSwitch("##C3DVlt", &c.enableParkourVault)) sceneDirty = true;
+                    if (c.enableParkourVault) {
+                        Cogent::UI::PropertyRow("Vault Min/Max");
+                        if (ImGui::DragFloat2("##C3DVMM", &c.vaultMinHeight, 0.02f, 0.2f, 2.5f, "%.2f m")) sceneDirty = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::TextColored(C::GoldHover, "Live: %s | %.1f m/s | Slope %.0f deg | Steps %u | Vaults %u",
+                    c.liveVaulting ? "VAULTING" : (c.liveGrounded ? "GROUNDED" : "AIRBORNE"),
+                    c.liveSpeedMs, c.liveSlopeDeg, c.liveStepsClimbed, c.liveVaultCount);
+                ImGui::TextColored(C::TextMuted, "Play Mode: WASD Move | Shift Sprint | Space Jump/Vault");
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -2688,6 +2723,29 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     Cogent::UI::GoldSliderFloat("##SkyRay", &settings.skyRayleighScale, 0.1f, 3.0f, "%.2fx");
                     Cogent::UI::PropertyRow("Mie Halo");
                     Cogent::UI::GoldSliderFloat("##SkyMie", &settings.skyMieScale, 0.1f, 3.0f, "%.2fx");
+                }
+                // [FIX-88] Continuous Solar Elevation Day-Night Cycle (drives Directional Sun + Physical Sky!)
+                Cogent::UI::PropertyRow("Day-Night Cycle");
+                Cogent::UI::ToggleSwitch("##DayNightT", &settings.enableDayNightCycle);
+                if (settings.enableDayNightCycle) {
+                    const int hh = static_cast<int>(settings.timeOfDayHours) % 24;
+                    const int mm = static_cast<int>((settings.timeOfDayHours - std::floor(settings.timeOfDayHours)) * 60.0f) % 60;
+                    char todFmt[32];
+                    std::snprintf(todFmt, sizeof(todFmt), "%02d:%02d (%%.1fh)", hh, mm);
+                    Cogent::UI::PropertyRow("Time of Day");
+                    Cogent::UI::GoldSliderFloat("##DayNightH", &settings.timeOfDayHours, 0.0f, 24.0f, todFmt);
+                    Cogent::UI::PropertyRow("Cycle Speed");
+                    Cogent::UI::GoldSliderFloat("##DayNightSpd", &settings.dayNightSpeed, 0.0f, 5.0f, "%.2fx");
+                    Cogent::UI::PropertyRow("Sun Azimuth");
+                    Cogent::UI::GoldSliderFloat("##DayNightAz", &settings.sunAzimuthDeg, -90.0f, 90.0f, "%.0f deg");
+                    Cogent::UI::PropertyRow("Presets");
+                    if (ImGui::SmallButton("06:00")) settings.timeOfDayHours = 6.0f;
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("12:00")) settings.timeOfDayHours = 12.0f;
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("18:00")) settings.timeOfDayHours = 18.0f;
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("00:00")) settings.timeOfDayHours = 0.0f;
                 }
                 Cogent::UI::PropertyRow("Volumetric Fog");
                 Cogent::UI::ToggleSwitch("##VolFogT", &settings.enableVolumetricFog);
@@ -2836,6 +2894,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 }
                 if (compItem("3D Vehicle Controller (Pacejka / Ackermann)")) {
                     curObj.vehicle.enabled = true;
+                    curObj.physics.enabled = false;
+                }
+                if (compItem("Character Controller 3D (Step-Up / Parkour Vault)")) {
+                    curObj.character3D.enabled = true;
                     curObj.physics.enabled = false;
                 }
                 if (compItem("RigidBody 2D & Collider (One-Way/Box/Circle)")) {

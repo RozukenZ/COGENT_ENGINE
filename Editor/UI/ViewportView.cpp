@@ -695,6 +695,7 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("XPBD Cloth / Flag (16x16)"))       { PushUndoState(gameObjects); onSpawn(SPAWN_XPBD_CLOTH);       sceneDirty = true; }
                 if (ImGui::MenuItem("XPBD Soft Body Cube (Tet)"))       { PushUndoState(gameObjects); onSpawn(SPAWN_XPBD_SOFTBODY);    sceneDirty = true; }
                 if (ImGui::MenuItem("3D Vehicle Preset (Pacejka)"))     { PushUndoState(gameObjects); onSpawn(SPAWN_VEHICLE_3D);       sceneDirty = true; }
+                if (ImGui::MenuItem("3D Parkour Character + Stairs"))   { PushUndoState(gameObjects); onSpawn(SPAWN_CHAR_3D_PARKOUR);  sceneDirty = true; }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Camera")) {
