@@ -2779,6 +2779,76 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 35. [FIX-92] IN-ENGINE 3D MESH EDITOR & NON-DESTRUCTIVE MODIFIER STACK CARD ---
+        if (curObj.meshModifiers.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompMeshMods", Icons::Cube, "3D Mesh Editor & Modifier Stack (Fix-92)", &curObj.meshModifiers.enabled, nullptr, true)) {
+                auto& mm = curObj.meshModifiers;
+                bool changed = false;
+                if (Cogent::UI::BeginPropertyTable("##MeshModTbl")) {
+                    Cogent::UI::PropertyRow("Edit Mode");
+                    Cogent::UI::ToggleSwitch("##MMEditM", &mm.editMode);
+                    Cogent::UI::PropertyRow("Solidify");
+                    if (Cogent::UI::ToggleSwitch("##MMSol", &mm.enableSolidify)) changed = true;
+                    if (mm.enableSolidify) {
+                        Cogent::UI::PropertyRow("Thickness");
+                        if (Cogent::UI::GoldSliderFloat("##MMSolT", &mm.solidifyThickness, 0.02f, 1.0f, "%.2f m")) changed = true;
+                    }
+                    Cogent::UI::PropertyRow("Mirror");
+                    if (Cogent::UI::ToggleSwitch("##MMMir", &mm.enableMirror)) changed = true;
+                    if (mm.enableMirror) {
+                        Cogent::UI::PropertyRow("Axes X/Y/Z");
+                        if (ImGui::Checkbox("X##MMX", &mm.mirrorX)) changed = true;
+                        ImGui::SameLine(0.0f, 6.0f);
+                        if (ImGui::Checkbox("Y##MMY", &mm.mirrorY)) changed = true;
+                        ImGui::SameLine(0.0f, 6.0f);
+                        if (ImGui::Checkbox("Z##MMZ", &mm.mirrorZ)) changed = true;
+                        Cogent::UI::PropertyRow("Mirror Pivot");
+                        if (ImGui::DragFloat3("##MMPiv", glm::value_ptr(mm.mirrorOffset), 0.05f, -50.0f, 50.0f, "%.2f")) changed = true;
+                    }
+                    Cogent::UI::PropertyRow("Array");
+                    if (Cogent::UI::ToggleSwitch("##MMArr", &mm.enableArray)) changed = true;
+                    if (mm.enableArray) {
+                        Cogent::UI::PropertyRow("Count");
+                        if (ImGui::SliderInt("##MMArrC", &mm.arrayCount, 1, 16)) changed = true;
+                        Cogent::UI::PropertyRow("Offset XYZ");
+                        if (ImGui::DragFloat3("##MMArrO", glm::value_ptr(mm.arrayOffset), 0.05f, -20.0f, 20.0f, "%.2f")) changed = true;
+                    }
+                    Cogent::UI::PropertyRow("Subdivision");
+                    if (Cogent::UI::ToggleSwitch("##MMSub", &mm.enableSubdivision)) changed = true;
+                    if (mm.enableSubdivision) {
+                        Cogent::UI::PropertyRow("Levels");
+                        if (ImGui::SliderInt("##MMSubL", &mm.subdivLevels, 1, 3)) changed = true;
+                        Cogent::UI::PropertyRow("Smooth");
+                        if (Cogent::UI::GoldSliderFloat("##MMSubS", &mm.subdivSmooth, 0.0f, 1.0f, "%.2f")) changed = true;
+                    }
+                    Cogent::UI::EndPropertyTable();
+                }
+                if (changed) { mm.dirty = true; sceneDirty = true; }
+
+                if (mm.editMode) {
+                    ImGui::Separator();
+                    ImGui::TextColored(C::GoldHover, "Edit Mode Topology Tools:");
+                    ImGui::DragInt("Face Idx##MMFIdx", &mm.selectedFaceIdx, 1, 0, std::max(0, mm.liveTriCount - 1));
+                    if (Cogent::UI::SecondaryButton("Delete Face + Prune Verts##MMDF", ImVec2(-FLT_MIN, 22.0f))) mm.pendingOp = 7;
+                    if (Cogent::UI::SecondaryButton("Apply / Freeze Transform (M=I)##MMAT", ImVec2(-FLT_MIN, 22.0f))) mm.pendingOp = 1;
+                    if (ImGui::SmallButton("Origin:Geom"))  mm.pendingOp = 2;
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("Origin:CoM"))   mm.pendingOp = 3;
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("Origin:World")) mm.pendingOp = 4;
+                    if (ImGui::SmallButton("Smooth Normals")) mm.pendingOp = 5;
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("Flat Normals"))   mm.pendingOp = 6;
+                    if (Cogent::UI::SecondaryButton("Separate by Loose Parts##MMSep", ImVec2(-FLT_MIN, 22.0f))) mm.pendingOp = 8;
+                }
+                ImGui::TextColored(C::GoldHover, "Mesh: %d verts | %d tris", mm.liveVertCount, mm.liveTriCount);
+                if (!mm.lastOpMsg.empty()) {
+                    ImGui::TextColored(C::TextMuted, "%s", mm.lastOpMsg.c_str());
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -3052,6 +3122,10 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Spline Path & Extruded Mesh")) {
                     curObj.spline.enabled = true;
                     pendingRebuildSplineActorIdx = selectedIndex;
+                }
+                if (compItem("3D Mesh Editor & Modifier Stack (Fix-92)")) {
+                    curObj.meshModifiers.enabled = true;
+                    curObj.meshModifiers.dirty   = true;
                 }
                 if (compItem("2D Sprite & Flipbook Renderer")) {
                     curObj.sprite2D.enabled = true;

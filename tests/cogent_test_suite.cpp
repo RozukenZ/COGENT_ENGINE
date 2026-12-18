@@ -51,6 +51,7 @@
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
 #include "../Geometry/VoronoiFracture.hpp"
+#include "../Geometry/MeshEditor.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
@@ -1432,6 +1433,48 @@ void RunUnitSuite() {
         detail = buf;
         return gradOk && suspOk && sqOk;
     });
+
+    // U39: MeshEditor Freeze Transform (<1e-4m), SetOrigin World-Invariance, DeleteFace + Prune & Tangents (Fix-92)
+    RunTest("UNIT", "U39", "MeshEditor_FreezeTransform_Origin_DeletePrune", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+
+        // 1. Freeze / Apply Transform: v' = M*v, n' = normalize((M^-1)^T * n), M <- I
+        EditableMesh m = EditableMesh::MakeUnitCube({ 0.0f, 0.0f, 0.0f }, 0.5f);
+        glm::mat4 M = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, -2.0f, 1.5f))
+                    * glm::rotate(glm::mat4(1.0f), glm::radians(42.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+                    * glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 0.5f, 1.25f));
+        std::vector<glm::vec3> wBefore;
+        for (const auto& v : m.vertices) wBefore.push_back(glm::vec3(M * glm::vec4(v.pos, 1.0f)));
+        MeshEditor::ApplyTransform(m, M);
+        float maxDrift = 0.0f;
+        for (size_t i = 0; i < m.vertices.size(); ++i) {
+            maxDrift = std::max(maxDrift, glm::length(glm::vec3(M * glm::vec4(m.vertices[i].pos, 1.0f)) - wBefore[i]));
+        }
+        const bool freezeOk = (maxDrift < 1e-4f) && (std::abs(M[3].x) < 1e-6f) && (std::abs(M[0][0] - 1.0f) < 1e-6f);
+
+        // 2. SetOrigin(GeometryCenter) shifts local vertices & compensates model matrix with 0 world drift!
+        EditableMesh shifted = EditableMesh::MakeUnitCube({ 4.0f, 0.0f, 0.0f }, 0.5f);
+        glm::mat4 Ms(1.0f);
+        const glm::vec3 origWorld0 = glm::vec3(Ms * glm::vec4(shifted.vertices[0].pos, 1.0f));
+        const glm::vec3 delta = MeshEditor::SetOrigin(shifted, Ms, OriginMode::GeometryCenter);
+        const glm::vec3 newWorld0 = glm::vec3(Ms * glm::vec4(shifted.vertices[0].pos, 1.0f));
+        const bool origOk = (std::abs(delta.x - 4.0f) < 1e-3f) && (glm::length(newWorld0 - origWorld0) < 1e-4f);
+
+        // 3. DeleteFaces + PruneUnusedVertices removes exact faces & orphan vertices cleanly
+        EditableMesh q = EditableMesh::MakeUnitQuad(0.5f, 0.0f); // 4 verts, 2 tris
+        const size_t delCnt = MeshEditor::DeleteFaces(q, { 1u }); // Removes tri #1 -> 1 tri, 3 verts left!
+        const bool delOk = (delCnt == 1) && (q.triangleCount() == 1) && (q.vertices.size() == 3);
+
+        // 4. Tangent basis generation yields unit-length orthogonal tangents
+        const auto tans = MeshEditor::ComputeTangents(q);
+        const bool tanOk = (tans.size() == 3) && (std::abs(glm::length(glm::vec3(tans[0])) - 1.0f) < 1e-3f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Freeze(Drift=%.2e<1e-4,M=I)=%d, SetOrigin(dx=%.1f,WDrift=0)=%d, DelFace(4v->%zuv)=%d, Tan=%d",
+            maxDrift, freezeOk ? 1 : 0, delta.x, origOk ? 1 : 0, q.vertices.size(), delOk ? 1 : 0, tanOk ? 1 : 0);
+        detail = buf;
+        return freezeOk && origOk && delOk && tanOk;
+    });
 }
 
 // ============================================================================
@@ -2702,6 +2745,46 @@ void RunFeatureSuite() {
             steer1kMs, ffOk ? 1 : 0, p3D.waypoints.size(), nav3D.octreeNodeCount(), octOk ? 1 : 0);
         detail = buf;
         return jpsOk && ffOk && octOk;
+    });
+
+    // F30: Non-Destructive Modifier Stack (Solidify+Mirror+Array=120 tris, Subdiv 4x) & Separate Loose Parts (Fix-92)
+    RunTest("FEATURE", "F30", "MeshEditor_Solidify_Mirror_Array_Subdiv_Separate", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+
+        // 1. Non-destructive stack on 1 Quad (2 tris): Solidify(12) -> MirrorX(24) -> Array 5x(120), 0 NaN, 0 Degenerate!
+        const EditableMesh quad = EditableMesh::MakeUnitQuad(0.5f, 1.0f);
+        ModifierStackParams st{};
+        st.solidify.enabled = true; st.solidify.thickness = 0.20f;
+        st.mirror.enabled   = true; st.mirror.mirrorX = true;
+        st.array.enabled    = true; st.array.count = 5; st.array.offset = glm::vec3(0.0f, 1.5f, 0.0f);
+        const EditableMesh modOut = MeshEditor::EvaluateModifierStack(quad, st);
+        const auto rep = modOut.validate();
+        const bool stackOk = (modOut.triangleCount() == 120) && rep.isValid();
+
+        // 2. Subdivision Level 1 (2 -> 8) & Level 2 (2 -> 32)
+        SubdivisionModifierParams s1{}; s1.enabled = true; s1.levels = 1; s1.smoothFactor = 0.5f;
+        SubdivisionModifierParams s2{}; s2.enabled = true; s2.levels = 2; s2.smoothFactor = 0.5f;
+        const EditableMesh sub1 = MeshEditor::ApplySubdivision(quad, s1);
+        const EditableMesh sub2 = MeshEditor::ApplySubdivision(quad, s2);
+        const bool subOk = (sub1.triangleCount() == 8) && sub1.validate().isValid() &&
+                           (sub2.triangleCount() == 32) && sub2.validate().isValid();
+
+        // 3. Merge 2 disjoint cubes -> SeparateByLooseParts -> exact 2 independent 12-tri cubes!
+        const EditableMesh merged = MeshEditor::MergeMeshes({
+            { EditableMesh::MakeUnitCube({0,0,0}, 0.5f), glm::translate(glm::mat4(1.0f), glm::vec3(-4.0f, 0.0f, 0.0f)) },
+            { EditableMesh::MakeUnitCube({0,0,0}, 0.5f), glm::translate(glm::mat4(1.0f), glm::vec3( 4.0f, 0.0f, 0.0f)) }
+        });
+        const auto parts = MeshEditor::SeparateByLooseParts(merged);
+        const bool sepOk = (merged.triangleCount() == 24) && (parts.size() == 2) &&
+                           (parts[0].triangleCount() == 12) && (parts[1].triangleCount() == 12) &&
+                           parts[0].validate().isValid() && parts[1].validate().isValid();
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Stack(2->12->24->%zu,NaN=%u,Deg=%u)=%d, Subdiv(8/%zu)=%d, Merge24->Sep(%zu parts:12+12)=%d",
+            modOut.triangleCount(), rep.nanVertices, rep.degenerateTriangles, stackOk ? 1 : 0,
+            sub2.triangleCount(), subOk ? 1 : 0, parts.size(), sepOk ? 1 : 0);
+        detail = buf;
+        return stackOk && subOk && sepOk;
     });
 }
 

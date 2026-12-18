@@ -451,6 +451,15 @@ public:
                 const auto& r = obj.rpg;
                 out << "RPG_COMP " << r.maxSlots << " " << r.maxWeight << "\n";
             }
+            if (obj.meshModifiers.enabled) {
+                const auto& mm = obj.meshModifiers;
+                out << "MESH_MODS " << (mm.enableSolidify ? 1 : 0) << " " << mm.solidifyThickness << " "
+                    << (mm.enableMirror ? 1 : 0) << " " << (mm.mirrorX ? 1 : 0) << " " << (mm.mirrorY ? 1 : 0) << " " << (mm.mirrorZ ? 1 : 0) << " "
+                    << mm.mirrorOffset.x << " " << mm.mirrorOffset.y << " " << mm.mirrorOffset.z << " "
+                    << (mm.enableArray ? 1 : 0) << " " << mm.arrayCount << " "
+                    << mm.arrayOffset.x << " " << mm.arrayOffset.y << " " << mm.arrayOffset.z << " "
+                    << (mm.enableSubdivision ? 1 : 0) << " " << mm.subdivLevels << " " << mm.subdivSmooth << "\n";
+            }
         }
     }
 
@@ -929,6 +938,22 @@ public:
                 auto& r = current.rpg;
                 ss >> r.maxSlots >> r.maxWeight;
                 r.enabled = true;
+            } else if (tag == "MESH_MODS" && hasCurrent) {
+                int sOn = 0, mOn = 0, mx = 1, my = 0, mz = 0, aOn = 0, subOn = 0;
+                auto& mm = current.meshModifiers;
+                ss >> sOn >> mm.solidifyThickness >> mOn >> mx >> my >> mz
+                   >> mm.mirrorOffset.x >> mm.mirrorOffset.y >> mm.mirrorOffset.z
+                   >> aOn >> mm.arrayCount >> mm.arrayOffset.x >> mm.arrayOffset.y >> mm.arrayOffset.z
+                   >> subOn >> mm.subdivLevels >> mm.subdivSmooth;
+                mm.enabled           = true;
+                mm.enableSolidify    = (sOn != 0);
+                mm.enableMirror      = (mOn != 0);
+                mm.mirrorX           = (mx != 0);
+                mm.mirrorY           = (my != 0);
+                mm.mirrorZ           = (mz != 0);
+                mm.enableArray       = (aOn != 0);
+                mm.enableSubdivision = (subOn != 0);
+                mm.dirty             = true;
             }
         }
         if (hasCurrent) loaded.push_back(current);

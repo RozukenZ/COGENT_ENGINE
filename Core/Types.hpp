@@ -756,6 +756,35 @@ struct RPGProfileComponent {
     int         pendingAction    = 0; // 1=Add25Potions, 2=RollLoot, 3=DialogueAcceptQuest, 4=AdvanceObjective
 };
 
+// [FIX-92] In-Engine 3D Mesh Editor (Object <-> Edit Mode) & Non-Destructive Modifier Stack
+struct MeshModifierStackComponent {
+    bool      enabled           = false;
+    bool      editMode          = false; // True = Edit Mode sub-object actions active
+    int       selectedFaceIdx   = 0;
+    // Non-Destructive Modifiers (Evaluated in order: Solidify -> Mirror -> Array -> Subdivision)
+    bool      enableSolidify    = false;
+    float     solidifyThickness = 0.15f;
+    bool      enableMirror      = false;
+    bool      mirrorX           = true;
+    bool      mirrorY           = false;
+    bool      mirrorZ           = false;
+    glm::vec3 mirrorOffset      = glm::vec3(0.0f);
+    bool      enableArray       = false;
+    int       arrayCount        = 3;
+    glm::vec3 arrayOffset       = glm::vec3(1.35f, 0.0f, 0.0f);
+    bool      enableSubdivision = false;
+    int       subdivLevels      = 1;
+    float     subdivSmooth      = 0.50f;
+    // Runtime GPU slot management (0 VRAM leak!)
+    int       sourceBaseMeshID  = -1;
+    int       dedicatedMeshSlot = -1;
+    bool      dirty             = false;
+    int       pendingOp         = 0; // 1=ApplyTransform, 2=OriginGeom, 3=OriginCoM, 4=OriginWorld, 5=SmoothNorm, 6=FlatNorm, 7=DelFace, 8=SeparateLoose
+    int       liveVertCount     = 0;
+    int       liveTriCount      = 0;
+    std::string lastOpMsg;
+};
+
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
 enum class SurfaceTagType : int {
     None   = 0,
@@ -1545,6 +1574,8 @@ struct GameObject {
     GASComponent                         gas{};
     // [FIX-90] RPG Inventory, Equipment, Loot Tables, Quest DAG & Branching Dialogue
     RPGProfileComponent                  rpg{};
+    // [FIX-92] In-Engine 3D Mesh Editor & Non-Destructive Modifier Stack
+    MeshModifierStackComponent           meshModifiers{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);

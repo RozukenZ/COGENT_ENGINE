@@ -85,6 +85,7 @@
 #include "../Geometry/ProceduralNoise.hpp"
 #include "../Geometry/TreeGenerator.hpp"
 #include "../Geometry/VoronoiFracture.hpp"
+#include "../Geometry/MeshEditor.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Scripting/BlueprintRuntime.hpp"
 #include "../Scripting/Luau/LuauRuntime.hpp"
@@ -493,6 +494,9 @@ private:
     // [FIX-90] RPG Systems (Inventory, Equipment, Weighted Loot, Quest DAG & Branching Dialogue)
     Cogent::Gameplay::RPGManager rpgManager;
     void stepRPGSystems();
+
+    // [FIX-92] In-Engine 3D Mesh Editor & Non-Destructive Modifier Stack Evaluator (Recycled GPU Slot)
+    void stepMeshModifierActors();
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

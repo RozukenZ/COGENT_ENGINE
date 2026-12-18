@@ -3739,6 +3739,60 @@ void CogentEngine::initResources() {
                 suspOk ? 1 : 0, granted, sqOk ? 1 : 0, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f91Buf));
         }
+        // [FIX-92] In-Engine 3D Mesh Editor & Non-Destructive Modifier Stack (Solidify, Mirror, Array, Subdiv, Freeze, Loose Parts)
+        {
+            using namespace Cogent::Geometry;
+
+            // A. Non-destructive stack on 1 Quad (2 tris): Solidify(12) -> MirrorX(24) -> Array 5x(120)
+            const EditableMesh quad = EditableMesh::MakeUnitQuad(0.5f, 1.0f);
+            ModifierStackParams st{};
+            st.solidify.enabled = true; st.solidify.thickness = 0.2f;
+            st.mirror.enabled   = true; st.mirror.mirrorX = true;
+            st.array.enabled    = true; st.array.count = 5; st.array.offset = glm::vec3(0.0f, 1.5f, 0.0f);
+            const EditableMesh modOut = MeshEditor::EvaluateModifierStack(quad, st);
+            const auto rep = modOut.validate();
+            const bool stackOk = (modOut.triangleCount() == 120) && rep.isValid();
+
+            // B. Subdivision level 1 (2 tris -> 8 tris)
+            SubdivisionModifierParams subP{}; subP.enabled = true; subP.levels = 1; subP.smoothFactor = 0.5f;
+            const EditableMesh subOut = MeshEditor::ApplySubdivision(quad, subP);
+            const bool subOk = (subOut.triangleCount() == 8) && subOut.validate().isValid();
+
+            // C. Apply / Freeze Transform preserves world vertex positions < 1e-4m and sets M = I
+            EditableMesh trMesh = EditableMesh::MakeUnitCube(glm::vec3(0.0f), 0.5f);
+            glm::mat4 M = glm::translate(glm::mat4(1.0f), glm::vec3(2.5f, -1.2f, 3.0f))
+                        * glm::rotate(glm::mat4(1.0f), glm::radians(37.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+                        * glm::scale(glm::mat4(1.0f), glm::vec3(1.5f, 2.0f, 0.75f));
+            std::vector<glm::vec3> worldBefore;
+            worldBefore.reserve(trMesh.vertices.size());
+            for (const auto& v : trMesh.vertices) worldBefore.push_back(glm::vec3(M * glm::vec4(v.pos, 1.0f)));
+            MeshEditor::ApplyTransform(trMesh, M);
+            float maxDrift = 0.0f;
+            for (size_t i = 0; i < trMesh.vertices.size(); ++i) {
+                const glm::vec3 wAfter = glm::vec3(M * glm::vec4(trMesh.vertices[i].pos, 1.0f));
+                maxDrift = std::max(maxDrift, glm::length(wAfter - worldBefore[i]));
+            }
+            const bool freezeOk = (maxDrift < 1e-4f) && (std::abs(M[3].x) < 1e-6f) && (std::abs(M[0][0] - 1.0f) < 1e-6f);
+
+            // D. Merge 2 disjoint cubes -> SeparateByLooseParts -> exact 2 independent meshes (12 + 12 tris)
+            const EditableMesh merged = MeshEditor::MergeMeshes({
+                { EditableMesh::MakeUnitCube({0.0f, 0.0f, 0.0f}, 0.5f), glm::translate(glm::mat4(1.0f), glm::vec3(-3.0f, 0.0f, 0.0f)) },
+                { EditableMesh::MakeUnitCube({0.0f, 0.0f, 0.0f}, 0.5f), glm::translate(glm::mat4(1.0f), glm::vec3( 3.0f, 0.0f, 0.0f)) }
+            });
+            const auto parts = MeshEditor::SeparateByLooseParts(merged);
+            const bool sepOk = (parts.size() == 2) && (parts[0].triangleCount() == 12) && (parts[1].triangleCount() == 12);
+
+            const bool f92Pass = stackOk && subOk && freezeOk && sepOk;
+            char f92Buf[384];
+            snprintf(f92Buf, sizeof(f92Buf),
+                "[TEST-UI] FIX-92 MESH-EDITOR-MODS %s: Stack(2->12->24->%zu,NaN=%u,Deg=%u)=%d | Subdiv(2->%zu)=%d | Freeze(Drift=%.2e<1e-4)=%d | Separate(2Cubes->%zu)=%d",
+                f92Pass ? "PASS" : "FAIL",
+                modOut.triangleCount(), rep.nanVertices, rep.degenerateTriangles, stackOk ? 1 : 0,
+                subOut.triangleCount(), subOk ? 1 : 0,
+                maxDrift, freezeOk ? 1 : 0,
+                parts.size(), sepOk ? 1 : 0);
+            LOG_INFO(std::string(f92Buf));
+        }
     }
 }
 
@@ -4104,6 +4158,149 @@ void CogentEngine::stepRPGSystems() {
         rc.livePotionCount = inv.getItemCount("potion_hp");
         rc.liveWeight      = inv.getCurrentWeight();
         rc.liveQuestHud    = rpgManager.quests().buildHudObjectiveSummary();
+    }
+}
+
+void CogentEngine::stepMeshModifierActors() {
+    using namespace Cogent::Geometry;
+    const size_t nActors = gameObjects.size();
+    std::vector<std::pair<EditableMesh, GameObject>> separatedToSpawn;
+
+    for (size_t i = 0; i < nActors; ++i) {
+        auto& obj = gameObjects[i];
+        auto& mm  = obj.meshModifiers;
+
+        // If user turned off modifier stack after creating a dedicated slot, restore original base mesh cleanly!
+        if (!mm.enabled) {
+            if (mm.sourceBaseMeshID >= 0 && obj.meshID == mm.dedicatedMeshSlot) {
+                obj.meshID = mm.sourceBaseMeshID;
+                if (static_cast<size_t>(obj.meshID) < meshes.size()) {
+                    obj.updateWorldAABB(
+                        meshes[static_cast<size_t>(obj.meshID)].getLocalAabbMin(),
+                        meshes[static_cast<size_t>(obj.meshID)].getLocalAabbMax());
+                }
+            }
+            continue;
+        }
+
+        if (!obj.visible || obj.meshID < 0 || static_cast<size_t>(obj.meshID) >= meshes.size()) continue;
+        if (mm.sourceBaseMeshID < 0) {
+            mm.sourceBaseMeshID = obj.meshID;
+            mm.dirty = true;
+        }
+        if (!mm.dirty && mm.pendingOp == 0) {
+            const auto& curM = meshes[static_cast<size_t>(obj.meshID)];
+            mm.liveVertCount = static_cast<int>(curM.getVertices().size());
+            mm.liveTriCount  = static_cast<int>(curM.getIndices().size() / 3);
+            continue;
+        }
+
+        const int srcIdx = (mm.sourceBaseMeshID >= 0 && static_cast<size_t>(mm.sourceBaseMeshID) < meshes.size())
+            ? mm.sourceBaseMeshID : obj.meshID;
+        EditableMesh baseMesh{};
+        baseMesh.vertices = meshes[static_cast<size_t>(srcIdx)].getVertices();
+        baseMesh.indices  = meshes[static_cast<size_t>(srcIdx)].getIndices();
+        if (baseMesh.empty()) { mm.dirty = false; mm.pendingOp = 0; continue; }
+
+        ModifierStackParams sp{};
+        sp.solidify    = { mm.enableSolidify, mm.solidifyThickness };
+        sp.mirror      = { mm.enableMirror, mm.mirrorX, mm.mirrorY, mm.mirrorZ, mm.mirrorOffset };
+        sp.array       = { mm.enableArray, mm.arrayCount, mm.arrayOffset };
+        sp.subdivision = { mm.enableSubdivision, mm.subdivLevels, mm.subdivSmooth };
+
+        EditableMesh result = MeshEditor::EvaluateModifierStack(baseMesh, sp);
+
+        // Execute requested Edit Mode topology operation
+        if (mm.pendingOp == 1) {
+            MeshEditor::ApplyTransform(result, obj.model);
+            obj.localModel = obj.model; obj.prevModel = obj.model;
+            mm.lastOpMsg = "Applied/Froze Transform (M = I).";
+        } else if (mm.pendingOp == 2) {
+            MeshEditor::SetOrigin(result, obj.model, OriginMode::GeometryCenter);
+            obj.localModel = obj.model; obj.prevModel = obj.model;
+            mm.lastOpMsg = "Set Origin -> Geometry Bounds Center.";
+        } else if (mm.pendingOp == 3) {
+            MeshEditor::SetOrigin(result, obj.model, OriginMode::CenterOfMass);
+            obj.localModel = obj.model; obj.prevModel = obj.model;
+            mm.lastOpMsg = "Set Origin -> Area Center of Mass.";
+        } else if (mm.pendingOp == 4) {
+            MeshEditor::SetOrigin(result, obj.model, OriginMode::WorldOrigin);
+            obj.localModel = obj.model; obj.prevModel = obj.model;
+            mm.lastOpMsg = "Set Origin -> World (0,0,0).";
+        } else if (mm.pendingOp == 5) {
+            MeshEditor::RecalculateNormals(result, true);
+            mm.lastOpMsg = "Recalculated Smooth Normals.";
+        } else if (mm.pendingOp == 6) {
+            MeshEditor::RecalculateNormals(result, false);
+            mm.lastOpMsg = "Recalculated Flat Normals.";
+        } else if (mm.pendingOp == 7) {
+            if (mm.selectedFaceIdx >= 0 && static_cast<size_t>(mm.selectedFaceIdx) < result.triangleCount()) {
+                MeshEditor::DeleteFaces(result, { static_cast<uint32_t>(mm.selectedFaceIdx) });
+                mm.lastOpMsg = "Deleted face #" + std::to_string(mm.selectedFaceIdx) + " & pruned unused verts.";
+            }
+        } else if (mm.pendingOp == 8) {
+            auto parts = MeshEditor::SeparateByLooseParts(result);
+            if (parts.size() > 1) {
+                result = std::move(parts[0]);
+                for (size_t p = 1; p < parts.size(); ++p) {
+                    GameObject clone = obj;
+                    clone.name = obj.name + "_Part" + std::to_string(p);
+                    clone.meshModifiers = MeshModifierStackComponent{};
+                    separatedToSpawn.push_back({ std::move(parts[p]), std::move(clone) });
+                }
+                mm.lastOpMsg = "Separated into " + std::to_string(parts.size()) + " loose mesh parts!";
+            } else {
+                mm.lastOpMsg = "Mesh is already 1 connected component.";
+            }
+        }
+        const bool bakedPermanent = (mm.pendingOp != 0);
+        mm.pendingOp = 0;
+        mm.dirty     = false;
+
+        if (!result.empty()) {
+            VkDevice dev = graphicsDevice.getDevice();
+            vkDeviceWaitIdle(dev);
+            if (mm.dedicatedMeshSlot < 0 || static_cast<size_t>(mm.dedicatedMeshSlot) >= meshes.size()) {
+                mm.dedicatedMeshSlot = static_cast<int>(meshes.size());
+                meshes.emplace_back();
+            } else {
+                meshes[static_cast<size_t>(mm.dedicatedMeshSlot)].cleanup(dev);
+            }
+            meshes[static_cast<size_t>(mm.dedicatedMeshSlot)].loadFromMesh(graphicsDevice, result.vertices, result.indices);
+            obj.meshID = mm.dedicatedMeshSlot;
+            if (bakedPermanent) {
+                mm.sourceBaseMeshID = mm.dedicatedMeshSlot;
+            }
+            obj.updateWorldAABB(
+                meshes[static_cast<size_t>(mm.dedicatedMeshSlot)].getLocalAabbMin(),
+                meshes[static_cast<size_t>(mm.dedicatedMeshSlot)].getLocalAabbMax());
+            mm.liveVertCount = static_cast<int>(result.vertices.size());
+            mm.liveTriCount  = static_cast<int>(result.triangleCount());
+        }
+    }
+
+    // Spawn any separated loose parts as standalone scene actors
+    if (!separatedToSpawn.empty()) {
+        VkDevice dev = graphicsDevice.getDevice();
+        vkDeviceWaitIdle(dev);
+        for (auto& pair : separatedToSpawn) {
+            const int newSlot = static_cast<int>(meshes.size());
+            meshes.emplace_back();
+            meshes[static_cast<size_t>(newSlot)].loadFromMesh(graphicsDevice, pair.first.vertices, pair.first.indices);
+            spawnObject(newSlot, glm::vec3(pair.second.model[3]));
+            auto& spawned = gameObjects.back();
+            spawned.name       = pair.second.name;
+            spawned.color      = pair.second.color;
+            spawned.metallic   = pair.second.metallic;
+            spawned.roughness  = pair.second.roughness;
+            spawned.model      = pair.second.model;
+            spawned.localModel = pair.second.model;
+            spawned.prevModel  = pair.second.model;
+            spawned.updateWorldAABB(
+                meshes[static_cast<size_t>(newSlot)].getLocalAabbMin(),
+                meshes[static_cast<size_t>(newSlot)].getLocalAabbMax());
+        }
+        updateSceneHierarchyAndAABBs();
     }
 }
 
@@ -8583,6 +8780,8 @@ void CogentEngine::mainLoop() {
             stepGASAndCombat(frameGameplayDt, editorUI.isPlaying);
             // [FIX-90] Live RPG Inventory, Weighted Loot, Quest DAG & Branching Dialogue
             stepRPGSystems();
+            // [FIX-92] Live In-Engine 3D Mesh Editor & Non-Destructive Modifier Stack Evaluator
+            stepMeshModifierActors();
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
