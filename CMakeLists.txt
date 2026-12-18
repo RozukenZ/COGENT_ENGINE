@@ -200,6 +200,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AdvancedNav.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AdvancedNav.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/ML/NeuralNet.cpp
@@ -438,6 +440,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf/cgltf_impl.c
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AdvancedNav.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AINavSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/ML/NeuralNet.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Runtime/NAIRuntime.cpp
@@ -591,6 +594,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/Tilemap2D.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AdvancedNav.cpp
 )
 target_include_directories(cogent_test_suite PRIVATE
     ${Vulkan_INCLUDE_DIRS}

@@ -630,6 +630,12 @@ AIPanelActions NavMeshDock::RenderImGui(
 
                     UI::PropertyRow("Scene Heatmap");
                     UI::ToggleSwitch("##NavHM", &showNavGridOverlay);
+                    UI::PropertyRow("Jump Point Search (JPS)");
+                    UI::ToggleSwitch("##NavJPS", &cfg.useJPS);
+                    UI::PropertyRow("RTS Flow Field (1k+)");
+                    UI::ToggleSwitch("##NavFF", &cfg.useFlowField);
+                    UI::PropertyRow("Squad Attack Tokens");
+                    ImGui::SliderInt("##NavSqT", &cfg.maxSquadAttackTokens, 1, 8, "%d max");
                     UI::EndPropertyTable();
                 }
             }

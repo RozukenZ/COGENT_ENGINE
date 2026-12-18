@@ -91,6 +91,7 @@
 #include "../Animation/AnimationClip.hpp"
 #include "../Animation/SkeletonSystem.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
+#include "../AI/Navigation/AdvancedNav.hpp"
 #include "../AI/NAIManager.hpp"
 #include "../Audio/AudioEngine.hpp"
 #include "../Renderer/VFX/VFXSystem.hpp"

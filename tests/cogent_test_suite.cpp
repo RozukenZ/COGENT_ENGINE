@@ -71,6 +71,7 @@
 #include "../AI/GOAPPlanner.hpp"
 #include "../AI/UtilityAI.hpp"
 #include "../AI/EQSQuery.hpp"
+#include "../AI/Navigation/AdvancedNav.hpp"
 #include "../Animation/SkeletonSystem.hpp"
 #include "../Animation/IKSolver.hpp"
 #include "../Scene/PrefabSystem.hpp"
@@ -1386,6 +1387,51 @@ void RunUnitSuite() {
         detail = buf;
         return stackOk && eqOk && craftOk && probOk && cycOk;
     });
+
+    // U38: Flow Field Gradient Formula, Suspicion Decay Equation & Squad Attack Token Cap (Fix-91)
+    RunTest("UNIT", "U38", "AdvNav_FlowGradient_SuspicionDecay_SquadTokens", [](std::string& detail) {
+        using namespace Cogent::AI;
+
+        // 1. Flow Field backward Dijkstra & negative gradient vector points directly toward goal
+        UniformNavGrid2D g(16, 16, 1.0f, glm::vec2(0.0f));
+        FlowField2D ff;
+        const bool ffOk = ff.build(g, { 12, 8 });
+        const glm::vec2 vLeft = ff.sampleCellDirection(4, 8);  // Should point +X toward (12, 8)
+        const glm::vec2 vUp   = ff.sampleCellDirection(12, 2); // Should point +Y toward (12, 8)
+        const bool gradOk = ffOk && (vLeft.x > 0.95f && std::abs(vLeft.y) < 0.1f) &&
+                            (vUp.y > 0.95f && std::abs(vUp.x) < 0.1f) &&
+                            (ff.getIntegrationCost(12, 8) < 1e-4f) &&
+                            (ff.getIntegrationCost(4, 8) > 7.5f);
+
+        // 2. Perception Suspicion exact formula: S(t+dt) = clamp(S + r_gain*dt - r_decay*dt, 0, 1)
+        PerceptionSuspicionState ps{};
+        ps.gainRatePerSec  = 0.80f;
+        ps.decayRatePerSec = 0.20f;
+        ps.update(0.5f, true, false, glm::vec3(10.0f, 0.0f, 0.0f));  // 0.0 -> 0.40 (Suspicious)
+        const float s1 = ps.suspicion;
+        ps.update(1.0f, true, false, glm::vec3(12.0f, 0.0f, 0.0f));  // 0.40 + 0.80 -> clamped 1.00 (Combat)
+        const float s2 = ps.suspicion;
+        ps.update(2.0f, false, false, glm::vec3(12.0f, 0.0f, 0.0f)); // 1.00 - 0.40 -> 0.60 (Searching, LKP kept)
+        const float s3 = ps.suspicion;
+        const bool suspOk = (std::abs(s1 - 0.40f) < 1e-3f) && (std::abs(s2 - 1.00f) < 1e-3f) &&
+                            (std::abs(s3 - 0.60f) < 1e-3f) && ps.hasLastKnownPos &&
+                            (ps.state == AlertnessState::Searching);
+
+        // 3. Squad Attack Token caps max 2 simultaneous attackers out of 6 requesting + releases cleanly
+        SquadAttackTokenManager sq(2);
+        int g1 = 0;
+        for (uint64_t i = 1; i <= 6; ++i) { if (sq.requestToken(i, 2.0f)) g1++; }
+        sq.releaseToken(1);
+        const bool regrant = sq.requestToken(5, 2.0f);
+        sq.tick(2.5f); // All tokens expire automatically
+        const bool sqOk = (g1 == 2) && regrant && (sq.activeTokenCount() == 0);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "FlowGrad(+X=%.2f,+Y=%.2f)=%d, Susp(%.2f->%.2f->%.2f,LKP=1)=%d, Squad(Cap2=%d,Re=%d,Exp=0)=%d",
+            vLeft.x, vUp.y, gradOk ? 1 : 0, s1, s2, s3, suspOk ? 1 : 0, g1, regrant ? 1 : 0, sqOk ? 1 : 0);
+        detail = buf;
+        return gradOk && suspOk && sqOk;
+    });
 }
 
 // ============================================================================
@@ -2595,6 +2641,67 @@ void RunFeatureSuite() {
             (dagValid && chose0 && q1Act && q1Done && q2Act && hudOk) ? 1 : 0, jsonOk ? 1 : 0);
         detail = buf;
         return lootOk && gateOk && dagValid && chose0 && q1Act && q1Done && q2Act && hudOk && jsonOk;
+    });
+
+    // F29: JPS vs A* 64x64 (>=4x Speedup & Exact Length), Funnel LOS, Flow Field 1000 Agents (<1.5ms) & 3D Octree A* (Fix-91)
+    RunTest("FEATURE", "F29", "AdvNav_JPS64_Funnel_FlowField1k_Octree3D", [](std::string& detail) {
+        using namespace Cogent::AI;
+
+        // 1. 64x64 JPS vs A*: exact identical optimal length + >= 4x speedup!
+        const auto grid64 = UniformNavGrid2D::CreateBenchmarkMap64();
+        const auto resAStar = grid64.findPathAStar({ 2, 2 }, { 61, 61 });
+        const auto resJPS   = grid64.findPathJPS({ 2, 2 }, { 61, 61 });
+        double sumAStarMs = 0.0, sumJpsMs = 0.0;
+        for (int r = 0; r < 12; ++r) {
+            sumAStarMs += grid64.findPathAStar({ 2, 2 }, { 61, 61 }).elapsedMs;
+            sumJpsMs   += grid64.findPathJPS({ 2, 2 }, { 61, 61 }).elapsedMs;
+        }
+        const double speedup = (sumJpsMs > 1e-6) ? (sumAStarMs / sumJpsMs) : 10.0;
+        const auto smooth = grid64.smoothPathFunnelLOS(resAStar.path);
+        const bool jpsOk = resAStar.found && resJPS.found &&
+                           (std::abs(resJPS.pathLength - resAStar.pathLength) < 0.05f) &&
+                           (speedup >= 4.0) &&
+                           (resJPS.nodesExpanded * 5u < resAStar.nodesExpanded) &&
+                           (smooth.size() < resAStar.path.size());
+
+        // 2. Flow Field steering 1,000 RTS agents simultaneously in < 1.5 ms!
+        FlowField2D ff;
+        const bool ffBuilt = ff.build(grid64, { 61, 61 });
+        const auto t0 = std::chrono::high_resolution_clock::now();
+        int validDir = 0;
+        for (int a = 0; a < 1000; ++a) {
+            const float wx = static_cast<float>((a * 17) % 60 + 2);
+            const float wy = static_cast<float>((a * 31) % 60 + 2);
+            const glm::vec2 dir = ff.sampleWorldDirection(wx, wy);
+            if (glm::length(dir) > 0.5f) validDir++;
+        }
+        const auto t1 = std::chrono::high_resolution_clock::now();
+        const double steer1kMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const bool ffOk = ffBuilt && (validDir > 850) && (steer1kMs < 1.5);
+
+        // 3. 3D Volumetric Sparse Octree A* navigates through a vertical 3D tunnel shaft!
+        VolumetricNav3D nav3D;
+        nav3D.init(16, 1.0f, glm::vec3(0.0f));
+        nav3D.fillBoxBlocked(0, 0, 7, 15, 15, 8, true);   // Horizontal 3D ceiling/floor divider
+        nav3D.fillBoxBlocked(7, 7, 7,  8,  8, 8, false);  // Vertical 2x2 tunnel shaft
+        nav3D.buildSparseOctree();
+        const auto p3D = nav3D.findPath3D({ 2, 2, 1 }, { 13, 13, 14 });
+        // Verify none of the smoothed 3D waypoints sit inside blocked voxels
+        bool allFree = p3D.found && (p3D.waypoints.size() >= 2);
+        for (const auto& wp : p3D.waypoints) {
+            if (!nav3D.isVoxelFree(static_cast<int>(wp.x), static_cast<int>(wp.y), static_cast<int>(wp.z))) {
+                allFree = false;
+            }
+        }
+        const bool octOk = allFree && (nav3D.octreeNodeCount() < static_cast<size_t>(16 * 16 * 16));
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "JPS64(Len=%.2f==%.2f,Spd=%.1fx>=4x,Nodes=%u/%u,Fun=%zu<%zu)=%d, FF1k(%.3fms<1.5)=%d, Oct3D(Wps=%zu,N=%zu)=%d",
+            resJPS.pathLength, resAStar.pathLength, speedup, resJPS.nodesExpanded, resAStar.nodesExpanded,
+            smooth.size(), resAStar.path.size(), jpsOk ? 1 : 0,
+            steer1kMs, ffOk ? 1 : 0, p3D.waypoints.size(), nav3D.octreeNodeCount(), octOk ? 1 : 0);
+        detail = buf;
+        return jpsOk && ffOk && octOk;
     });
 }
 

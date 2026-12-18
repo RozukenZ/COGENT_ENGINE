@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 #include "../../Core/Types.hpp"
 #include "../../Geometry/TerrainGenerator.hpp"
+#include "AdvancedNav.hpp"
 
 namespace Cogent::AI {
 
@@ -142,6 +143,16 @@ public:
         const glm::vec3& goalWorld,
         std::vector<glm::vec3>& outPath,
         AStarScratch& scratch,
+        uint32_t agentSectorMask = 0xFFFFFFFFu,
+        uint16_t agentAreaMask   = 0xFFFFu
+    ) const;
+
+    // [FIX-91] Harabor & Grastien (AAAI 2011) Jump Point Search + Funnel/LOS String-Pulling
+    UniformNavGrid2D buildUniformView(uint32_t agentSectorMask = 0xFFFFFFFFu, uint16_t agentAreaMask = 0xFFFFu) const;
+    bool findPathJPS(
+        const glm::vec3& startWorld,
+        const glm::vec3& goalWorld,
+        std::vector<glm::vec3>& outPath,
         uint32_t agentSectorMask = 0xFFFFFFFFu,
         uint16_t agentAreaMask   = 0xFFFFu
     ) const;

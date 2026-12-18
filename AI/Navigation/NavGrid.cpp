@@ -878,4 +878,43 @@ bool NavGrid::findPath(
     return true;
 }
 
+UniformNavGrid2D NavGrid::buildUniformView(uint32_t agentSectorMask, uint16_t agentAreaMask) const {
+    UniformNavGrid2D view(std::max(1, m_width), std::max(1, m_height), m_cellSize, m_originXY);
+    if (!isValid()) return view;
+    const uint32_t effSector = m_globalSectorMask.load(std::memory_order_acquire) & agentSectorMask;
+    for (int y = 0; y < m_height; ++y) {
+        for (int x = 0; x < m_width; ++x) {
+            view.setWalkable(x, y, isCellPassableInternal(x, y, effSector, agentAreaMask));
+        }
+    }
+    return view;
+}
+
+bool NavGrid::findPathJPS(
+    const glm::vec3& startWorld,
+    const glm::vec3& goalWorld,
+    std::vector<glm::vec3>& outPath,
+    uint32_t agentSectorMask,
+    uint16_t agentAreaMask) const
+{
+    outPath.clear();
+    if (!isValid()) return false;
+    int sx = 0, sy = 0, gx = 0, gy = 0;
+    worldToCell(startWorld, sx, sy);
+    worldToCell(goalWorld, gx, gy);
+    if (!findNearestWalkableCell(sx, sy, sx, sy, 6, agentSectorMask, agentAreaMask)) return false;
+    if (!findNearestWalkableCell(gx, gy, gx, gy, 6, agentSectorMask, agentAreaMask)) return false;
+
+    const UniformNavGrid2D view = buildUniformView(agentSectorMask, agentAreaMask);
+    const auto solved = view.findPathJPS({ sx, sy }, { gx, gy });
+    if (!solved.found || solved.path.empty()) return false;
+
+    const auto smoothed = view.smoothPathFunnelLOS(solved.path);
+    outPath.reserve(smoothed.size());
+    for (size_t i = (smoothed.size() > 1 ? 1u : 0u); i < smoothed.size(); ++i) {
+        outPath.push_back(cellToWorld(smoothed[i].x, smoothed[i].y));
+    }
+    return !outPath.empty();
+}
+
 } // namespace Cogent::AI

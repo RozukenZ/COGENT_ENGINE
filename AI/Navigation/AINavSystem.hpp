@@ -28,6 +28,9 @@ struct AINavConfig {
     float repathIntervalSec     = 0.75f; // Re-evaluate moving target paths smoothly
     float rvoSeparationWeight   = 2.6f;  // Reciprocal Velocity Obstacle crowd avoidance strength
     int   maxRepathsPerFrame    = 24;    // Smooth amortized cap per frame
+    bool  useJPS                = true;  // [FIX-91] Harabor & Grastien Jump Point Search + Funnel/LOS smoothing
+    bool  useFlowField          = false; // [FIX-91] Backward Dijkstra Integration + Gradient RTS Flow Field
+    int   maxSquadAttackTokens  = 2;     // [FIX-91] Tactical max simultaneous squad attackers
 };
 
 struct AINavTelemetry {
