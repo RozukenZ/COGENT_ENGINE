@@ -91,6 +91,7 @@
 #include "../Scripting/Luau/LuauRuntime.hpp"
 #include "../Animation/AnimationClip.hpp"
 #include "../Animation/SkeletonSystem.hpp"
+#include "../Animation/GeodesicVoxelBinder.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"
 #include "../AI/NAIManager.hpp"

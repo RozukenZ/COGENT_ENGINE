@@ -75,6 +75,7 @@
 #include "../AI/Navigation/AdvancedNav.hpp"
 #include "../Animation/SkeletonSystem.hpp"
 #include "../Animation/IKSolver.hpp"
+#include "../Animation/GeodesicVoxelBinder.hpp"
 #include "../Scene/PrefabSystem.hpp"
 #include "../Scene/SceneSerializer.hpp"
 
@@ -1475,6 +1476,54 @@ void RunUnitSuite() {
         detail = buf;
         return freezeOk && origOk && delOk && tanOk;
     });
+
+    // U40: Dual Quaternion 180-deg Twist Volume Preservation (100% vs LBS 0%), Weight Brush & Armature Mirror (Fix-93)
+    RunTest("UNIT", "U40", "DQS_180Twist_Volume_WeightBrush_Armature", [](std::string& detail) {
+        using namespace Cogent::Animation;
+
+        // 1. 180-degree twist around Z on cylinder radius R = 0.25 m (w0=0.5, w1=0.5):
+        //    LBS collapses radius to 0.000m (candy-wrapper); DQS preserves exact 0.250m (100%!)
+        Vertex v{};
+        v.pos = glm::vec3(0.25f, 0.0f, 0.5f);
+        v.normal = glm::vec3(1.0f, 0.0f, 0.0f);
+        v.boneIndices = glm::ivec4(0, 1, -1, -1);
+        v.boneWeights = glm::vec4(0.5f, 0.5f, 0.0f, 0.0f);
+        const std::vector<glm::mat4> mats = {
+            glm::mat4(1.0f),
+            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+        };
+        glm::vec3 pLBS{}, nLBS{}, pDQS{}, nDQS{};
+        SkinningEvaluator::EvaluateLBS(v, mats, pLBS, nLBS);
+        const auto dqs = SkinningEvaluator::ConvertPaletteToDualQuats(mats);
+        SkinningEvaluator::EvaluateDQS(v, dqs, pDQS, nDQS);
+        const float rLBS = glm::length(glm::vec2(pLBS.x, pLBS.y));
+        const float rDQS = glm::length(glm::vec2(pDQS.x, pDQS.y));
+        const bool dqsOk = (rLBS < 1e-4f) && (std::abs(rDQS - 0.25f) < 1e-4f) && (std::abs(glm::length(nDQS) - 1.0f) < 1e-4f);
+
+        // 2. Antipodality guard: negating q1 (-q1 represents identical rotation!) still preserves 100% radius!
+        auto dqsNeg = dqs;
+        dqsNeg[1].real = -dqsNeg[1].real;
+        dqsNeg[1].dual = -dqsNeg[1].dual;
+        glm::vec3 pNeg{}, nNeg{};
+        SkinningEvaluator::EvaluateDQS(v, dqsNeg, pNeg, nNeg);
+        const bool antiOk = (std::abs(glm::length(glm::vec2(pNeg.x, pNeg.y)) - 0.25f) < 1e-4f);
+
+        // 3. Armature Extrude, Subdivide & X-Mirror (.L -> .R)
+        SkeletonRootComponent skel{};
+        const int bHips = ArmatureAuthoring::ExtrudeBone(skel, -1, { 0.0f, 0.0f, 0.90f }, "Hips");
+        const int bArmL = ArmatureAuthoring::ExtrudeBone(skel, bHips, { -0.25f, 0.0f, 0.40f }, "UpperArm.L");
+        const int bMid  = ArmatureAuthoring::SubdivideBone(skel, bArmL);
+        const int mir   = ArmatureAuthoring::MirrorBonesX(skel);
+        const bool armOk = (bMid >= 0) && (mir == 1) && (skel.bones.size() == 4) &&
+                           (skel.bones.back().name == "UpperArm.R") &&
+                           (skel.bones.back().worldPos.x > 0.20f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Twist180(DQS=%.4fm==0.25,LBS=%.4fm,Anti=%d)=%d, Armature(Extr+Sub+Mir=%d,Bones=%zu)=%d",
+            rDQS, rLBS, antiOk ? 1 : 0, (dqsOk && antiOk) ? 1 : 0, mir, skel.bones.size(), armOk ? 1 : 0);
+        detail = buf;
+        return dqsOk && antiOk && armOk;
+    });
 }
 
 // ============================================================================
@@ -2785,6 +2834,65 @@ void RunFeatureSuite() {
             sub2.triangleCount(), subOk ? 1 : 0, parts.size(), sepOk ? 1 : 0);
         detail = buf;
         return stackOk && subOk && sepOk;
+    });
+
+    // F31: SIGGRAPH 2013 Geodesic Voxel Binding (64^3 Close Thighs 0.1m Gap -> <0.01 Bleed) & Weight Brush (Fix-93)
+    RunTest("FEATURE", "F31", "GVB64_CloseThighs_ZeroBleed_WeightBrush", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        using namespace Cogent::Geometry;
+
+        // 1. Construct close-thighs lower-body mesh with exact 0.10m air gap between Left & Right thighs
+        auto mkBox = [](glm::vec3 bMin, glm::vec3 bMax) {
+            EditableMesh b = EditableMesh::MakeUnitCube({0,0,0}, 0.5f);
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), 0.5f * (bMin + bMax)) * glm::scale(glm::mat4(1.0f), bMax - bMin);
+            MeshEditor::ApplyTransform(b, m);
+            return b;
+        };
+        EditableMesh mesh = MeshEditor::MergeMeshes({
+            { mkBox({-0.25f, -0.10f, 0.00f}, {-0.05f, 0.10f, 0.90f}), glm::mat4(1.0f) }, // Left Leg
+            { mkBox({ 0.05f, -0.10f, 0.00f}, { 0.25f, 0.10f, 0.90f}), glm::mat4(1.0f) }, // Right Leg (0.10m air gap!)
+            { mkBox({-0.25f, -0.10f, 0.85f}, { 0.25f, 0.10f, 1.05f}), glm::mat4(1.0f) }  // Pelvis
+        });
+        SubdivisionModifierParams subMid{}; subMid.enabled = true; subMid.levels = 1; subMid.smoothFactor = 0.0f;
+        mesh = MeshEditor::ApplySubdivision(mesh, subMid);
+        const std::vector<BoneSegment3D> bones = {
+            { 0, { 0.00f, 0.0f, 0.95f }, { 0.00f, 0.0f, 1.02f } }, // Pelvis
+            { 1, {-0.15f, 0.0f, 0.80f }, {-0.15f, 0.0f, 0.08f } }, // LeftLeg
+            { 2, { 0.15f, 0.0f, 0.80f }, { 0.15f, 0.0f, 0.08f } }  // RightLeg
+        };
+        GVBConfig cfg{}; cfg.resolution = 64; cfg.alpha = 0.5f; cfg.falloffP = 3.5f;
+        const auto st = GeodesicVoxelBinder::BindMesh(mesh.vertices, mesh.indices, bones, cfg);
+
+        float maxBleed = 0.0f;
+        float maxSumErr = 0.0f;
+        float minRightLegSelf = 1.0f;
+        for (const auto& v : mesh.vertices) {
+            const float sum = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+            maxSumErr = std::max(maxSumErr, std::abs(sum - 1.0f));
+            if (v.pos.x > 0.04f && v.pos.z < 0.70f) {
+                maxBleed = std::max(maxBleed, WeightPainter::GetBoneWeight(v, 1));
+                minRightLegSelf = std::min(minRightLegSelf, WeightPainter::GetBoneWeight(v, 2));
+            }
+        }
+        const bool gvbOk = (st.boundVertices == mesh.vertices.size()) &&
+                           (maxBleed < 0.01f) && (minRightLegSelf > 0.90f) && (maxSumErr < 1e-4f);
+
+        // 2. Interactive Weight Brush (Add + Blur) keeps exact sum == 1.0000
+        const uint32_t hitAdd  = WeightPainter::ApplyBrushStroke(mesh.vertices, mesh.indices, {0.15f, 0.0f, 0.45f}, 0.35f, 0, 0.35f, WeightBrushMode::Add);
+        const uint32_t hitBlur = WeightPainter::ApplyBrushStroke(mesh.vertices, mesh.indices, {0.15f, 0.0f, 0.45f}, 0.35f, 0, 0.50f, WeightBrushMode::Blur);
+        float maxPostBrushErr = 0.0f;
+        for (const auto& v : mesh.vertices) {
+            const float sum = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+            maxPostBrushErr = std::max(maxPostBrushErr, std::abs(sum - 1.0f));
+        }
+        const bool brushOk = (hitAdd > 0) && (hitBlur > 0) && (maxPostBrushErr < 1e-4f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "GVB64(Bleed=%.5f<0.01,Self=%.2f,SumErr=%.1e,%.1fms)=%d, Brush(Add=%u,Blur=%u,Err=%.1e)=%d",
+            maxBleed, minRightLegSelf, maxSumErr, st.elapsedMs, gvbOk ? 1 : 0,
+            hitAdd, hitBlur, maxPostBrushErr, brushOk ? 1 : 0);
+        detail = buf;
+        return gvbOk && brushOk;
     });
 }
 

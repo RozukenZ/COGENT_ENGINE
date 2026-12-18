@@ -3793,6 +3793,83 @@ void CogentEngine::initResources() {
                 parts.size(), sepOk ? 1 : 0);
             LOG_INFO(std::string(f92Buf));
         }
+        // [FIX-93] Geodesic Voxel Binding (0.1m close thighs -> <0.01 bleed), Weight Painting & Dual Quat 180-deg Twist
+        {
+            using namespace Cogent::Animation;
+            using namespace Cogent::Geometry;
+
+            // A. Close-thighs character mesh: Left leg x=[-0.25,-0.05], Right leg x=[+0.05,+0.25] (exact 0.10m air gap!), Pelvis z=[0.85,1.05]
+            auto makeBox = [](glm::vec3 bMin, glm::vec3 bMax) {
+                const glm::vec3 c = 0.5f * (bMin + bMax);
+                const glm::vec3 sc = bMax - bMin;
+                EditableMesh bx = EditableMesh::MakeUnitCube({0,0,0}, 0.5f);
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), sc);
+                MeshEditor::ApplyTransform(bx, m);
+                return bx;
+            };
+            EditableMesh legsMesh = MeshEditor::MergeMeshes({
+                { makeBox({-0.25f, -0.10f, 0.00f}, {-0.05f, 0.10f, 0.90f}), glm::mat4(1.0f) }, // Left Leg
+                { makeBox({ 0.05f, -0.10f, 0.00f}, { 0.25f, 0.10f, 0.90f}), glm::mat4(1.0f) }, // Right Leg (0.10m gap!)
+                { makeBox({-0.25f, -0.10f, 0.85f}, { 0.25f, 0.10f, 1.05f}), glm::mat4(1.0f) }  // Pelvis bridge
+            });
+            SubdivisionModifierParams subMid{}; subMid.enabled = true; subMid.levels = 1; subMid.smoothFactor = 0.0f;
+            legsMesh = MeshEditor::ApplySubdivision(legsMesh, subMid);
+            const std::vector<BoneSegment3D> bones = {
+                { 0, { 0.00f, 0.0f, 0.95f }, { 0.00f, 0.0f, 1.02f } }, // Pelvis
+                { 1, {-0.15f, 0.0f, 0.80f }, {-0.15f, 0.0f, 0.08f } }, // LeftLeg
+                { 2, { 0.15f, 0.0f, 0.80f }, { 0.15f, 0.0f, 0.08f } }  // RightLeg
+            };
+            GVBConfig gcfg{}; gcfg.resolution = 64; gcfg.alpha = 0.5f; gcfg.falloffP = 3.5f;
+            const auto gStats = GeodesicVoxelBinder::BindMesh(legsMesh.vertices, legsMesh.indices, bones, gcfg);
+
+            float maxLeftBleedOnRightLeg = 0.0f;
+            float maxSumErr = 0.0f;
+            for (const auto& v : legsMesh.vertices) {
+                const float wSum = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+                maxSumErr = std::max(maxSumErr, std::abs(wSum - 1.0f));
+                if (v.pos.x > 0.04f && v.pos.z < 0.70f) {
+                    maxLeftBleedOnRightLeg = std::max(maxLeftBleedOnRightLeg, WeightPainter::GetBoneWeight(v, 1));
+                }
+            }
+            const bool gvbOk = (gStats.boundVertices == legsMesh.vertices.size()) &&
+                               (maxLeftBleedOnRightLeg < 0.01f) && (maxSumErr < 1e-4f);
+
+            // B. Dual Quaternion Skinning 180-deg twist volume preservation (100% radius vs LBS collapse to 0!)
+            Vertex cylV{};
+            cylV.pos = glm::vec3(0.25f, 0.0f, 0.5f);
+            cylV.normal = glm::vec3(1.0f, 0.0f, 0.0f);
+            cylV.boneIndices = glm::ivec4(0, 1, -1, -1);
+            cylV.boneWeights = glm::vec4(0.5f, 0.5f, 0.0f, 0.0f);
+            const std::vector<glm::mat4> twistMats = {
+                glm::mat4(1.0f),
+                glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+            };
+            glm::vec3 pLBS{}, nLBS{}, pDQS{}, nDQS{};
+            SkinningEvaluator::EvaluateLBS(cylV, twistMats, pLBS, nLBS);
+            const auto dqs = SkinningEvaluator::ConvertPaletteToDualQuats(twistMats);
+            SkinningEvaluator::EvaluateDQS(cylV, dqs, pDQS, nDQS);
+            const float radLBS = glm::length(glm::vec2(pLBS.x, pLBS.y));
+            const float radDQS = glm::length(glm::vec2(pDQS.x, pDQS.y));
+            const bool dqsOk = (radLBS < 0.01f) && (std::abs(radDQS - 0.25f) < 1e-4f);
+
+            // C. Weight Brush + Armature X-Mirror (.L -> .R)
+            const uint32_t painted = WeightPainter::ApplyBrushStroke(
+                legsMesh.vertices, legsMesh.indices, glm::vec3(0.15f, 0.0f, 0.45f), 0.30f, 0, 0.40f, WeightBrushMode::Add);
+            SkeletonRootComponent tmpSkel{};
+            ArmatureAuthoring::ExtrudeBone(tmpSkel, -1, { 0.0f, 0.0f, 0.9f }, "Hips");
+            ArmatureAuthoring::ExtrudeBone(tmpSkel,  0, {-0.2f, 0.0f, 0.3f }, "Arm.L");
+            const int mirrored = ArmatureAuthoring::MirrorBonesX(tmpSkel);
+            const bool toolsOk = (painted > 0) && (mirrored == 1);
+
+            const bool f93Pass = gvbOk && dqsOk && toolsOk;
+            char f93Buf[384];
+            snprintf(f93Buf, sizeof(f93Buf),
+                "[TEST-UI] FIX-93 GVB-WEIGHT-DQS %s: GVB64(Bleed=%.5f<0.01,SumErr=%.1e<1e-4,%.1fms)=%d | Twist180(DQS=%.3fm==0.25,LBS=%.3fm)=%d | Brush=%u,Mir=%d",
+                f93Pass ? "PASS" : "FAIL",
+                maxLeftBleedOnRightLeg, maxSumErr, gStats.elapsedMs, gvbOk ? 1 : 0,
+                radDQS, radLBS, dqsOk ? 1 : 0, painted, mirrored);
+            LOG_INFO(std::string(f93Buf));
+        }
     }
 }
 
@@ -8186,11 +8263,15 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
 
     auto packNormalAndSkin = [&](const GameObject* o, uint32_t normalTexIdx) -> uint32_t {
         uint32_t slot = 0u;
+        uint32_t dqsBit = 0u;
         if (o) {
             auto it = actorSkinSlotMap.find(o->id);
-            if (it != actorSkinSlotMap.end()) slot = it->second;
+            if (it != actorSkinSlotMap.end()) {
+                slot = it->second;
+                if (o->skeleton.useDualQuatSkinning) dqsBit = 0x80000000u; // [FIX-93] GPU Dual Quaternion Skinning!
+            }
         }
-        return (slot << 16u) | (normalTexIdx & 0xFFFFu);
+        return dqsBit | ((slot & 0x7FFFu) << 16u) | (normalTexIdx & 0xFFFFu);
     };
 
     auto packMaterialFlags = [&](const GameObject* o, const Cogent::Resources::MaterialAsset& mat) -> uint32_t {
@@ -9087,6 +9168,49 @@ void CogentEngine::mainLoop() {
                     obj.name + " (" + std::to_string(obj.skeleton.bones.size()) + " bones)",
                     0
                 );
+            }
+            // [FIX-93] SIGGRAPH 2013 Geodesic Voxel Binding (64^3) on Selected Actor Mesh
+            if (skAct.geodesicBindActorIdx >= 0 && skAct.geodesicBindActorIdx < static_cast<int>(gameObjects.size())) {
+                auto& obj = gameObjects[skAct.geodesicBindActorIdx];
+                if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size()) && obj.meshID != MESH_EMPTY) {
+                    if (!obj.skeleton.enabled || obj.skeleton.bones.empty()) {
+                        Cogent::Animation::SkeletonSystem::AttachRigFromMesh(obj, &meshes);
+                    }
+                    auto verts = meshes[obj.meshID].getVertices();
+                    const auto inds = meshes[obj.meshID].getIndices();
+                    const auto segs = Cogent::Animation::GeodesicVoxelBinder::ExtractBoneSegments(obj.skeleton);
+                    Cogent::Animation::GVBConfig gcfg{};
+                    gcfg.resolution = 48;
+                    const auto gst = Cogent::Animation::GeodesicVoxelBinder::BindMesh(verts, inds, segs, gcfg);
+                    VkDevice dev = graphicsDevice.getDevice();
+                    vkDeviceWaitIdle(dev);
+                    meshes[obj.meshID].cleanup(dev);
+                    meshes[obj.meshID].loadFromMesh(graphicsDevice, verts, inds);
+                    editorUI.NotifyToast("Geodesic Voxel Binding Done",
+                        obj.name + " (" + std::to_string(gst.boundVertices) + " verts in " +
+                        std::to_string(static_cast<int>(gst.elapsedMs)) + " ms)", 0);
+                }
+            }
+            // [FIX-93] Interactive Weight Painting Brush Stroke at Selected Bone
+            if (skAct.weightPaintActorIdx >= 0 && skAct.weightPaintActorIdx < static_cast<int>(gameObjects.size())) {
+                auto& obj = gameObjects[skAct.weightPaintActorIdx];
+                if (obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size()) &&
+                    skAct.weightPaintBoneIdx >= 0 && skAct.weightPaintBoneIdx < static_cast<int>(obj.skeleton.bones.size())) {
+                    auto verts = meshes[obj.meshID].getVertices();
+                    const auto inds = meshes[obj.meshID].getIndices();
+                    const glm::vec3 bCenter = glm::vec3(obj.skeleton.bones[static_cast<size_t>(skAct.weightPaintBoneIdx)].bindWorldMatrix[3]);
+                    const uint32_t painted = Cogent::Animation::WeightPainter::ApplyBrushStroke(
+                        verts, inds, bCenter, skAct.weightBrushRadius, skAct.weightPaintBoneIdx,
+                        skAct.weightBrushStrength, static_cast<Cogent::Animation::WeightBrushMode>(skAct.weightBrushMode));
+                    if (painted > 0) {
+                        VkDevice dev = graphicsDevice.getDevice();
+                        vkDeviceWaitIdle(dev);
+                        meshes[obj.meshID].cleanup(dev);
+                        meshes[obj.meshID].loadFromMesh(graphicsDevice, verts, inds);
+                    }
+                    editorUI.NotifyToast("Weight Brush Applied",
+                        "Bone #" + std::to_string(skAct.weightPaintBoneIdx) + " -> " + std::to_string(painted) + " vertices updated", 0);
+                }
             }
             if (skAct.spawnHumanoidActor || skAct.spawnQuadrupedActor) {
                 glm::vec3 spPos = mainCamera.position + mainCamera.front * 5.0f;

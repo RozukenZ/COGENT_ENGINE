@@ -1108,6 +1108,7 @@ struct SkeletonRootComponent {
     bool              hasActivePoseOverride = false; // [FIX-41] True when animation/physics overrides bind pose
     bool              enableBonePhysics     = true;  // [FIX-44] Enables 120Hz VRM SpringBone/XPBD solver
     bool              previewPhysicsInEdit  = false; // [FIX-44] Run hair/cloth/skirt physics live in Edit Mode
+    bool              useDualQuatSkinning   = false; // [FIX-93] GPU Dual Quaternion Skinning (volume-preserving twist!)
     glm::vec3         prevRootWorldPos      = glm::vec3(0.0f); // [FIX-44] Root translational inertia reference
     bool              hasPrevRootPos        = false; // [FIX-44]
     float             physAccumSec          = 0.0f;  // [FIX-44] Fixed-step 120Hz accumulator

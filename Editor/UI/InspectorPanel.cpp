@@ -1140,6 +1140,8 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         int anv = static_cast<int>(curObj.skeleton.animState);
                         Cogent::UI::PropertyRow("Anim State");
                         if (ImGui::Combo("##SkAn", &anv, anims, 4)) { curObj.skeleton.animState = static_cast<SkeletonAnimState>(anv); sceneDirty = true; }
+                        Cogent::UI::PropertyRow("Dual Quat Skinning");
+                        if (Cogent::UI::ToggleSwitch("##SkDQS", &curObj.skeleton.useDualQuatSkinning)) sceneDirty = true;
                     }
                     if (curObj.footContact.enabled) {
                         Cogent::UI::PropertyRow("FootContact");

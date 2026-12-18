@@ -4,6 +4,7 @@
 
 #include "SkeletonImportDock.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Animation/GeodesicVoxelBinder.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
 
 #include <glm/glm.hpp>
@@ -1167,7 +1168,54 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                 if (UI::PrimaryButton("Auto-Fit Rig to Mesh (T/A-Pose)", ImVec2(-FLT_MIN, 24.0f))) {
                     actions.autoFitMeshActorIdx = fitTargetIdx;
                 }
+                if (UI::OutlineButton("Auto-Weight (Geodesic Voxel 64^3)", ImVec2(-FLT_MIN, 24.0f), true)) {
+                    actions.geodesicBindActorIdx = fitTargetIdx;
+                }
                 ImGui::EndDisabled();
+
+                // [FIX-93] Dual Quaternion Skinning, Interactive Weight Brush & Armature Extrude/Subdivide/Mirror
+                if (activeRootIdx >= 0 && !gameObjects[activeRootIdx].skeleton.bones.empty()) {
+                    auto& skel = gameObjects[activeRootIdx].skeleton;
+                    static int sBrushMode = 0;
+                    static float sBrushRad = 0.25f;
+                    static float sBrushStr = 0.50f;
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    if (UI::BeginPropertyTable("##SkelGvbTbl")) {
+                        UI::PropertyRow("Dual Quat (DQS)");
+                        UI::ToggleSwitch("##SkelDqsT", &skel.useDualQuatSkinning);
+                        const char* bModes[4] = { "Add", "Subtract", "Blur", "Replace" };
+                        UI::PropertyRow("Weight Brush");
+                        ImGui::Combo("##WBrushM", &sBrushMode, bModes, 4);
+                        UI::PropertyRow("Brush Radius");
+                        UI::GoldSliderFloat("##WBrushR", &sBrushRad, 0.05f, 1.50f, "%.2f m");
+                        UI::PropertyRow("Brush Strength");
+                        UI::GoldSliderFloat("##WBrushS", &sBrushStr, 0.05f, 1.00f, "%.2f");
+                        UI::EndPropertyTable();
+                    }
+                    if (UI::SecondaryButton("Paint Selected Bone Weights##WBP", ImVec2(-FLT_MIN, 22.0f))) {
+                        actions.weightPaintActorIdx = activeRootIdx;
+                        actions.weightPaintBoneIdx  = std::max(0, m_selectedBoneIdx);
+                        actions.weightBrushRadius   = sBrushRad;
+                        actions.weightBrushStrength = sBrushStr;
+                        actions.weightBrushMode     = sBrushMode;
+                    }
+                    const float thirdW = std::max(50.0f, (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f);
+                    if (UI::SecondaryButton("Extrude##ArmEx", ImVec2(thirdW, 22.0f))) {
+                        int nb = Cogent::Animation::ArmatureAuthoring::ExtrudeBone(skel, m_selectedBoneIdx, glm::vec3(0.0f, 0.0f, 0.20f), "");
+                        m_selectedBoneIdx = nb;
+                        if (onToast) onToast("Armature Extrude", "Created child bone #" + std::to_string(nb), 0);
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::SecondaryButton("Subdiv##ArmSub", ImVec2(thirdW, 22.0f))) {
+                        int mb = Cogent::Animation::ArmatureAuthoring::SubdivideBone(skel, m_selectedBoneIdx);
+                        if (mb >= 0 && onToast) onToast("Armature Subdivide", "Inserted mid-bone #" + std::to_string(mb), 0);
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::SecondaryButton("X-Mirror##ArmMir", ImVec2(thirdW, 22.0f))) {
+                        int mc = Cogent::Animation::ArmatureAuthoring::MirrorBonesX(skel);
+                        if (onToast) onToast("Armature X-Mirror", "Mirrored " + std::to_string(mc) + " (.L -> .R) bones", 0);
+                    }
+                }
             }
             UI::StudioGroupEnd();
 
