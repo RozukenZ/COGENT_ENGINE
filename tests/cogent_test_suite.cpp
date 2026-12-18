@@ -58,6 +58,7 @@
 #include "../Physics/VehicleController.hpp"
 #include "../Gameplay/CharacterController3D.hpp"
 #include "../Gameplay/GameplayAbilitySystem.hpp"
+#include "../Gameplay/RPGSystems.hpp"
 #include "../Renderer/Lighting2D.hpp"
 #include "../RayTracing/BVHBuilder.hpp"
 #include "../RayTracing/PathTracerPass.hpp"
@@ -1336,6 +1337,55 @@ void RunUnitSuite() {
         detail = buf;
         return tagOk && dmgOk && ballOk && pnOk;
     });
+
+    // U37: Inventory Stacking (25+15 -> 30+10), Weight Cap, Crafting & O(log N) CDF Loot Probabilities (Fix-90)
+    RunTest("UNIT", "U37", "RPG_Inventory_Stacking_Crafting_LootCDF", [](std::string& detail) {
+        using namespace Cogent::Gameplay;
+
+        // 1. Stacking 25 + 15 potions (maxStack=30) -> exact 2 slots: [30, 10]
+        InventorySystem inv;
+        inv.registerDefaultItems();
+        inv.addItem("potion_hp", 25);
+        inv.addItem("potion_hp", 15);
+        const auto& sl = inv.getSlots();
+        const bool stackOk = (sl.size() == 2) && (sl[0].quantity == 30) && (sl[1].quantity == 10) &&
+                             (std::abs(inv.getCurrentWeight() - 10.0f) < 1e-3f);
+
+        // 2. Equip sword & armor -> attack +18, armor +35; Craft potion from 2 herbs
+        inv.addItem("iron_sword", 1);
+        inv.addItem("steel_armor", 1);
+        inv.addItem("herb", 2);
+        const bool eqOk = inv.equipItem("iron_sword") && inv.equipItem("steel_armor") &&
+                          (std::abs(inv.getTotalEquipAttackBonus() - 18.0f) < 1e-3f) &&
+                          (std::abs(inv.getTotalEquipArmorBonus()  - 35.0f) < 1e-3f);
+        const bool craftOk = inv.canCraft("craft_potion_hp") && inv.craft("craft_potion_hp") &&
+                             (inv.getItemCount("herb") == 0) && (inv.getItemCount("potion_hp") == 41);
+
+        // 3. Weighted Loot Table exact CDF probabilities + binary search boundary mapping
+        auto loot = WeightedLootTable::CreateDemoChestTable(); // 60 / 25 / 10 / 5
+        const bool probOk = (std::abs(loot.getProbability(0) - 0.60f) < 1e-4f) &&
+                            (std::abs(loot.getProbability(1) - 0.25f) < 1e-4f) &&
+                            (std::abs(loot.getProbability(2) - 0.10f) < 1e-4f) &&
+                            (std::abs(loot.getProbability(3) - 0.05f) < 1e-4f) &&
+                            (loot.rollUniform(0.10f).itemId == "potion_hp") &&
+                            (loot.rollUniform(0.70f).itemId == "iron_sword") &&
+                            (loot.rollUniform(0.90f).itemId == "crystal") &&
+                            (loot.rollUniform(0.98f).itemId == "steel_armor");
+
+        // 4. Quest DAG cycle detector catches cyclic prerequisite graph
+        QuestTracker cyc;
+        cyc.registerQuest({ "A", "A", "", { "B" }, {}, "", 0, 0, false, QuestState::Locked });
+        cyc.registerQuest({ "B", "B", "", { "A" }, {}, "", 0, 0, false, QuestState::Locked });
+        const bool cycOk = !cyc.validateAcyclicDAG();
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Stack(25+15=%d+%d)=%d, Eq(Atk=%.0f,Arm=%.0f)=%d, Craft=%d, LootCDF=%d, CycleDet=%d",
+            sl.size() > 0 ? sl[0].quantity : 0, sl.size() > 1 ? sl[1].quantity : 0, stackOk ? 1 : 0,
+            inv.getTotalEquipAttackBonus(), inv.getTotalEquipArmorBonus(), eqOk ? 1 : 0,
+            craftOk ? 1 : 0, probOk ? 1 : 0, cycOk ? 1 : 0);
+        detail = buf;
+        return stackOk && eqOk && craftOk && probOk && cycOk;
+    });
 }
 
 // ============================================================================
@@ -2477,6 +2527,74 @@ void RunFeatureSuite() {
             !hits.empty() ? 1 : 0, victimHp, homingOk ? 1 : 0);
         detail = buf;
         return gasOk && combatOk && homingOk;
+    });
+
+    // F28: 10,000 Weighted Loot Rolls (+/-2%), Inventory JSON Round-Trip & 3-Choice Dialogue -> Quest DAG Pipeline (Fix-90)
+    RunTest("FEATURE", "F28", "RPG_Loot10k_Dialogue3Choice_QuestDAG_JSON", [](std::string& detail) {
+        using namespace Cogent::Gameplay;
+
+        // 1. 10,000 Weighted Loot Table rolls match exact P(i) = w_i / sum(w_k) within +/- 2%
+        auto loot = WeightedLootTable::CreateDemoChestTable();
+        std::array<int, 4> counts{ 0, 0, 0, 0 };
+        uint64_t rng = 0xCAFEBABE12345678ULL;
+        constexpr int kRolls = 10000;
+        for (int i = 0; i < kRolls; ++i) {
+            const auto r = loot.roll(rng);
+            if (r.valid && r.entryIdx < 4) counts[r.entryIdx]++;
+        }
+        float maxErr = 0.0f;
+        for (size_t i = 0; i < 4; ++i) {
+            const float obs = static_cast<float>(counts[i]) / static_cast<float>(kRolls);
+            maxErr = std::max(maxErr, std::abs(obs - loot.getProbability(i)));
+        }
+        const bool lootOk = (maxErr <= 0.02f);
+
+        // 2. Branching 3-Choice Dialogue with item-gated choice -> opens Quest -> completes Objective -> unlocks DAG child Quest!
+        RPGManager mgr;
+        auto& inv = mgr.getOrCreateInventory(101u);
+        std::vector<std::string> playerTags;
+        DialogueContext dctx{};
+        dctx.inventory = &inv;
+        dctx.quests    = &mgr.quests();
+        dctx.hasTagFn  = [&](const std::string& t) {
+            return std::find(playerTags.begin(), playerTags.end(), t) != playerTags.end();
+        };
+        dctx.addTagFn  = [&](const std::string& t) { playerTags.push_back(t); };
+
+        const bool dagValid = mgr.quests().validateAcyclicDAG();
+        mgr.dialogue().start("npc_greet");
+        // Without relic_key, only choices 0 & 2 are available (choice 1 gated by item!)
+        const auto availNoRelic = mgr.dialogue().getAvailableChoiceIndices(dctx);
+        const bool gateOk = (availNoRelic.size() == 2) && !mgr.dialogue().isChoiceAvailable(1, dctx);
+
+        // Choose option 0 -> grants 2 herbs, tag Faction.Helper, starts q_supply_run!
+        const bool chose0 = mgr.dialogue().selectChoice(0, dctx);
+        const bool q1Act  = (mgr.quests().getQuestState("q_supply_run") == QuestState::Active) &&
+                            (inv.getItemCount("herb") == 2) &&
+                            (mgr.quests().getQuestState("q_fortify_gate") == QuestState::Locked);
+        // Complete objective 3/3 -> completes q_supply_run & auto-activates DAG follow-up q_fortify_gate!
+        mgr.quests().advanceObjective("q_supply_run", "collect_crystals", 3);
+        const bool q1Done = (mgr.quests().getQuestState("q_supply_run") == QuestState::Completed);
+        const bool q2Act  = (mgr.quests().getQuestState("q_fortify_gate") == QuestState::Active);
+        const bool hudOk  = (mgr.quests().buildHudObjectiveSummary().find("Fortify the North Gate") != std::string::npos);
+
+        // 3. Inventory JSON round-trip preserves exact multi-slot stacks
+        inv.addItem("potion_hp", 25);
+        inv.addItem("potion_hp", 15);
+        const std::string json = inv.exportToJson();
+        InventorySystem restored;
+        restored.registerDefaultItems();
+        const bool jsonOk = restored.importFromJson(json) &&
+                            (restored.getItemCount("potion_hp") == 40) &&
+                            (restored.getItemCount("herb") == 2);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Loot10k(MaxErr=%.2f%%<=2%%)=%d, DlgGate=%d, QuestDAG(Valid=%d,Q1Done=%d,Q2Act=%d,HUD=%d)=%d, JSON=%d",
+            maxErr * 100.0f, lootOk ? 1 : 0, gateOk ? 1 : 0,
+            dagValid ? 1 : 0, q1Done ? 1 : 0, q2Act ? 1 : 0, hudOk ? 1 : 0,
+            (dagValid && chose0 && q1Act && q1Done && q2Act && hudOk) ? 1 : 0, jsonOk ? 1 : 0);
+        detail = buf;
+        return lootOk && gateOk && dagValid && chose0 && q1Act && q1Done && q2Act && hudOk && jsonOk;
     });
 }
 

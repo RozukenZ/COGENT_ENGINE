@@ -917,6 +917,193 @@ int l_combat_spawnProjectile(lua_State* L) {
     return 1;
 }
 
+// ======================= [FIX-90] Inventory.*, Quest.*, Dialogue.* LIBRARIES =======================
+int l_inv_addItem(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* itemId = luaL_checkstring(L, 2);
+    const int qty = static_cast<int>(luaL_optinteger(L, 3, 1));
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    int added = 0;
+    if (ctx && ctx->rpgManager && uuid != 0) {
+        added = ctx->rpgManager->getOrCreateInventory(uuid).addItem(itemId, qty);
+    }
+    lua_pushinteger(L, added);
+    return 1;
+}
+
+int l_inv_removeItem(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* itemId = luaL_checkstring(L, 2);
+    const int qty = static_cast<int>(luaL_optinteger(L, 3, 1));
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    int removed = 0;
+    if (ctx && ctx->rpgManager && uuid != 0) {
+        removed = ctx->rpgManager->getOrCreateInventory(uuid).removeItem(itemId, qty);
+    }
+    lua_pushinteger(L, removed);
+    return 1;
+}
+
+int l_inv_getCount(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* itemId = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    int cnt = 0;
+    if (ctx && ctx->rpgManager && uuid != 0) {
+        cnt = ctx->rpgManager->getOrCreateInventory(uuid).getItemCount(itemId);
+    }
+    lua_pushinteger(L, cnt);
+    return 1;
+}
+
+int l_inv_getSlotCount(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    int slots = 0;
+    if (ctx && ctx->rpgManager && uuid != 0) {
+        slots = static_cast<int>(ctx->rpgManager->getOrCreateInventory(uuid).getUsedSlotCount());
+    }
+    lua_pushinteger(L, slots);
+    return 1;
+}
+
+int l_inv_equip(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* itemId = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    bool ok = false;
+    if (ctx && ctx->rpgManager && uuid != 0) {
+        ok = ctx->rpgManager->getOrCreateInventory(uuid).equipItem(itemId);
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_inv_craft(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* recipeId = luaL_checkstring(L, 2);
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    bool ok = false;
+    if (ctx && ctx->rpgManager && uuid != 0) {
+        ok = ctx->rpgManager->getOrCreateInventory(uuid).craft(recipeId);
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_inv_rollLoot(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int idx = static_cast<int>(luaL_checkinteger(L, 1));
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, idx);
+    if (ctx && ctx->rpgManager) {
+        const auto roll = ctx->rpgManager->lootTable().roll(ctx->rpgManager->rngState());
+        if (roll.valid) {
+            if (uuid != 0) ctx->rpgManager->getOrCreateInventory(uuid).addItem(roll.itemId, roll.quantity);
+            lua_pushstring(L, roll.itemId.c_str());
+            lua_pushinteger(L, roll.quantity);
+            return 2;
+        }
+    }
+    lua_pushstring(L, "");
+    lua_pushinteger(L, 0);
+    return 2;
+}
+
+int l_quest_start(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* qid = luaL_checkstring(L, 1);
+    const bool ok = (ctx && ctx->rpgManager) ? ctx->rpgManager->quests().startQuest(qid) : false;
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_quest_advance(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* qid = luaL_checkstring(L, 1);
+    const char* oid = luaL_checkstring(L, 2);
+    const int delta = static_cast<int>(luaL_optinteger(L, 3, 1));
+    const bool ok = (ctx && ctx->rpgManager) ? ctx->rpgManager->quests().advanceObjective(qid, oid, delta) : false;
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_quest_getState(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* qid = luaL_checkstring(L, 1);
+    const auto st = (ctx && ctx->rpgManager) ? ctx->rpgManager->quests().getQuestState(qid) : Cogent::Gameplay::QuestState::Locked;
+    lua_pushstring(L, Cogent::Gameplay::QuestTracker::StateName(st));
+    return 1;
+}
+
+int l_quest_getHudSummary(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const std::string sum = (ctx && ctx->rpgManager) ? ctx->rpgManager->quests().buildHudObjectiveSummary() : std::string("No active quests");
+    lua_pushstring(L, sum.c_str());
+    return 1;
+}
+
+int l_dlg_start(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* nodeId = luaL_optstring(L, 1, "npc_greet");
+    const bool ok = (ctx && ctx->rpgManager) ? ctx->rpgManager->dialogue().start(nodeId) : false;
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_dlg_isActive(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const bool act = (ctx && ctx->rpgManager) ? ctx->rpgManager->dialogue().isActive() : false;
+    lua_pushboolean(L, act ? 1 : 0);
+    return 1;
+}
+
+int l_dlg_getText(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (ctx && ctx->rpgManager) {
+        if (const auto* n = ctx->rpgManager->dialogue().getCurrentNode()) {
+            lua_pushstring(L, n->speaker.c_str());
+            lua_pushstring(L, n->text.c_str());
+            lua_pushinteger(L, static_cast<int>(n->choices.size()));
+            return 3;
+        }
+    }
+    lua_pushstring(L, "");
+    lua_pushstring(L, "");
+    lua_pushinteger(L, 0);
+    return 3;
+}
+
+int l_dlg_selectChoice(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int actorIdx = static_cast<int>(luaL_checkinteger(L, 1));
+    const int choice1Based = static_cast<int>(luaL_checkinteger(L, 2));
+    if (!ctx || !ctx->rpgManager || choice1Based < 1) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const uint64_t uuid = ResolveActorUuidFromLua(ctx, actorIdx);
+    Cogent::Gameplay::DialogueContext dctx{};
+    dctx.quests = &ctx->rpgManager->quests();
+    if (uuid != 0) dctx.inventory = &ctx->rpgManager->getOrCreateInventory(uuid);
+    if (ctx->gasManager && uuid != 0) {
+        dctx.hasTagFn = [ctx, uuid](const std::string& tag) {
+            return ctx->gasManager->getOrCreateASC(uuid).tags().hasTag(tag);
+        };
+        dctx.addTagFn = [ctx, uuid](const std::string& tag) {
+            ctx->gasManager->getOrCreateASC(uuid).tags().addTag(tag);
+        };
+    }
+    const bool ok = ctx->rpgManager->dialogue().selectChoice(static_cast<size_t>(choice1Based - 1), dctx);
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
 std::string ReadFileText(const std::string& path) {
     std::ifstream in(path);
     if (!in.is_open()) return {};
@@ -1150,6 +1337,40 @@ void LuauRuntime::init() {
         { nullptr,           nullptr }
     };
     luaL_register(L, "Combat", combatLib);
+    lua_pop(L, 1);
+
+    // [FIX-90] Inventory.*, Quest.*, Dialogue.* Global Libraries
+    static const luaL_Reg invLib[] = {
+        { "addItem",      l_inv_addItem },
+        { "removeItem",   l_inv_removeItem },
+        { "getCount",     l_inv_getCount },
+        { "getSlotCount", l_inv_getSlotCount },
+        { "equip",        l_inv_equip },
+        { "craft",        l_inv_craft },
+        { "rollLoot",     l_inv_rollLoot },
+        { nullptr,        nullptr }
+    };
+    luaL_register(L, "Inventory", invLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg questLib[] = {
+        { "start",         l_quest_start },
+        { "advance",       l_quest_advance },
+        { "getState",      l_quest_getState },
+        { "getHudSummary", l_quest_getHudSummary },
+        { nullptr,         nullptr }
+    };
+    luaL_register(L, "Quest", questLib);
+    lua_pop(L, 1);
+
+    static const luaL_Reg dlgLib[] = {
+        { "start",        l_dlg_start },
+        { "isActive",     l_dlg_isActive },
+        { "getText",      l_dlg_getText },
+        { "selectChoice", l_dlg_selectChoice },
+        { nullptr,        nullptr }
+    };
+    luaL_register(L, "Dialogue", dlgLib);
     lua_pop(L, 1);
 
     // Shared Actor Metatable (self:getPosition(), self:rotate(), self:addImpulse(), ...)

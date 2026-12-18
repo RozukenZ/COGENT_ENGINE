@@ -254,6 +254,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/RPGSystems.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/RPGSystems.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
@@ -426,6 +428,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/RPGSystems.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
@@ -583,6 +586,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/VehicleController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/CharacterController3D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/GameplayAbilitySystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/RPGSystems.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WindSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/WaterSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/PrefabSystem.cpp

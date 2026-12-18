@@ -2743,6 +2743,42 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             Cogent::UI::ComponentCardEnd();
         }
+
+        // --- 34. [FIX-90] RPG INVENTORY, WEIGHTED LOOT, QUEST DAG & DIALOGUE CARD ---
+        if (curObj.rpg.enabled) {
+            if (Cogent::UI::ComponentCardBegin("CompRPG", Icons::Layers, "RPG Inventory / Quest / Dialogue (Fix-90)", &curObj.rpg.enabled, nullptr, true)) {
+                auto& r = curObj.rpg;
+                if (Cogent::UI::BeginPropertyTable("##RPGTbl")) {
+                    Cogent::UI::PropertyRow("Max Slots");
+                    if (ImGui::DragInt("##RPGSlots", &r.maxSlots, 1, 4, 128)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Max Weight");
+                    if (Cogent::UI::GoldSliderFloat("##RPGWgt", &r.maxWeight, 10.0f, 500.0f, "%.0f kg")) sceneDirty = true;
+                    Cogent::UI::EndPropertyTable();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                if (Cogent::UI::OutlineButton("+25 Potions (MaxStack=30 Test)", ImVec2(-FLT_MIN, 23.0f), false)) {
+                    r.pendingAction = 1;
+                }
+                if (Cogent::UI::SecondaryButton("Roll Weighted Loot Table (CDF)##RPG", ImVec2(-FLT_MIN, 22.0f))) {
+                    r.pendingAction = 2;
+                }
+                if (Cogent::UI::SecondaryButton("NPC Dialogue -> Accept Quest##RPG", ImVec2(-FLT_MIN, 22.0f))) {
+                    r.pendingAction = 3;
+                }
+                if (Cogent::UI::SecondaryButton("Advance Quest Objective (+1)##RPG", ImVec2(-FLT_MIN, 22.0f))) {
+                    r.pendingAction = 4;
+                }
+                ImGui::TextColored(C::GoldHover, "Slots: %d/%d | Potions: %d | Weight: %.1f/%.0f kg",
+                    r.liveUsedSlots, r.maxSlots, r.livePotionCount, r.liveWeight, r.maxWeight);
+                if (!r.liveQuestHud.empty()) {
+                    ImGui::TextWrapped("HUD: %s", r.liveQuestHud.c_str());
+                }
+                if (!r.lastRpgEvent.empty()) {
+                    ImGui::TextColored(C::TextMuted, "%s", r.lastRpgEvent.c_str());
+                }
+            }
+            Cogent::UI::ComponentCardEnd();
+        }
     } else {
         // No actor selected -> Show Clean Environment & Atmosphere Card!
         if (Cogent::UI::ComponentCardBegin("CompAtmo", Icons::Globe, "Environment & Atmosphere", nullptr, nullptr, true)) {
@@ -3072,6 +3108,9 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("Gameplay Ability Set (GAS / Combat)")) {
                     curObj.gas.enabled = true;
                     curObj.gas.enableHurtboxes = true;
+                }
+                if (compItem("RPG Inventory / Quest / Dialogue (Fix-90)")) {
+                    curObj.rpg.enabled = true;
                 }
 
                 drawCat(Icons::Graph, "AI & Pure ML");

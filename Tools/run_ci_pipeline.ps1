@@ -127,7 +127,7 @@ $unitOut = & ctest -C $testConfig -R "^Cogent_Unit_Tests$" --output-on-failure 2
 $unitOk = ($LASTEXITCODE -eq 0)
 Pop-Location
 $sw.Stop()
-Record-Stage "Stage 3: Tier 1 Unit Tests (CTest)" $unitOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 36 Unit Suites"
+Record-Stage "Stage 3: Tier 1 Unit Tests (CTest)" $unitOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 37 Unit Suites"
 if (-not $unitOk) { $unitOut | ForEach-Object { Write-Host $_ -ForegroundColor Yellow } }
 
 # ----------------------------------------------------------------------------
@@ -145,7 +145,7 @@ if (Test-Path $suiteExe) {
     if ($LASTEXITCODE -ne 0) { $featOk = $false }
 }
 $sw.Stop()
-Record-Stage "Stage 4: Tier 2 Feature Tests (CTest)" $featOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 27 Feature Suites + Scorecard"
+Record-Stage "Stage 4: Tier 2 Feature Tests (CTest)" $featOk $sw.Elapsed.TotalSeconds "Config=$testConfig, 28 Feature Suites + Scorecard"
 if (-not $featOk) { $featOut | ForEach-Object { Write-Host $_ -ForegroundColor Yellow } }
 
 # ----------------------------------------------------------------------------

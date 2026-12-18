@@ -447,6 +447,10 @@ public:
                     << g.stamina << " " << g.maxStamina << " " << g.armor << " " << g.attackPower << " "
                     << (g.enableHurtboxes ? 1 : 0) << "\n";
             }
+            if (obj.rpg.enabled) {
+                const auto& r = obj.rpg;
+                out << "RPG_COMP " << r.maxSlots << " " << r.maxWeight << "\n";
+            }
         }
     }
 
@@ -921,6 +925,10 @@ public:
                    >> g.armor >> g.attackPower >> hbOn;
                 g.enabled         = true;
                 g.enableHurtboxes = (hbOn != 0);
+            } else if (tag == "RPG_COMP" && hasCurrent) {
+                auto& r = current.rpg;
+                ss >> r.maxSlots >> r.maxWeight;
+                r.enabled = true;
             }
         }
         if (hasCurrent) loaded.push_back(current);

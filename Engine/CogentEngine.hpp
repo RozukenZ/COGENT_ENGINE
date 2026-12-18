@@ -75,6 +75,7 @@
 #include "../Physics/VehicleController.hpp"
 #include "../Gameplay/CharacterController3D.hpp"
 #include "../Gameplay/GameplayAbilitySystem.hpp"
+#include "../Gameplay/RPGSystems.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
 #include "../Geometry/TerrainGenerator.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
@@ -487,6 +488,10 @@ private:
     // [FIX-89] Gameplay Ability System (GAS), Combat Hurtboxes & Ballistic/Homing Projectiles
     Cogent::Gameplay::GameplayCombatManager gasCombatManager;
     void stepGASAndCombat(float dt, bool isPlaying);
+
+    // [FIX-90] RPG Systems (Inventory, Equipment, Weighted Loot, Quest DAG & Branching Dialogue)
+    Cogent::Gameplay::RPGManager rpgManager;
+    void stepRPGSystems();
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

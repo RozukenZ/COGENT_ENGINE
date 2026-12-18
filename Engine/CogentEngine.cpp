@@ -3573,6 +3573,84 @@ void CogentEngine::initResources() {
                 homingOk ? 1 : 0, luauOk ? 1 : 0);
             LOG_INFO(std::string(f89Buf));
         }
+        // [FIX-90] Inventory Stacking, Weighted Loot Table (10k CDF), Quest DAG & Branching Dialogue
+        {
+            using namespace Cogent::Gameplay;
+
+            // A. Inventory stacking: 25 + 15 potions (maxStack=30) -> 2 slots: [30, 10] + JSON round-trip
+            InventorySystem inv;
+            inv.registerDefaultItems();
+            const int a1 = inv.addItem("potion_hp", 25);
+            const int a2 = inv.addItem("potion_hp", 15);
+            const auto& slots = inv.getSlots();
+            const bool stackOk = (a1 == 25) && (a2 == 15) && (slots.size() == 2) &&
+                                 (slots[0].quantity == 30) && (slots[1].quantity == 10);
+
+            const std::string invJson = inv.exportToJson();
+            InventorySystem invReload;
+            invReload.registerDefaultItems();
+            const bool jsonOk = invReload.importFromJson(invJson) &&
+                                (invReload.getItemCount("potion_hp") == 40) &&
+                                (invReload.getUsedSlotCount() == 2);
+
+            // B. 10,000 Weighted Loot Table rolls match theoretical probabilities within +/- 2%
+            auto loot = WeightedLootTable::CreateDemoChestTable(); // 60% / 25% / 10% / 5%
+            std::array<int, 4> counts{ 0, 0, 0, 0 };
+            uint64_t rng = 0x123456789ABCDEF0ULL;
+            constexpr int kRolls = 10000;
+            for (int r = 0; r < kRolls; ++r) {
+                const auto res = loot.roll(rng);
+                if (res.valid && res.entryIdx < 4) counts[res.entryIdx]++;
+            }
+            float maxProbErr = 0.0f;
+            for (size_t i = 0; i < 4; ++i) {
+                const float obs = static_cast<float>(counts[i]) / static_cast<float>(kRolls);
+                const float exp = loot.getProbability(i);
+                maxProbErr = std::max(maxProbErr, std::abs(obs - exp));
+            }
+            const bool lootOk = (maxProbErr <= 0.02f);
+
+            // C. 3-Choice Dialogue -> opens Quest -> completes Objective -> unlocks DAG follow-up Quest!
+            RPGManager tmpRpg;
+            auto& heroInv = tmpRpg.getOrCreateInventory(777u);
+            DialogueContext dctx{};
+            dctx.inventory = &heroInv;
+            dctx.quests    = &tmpRpg.quests();
+            const bool dagOk    = tmpRpg.quests().validateAcyclicDAG();
+            const bool dlgStart = tmpRpg.dialogue().start("npc_greet");
+            const bool has3Opt  = (tmpRpg.dialogue().getCurrentNode() != nullptr) &&
+                                  (tmpRpg.dialogue().getCurrentNode()->choices.size() == 3);
+            const bool chose0   = tmpRpg.dialogue().selectChoice(0, dctx);
+            const bool q1Act    = (tmpRpg.quests().getQuestState("q_supply_run") == QuestState::Active);
+            const bool advOk    = tmpRpg.quests().advanceObjective("q_supply_run", "collect_crystals", 3);
+            const bool q1Done   = (tmpRpg.quests().getQuestState("q_supply_run") == QuestState::Completed);
+            const bool q2Unlock = (tmpRpg.quests().getQuestState("q_fortify_gate") == QuestState::Active);
+            const bool questDlgOk = dagOk && dlgStart && has3Opt && chose0 && q1Act && advOk && q1Done && q2Unlock;
+
+            // D. Luau Inventory.* / Quest.* / Dialogue.* bytecode compilation check
+            std::string luaErr;
+            const bool luauOk = luauRuntime.validateSource(
+                "function onBeginPlay(self)\n"
+                "  Inventory.addItem(self:getIndex(), 'potion_hp', 25)\n"
+                "  Dialogue.start('npc_greet')\n"
+                "  Dialogue.selectChoice(self:getIndex(), 1)\n"
+                "  local hud = Quest.getHudSummary()\n"
+                "end\n",
+                "Fix90_RPG_Test.luau", luaErr);
+
+            const bool f90Pass = stackOk && jsonOk && lootOk && questDlgOk && luauOk;
+            char f90Buf[384];
+            snprintf(f90Buf, sizeof(f90Buf),
+                "[TEST-UI] FIX-90 INVENTORY-QUEST-DLG %s: Stack(25+15=%d+%d,JSON=%d)=%d | Loot10k(MaxErr=%.2f%%<=2%%)=%d | Dlg3->QuestDAG(Done=%d,Next=%d)=%d | Luau=%d",
+                f90Pass ? "PASS" : "FAIL",
+                slots.size() > 0 ? slots[0].quantity : 0,
+                slots.size() > 1 ? slots[1].quantity : 0,
+                jsonOk ? 1 : 0, (stackOk && jsonOk) ? 1 : 0,
+                maxProbErr * 100.0f, lootOk ? 1 : 0,
+                q1Done ? 1 : 0, q2Unlock ? 1 : 0, questDlgOk ? 1 : 0,
+                luauOk ? 1 : 0);
+            LOG_INFO(std::string(f90Buf));
+        }
     }
 }
 
@@ -3894,6 +3972,50 @@ void CogentEngine::stepGASAndCombat(float dt, bool isPlaying) {
             obj.gas.stamina        = asc->attributes().getCurrent(Cogent::Gameplay::AttributeId::Stamina);
             obj.gas.liveFireballCd = asc->getCooldownRemaining("Fireball");
         }
+    }
+}
+
+void CogentEngine::stepRPGSystems() {
+    bool anyRpg = false;
+    for (const auto& obj : gameObjects) {
+        if (obj.visible && obj.rpg.enabled) { anyRpg = true; break; }
+    }
+    if (!anyRpg) return;
+
+    for (auto& obj : gameObjects) {
+        if (!obj.visible || !obj.rpg.enabled) continue;
+        auto& rc  = obj.rpg;
+        auto& inv = rpgManager.getOrCreateInventory(obj.uuid);
+        inv.setMaxSlots(static_cast<size_t>(std::max(1, rc.maxSlots)));
+        inv.setMaxWeight(std::max(1.0f, rc.maxWeight));
+
+        if (rc.pendingAction == 1) {
+            const int added = inv.addItem("potion_hp", 25);
+            rc.lastRpgEvent = "Added " + std::to_string(added) + " potion_hp (" +
+                              std::to_string(inv.getUsedSlotCount()) + " slots used)";
+        } else if (rc.pendingAction == 2) {
+            const auto roll = rpgManager.lootTable().roll(rpgManager.rngState());
+            if (roll.valid) {
+                inv.addItem(roll.itemId, roll.quantity);
+                rc.lastRpgEvent = "Loot Roll: +" + std::to_string(roll.quantity) + " " + roll.itemId;
+            }
+        } else if (rc.pendingAction == 3) {
+            Cogent::Gameplay::DialogueContext dctx{};
+            dctx.inventory = &inv;
+            dctx.quests    = &rpgManager.quests();
+            rpgManager.dialogue().start("npc_greet");
+            const bool ok = rpgManager.dialogue().selectChoice(0, dctx);
+            rc.lastRpgEvent = ok ? "Dialogue Choice 1 -> Quest 'Outpost Supply Run' Active!" : "Dialogue choice failed.";
+        } else if (rc.pendingAction == 4) {
+            const bool ok = rpgManager.quests().advanceObjective("q_supply_run", "collect_crystals", 1);
+            rc.lastRpgEvent = ok ? "Advanced 'Collect Crystals' (+1)!" : "Start quest via Dialogue first.";
+        }
+        rc.pendingAction = 0;
+
+        rc.liveUsedSlots   = static_cast<int>(inv.getUsedSlotCount());
+        rc.livePotionCount = inv.getItemCount("potion_hp");
+        rc.liveWeight      = inv.getCurrentWeight();
+        rc.liveQuestHud    = rpgManager.quests().buildHudObjectiveSummary();
     }
 }
 
@@ -8371,6 +8493,8 @@ void CogentEngine::mainLoop() {
             stepCharacter3DActors(frameGameplayDt, editorUI.isPlaying);
             // [FIX-89] Live Gameplay Ability System (GAS), Hurtboxes & Ballistic/Homing Projectiles
             stepGASAndCombat(frameGameplayDt, editorUI.isPlaying);
+            // [FIX-90] Live RPG Inventory, Weighted Loot, Quest DAG & Branching Dialogue
+            stepRPGSystems();
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
@@ -9295,6 +9419,7 @@ void CogentEngine::mainLoop() {
         luauCtx.inputActions = &inputActions;      // [FIX-62]
         luauCtx.objectPools  = &scriptPoolManager; // [FIX-62]
         luauCtx.gasManager   = &gasCombatManager;  // [FIX-89]
+        luauCtx.rpgManager   = &rpgManager;        // [FIX-90]
         luauCtx.deltaTime    = deltaTime;
         luauCtx.elapsedTime  = currentFrame;
         luauCtx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };

@@ -742,6 +742,20 @@ struct GASComponent {
     std::string lastStatusMsg;
 };
 
+// [FIX-90] RPG Inventory, Equipment, Weighted Loot, Quest DAG & Branching Dialogue Component
+struct RPGProfileComponent {
+    bool        enabled          = false;
+    int         maxSlots         = 24;
+    float       maxWeight        = 120.0f;
+    // Live runtime telemetry
+    int         liveUsedSlots    = 0;
+    int         livePotionCount  = 0;
+    float       liveWeight       = 0.0f;
+    std::string liveQuestHud;
+    std::string lastRpgEvent;
+    int         pendingAction    = 0; // 1=Add25Potions, 2=RollLoot, 3=DialogueAcceptQuest, 4=AdvanceObjective
+};
+
 // [PHASE D - v0.5.1-alpha] Smart Surface Tag (Ground / Water / Wall Auto-Stitch, Hidden-Face Culling & Auto-Collider)
 enum class SurfaceTagType : int {
     None   = 0,
@@ -1529,6 +1543,8 @@ struct GameObject {
     CharacterController3DComponent       character3D{};
     // [FIX-89] Gameplay Ability System (GAS) & Combat Hurtbox
     GASComponent                         gas{};
+    // [FIX-90] RPG Inventory, Equipment, Loot Tables, Quest DAG & Branching Dialogue
+    RPGProfileComponent                  rpg{};
 
     // Bounding Volume (World Space) - Updated from local mesh AABB * model matrix
     glm::vec3 aabbMin = glm::vec3(-1.0f);
