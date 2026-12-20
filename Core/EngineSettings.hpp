@@ -89,6 +89,17 @@ struct EngineSettings {
     float dayNightSpeed       = 1.0f;   // 1.0 = 0.25 in-game h/s (full 24h cycle in 96s), 0.0 = manual scrub
     float sunAzimuthDeg       = 18.0f;  // Solar orbital azimuth tilt (deg)
 
+    // [FIX-95] World Partition Cell Streaming & Floating Origin (FP64 Large Worlds — Default OFF: 0 overhead!)
+    bool   enableWorldStreaming  = false;
+    float  worldStreamRadius     = 250.0f; // Horizontal cell streaming load radius (m)
+    float  worldCellSize         = 128.0f; // Spatial hash grid cell size (m)
+    float  worldRebaseThreshold  = 500.0f; // Camera distance from local origin before FP64 rebase (m)
+    double worldOriginTelemetry[3] = { 0.0, 0.0, 0.0 };
+    uint64_t worldRebaseCount    = 0;
+    size_t worldLoadedCells      = 0;
+    size_t worldTotalCells       = 0;
+    size_t worldLoadedActors     = 0;
+
     // [FIX-70] Real-Time Noiseless GI — Radiance Cascades (Default OFF: 0 MB VRAM & 0 ms when OFF!)
     bool  enableRadianceGI       = false;
     float radianceGiIntensity    = 1.15f; // 0.0..3.0 indirect bounce multiplier
@@ -435,6 +446,10 @@ struct EngineSettings {
         out << "timeOfDayHours=" << timeOfDayHours << "\n";
         out << "dayNightSpeed=" << dayNightSpeed << "\n";
         out << "sunAzimuthDeg=" << sunAzimuthDeg << "\n";
+        out << "enableWorldStreaming=" << (enableWorldStreaming ? 1 : 0) << "\n";
+        out << "worldStreamRadius=" << worldStreamRadius << "\n";
+        out << "worldCellSize=" << worldCellSize << "\n";
+        out << "worldRebaseThreshold=" << worldRebaseThreshold << "\n";
         out << "gravityZ=" << gravity[2] << "\n";
         out << "defaultRestitution=" << defaultRestitution << "\n";
         out << "workerThreads=" << workerThreads << "\n";
@@ -516,6 +531,10 @@ struct EngineSettings {
                 else if (k == "timeOfDayHours") timeOfDayHours = std::clamp(std::stof(v), 0.0f, 24.0f);
                 else if (k == "dayNightSpeed") dayNightSpeed = std::clamp(std::stof(v), 0.0f, 20.0f);
                 else if (k == "sunAzimuthDeg") sunAzimuthDeg = std::clamp(std::stof(v), -180.0f, 180.0f);
+                else if (k == "enableWorldStreaming") enableWorldStreaming = (std::stoi(v) != 0);
+                else if (k == "worldStreamRadius") worldStreamRadius = std::clamp(std::stof(v), 16.0f, 5000.0f);
+                else if (k == "worldCellSize") worldCellSize = std::clamp(std::stof(v), 16.0f, 1024.0f);
+                else if (k == "worldRebaseThreshold") worldRebaseThreshold = std::clamp(std::stof(v), 32.0f, 5000.0f);
                 else if (k == "gravityZ") gravity[2] = std::stof(v);
                 else if (k == "defaultRestitution") defaultRestitution = std::clamp(std::stof(v), 0.0f, 0.98f);
                 else if (k == "workerThreads") workerThreads = std::max(1, std::stoi(v));

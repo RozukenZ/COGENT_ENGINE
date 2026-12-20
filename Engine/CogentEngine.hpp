@@ -94,6 +94,7 @@
 #include "../Animation/GeodesicVoxelBinder.hpp"
 #include "../Animation/FCurveEditor.hpp"
 #include "../Animation/NLASystem.hpp"
+#include "../Scene/WorldPartition.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"
 #include "../AI/NAIManager.hpp"
@@ -500,6 +501,11 @@ private:
 
     // [FIX-92] In-Engine 3D Mesh Editor & Non-Destructive Modifier Stack Evaluator (Recycled GPU Slot)
     void stepMeshModifierActors();
+
+    // [FIX-95] World Partition Cell Streaming & Floating Origin (Double-Precision Large Worlds)
+    Cogent::Scene::WorldPartitionSystem worldPartition;
+    bool worldPartitionWasEnabled = false;
+    void stepWorldPartition();
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

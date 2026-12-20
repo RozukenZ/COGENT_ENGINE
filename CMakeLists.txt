@@ -203,6 +203,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/FCurveEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/FCurveEditor.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/NLASystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/WorldPartition.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/WorldPartition.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/AdvancedNav.cpp
@@ -446,6 +448,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/GeodesicVoxelBinder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/FCurveEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/WorldPartition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf/cgltf_impl.c
@@ -595,6 +598,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/IKSolver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/GeodesicVoxelBinder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/FCurveEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Scene/WorldPartition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsWorld.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/Physics2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XPBDSolver.cpp

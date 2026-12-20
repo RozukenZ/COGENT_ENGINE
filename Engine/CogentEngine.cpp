@@ -650,6 +650,28 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.dayNightSpeed = std::clamp(e.floatVal, 0.0f, 20.0f);
         });
+    // [FIX-95] World Partition Cell Streaming & Floating Origin (Double-Precision Large Worlds) CVars
+    cvarSystem.registerBool("world.streaming", editorUI.settings.enableWorldStreaming,
+        "Toggle World Partition cell streaming & FP64 floating origin rebasing (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.enableWorldStreaming = e.boolVal;
+            stepWorldPartition();
+        });
+    cvarSystem.registerFloat("world.stream_radius", editorUI.settings.worldStreamRadius,
+        "Set World Partition horizontal cell streaming radius in meters [32..2000]",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.worldStreamRadius = std::clamp(e.floatVal, 32.0f, 2000.0f);
+        });
+    cvarSystem.registerFloat("world.cell_size", editorUI.settings.worldCellSize,
+        "Set World Partition spatial hash cell size in meters [32..1024]",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.worldCellSize = std::clamp(e.floatVal, 32.0f, 1024.0f);
+        });
+    cvarSystem.registerFloat("world.rebase_threshold", editorUI.settings.worldRebaseThreshold,
+        "Set Floating Origin rebase distance threshold in meters [64..5000]",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.worldRebaseThreshold = std::clamp(e.floatVal, 64.0f, 5000.0f);
+        });
     // [FIX-91] Advanced AI Navigation CVars (JPS & RTS Flow Field)
     cvarSystem.registerBool("ai.use_jps", aiNavSystem.GetConfig().useJPS,
         "Toggle Jump Point Search (JPS) pathfinding acceleration (0/1)",
@@ -3938,6 +3960,75 @@ void CogentEngine::initResources() {
                 ikErr, bakeOk ? 1 : 0);
             LOG_INFO(std::string(f94Buf));
         }
+
+        // [FIX-95] World Partition Cell Streaming (20km x 20km, 200 Actors, 250m Radius) & Floating Origin Rebase at (15000,12000,2)
+        {
+            using namespace Cogent::Scene;
+            WorldPartitionSystem wpTest;
+            PartitionConfig cfg{};
+            cfg.cellSize         = 128.0;
+            cfg.loadRadius       = 250.0;
+            cfg.unloadHysteresis = 0.0;
+            cfg.rebaseThreshold  = 500.0;
+            cfg.enabled          = true;
+            wpTest.configure(cfg);
+
+            uint64_t rng = 0x517CC1B727220A95ULL;
+            auto nextU = [&]() -> double {
+                rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+                return static_cast<double>((rng * 0x2545F4914F6CDD1DULL) >> 11) * (1.0 / 9007199254740992.0);
+            };
+            const glm::dvec3 cam15km(15000.0, 12000.0, 2.0);
+            for (uint64_t i = 0; i < 192; ++i) {
+                wpTest.registerActor(1000u + i, glm::dvec3(nextU() * 20000.0, nextU() * 20000.0, 0.5), 1u, false);
+            }
+            for (uint64_t i = 0; i < 8; ++i) {
+                const double a = static_cast<double>(i) * 0.7853981633974483;
+                const double r = 15.0 + static_cast<double>(i) * 20.0;
+                wpTest.registerActor(2000u + i, cam15km + glm::dvec3(std::cos(a) * r + 0.123456, std::sin(a) * r + 0.654321, 0.0), 1u, false);
+            }
+
+            const auto res1 = wpTest.updateStreaming(cam15km);
+            bool radiusExact = true;
+            for (const auto& kv : wpTest.cells()) {
+                const double d = wpTest.distanceToCell2D(cam15km, kv.first);
+                if (kv.second.state == CellState::Loaded && d > cfg.loadRadius + 1e-6) radiusExact = false;
+                if (kv.second.state != CellState::Loaded && d <= cfg.loadRadius - 1e-6) radiusExact = false;
+            }
+            double maxRelErr = 0.0;
+            double rawErr15km = 0.0;
+            for (const auto& kv : wpTest.actors()) {
+                if (kv.second.state == CellState::Loaded) {
+                    const double e = WorldPartitionSystem::measureRelativeFloat32Error(kv.second.worldPos, cam15km, wpTest.getWorldOrigin());
+                    if (e > maxRelErr) maxRelErr = e;
+                    const double rawE = WorldPartitionSystem::measureRelativeFloat32Error(kv.second.worldPos, cam15km, glm::dvec3(0.0));
+                    if (rawE > rawErr15km) rawErr15km = rawE;
+                }
+            }
+            const auto res2 = wpTest.updateStreaming(glm::dvec3(2000.0, 2000.0, 2.0));
+
+            const bool savedWS = editorUI.settings.enableWorldStreaming;
+            const bool cvarOk = cvarSystem.executeCommand("world.streaming 1").ok && editorUI.settings.enableWorldStreaming &&
+                                cvarSystem.executeCommand("world.streaming 0").ok && !editorUI.settings.enableWorldStreaming;
+            editorUI.settings.enableWorldStreaming = savedWS;
+
+            const bool streamOk = radiusExact && (res1.totalLoadedCells > 0) && (res1.totalLoadedCells < res1.totalCells) &&
+                                  (res1.totalLoadedActors >= 8) && (res1.totalLoadedActors < 200) &&
+                                  (res2.cellsUnloadedThisTick >= res1.totalLoadedCells);
+            const bool rebaseOk = res1.rebased && (wpTest.getRebaseCount() == 2u) &&
+                                  (maxRelErr < 1e-5) && (rawErr15km > 1e-4);
+            const bool f95Pass  = streamOk && rebaseOk && cvarOk;
+
+            char f95Buf[384];
+            snprintf(f95Buf, sizeof(f95Buf),
+                "[TEST-UI] FIX-95 WORLD-PARTITION %s: Cells250m(%zu/%zu,Exact=%d)=1 | Actors(%zu/200) | Rebase15km(Err=%.2e<1e-5,Raw=%.2e,Cnt=%llu)=%d | CVar=%d",
+                f95Pass ? "PASS" : "FAIL",
+                res1.totalLoadedCells, res1.totalCells, radiusExact ? 1 : 0,
+                res1.totalLoadedActors,
+                maxRelErr, rawErr15km, static_cast<unsigned long long>(wpTest.getRebaseCount()),
+                rebaseOk ? 1 : 0, cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f95Buf));
+        }
     }
 }
 
@@ -4447,6 +4538,112 @@ void CogentEngine::stepMeshModifierActors() {
         }
         updateSceneHierarchyAndAABBs();
     }
+}
+
+void CogentEngine::stepWorldPartition() {
+    using namespace Cogent::Scene;
+    const bool wantEnabled = editorUI.settings.enableWorldStreaming;
+    if (!wantEnabled) {
+        if (worldPartitionWasEnabled) {
+            for (auto& obj : gameObjects) {
+                obj.worldStreamedOut = false;
+            }
+            worldPartition.setEnabled(false);
+            worldPartitionWasEnabled = false;
+        }
+        return;
+    }
+
+    PartitionConfig cfg{};
+    cfg.cellSize         = static_cast<double>(std::clamp(editorUI.settings.worldCellSize, 32.0f, 1024.0f));
+    cfg.loadRadius       = static_cast<double>(std::clamp(editorUI.settings.worldStreamRadius, 32.0f, 2000.0f));
+    cfg.unloadHysteresis = 16.0;
+    cfg.rebaseThreshold  = static_cast<double>(std::clamp(editorUI.settings.worldRebaseThreshold, 64.0f, 5000.0f));
+    cfg.enabled          = true;
+    worldPartition.configure(cfg);
+    worldPartitionWasEnabled = true;
+
+    // Sync scene root actors into 64-bit double-precision world coordinates
+    const glm::dvec3 curOrigin = worldPartition.getWorldOrigin();
+    for (auto& obj : gameObjects) {
+        if (obj.parentId >= 0) continue; // Children inherit parent streaming & rebase transform
+        const glm::dvec3 curWorld = curOrigin + glm::dvec3(
+            static_cast<double>(obj.model[3].x),
+            static_cast<double>(obj.model[3].y),
+            static_cast<double>(obj.model[3].z));
+        const bool alwaysLoaded = (obj.isLight && obj.lightType == 0) || obj.hasUIWidget || obj.tag == "Player";
+        if (!obj.hasWorldPosDouble || !worldPartition.hasActor(obj.uuid)) {
+            obj.worldPosDouble    = curWorld;
+            obj.hasWorldPosDouble = true;
+            worldPartition.registerActor(obj.uuid, curWorld, 1u, alwaysLoaded);
+        } else {
+            // Detect editor gizmo / physics motion in local space and keep FP64 world pos synchronized
+            const glm::vec3 expectedLocal = worldPartition.worldToLocalRender(obj.worldPosDouble);
+            const glm::vec3 actualLocal(obj.model[3].x, obj.model[3].y, obj.model[3].z);
+            if (glm::length(actualLocal - expectedLocal) > 1e-4f) {
+                obj.worldPosDouble = curOrigin + glm::dvec3(actualLocal);
+                worldPartition.updateActorWorldPos(obj.uuid, obj.worldPosDouble);
+            }
+            worldPartition.setActorAlwaysLoaded(obj.uuid, alwaysLoaded);
+        }
+    }
+
+    const glm::dvec3 camWorldDouble = curOrigin + glm::dvec3(
+        static_cast<double>(mainCamera.position.x),
+        static_cast<double>(mainCamera.position.y),
+        static_cast<double>(mainCamera.position.z));
+    const StreamingUpdateResult res = worldPartition.updateStreaming(camWorldDouble);
+
+    // Apply Floating Origin Rebase seamlessly to camera + all root actors (also shifting prevModel so Motion Vectors stay spike-free!)
+    if (res.rebased) {
+        const glm::vec3 deltaF32(static_cast<float>(res.rebaseDelta.x),
+                                 static_cast<float>(res.rebaseDelta.y),
+                                 static_cast<float>(res.rebaseDelta.z));
+        mainCamera.position -= deltaF32;
+        for (auto& obj : gameObjects) {
+            if (obj.parentId >= 0) continue;
+            const glm::vec3 localNew = worldPartition.worldToLocalRender(obj.worldPosDouble);
+            obj.model[3].x      = localNew.x;
+            obj.model[3].y      = localNew.y;
+            obj.model[3].z      = localNew.z;
+            obj.localModel[3].x = localNew.x;
+            obj.localModel[3].y = localNew.y;
+            obj.localModel[3].z = localNew.z;
+            obj.prevModel[3].x -= deltaF32.x;
+            obj.prevModel[3].y -= deltaF32.y;
+            obj.prevModel[3].z -= deltaF32.z;
+        }
+    }
+
+    // Update streamed-out culling flag without overwriting user's obj.visible toggle
+    for (auto& obj : gameObjects) {
+        if (obj.parentId >= 0) {
+            obj.worldStreamedOut = false;
+            continue;
+        }
+        obj.worldStreamedOut = !worldPartition.isActorLoaded(obj.uuid);
+    }
+    // Propagate parent streamed-out state to children
+    for (auto& obj : gameObjects) {
+        if (obj.parentId >= 0) {
+            for (const auto& p : gameObjects) {
+                if (p.id == obj.parentId) {
+                    obj.worldStreamedOut = p.worldStreamedOut;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Publish live telemetry to Inspector Environment & Atmosphere card
+    const glm::dvec3 orig = worldPartition.getWorldOrigin();
+    editorUI.settings.worldOriginTelemetry[0] = orig.x;
+    editorUI.settings.worldOriginTelemetry[1] = orig.y;
+    editorUI.settings.worldOriginTelemetry[2] = orig.z;
+    editorUI.settings.worldRebaseCount        = worldPartition.getRebaseCount();
+    editorUI.settings.worldLoadedCells        = res.totalLoadedCells;
+    editorUI.settings.worldTotalCells         = res.totalCells;
+    editorUI.settings.worldLoadedActors       = res.totalLoadedActors;
 }
 
 int CogentEngine::fractureActorVoronoi(int actorIdx, int cellCount) {
@@ -8295,7 +8492,7 @@ void CogentEngine::buildInstanceBatches(uint32_t frameIndex) {
     // 2. Bucket shadow-casting objects for CSM Shadow pass
     if (editorUI.settings.enableShadows) {
         for (const auto& obj : gameObjects) {
-            if (!obj.visible || !obj.castShadows || obj.isLight) continue;
+            if (!obj.visible || obj.worldStreamedOut || !obj.castShadows || obj.isLight) continue;
             if (!editorUI.settings.IsLayerVisible(obj.layer)) continue; // [FIX-23] Respect Viewport Layer Culling Mask
             if (obj.meshID >= 0 && static_cast<size_t>(obj.meshID) < meshCount) {
                 shadBuckets[obj.meshID].push_back(&obj);
@@ -8931,6 +9128,8 @@ void CogentEngine::mainLoop() {
             stepRPGSystems();
             // [FIX-92] Live In-Engine 3D Mesh Editor & Non-Destructive Modifier Stack Evaluator
             stepMeshModifierActors();
+            // [FIX-95] World Partition Cell Streaming & Floating Origin Rebasing (0 ms when world.streaming == 0!)
+            stepWorldPartition();
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
@@ -11458,7 +11657,7 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     localShadowCasters.reserve(16);
     bool foundPrimaryDir = false;
     for (const auto& obj : gameObjects) {
-        if (!obj.isLight || !obj.visible || !editorUI.settings.IsLayerVisible(obj.layer)) continue;
+        if (!obj.isLight || !obj.visible || obj.worldStreamedOut || !editorUI.settings.IsLayerVisible(obj.layer)) continue;
         if (obj.lightType == 0 && !foundPrimaryDir) {
             foundPrimaryDir = true;
             ubo.lightDirection = obj.getLightDirection();
@@ -11521,6 +11720,11 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
         for (const auto& obj : gameObjects) {
             if (obj.visible) visibleObjects.push_back(&obj);
         }
+    }
+    // [FIX-95] Apply World Partition Cell Streaming visibility filter (zero-cost when world.streaming == 0)
+    if (editorUI.settings.enableWorldStreaming) {
+        visibleObjects.erase(std::remove_if(visibleObjects.begin(), visibleObjects.end(),
+            [](const GameObject* o) { return !o || o->worldStreamedOut; }), visibleObjects.end());
     }
     // [FIX-23] Apply 32-Bit Viewport Layer Culling Mask (zero-allocation in-place filter)
     if (editorUI.settings.viewportCullingMask != 0xFFFFFFFFu) {

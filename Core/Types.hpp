@@ -1371,6 +1371,10 @@ struct GameObject {
 
     bool visible = true;
     bool castShadows = true;
+    // [FIX-95] World Partition Cell Streaming & FP64 Floating Origin state (default inactive -> zero overhead!)
+    glm::dvec3 worldPosDouble = glm::dvec3(0.0);
+    bool hasWorldPosDouble = false;
+    bool worldStreamedOut = false;
 
     // [FIX-45] Per-SubMesh Visibility (1=visible, 0=hidden) & Per-SubMesh Material Override (-1=use mesh default)
     std::vector<uint8_t> subMeshVisible;

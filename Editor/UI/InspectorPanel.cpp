@@ -2901,6 +2901,26 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     ImGui::SameLine(0.0f, 4.0f);
                     if (ImGui::SmallButton("00:00")) settings.timeOfDayHours = 0.0f;
                 }
+                // [FIX-95] World Partition Cell Streaming & Floating Origin (FP64 Large Worlds)
+                Cogent::UI::PropertyRow("World Streaming");
+                Cogent::UI::ToggleSwitch("##WorldStreamT", &settings.enableWorldStreaming);
+                if (settings.enableWorldStreaming) {
+                    Cogent::UI::PropertyRow("Stream Radius");
+                    Cogent::UI::GoldSliderFloat("##WStreamR", &settings.worldStreamRadius, 32.0f, 2000.0f, "%.0f m");
+                    Cogent::UI::PropertyRow("Cell Size");
+                    Cogent::UI::GoldSliderFloat("##WCellS", &settings.worldCellSize, 32.0f, 512.0f, "%.0f m");
+                    Cogent::UI::PropertyRow("Rebase Dist");
+                    Cogent::UI::GoldSliderFloat("##WRebaseD", &settings.worldRebaseThreshold, 64.0f, 2000.0f, "%.0f m");
+                    Cogent::UI::PropertyRow("FP64 Origin");
+                    ImGui::TextColored(C::TextMuted, "(%.1f, %.1f, %.1f) | R:%llu",
+                        settings.worldOriginTelemetry[0],
+                        settings.worldOriginTelemetry[1],
+                        settings.worldOriginTelemetry[2],
+                        static_cast<unsigned long long>(settings.worldRebaseCount));
+                    Cogent::UI::PropertyRow("Streamed Cells");
+                    ImGui::TextColored(C::GoldPrimary, "%zu / %zu cells (%zu actors)",
+                        settings.worldLoadedCells, settings.worldTotalCells, settings.worldLoadedActors);
+                }
                 Cogent::UI::PropertyRow("Volumetric Fog");
                 Cogent::UI::ToggleSwitch("##VolFogT", &settings.enableVolumetricFog);
                 if (settings.enableVolumetricFog) {

@@ -80,6 +80,7 @@
 #include "../Animation/NLASystem.hpp"
 #include "../Scene/PrefabSystem.hpp"
 #include "../Scene/SceneSerializer.hpp"
+#include "../Scene/WorldPartition.hpp"
 
 namespace {
 
@@ -1567,6 +1568,48 @@ void RunUnitSuite() {
         detail = buf;
         return fcOk && eulOk && cycOk;
     });
+
+    // U42: World Partition Spatial Cell Hash, Point-to-AABB Distance, Data Layers & 100km FP64 Floating Origin Precision (Fix-95)
+    RunTest("UNIT", "U42", "WorldPartition_CellHash_FloatingOrigin_FP64Precision", [](std::string& detail) {
+        using namespace Cogent::Scene;
+        WorldPartitionSystem wp;
+        PartitionConfig cfg{};
+        cfg.cellSize        = 128.0;
+        cfg.loadRadius      = 250.0;
+        cfg.rebaseThreshold = 500.0;
+        cfg.enabled         = true;
+        wp.configure(cfg);
+
+        // 1. Negative & positive spatial cell mapping + exact 2D point-to-AABB distance
+        const CellCoord cNeg = wp.worldToCell(glm::dvec3(-0.1, -128.1, 0.0));
+        const CellCoord cPos = wp.worldToCell(glm::dvec3(15000.0, 12000.0, 2.0));
+        const bool cellOk = (cNeg.x == -1 && cNeg.y == -2) && (cPos.x == 117 && cPos.y == 93);
+        const double dInside  = wp.distanceToCell2D(glm::dvec3(64.0, 64.0, 0.0), CellCoord{0, 0});
+        const double dOutside = wp.distanceToCell2D(glm::dvec3(131.0, 132.0, 0.0), CellCoord{0, 0}); // (3,4) -> 5.0m
+        const bool distOk = (dInside == 0.0) && (std::abs(dOutside - 5.0) < 1e-9);
+
+        // 2. Floating Origin precision at 100 km vs raw FP32 jitter
+        const glm::dvec3 cam100km(100000.375, 100000.625, 2.0);
+        const glm::dvec3 actor100km(100012.7206789, 100005.1234567, 2.5);
+        const double rawErrF32 = WorldPartitionSystem::measureRelativeFloat32Error(actor100km, cam100km, glm::dvec3(0.0));
+        const double rebasedErr = WorldPartitionSystem::measureRelativeFloat32Error(actor100km, cam100km, cam100km);
+        const bool precOk = (rawErrF32 > 1e-3) && (rebasedErr < 1e-5);
+
+        // 3. Data Layer gating
+        wp.registerActor(101u, cam100km + glm::dvec3(5.0, 0.0, 0.0), 1u << 2u, false);
+        wp.updateStreaming(cam100km);
+        const bool loadedBefore = wp.isActorLoaded(101u);
+        wp.setDataLayerActive(2u, false);
+        wp.updateStreaming(cam100km);
+        const bool unloadedAfter = !wp.isActorLoaded(101u);
+        const bool layerOk = loadedBefore && unloadedAfter;
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Cell=%d, Dist=%.2f, Raw100km=%.2e>1e-3, Rebased=%.2e<1e-5(%d), Layer=%d",
+            cellOk ? 1 : 0, dOutside, rawErrF32, rebasedErr, precOk ? 1 : 0, layerOk ? 1 : 0);
+        detail = buf;
+        return cellOk && distOk && precOk && layerOk;
+    });
 }
 
 // ============================================================================
@@ -2997,6 +3040,80 @@ void RunFeatureSuite() {
             vStart, vMid, vEnd, nlaOk ? 1 : 0, mirOk ? 1 : 0, ghosts.size(), maxBakeErr, bakeOk ? 1 : 0, rm.totalDisplacement.y, rmOk ? 1 : 0);
         detail = buf;
         return nlaOk && mirOk && onionOk && bakeOk && rmOk;
+    });
+
+    // F33: World Partition 20km x 20km 200-Actor Cell Streaming (250m) & Floating Origin Rebase at (15000,12000,2) (Fix-95)
+    RunTest("FEATURE", "F33", "WorldPartition_20km_200Actors_Stream250m_Rebase15km", [](std::string& detail) {
+        using namespace Cogent::Scene;
+        WorldPartitionSystem wp;
+        PartitionConfig cfg{};
+        cfg.cellSize         = 128.0;
+        cfg.loadRadius       = 250.0;
+        cfg.unloadHysteresis = 0.0;
+        cfg.rebaseThreshold  = 500.0;
+        cfg.enabled          = true;
+        wp.configure(cfg);
+
+        // Scatter 192 deterministic actors across 20km x 20km [0..20000] + 8 cluster actors near (15000,12000,2) = 200 actors
+        uint64_t rng = 0x517CC1B727220A95ULL;
+        auto nextUnit = [&]() -> double {
+            rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+            return static_cast<double>((rng * 0x2545F4914F6CDD1DULL) >> 11) * (1.0 / 9007199254740992.0);
+        };
+        const glm::dvec3 camTarget(15000.0, 12000.0, 2.0);
+        for (uint64_t i = 0; i < 192; ++i) {
+            const double x = nextUnit() * 20000.0;
+            const double y = nextUnit() * 20000.0;
+            wp.registerActor(1000u + i, glm::dvec3(x, y, 0.5), 1u, false);
+        }
+        for (uint64_t i = 0; i < 8; ++i) {
+            const double ang = static_cast<double>(i) * (3.14159265358979323846 * 0.25);
+            const double r   = 15.0 + static_cast<double>(i) * 20.0; // 15m .. 155m around camTarget
+            const glm::dvec3 p = camTarget + glm::dvec3(std::cos(ang) * r + 0.123456, std::sin(ang) * r + 0.654321, 0.0);
+            wp.registerActor(2000u + i, p, 1u, false);
+        }
+
+        // Move camera to (15000.0, 12000.0, 2.0)
+        const auto res1 = wp.updateStreaming(camTarget);
+        bool allLoadedInRadius = true;
+        bool allUnloadedOut    = true;
+        for (const auto& kv : wp.cells()) {
+            const double d = wp.distanceToCell2D(camTarget, kv.first);
+            if (kv.second.state == CellState::Loaded) {
+                if (d > cfg.loadRadius + 1e-6) allLoadedInRadius = false;
+            } else {
+                if (d <= cfg.loadRadius - 1e-6) allUnloadedOut = false;
+            }
+        }
+
+        // Verify < 1e-5 m FP32 relative precision for every loaded actor after floating-origin rebase
+        double maxRelErr = 0.0;
+        for (const auto& kv : wp.actors()) {
+            if (kv.second.state == CellState::Loaded) {
+                const double err = WorldPartitionSystem::measureRelativeFloat32Error(kv.second.worldPos, camTarget, wp.getWorldOrigin());
+                if (err > maxRelErr) maxRelErr = err;
+            }
+        }
+        const bool rebase1Ok = res1.rebased && (wp.getRebaseCount() == 1u) &&
+                               (glm::length(wp.getWorldOrigin() - camTarget) < 1e-9);
+        const bool stream1Ok = allLoadedInRadius && allUnloadedOut &&
+                               (res1.totalLoadedCells > 0) && (res1.totalLoadedCells < res1.totalCells) &&
+                               (res1.totalLoadedActors >= 8) && (res1.totalLoadedActors < 200);
+        const bool precOk    = (maxRelErr < 1e-5);
+
+        // Move camera back to (2000, 2000, 2) -> old 15km cells must cleanly unload & second rebase triggers
+        const auto res2 = wp.updateStreaming(glm::dvec3(2000.0, 2000.0, 2.0));
+        const bool unloadOk = res2.rebased && (wp.getRebaseCount() == 2u) &&
+                              (res2.cellsUnloadedThisTick >= res1.totalLoadedCells) &&
+                              !wp.isActorLoaded(2000u);
+
+        char buf[220];
+        snprintf(buf, sizeof(buf), "Cells(%zu/%zu,InR=%d,Out=%d), Actors(%zu/200), Rebase=%llu, MaxErr=%.2e<1e-5(%d), Unload=%d",
+            res1.totalLoadedCells, res1.totalCells, allLoadedInRadius ? 1 : 0, allUnloadedOut ? 1 : 0,
+            res1.totalLoadedActors, static_cast<unsigned long long>(wp.getRebaseCount()),
+            maxRelErr, precOk ? 1 : 0, unloadOk ? 1 : 0);
+        detail = buf;
+        return rebase1Ok && stream1Ok && precOk && unloadOk;
     });
 }
 
