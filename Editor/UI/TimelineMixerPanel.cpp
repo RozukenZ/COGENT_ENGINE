@@ -394,6 +394,51 @@ void AnimationPanel::RenderImGui(
             ImGui::SetTooltip("Extract [Trim In .. Trim Out] as a standalone clip in the shared Clip Library");
         }
 
+        // [FIX-94] Pro Animation Suite Controls: Onion Skin (3f), Euler Unwrap & Bake IK -> FK Clip
+        ImGui::SameLine(0.0f, 6.0f);
+        if (UI::OutlineButton(_onionSkin.enabled ? "Onion: 3f ON" : "Onion: OFF", ImVec2(82.0f, 20.0f), _onionSkin.enabled)) {
+            _onionSkin.enabled = !_onionSkin.enabled;
+            _onionSkin.framesBefore = 3;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle 3-Frame Ghost Trail Onion Skinning around Playhead");
+
+        ImGui::SameLine(0.0f, 4.0f);
+        if (UI::SecondaryButton("Euler Unwrap", ImVec2(82.0f, 20.0f))) {
+            int unwrapped = 0;
+            for (auto& tr : clip.tracks) {
+                if (tr.property == AnimPropertyType::Rotation && tr.keyframes.size() >= 2) {
+                    Cogent::Animation::EulerFilter::UnwrapRotationTrack(tr);
+                    unwrapped++;
+                }
+            }
+            if (onNotify) onNotify("Euler Discontinuity Filter",
+                "Unwrapped " + std::to_string(unwrapped) + " rotation track(s) (gimbal jumps eliminated)", 0);
+        }
+
+        ImGui::SameLine(0.0f, 4.0f);
+        if (UI::OutlineButton("Bake IK to Clip", ImVec2(92.0f, 20.0f), false)) {
+            if (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+                gameObjects[selectedIndex].skeleton.bones.size() >= 3) {
+                const auto& actor = gameObjects[selectedIndex];
+                const auto& av = actor.skeleton.humanoidAvatar;
+                int rB = av.getBone(HumanoidBoneSlot::RightUpperArm);
+                int mB = av.getBone(HumanoidBoneSlot::RightLowerArm);
+                int tB = av.getBone(HumanoidBoneSlot::RightHand);
+                if (rB < 0 || mB < 0 || tB < 0) { rB = 0; mB = 1; tB = 2; }
+                const glm::vec3 baseTgt = actor.skeleton.ikConfig.rightHandTarget;
+                const glm::vec3 pole    = actor.skeleton.ikConfig.rightHandPole;
+                auto baked = Cogent::Animation::AnimationBaker::BakeTwoBoneIKToClip(
+                    actor, rB, mB, tB,
+                    [baseTgt](float t) { return baseTgt + glm::vec3(0.0f, 0.0f, std::sin(t * 3.14159f) * 0.25f); },
+                    pole, 1.0f, clip.fps, actor.name + "_BakedIK");
+                controller.getClips().push_back(std::move(baked));
+                controller.setActiveClipIndex(static_cast<int>(controller.getClips().size()) - 1);
+                if (onNotify) onNotify("IK -> FK Bake Complete", "Baked Two-Bone IK trajectory into standalone FK clip!", 0);
+            } else if (onNotify) {
+                onNotify("Bake IK Requires Rigged Actor", "Select a rigged character with >= 3 bones first.", 2);
+            }
+        }
+
         ImGui::PopStyleVar();
     }
     ImGui::EndChild();
@@ -806,6 +851,25 @@ void AnimationPanel::RenderImGui(
                         }
                         dl->AddCircleFilled(pt, hov ? 5.5f : 4.2f, col, 14);
                         dl->AddCircle(pt, hov ? 5.5f : 4.2f, C::ToU32(C::BgCanvas), 14, 1.3f);
+                        // [FIX-94] Draw Bezier tangent handle bars on CubicBezier keyframes
+                        if (kf.interp == KeyInterpMode::CubicBezier) {
+                            const float hDx = 24.0f;
+                            ImVec2 outPt(pt.x + hDx, pt.y - kf.outTangent * 18.0f);
+                            ImVec2 inPt (pt.x - hDx, pt.y + kf.inTangent  * 18.0f);
+                            dl->AddLine(inPt, outPt, C::ToU32(C::GoldHover), 1.1f);
+                            dl->AddCircleFilled(outPt, 3.0f, C::ToU32(C::GoldPrimary), 10);
+                            dl->AddCircleFilled(inPt,  3.0f, C::ToU32(C::GoldPrimary), 10);
+                        }
+                    }
+                }
+                // [FIX-94] Render Onion Skin ghost markers around playhead when enabled
+                if (_onionSkin.enabled) {
+                    const auto ghosts = Cogent::Animation::OnionSkinSampler::BuildGhostSchedule(
+                        controller.currentTime, clip.fps, clip.getEffectiveStart(), clip.getEffectiveEnd(), _onionSkin);
+                    for (const auto& g : ghosts) {
+                        const float gx = timeToX(g.timeSec);
+                        const ImU32 gCol = C::ToU32(ImVec4(g.tint.r, g.tint.g, g.tint.b, g.alpha));
+                        dl->AddLine(ImVec2(gx, areaMin.y), ImVec2(gx, areaMax.y), gCol, 1.5f);
                     }
                 }
                 if (_draggingKey && _dragCurveChannel >= 0) {

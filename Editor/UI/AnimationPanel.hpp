@@ -4,6 +4,8 @@
 #include <vector>
 #include <functional>
 #include "../../Animation/AnimationClip.hpp"
+#include "../../Animation/FCurveEditor.hpp"
+#include "../../Animation/NLASystem.hpp"
 #include "../../Core/Types.hpp"
 #include "../../Core/Camera.hpp"
 
@@ -40,6 +42,7 @@ private:
     int  _contextKeyIdx     = -1;
     int  _defaultInterpIdx  = 2;     // 0=Step, 1=Linear, 2=EaseInOut, 3=CubicBezier
     bool _channelVisible[3] = { true, true, true };
+    Cogent::Animation::OnionSkinConfig _onionSkin{}; // [FIX-94] 3D Onion Skinning (3-frame ghost trail)
 };
 
 } // namespace Cogent::Editor::UI

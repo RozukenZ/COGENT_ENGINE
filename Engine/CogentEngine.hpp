@@ -92,6 +92,8 @@
 #include "../Animation/AnimationClip.hpp"
 #include "../Animation/SkeletonSystem.hpp"
 #include "../Animation/GeodesicVoxelBinder.hpp"
+#include "../Animation/FCurveEditor.hpp"
+#include "../Animation/NLASystem.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"
 #include "../AI/NAIManager.hpp"

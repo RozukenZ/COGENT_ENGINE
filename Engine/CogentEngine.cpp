@@ -3870,6 +3870,74 @@ void CogentEngine::initResources() {
                 radDQS, radLBS, dqsOk ? 1 : 0, painted, mirrored);
             LOG_INFO(std::string(f93Buf));
         }
+        // [FIX-94] Pro Animation Suite: F-Curve Bezier Newton (<1e-4s, C1), Euler Unwrap (175->185), NLA Strips & IK->FK Bake (<0.002m)
+        {
+            using namespace Cogent::Animation;
+
+            // A. F-Curve Bezier Newton-Raphson time precision < 1e-4s & C1 continuity across aligned handle
+            FCurve fc;
+            fc.insertKey({ 0.0f, 0.0f, {-0.2f, 0.0f}, {0.35f, 0.6f}, BezierHandleType::Free,    FCurveInterp::Bezier });
+            fc.insertKey({ 1.0f, 2.0f, {-0.3f, -0.45f}, {0.3f, 0.45f}, BezierHandleType::Aligned, FCurveInterp::Bezier });
+            fc.insertKey({ 2.0f, 3.0f, {-0.3f, 0.0f}, {0.2f, 0.0f},  BezierHandleType::Free,    FCurveInterp::Bezier });
+            fc.recomputeHandles();
+            float maxTimeErr = 0.0f;
+            for (int s = 1; s < 20; ++s) {
+                float te = 0.0f;
+                (void)fc.evaluate(static_cast<float>(s) * 0.1f, &te);
+                maxTimeErr = std::max(maxTimeErr, te);
+            }
+            const float slopeL = (fc.evaluate(1.0f) - fc.evaluate(1.0f - 1e-3f)) / 1e-3f;
+            const float slopeR = (fc.evaluate(1.0f + 1e-3f) - fc.evaluate(1.0f)) / 1e-3f;
+            const float c1Err  = std::abs(slopeL - slopeR);
+            const bool fcOk = (maxTimeErr < 1e-4f) && (c1Err < 0.02f);
+
+            // B. Euler Discontinuity Unwrap: 175 -> -175 -> -165 becomes 175 -> 185 -> 195
+            std::vector<float> ang = { 175.0f, -175.0f, -165.0f };
+            EulerFilter::UnwrapAngleSeriesDeg(ang);
+            const bool eulerOk = (std::abs(ang[0] - 175.0f) < 1e-3f) &&
+                                 (std::abs(ang[1] - 185.0f) < 1e-3f) &&
+                                 (std::abs(ang[2] - 195.0f) < 1e-3f);
+
+            // C. NLA 2-Strip Blend + Pose Mirror (.L -> .R) + Onion Skin Schedule
+            NLAMixer nla;
+            NLATrack ntr;
+            ntr.strips.push_back({ "StripA", 0, 0.0f, 2.0f, 1.0f, 0.0f, 0.5f, 1.0f, NLABlendMode::Blend, false });
+            ntr.strips.push_back({ "StripB", 1, 1.0f, 3.0f, 1.0f, 0.5f, 0.0f, 1.0f, NLABlendMode::Blend, false });
+            nla.tracks.push_back(ntr);
+            const float vMid = nla.evaluateScalar(1.25f,
+                [](int ci, float) { return (ci == 0) ? 0.0f : 10.0f; },
+                [](int) { return 2.0f; }, 0.0f);
+            OnionSkinConfig osc{}; osc.enabled = true; osc.framesBefore = 3; osc.frameStep = 2;
+            const auto ghosts = OnionSkinSampler::BuildGhostSchedule(1.0f, 30.0f, 0.0f, 2.0f, osc);
+            const bool nlaOk = (vMid > 4.0f && vMid < 6.0f) && (ghosts.size() == 3);
+
+            // D. IK -> FK Bake reproduces target hand world position within < 0.002 m!
+            GameObject rig{};
+            rig.model = glm::mat4(1.0f);
+            rig.skeleton.enabled = true;
+            ArmatureAuthoring::ExtrudeBone(rig.skeleton, -1, { 0.0f, 0.0f, 1.0f }, "UpperArm");
+            ArmatureAuthoring::ExtrudeBone(rig.skeleton,  0, { 0.35f, 0.0f, 0.0f }, "LowerArm");
+            ArmatureAuthoring::ExtrudeBone(rig.skeleton,  1, { 0.35f, 0.0f, 0.0f }, "Hand");
+            auto targetFn = [](float t) { return glm::vec3(0.42f, 0.25f * t, 1.18f + 0.12f * std::sin(t * 3.14159f)); };
+            const AnimationClip baked = AnimationBaker::BakeTwoBoneIKToClip(
+                rig, 0, 1, 2, targetFn, glm::vec3(0.25f, -0.6f, 0.9f), 0.5f, 30.0f, "TestBakedIK");
+            GameObject replay = rig;
+            AnimationBaker::ApplyBakedFKClip(replay, baked, 0.25f);
+            const glm::vec3 handPos = glm::vec3(replay.skeleton.bones[2].currentLocalMatrix[3]);
+            const float ikErr = glm::length(handPos - targetFn(0.25f));
+            const bool bakeOk = (baked.boneTracks.size() == 3) && (ikErr < 0.002f);
+
+            const bool f94Pass = fcOk && eulerOk && nlaOk && bakeOk;
+            char f94Buf[384];
+            snprintf(f94Buf, sizeof(f94Buf),
+                "[TEST-UI] FIX-94 FCURVE-NLA-BAKE %s: FCurve(TimeErr=%.1e<1e-4,C1=%.4f)=%d | Euler(175->%.0f->%.0f)=%d | NLA(Mid=%.2f,Onion=%zu)=%d | IKBake(Err=%.5fm<0.002)=%d",
+                f94Pass ? "PASS" : "FAIL",
+                maxTimeErr, c1Err, fcOk ? 1 : 0,
+                ang[1], ang[2], eulerOk ? 1 : 0,
+                vMid, ghosts.size(), nlaOk ? 1 : 0,
+                ikErr, bakeOk ? 1 : 0);
+            LOG_INFO(std::string(f94Buf));
+        }
     }
 }
 

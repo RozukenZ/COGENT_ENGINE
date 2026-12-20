@@ -76,6 +76,8 @@
 #include "../Animation/SkeletonSystem.hpp"
 #include "../Animation/IKSolver.hpp"
 #include "../Animation/GeodesicVoxelBinder.hpp"
+#include "../Animation/FCurveEditor.hpp"
+#include "../Animation/NLASystem.hpp"
 #include "../Scene/PrefabSystem.hpp"
 #include "../Scene/SceneSerializer.hpp"
 
@@ -1524,6 +1526,47 @@ void RunUnitSuite() {
         detail = buf;
         return dqsOk && antiOk && armOk;
     });
+
+    // U41: F-Curve Bezier Newton Time Solver (<1e-4s), C1 Continuity & Euler Unwrap (175 -> 185) (Fix-94)
+    RunTest("UNIT", "U41", "FCurve_BezierNewton_C1_EulerUnwrap", [](std::string& detail) {
+        using namespace Cogent::Animation;
+
+        // 1. 1D Cubic Bezier Newton-Raphson time precision < 1e-4s & Aligned C1 slope continuity
+        FCurve fc;
+        fc.insertKey({ 0.0f, 0.0f, {-0.2f, 0.0f},   {0.40f, 0.8f}, BezierHandleType::Free,    FCurveInterp::Bezier });
+        fc.insertKey({ 1.0f, 2.0f, {-0.3f, -0.45f}, {0.30f, 0.45f}, BezierHandleType::Aligned, FCurveInterp::Bezier });
+        fc.insertKey({ 2.0f, 3.0f, {-0.3f, 0.0f},   {0.20f, 0.0f}, BezierHandleType::Free,    FCurveInterp::Bezier });
+        fc.recomputeHandles();
+
+        float maxTimeErr = 0.0f;
+        for (int i = 1; i < 40; ++i) {
+            float tErr = 0.0f;
+            (void)fc.evaluate(static_cast<float>(i) * 0.05f, &tErr);
+            maxTimeErr = std::max(maxTimeErr, tErr);
+        }
+        const float sL = (fc.evaluate(1.0f) - fc.evaluate(1.0f - 1e-3f)) / 1e-3f;
+        const float sR = (fc.evaluate(1.0f + 1e-3f) - fc.evaluate(1.0f)) / 1e-3f;
+        const float c1Diff = std::abs(sL - sR);
+        const bool fcOk = (maxTimeErr < 1e-4f) && (c1Diff < 0.02f) && (std::abs(fc.evaluate(1.0f) - 2.0f) < 1e-4f);
+
+        // 2. Euler Discontinuity Unwrap: 175 -> -175 -> -165 becomes 175 -> 185 -> 195
+        std::vector<float> eul = { 175.0f, -175.0f, -165.0f };
+        EulerFilter::UnwrapAngleSeriesDeg(eul);
+        const bool eulOk = (std::abs(eul[0] - 175.0f) < 1e-3f) &&
+                           (std::abs(eul[1] - 185.0f) < 1e-3f) &&
+                           (std::abs(eul[2] - 195.0f) < 1e-3f);
+
+        // 3. F-Curve Cycles & Limits modifiers
+        FCurve cyc = fc;
+        cyc.modifier.kind = FCurveModifierKind::Cycles;
+        const bool cycOk = (std::abs(cyc.evaluate(3.0f) - fc.evaluate(1.0f)) < 1e-3f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Newton(MaxErr=%.1e<1e-4,C1=%.4f)=%d, Euler(175->%.0f->%.0f)=%d, Cycles=%d",
+            maxTimeErr, c1Diff, fcOk ? 1 : 0, eul[1], eul[2], eulOk ? 1 : 0, cycOk ? 1 : 0);
+        detail = buf;
+        return fcOk && eulOk && cycOk;
+    });
 }
 
 // ============================================================================
@@ -2893,6 +2936,67 @@ void RunFeatureSuite() {
             hitAdd, hitBlur, maxPostBrushErr, brushOk ? 1 : 0);
         detail = buf;
         return gvbOk && brushOk;
+    });
+
+    // F32: NLA Multi-Strip Blend, Pose Library X-Mirror, Onion Skin & IK->FK Baking (<0.002m) + Root Motion (Fix-94)
+    RunTest("FEATURE", "F32", "NLA_PoseMirror_OnionSkin_IKBake_RootMotion", [](std::string& detail) {
+        using namespace Cogent::Animation;
+
+        // 1. NLA 2-strip smoothstep crossfade
+        NLAMixer nla;
+        NLATrack tr;
+        tr.strips.push_back({ "Idle", 0, 0.0f, 2.0f, 1.0f, 0.0f, 0.5f, 1.0f, NLABlendMode::Blend, false });
+        tr.strips.push_back({ "Walk", 1, 1.0f, 3.0f, 1.0f, 0.5f, 0.0f, 1.0f, NLABlendMode::Blend, false });
+        nla.tracks.push_back(tr);
+        const float vStart = nla.evaluateScalar(0.50f, [](int ci, float) { return ci == 0 ? 1.0f : 9.0f; }, [](int) { return 2.0f; }, 0.0f);
+        const float vMid   = nla.evaluateScalar(1.25f, [](int ci, float) { return ci == 0 ? 1.0f : 9.0f; }, [](int) { return 2.0f; }, 0.0f);
+        const float vEnd   = nla.evaluateScalar(2.50f, [](int ci, float) { return ci == 0 ? 1.0f : 9.0f; }, [](int) { return 2.0f; }, 0.0f);
+        const bool nlaOk   = (std::abs(vStart - 1.0f) < 1e-3f) && (std::abs(vMid - 5.0f) < 0.25f) && (std::abs(vEnd - 9.0f) < 1e-3f);
+
+        // 2. Pose Library Capture & X-Mirror (.L <-> .R) + Onion Skin 3-frame ghost schedule
+        GameObject rig{};
+        rig.model = glm::mat4(1.0f);
+        rig.skeleton.enabled = true;
+        ArmatureAuthoring::ExtrudeBone(rig.skeleton, -1, { 0.0f, 0.0f, 1.0f }, "UpperArm.L");
+        ArmatureAuthoring::ExtrudeBone(rig.skeleton,  0, { 0.35f, 0.0f, 0.0f }, "LowerArm.L");
+        ArmatureAuthoring::ExtrudeBone(rig.skeleton,  1, { 0.35f, 0.0f, 0.0f }, "Hand.L");
+        const auto pose = PoseLibrary::CaptureFromSkeleton(rig.skeleton, "ReachPose");
+        const auto mirPose = PoseLibrary::MirrorPoseX(pose);
+        const bool mirOk = (mirPose.bonePositions.count("Hand.R") == 1) &&
+                           (std::abs(mirPose.bonePositions.at("Hand.R").x + 0.70f) < 1e-3f);
+
+        OnionSkinConfig osc{}; osc.enabled = true; osc.framesBefore = 3; osc.framesAfter = 1; osc.frameStep = 2;
+        const auto ghosts = OnionSkinSampler::BuildGhostSchedule(1.0f, 30.0f, 0.0f, 2.0f, osc);
+        const bool onionOk = (ghosts.size() == 4);
+
+        // 3. IK -> FK Bake reproduces exact hand world position within < 0.002m across multiple sample times!
+        auto targetFn = [](float t) { return glm::vec3(0.45f, 0.20f * t, 1.15f + 0.14f * std::sin(t * 3.14159f)); };
+        AnimationClip baked = AnimationBaker::BakeTwoBoneIKToClip(
+            rig, 0, 1, 2, targetFn, glm::vec3(0.25f, -0.60f, 0.90f), 0.5f, 30.0f, "HandReachBaked");
+        float maxBakeErr = 0.0f;
+        for (int s = 0; s <= 10; ++s) {
+            const float ts = 0.05f * static_cast<float>(s);
+            GameObject replay = rig;
+            AnimationBaker::ApplyBakedFKClip(replay, baked, ts);
+            const glm::vec3 tipPos = glm::vec3(replay.skeleton.bones[2].currentLocalMatrix[3]);
+            maxBakeErr = std::max(maxBakeErr, glm::length(tipPos - targetFn(ts)));
+        }
+        const bool bakeOk = (baked.boneTracks.size() == 3) && (maxBakeErr < 0.002f);
+
+        // 4. Root Motion extraction + In-Place locking
+        AnimationClip rmClip{};
+        BoneKeyTrack rootTr{}; rootTr.boneName = "Hips";
+        rootTr.posKeys = { {0.0f, {0,0,1}}, {0.5f, {0,1.5f,1}}, {1.0f, {0,3.0f,1}} };
+        rmClip.boneTracks.push_back(rootTr);
+        const auto rm = AnimationBaker::ExtractRootMotion(rmClip, "Hips", true);
+        const bool rmOk = (std::abs(rm.totalDisplacement.y - 3.0f) < 1e-3f) &&
+                          (std::abs(rmClip.boneTracks[0].posKeys.back().value.y) < 1e-4f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "NLA(%.1f->%.1f->%.1f)=%d, Mir=%d, Onion=%zu, IKBake(MaxErr=%.5fm<0.002)=%d, RootMot(dY=%.1f)=%d",
+            vStart, vMid, vEnd, nlaOk ? 1 : 0, mirOk ? 1 : 0, ghosts.size(), maxBakeErr, bakeOk ? 1 : 0, rm.totalDisplacement.y, rmOk ? 1 : 0);
+        detail = buf;
+        return nlaOk && mirOk && onionOk && bakeOk && rmOk;
     });
 }
 
