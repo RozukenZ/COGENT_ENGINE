@@ -13,7 +13,8 @@ static constexpr uint16_t CPAK_VERSION = 1;
 enum CPakEntryFlags : uint16_t {
     CPAK_FLAG_NONE       = 0,
     CPAK_FLAG_COMPRESSED = 1 << 0,
-    CPAK_FLAG_BYTECODE   = 1 << 1
+    CPAK_FLAG_BYTECODE   = 1 << 1,
+    CPAK_FLAG_ENCRYPTED  = 1 << 2  // [FIX-96] RFC 8439 ChaCha20 + CRC32/KeyedTag Authenticated Encryption
 };
 
 struct CPakEntryMeta {
@@ -31,6 +32,12 @@ public:
     void Clear();
     void AddEntry(const std::string& virtualPath, const std::vector<uint8_t>& rawData, bool compress = true, uint16_t extraFlags = 0);
     void AddTextEntry(const std::string& virtualPath, const std::string& text, bool compress = true, uint16_t extraFlags = 0);
+
+    // [FIX-96] Optional RFC 8439 ChaCha20 Stream Encryption (default OFF -> 100% v1 backward compatible)
+    void SetEncryptionKey(const std::string& passphrase);
+    void ClearEncryptionKey();
+    bool HasEncryptionKey() const noexcept { return m_hasEncryptionKey; }
+    bool IsArchiveEncrypted() const noexcept;
 
     bool SaveToFile(const std::string& filePath, uint64_t* outRawBytes = nullptr, uint64_t* outCompBytes = nullptr) const;
     bool LoadFromFile(const std::string& filePath);
@@ -55,6 +62,8 @@ private:
     std::vector<StagedEntry>                       m_staged;
     std::unordered_map<std::string, CPakEntryMeta> m_loadedIndex;
     std::string                                    m_loadedFilePath;
+    bool                                           m_hasEncryptionKey = false;
+    uint8_t                                        m_encryptionKey[32]{};
 };
 
 } // namespace Cogent::Tools

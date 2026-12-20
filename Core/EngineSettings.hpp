@@ -230,6 +230,8 @@ struct EngineSettings {
     bool  buildCompressTex    = true;
     bool  buildGenMipmaps     = true;
     bool  buildStripSymbols   = true;
+    bool  buildEncryptCpak    = false; // [FIX-96] Live build.encrypt_cpak CVar (ChaCha20 stream encryption)
+    std::string buildEncryptKey = "COGENT-RELEASE-KEY";
     int   shaderOptLevel      = 2;     // 0=None, 1=Size, 2=Performance
 
     // 9. PLUGINS

@@ -34,6 +34,7 @@
 #include "../Core/HashedString.hpp"
 #include "../Core/VirtualFileSystem.hpp"
 #include "../Core/CPakArchive.hpp"
+#include "../Tools/DeltaPatcher.hpp"
 #include "../Core/CVarSystem.hpp"
 #include "../Core/Localization.hpp"
 #include "../Core/UITween.hpp"
@@ -1610,6 +1611,56 @@ void RunUnitSuite() {
         detail = buf;
         return cellOk && distOk && precOk && layerOk;
     });
+
+    // U43: IEEE CRC32, O(1) Adler-32 Rolling Hash Equivalence & RFC 8439 ChaCha20 Test Vector + Tamper Rejection (Fix-96)
+    RunTest("UNIT", "U43", "DeltaPatcher_ChaCha20_RFC8439_CRC32_RollingHash", [](std::string& detail) {
+        using namespace Cogent::Tools;
+        // 1. Standard IEEE 802.3 CRC32 check value: CRC32("123456789") == 0xCBF43926
+        const char* checkStr = "123456789";
+        const uint32_t crcCheck = ComputeCRC32(reinterpret_cast<const uint8_t*>(checkStr), 9u);
+        const bool crcOk = (crcCheck == 0xCBF43926u);
+
+        // 2. O(1) Adler-32 Rolling Hash must match full block recompute across 256 slides
+        std::vector<uint8_t> sample(320u);
+        for (size_t i = 0; i < sample.size(); ++i) sample[i] = static_cast<uint8_t>((i * 73u + 19u) & 0xFFu);
+        RollingHashAdler32 rh(64u);
+        rh.reset(sample.data(), 64u);
+        bool rollOk = (rh.value() == RollingHashAdler32::ComputeBlock(sample.data(), 64u));
+        for (size_t i = 0; i + 64u < sample.size(); ++i) {
+            const uint32_t rolled = rh.roll(sample[i], sample[i + 64u]);
+            const uint32_t exact  = RollingHashAdler32::ComputeBlock(sample.data() + i + 1u, 64u);
+            if (rolled != exact) { rollOk = false; break; }
+        }
+
+        // 3. RFC 8439 Section 2.3.2 ChaCha20 Block Test Vector (Key=00..1f, Nonce=00000009 0000004a 00000000, Counter=1)
+        ChaCha20Cipher::Key256 rfcKey{};
+        for (uint8_t i = 0; i < 32u; ++i) rfcKey[i] = i;
+        ChaCha20Cipher::Nonce96 rfcNonce = { 0x00,0x00,0x00,0x09, 0x00,0x00,0x00,0x4a, 0x00,0x00,0x00,0x00 };
+        uint8_t blk[64]{};
+        ChaCha20Cipher::GenerateBlock(rfcKey, rfcNonce, 1u, blk);
+        // First 4 bytes of RFC 8439 2.3.2 keystream block: 0x10, 0xf1, 0xe7, 0xe4; last 4: 0x99, 0x91, 0x1e, 0x62? (Wait: RFC 8439 word 0 = 0xe4e7f110, word 15 = 0x4e3c50a2)
+        const bool rfcOk = (blk[0] == 0x10u && blk[1] == 0xf1u && blk[2] == 0xe7u && blk[3] == 0xe4u &&
+                            blk[60] == 0xa2u && blk[61] == 0x50u && blk[62] == 0x3cu && blk[63] == 0x4eu);
+
+        // 4. Authenticated Encrypt/Decrypt + Wrong-Key & 1-Byte Tamper rejection
+        const auto kGood = ChaCha20Cipher::DeriveKey256("Cogent-Secret-Key-96");
+        const auto kBad  = ChaCha20Cipher::DeriveKey256("Cogent-Wrong-Key-00");
+        const auto nonce = ChaCha20Cipher::MakeNonce96(0xCAFEBABE12345678ULL, 1u, 0x11223344ULL);
+        std::vector<uint8_t> sealed, plainOut, badOut;
+        const bool encOk = ChaCha20Cipher::EncryptAuthenticated(sample, kGood, nonce, sealed);
+        const bool decOk = ChaCha20Cipher::DecryptAuthenticated(sealed, kGood, plainOut) && (plainOut == sample);
+        const bool wrongKeyRej = !ChaCha20Cipher::DecryptAuthenticated(sealed, kBad, badOut);
+        std::vector<uint8_t> tampered = sealed;
+        tampered[25] ^= 0x01u;
+        const bool tamperRej = !ChaCha20Cipher::DecryptAuthenticated(tampered, kGood, badOut);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "CRC32(0x%08X)=%d, Roll256=%d, RFC8439=%d, Auth(Enc=%d,Dec=%d,BadKey=%d,Tamper=%d)",
+            crcCheck, crcOk ? 1 : 0, rollOk ? 1 : 0, rfcOk ? 1 : 0,
+            encOk ? 1 : 0, decOk ? 1 : 0, wrongKeyRej ? 1 : 0, tamperRej ? 1 : 0);
+        detail = buf;
+        return crcOk && rollOk && rfcOk && encOk && decOk && wrongKeyRej && tamperRej;
+    });
 }
 
 // ============================================================================
@@ -3114,6 +3165,96 @@ void RunFeatureSuite() {
             maxRelErr, precOk ? 1 : 0, unloadOk ? 1 : 0);
         detail = buf;
         return rebase1Ok && stream1Ok && precOk && unloadOk;
+    });
+
+    // F34: 1MB 5%-Edit Binary Delta Patch (<15% Size, Byte-Identical CRC32) & Encrypted CPak Round-Trip + Wrong-Key/Tamper Reject (Fix-96)
+    RunTest("FEATURE", "F34", "DeltaPatch1MB_5PctEdit_CPakChaCha20Encrypt_TamperReject", [&](std::string& detail) {
+        using namespace Cogent::Tools;
+        // 1. Build 1 MB deterministic binary payload + mutate 5% (~52 KB across multiple regions + offset shift!)
+        constexpr size_t kSize = 1024u * 1024u;
+        std::vector<uint8_t> oldBuf(kSize);
+        uint64_t rng = 0xDEADBEEFCAFEBABEULL;
+        for (size_t i = 0; i < kSize; ++i) {
+            rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+            oldBuf[i] = static_cast<uint8_t>((rng * 0x2545F4914F6CDD1DULL) >> 56);
+        }
+        std::vector<uint8_t> newBuf = oldBuf;
+        // Edit 5% of total bytes in 10 realistic 5 KB chunks + insert 256 new bytes in the middle (tests rolling-hash offset shift!)
+        const size_t editChunk = 5120u;
+        for (size_t c = 0; c < 10u; ++c) {
+            const size_t off = c * 98304u + 1024u;
+            for (size_t k = 0; k < editChunk && (off + k) < newBuf.size(); ++k) {
+                newBuf[off + k] ^= static_cast<uint8_t>((k * 37u + c * 13u + 1u) & 0xFFu);
+            }
+        }
+        std::vector<uint8_t> insertedSlice(256u, 0xA5u);
+        newBuf.insert(newBuf.begin() + 500000, insertedSlice.begin(), insertedSlice.end());
+
+        std::vector<uint8_t> patchBytes;
+        DeltaPatchStats stats{};
+        const bool created = BinaryDeltaPatcher::CreatePatch(oldBuf, newBuf, patchBytes, &stats, 64u);
+        std::vector<uint8_t> rebuilt;
+        const bool applied = BinaryDeltaPatcher::ApplyPatch(oldBuf, patchBytes, rebuilt);
+        const bool exactMatch = applied && (rebuilt == newBuf) &&
+                                (ComputeCRC32(rebuilt.data(), rebuilt.size()) == stats.newCRC32);
+        const bool sizeSmall  = created && (stats.patchRatioPct < 15.0f);
+
+        // Corrupt 1 byte of patch -> must fail cleanly
+        std::vector<uint8_t> badPatch = patchBytes;
+        badPatch[badPatch.size() / 2u] ^= 0xFFu;
+        std::vector<uint8_t> badOut;
+        const bool patchCorruptRej = !BinaryDeltaPatcher::ApplyPatch(oldBuf, badPatch, badOut);
+
+        // 2. CPakArchive ChaCha20 Encryption round-trip + Wrong Key Reject + 1-Byte Tamper Reject
+        const std::string pakPath = (scratch / "ci_fix96_encrypted.cpak").string();
+        CPakArchive writer;
+        writer.SetEncryptionKey("COGENT-SHIPPING-KEY-2026");
+        const std::string secretText = "COGENT_ENCRYPTED_ASSET_PAYLOAD_VERIFIED_FIX96_0123456789";
+        writer.AddTextEntry("config/secret.txt", secretText, false);
+        writer.AddEntry("data/chunk.bin", std::vector<uint8_t>(oldBuf.begin(), oldBuf.begin() + 8192), true);
+        const bool pakSaved = writer.SaveToFile(pakPath);
+
+        CPakArchive readerOk;
+        readerOk.SetEncryptionKey("COGENT-SHIPPING-KEY-2026");
+        std::string readText;
+        std::vector<uint8_t> readChunk;
+        const bool pakDecOk = readerOk.LoadFromFile(pakPath) &&
+                              readerOk.IsArchiveEncrypted() &&
+                              readerOk.ReadTextEntry("config/secret.txt", readText) && (readText == secretText) &&
+                              readerOk.ReadEntry("data/chunk.bin", readChunk) &&
+                              (readChunk.size() == 8192u) &&
+                              (std::memcmp(readChunk.data(), oldBuf.data(), 8192u) == 0);
+
+        CPakArchive readerWrong;
+        readerWrong.SetEncryptionKey("WRONG-PASSPHRASE");
+        std::string wrongText;
+        const bool pakWrongRej = readerWrong.LoadFromFile(pakPath) &&
+                                 !readerWrong.ReadTextEntry("config/secret.txt", wrongText);
+
+        // Flip 1 byte inside encrypted payload on disk -> must reject!
+        std::vector<uint8_t> pakDisk;
+        {
+            std::ifstream in(pakPath, std::ios::binary);
+            pakDisk.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const std::string tamperPath = (scratch / "ci_fix96_tampered.cpak").string();
+        if (pakDisk.size() > 64u) pakDisk[40] ^= 0x40u;
+        {
+            std::ofstream out(tamperPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(pakDisk.data()), static_cast<std::streamsize>(pakDisk.size()));
+        }
+        CPakArchive readerTamper;
+        readerTamper.SetEncryptionKey("COGENT-SHIPPING-KEY-2026");
+        std::string tamperText;
+        const bool pakTamperRej = readerTamper.LoadFromFile(tamperPath) &&
+                                  !readerTamper.ReadTextEntry("config/secret.txt", tamperText);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Delta1MB(%.2f%%<15%%,Exact=%d,BadRej=%d), CPakEnc(Save=%d,Dec=%d,WrongKeyRej=%d,TamperRej=%d)",
+            stats.patchRatioPct, exactMatch ? 1 : 0, patchCorruptRej ? 1 : 0,
+            pakSaved ? 1 : 0, pakDecOk ? 1 : 0, pakWrongRej ? 1 : 0, pakTamperRej ? 1 : 0);
+        detail = buf;
+        return sizeSmall && exactMatch && patchCorruptRej && pakSaved && pakDecOk && pakWrongRej && pakTamperRej;
     });
 }
 

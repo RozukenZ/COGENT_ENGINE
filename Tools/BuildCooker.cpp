@@ -418,6 +418,15 @@ BuildCookReport BuildCooker::CookAndExport(
         // STAGE 4: WRITE game.cpak + COPY STANDALONE COGENT_Runtime.exe + MANIFEST
         // ---------------------------------------------------------------------
         fs::path pakFile = outDir / "game.cpak";
+        // [FIX-96] Preserve previous game.cpak -> game.cpak.prev so Generate Delta Patch can diff releases!
+        if (fs::exists(pakFile, ec) && fs::is_regular_file(pakFile, ec)) {
+            fs::copy_file(pakFile, outDir / "game.cpak.prev", fs::copy_options::overwrite_existing, ec);
+        }
+        if (options.encryptCpak) {
+            const std::string key = options.encryptionKey.empty() ? std::string("COGENT-RELEASE-KEY") : options.encryptionKey;
+            pak.SetEncryptionKey(key);
+            rep.encrypted = true;
+        }
         uint64_t rawSum = 0, compSum = 0;
         if (!pak.SaveToFile(pakFile.string(), &rawSum, &compSum)) {
             rep.errorMessage = "Failed to write game.cpak to " + pakFile.string();
@@ -430,10 +439,16 @@ BuildCookReport BuildCooker::CookAndExport(
             ? std::max(0.0f, (1.0f - static_cast<float>(rep.totalPackedBytes) / static_cast<float>(rawSum)) * 100.0f)
             : 0.0f;
 
-        // Verify archive loads back cleanly (integrity check!)
+        // Verify archive loads back cleanly (integrity + ChaCha20 decryption check!)
         CPakArchive verifyPak;
-        if (!verifyPak.LoadFromFile(pakFile.string()) || !verifyPak.HasEntry("scene.cogent")) {
-            rep.errorMessage = "game.cpak integrity verification failed!";
+        if (options.encryptCpak) {
+            const std::string key = options.encryptionKey.empty() ? std::string("COGENT-RELEASE-KEY") : options.encryptionKey;
+            verifyPak.SetEncryptionKey(key);
+        }
+        std::vector<uint8_t> verifyScene;
+        if (!verifyPak.LoadFromFile(pakFile.string()) || !verifyPak.HasEntry("scene.cogent") ||
+            !verifyPak.ReadEntry("scene.cogent", verifyScene) || verifyScene.empty()) {
+            rep.errorMessage = "game.cpak integrity/decryption verification failed!";
             return rep;
         }
         rep.packagedEntries = static_cast<int>(verifyPak.ListEntries().size());
@@ -470,6 +485,7 @@ BuildCookReport BuildCooker::CookAndExport(
                << "  \"platform\": \"" << plats[std::clamp(options.platformIndex, 0, 3)] << "\",\n"
                << "  \"configuration\": \"" << cfgs[std::clamp(options.configIndex, 0, 2)] << "\",\n"
                << "  \"packageArchive\": \"game.cpak\",\n"
+               << "  \"encrypted\": " << (rep.encrypted ? "true" : "false") << ",\n"
                << "  \"standaloneRuntime\": \"" << (rep.runtimeCopied ? "COGENT_Runtime.exe" : "not_built_yet") << "\",\n"
                << "  \"packagedEntries\": " << rep.packagedEntries << ",\n"
                << "  \"cookedBytecodeScripts\": " << rep.cookedBytecodeCount << ",\n"

@@ -23,6 +23,8 @@ struct BuildCookOptions {
     bool        optimizeMeshesLOD = true;
     bool        aotCompileScripts = true;
     bool        stripDeadAssets   = true;
+    bool        encryptCpak       = false; // [FIX-96] ChaCha20 stream encryption toggle
+    std::string encryptionKey;             // [FIX-96] Optional encryption passphrase
     int         targetFps         = 60;
 };
 
@@ -47,6 +49,7 @@ struct BuildCookReport {
     float       compressionRatioPct = 0.0f;
     float       cookDurationMs      = 0.0f;
     bool        runtimeCopied       = false;
+    bool        encrypted           = false; // [FIX-96]
 };
 
 // Full Build / Export Cooking Pipeline:

@@ -3,7 +3,11 @@
 #endif
 
 #include "CPakArchive.hpp"
+#include "../Tools/DeltaPatcher.hpp"
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
 #include <fstream>
 
 namespace Cogent::Tools {
@@ -114,6 +118,28 @@ void CPakArchive::Clear() {
     m_loadedFilePath.clear();
 }
 
+void CPakArchive::SetEncryptionKey(const std::string& passphrase) {
+    if (passphrase.empty()) {
+        ClearEncryptionKey();
+        return;
+    }
+    const auto derived = ChaCha20Cipher::DeriveKey256(passphrase);
+    std::memcpy(m_encryptionKey, derived.data(), 32u);
+    m_hasEncryptionKey = true;
+}
+
+void CPakArchive::ClearEncryptionKey() {
+    std::memset(m_encryptionKey, 0, sizeof(m_encryptionKey));
+    m_hasEncryptionKey = false;
+}
+
+bool CPakArchive::IsArchiveEncrypted() const noexcept {
+    for (const auto& kv : m_loadedIndex) {
+        if ((kv.second.flags & CPAK_FLAG_ENCRYPTED) != 0u) return true;
+    }
+    return false;
+}
+
 void CPakArchive::AddEntry(const std::string& virtualPath, const std::vector<uint8_t>& rawData, bool compress, uint16_t extraFlags) {
     StagedEntry e;
     e.path = virtualPath;
@@ -151,6 +177,16 @@ bool CPakArchive::SaveToFile(const std::string& filePath, uint64_t* outRawBytes,
     uint64_t rawSum = 0;
     uint64_t compSum = 0;
 
+    // [FIX-96] Per-archive salt for unique 96-bit ChaCha20 nonces across entries
+    const uint64_t archiveSalt = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count()) ^
+        (static_cast<uint64_t>(m_staged.size()) * 0x9E3779B97F4A7C15ULL);
+    ChaCha20Cipher::Key256 keyArr{};
+    if (m_hasEncryptionKey) {
+        std::memcpy(keyArr.data(), m_encryptionKey, 32u);
+    }
+
+    uint32_t entryIdx = 0;
     for (const auto& s : m_staged) {
         CPakEntryMeta meta;
         meta.path = s.path;
@@ -168,6 +204,16 @@ bool CPakArchive::SaveToFile(const std::string& filePath, uint64_t* outRawBytes,
                 meta.flags |= CPAK_FLAG_COMPRESSED;
             }
         }
+
+        std::vector<uint8_t> encrypted;
+        if (m_hasEncryptionKey) {
+            const auto nonce = ChaCha20Cipher::MakeNonce96(archiveSalt, entryIdx, meta.fnv1aHash);
+            ChaCha20Cipher::EncryptAuthenticated(*payload, keyArr, nonce, encrypted);
+            payload = &encrypted;
+            meta.flags |= CPAK_FLAG_ENCRYPTED;
+        }
+        ++entryIdx;
+
         meta.compSize = static_cast<uint32_t>(payload->size());
         if (!payload->empty()) {
             out.write(reinterpret_cast<const char*>(payload->data()), static_cast<std::streamsize>(payload->size()));
@@ -259,13 +305,33 @@ bool CPakArchive::ReadEntry(const std::string& virtualPath, std::vector<uint8_t>
         if (!in) return false;
     }
 
+    // [FIX-96] Decrypt & authenticate ChaCha20 payload when CPAK_FLAG_ENCRYPTED is set
+    if ((m.flags & CPAK_FLAG_ENCRYPTED) != 0) {
+        if (!m_hasEncryptionKey) {
+            outData.clear();
+            return false;
+        }
+        ChaCha20Cipher::Key256 keyArr{};
+        std::memcpy(keyArr.data(), m_encryptionKey, 32u);
+        std::vector<uint8_t> decrypted;
+        if (!ChaCha20Cipher::DecryptAuthenticated(disk, keyArr, decrypted)) {
+            outData.clear();
+            return false;
+        }
+        disk = std::move(decrypted);
+    }
+
     if ((m.flags & CPAK_FLAG_COMPRESSED) != 0) {
         if (!DecompressLZ(disk, m.rawSize, outData)) return false;
     } else {
         outData = std::move(disk);
     }
 
-    return HashFNV1a(outData.data(), outData.size()) == m.fnv1aHash;
+    if (HashFNV1a(outData.data(), outData.size()) != m.fnv1aHash) {
+        outData.clear();
+        return false;
+    }
+    return true;
 }
 
 bool CPakArchive::ReadTextEntry(const std::string& virtualPath, std::string& outText) const {

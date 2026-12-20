@@ -10,6 +10,7 @@
 #include "../../Core/Version.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
 #include "../../Scene/SceneSerializer.hpp"
+#include "../../Tools/DeltaPatcher.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -459,7 +460,7 @@ void EditorUI::RenderSettingsPanel() {
 // MODAL #4: BUILD & EXPORT (Reference Image #8 Top-Center — Platform Cards + Gold Progress)
 // ============================================================================
 void EditorUI::RenderBuildExportModal() {
-    if (!Cogent::UI::ModalBegin("##BuildExportV2", "Build & Export Game Package", &showBuildExportModal, 560.0f, 420.0f)) {
+    if (!Cogent::UI::ModalBegin("##BuildExportV2", "Build & Export Game Package", &showBuildExportModal, 580.0f, 470.0f)) {
         return;
     }
 
@@ -502,6 +503,21 @@ void EditorUI::RenderBuildExportModal() {
             Cogent::UI::ToggleSwitch("##BMip", &buildGenMipmaps);
             Cogent::UI::PropertyRow("Strip Debug Symbols");
             Cogent::UI::ToggleSwitch("##BStrip", &buildStripDebug);
+            Cogent::UI::PropertyRow("Encrypt .cpak (ChaCha20)");
+            Cogent::UI::ToggleSwitch("##BEncCpak", &settings.buildEncryptCpak);
+            if (settings.buildEncryptCpak) {
+                static char keyBuf[128] = "COGENT-RELEASE-KEY";
+                static bool keyInit = false;
+                if (!keyInit) {
+                    std::snprintf(keyBuf, sizeof(keyBuf), "%s", settings.buildEncryptKey.c_str());
+                    keyInit = true;
+                }
+                Cogent::UI::PropertyRow("Encryption Key");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputText("##BEncKey", keyBuf, sizeof(keyBuf), ImGuiInputTextFlags_Password)) {
+                    settings.buildEncryptKey = keyBuf;
+                }
+            }
             Cogent::UI::PropertyRow("AOT Luau + .cml Pure ML");
             ImGui::TextColored(C::Success, "Included Automatically");
             Cogent::UI::EndPropertyTable();
@@ -513,8 +529,41 @@ void EditorUI::RenderBuildExportModal() {
 
         if (lastBuildReport.success) {
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
-            ImGui::TextColored(C::Success, "Last Export: %s (%d entries, %.1f ms)",
-                lastBuildReport.pakPath.c_str(), lastBuildReport.packagedEntries, lastBuildReport.cookDurationMs);
+            ImGui::TextColored(C::Success, "Last Export: %s (%d entries, %s, %.1f ms)",
+                lastBuildReport.pakPath.c_str(), lastBuildReport.packagedEntries,
+                lastBuildReport.encrypted ? "ChaCha20" : "Plain", lastBuildReport.cookDurationMs);
+        }
+
+        // [FIX-96] Binary Delta Patch Generator (diff game.cpak.prev -> game.cpak => game_delta.cpat)
+        static std::string lastDeltaSummary;
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        if (Cogent::UI::SecondaryButton("Generate Delta Patch (.cpat)", ImVec2(220.0f, 26.0f))) {
+            namespace fs = std::filesystem;
+            const fs::path outDir = settings.buildOutDir.empty() ? fs::path("./Export") : fs::path(settings.buildOutDir);
+            const fs::path oldPak = outDir / "game.cpak.prev";
+            const fs::path newPak = outDir / "game.cpak";
+            const fs::path patOut = outDir / "game_delta.cpat";
+            std::error_code ec;
+            if (fs::exists(oldPak, ec) && fs::exists(newPak, ec)) {
+                Cogent::Tools::DeltaPatchStats ds{};
+                if (Cogent::Tools::BinaryDeltaPatcher::CreatePatchFile(oldPak.string(), newPak.string(), patOut.string(), &ds)) {
+                    char msg[192];
+                    std::snprintf(msg, sizeof(msg), "Delta Patch: %zu B (%.1f%% of %zu B) -> game_delta.cpat",
+                        ds.patchBytes, ds.patchRatioPct, ds.newBytes);
+                    lastDeltaSummary = msg;
+                    PushToast("Delta Patch Ready", lastDeltaSummary, 1);
+                } else {
+                    lastDeltaSummary = "Delta Patch failed to read .cpak files.";
+                    PushToast("Delta Patch Failed", lastDeltaSummary, 2);
+                }
+            } else {
+                lastDeltaSummary = "Export twice to create game.cpak.prev + game.cpak for diffing.";
+                PushToast("Delta Patch Info", lastDeltaSummary, 0);
+            }
+        }
+        if (!lastDeltaSummary.empty()) {
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextColored(C::TextMuted, "%s", lastDeltaSummary.c_str());
         }
     }
     Cogent::UI::EndStickyScrollBodyAndBeginFooter();

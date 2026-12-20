@@ -95,6 +95,7 @@
 #include "../Animation/FCurveEditor.hpp"
 #include "../Animation/NLASystem.hpp"
 #include "../Scene/WorldPartition.hpp"
+#include "../Tools/DeltaPatcher.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"
 #include "../AI/NAIManager.hpp"

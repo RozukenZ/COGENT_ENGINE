@@ -672,6 +672,12 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.worldRebaseThreshold = std::clamp(e.floatVal, 64.0f, 5000.0f);
         });
+    // [FIX-96] Binary Delta Patching & CPak Stream Encryption CVar
+    cvarSystem.registerBool("build.encrypt_cpak", editorUI.settings.buildEncryptCpak,
+        "Toggle RFC 8439 ChaCha20 stream encryption for exported game.cpak archives (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.buildEncryptCpak = e.boolVal;
+        });
     // [FIX-91] Advanced AI Navigation CVars (JPS & RTS Flow Field)
     cvarSystem.registerBool("ai.use_jps", aiNavSystem.GetConfig().useJPS,
         "Toggle Jump Point Search (JPS) pathfinding acceleration (0/1)",
@@ -4029,6 +4035,66 @@ void CogentEngine::initResources() {
                 rebaseOk ? 1 : 0, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f95Buf));
         }
+
+        // [FIX-96] Binary Delta Patching (1MB 5% Edit -> <15% Patch, CRC32 Byte-Identical) & ChaCha20 CPak Encryption
+        {
+            using namespace Cogent::Tools;
+            constexpr size_t kBufSize = 1024u * 1024u;
+            std::vector<uint8_t> oldBuf(kBufSize);
+            uint64_t rng = 0x123456789ABCDEF0ULL;
+            for (size_t i = 0; i < kBufSize; ++i) {
+                rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+                oldBuf[i] = static_cast<uint8_t>((rng * 0x2545F4914F6CDD1DULL) >> 56);
+            }
+            std::vector<uint8_t> newBuf = oldBuf;
+            for (size_t c = 0; c < 10u; ++c) {
+                const size_t off = c * 98304u + 2048u;
+                for (size_t k = 0; k < 5120u && (off + k) < newBuf.size(); ++k) {
+                    newBuf[off + k] ^= static_cast<uint8_t>((k * 29u + c * 7u + 3u) & 0xFFu);
+                }
+            }
+
+            std::vector<uint8_t> patchBytes, rebuilt;
+            DeltaPatchStats ps{};
+            const bool created = BinaryDeltaPatcher::CreatePatch(oldBuf, newBuf, patchBytes, &ps, 64u);
+            const bool applied = created && BinaryDeltaPatcher::ApplyPatch(oldBuf, patchBytes, rebuilt);
+            const bool deltaOk = applied && (ps.patchRatioPct < 15.0f) &&
+                                 (rebuilt == newBuf) &&
+                                 (ComputeCRC32(rebuilt.data(), rebuilt.size()) == ps.newCRC32);
+
+            // CPak ChaCha20 Encrypt -> Decrypt + Wrong-Key Rejection
+            const std::filesystem::path tmpPak = Cogent::Core::RuntimePaths::Get().GetTempDir() / "testui_fix96_enc.cpak";
+            CPakArchive wPak;
+            wPak.SetEncryptionKey("TESTUI-FIX96-KEY");
+            const std::string payloadStr = "COGENT_CHACHA20_CPAK_INTEGRITY_VERIFIED_2026";
+            wPak.AddTextEntry("test/payload.txt", payloadStr, false);
+            const bool saved = wPak.SaveToFile(tmpPak.string());
+
+            CPakArchive rGood, rBad;
+            rGood.SetEncryptionKey("TESTUI-FIX96-KEY");
+            rBad.SetEncryptionKey("WRONG-KEY-999");
+            std::string decGood, decBad;
+            const bool goodOk = saved && rGood.LoadFromFile(tmpPak.string()) && rGood.IsArchiveEncrypted() &&
+                                rGood.ReadTextEntry("test/payload.txt", decGood) && (decGood == payloadStr);
+            const bool badRej = saved && rBad.LoadFromFile(tmpPak.string()) &&
+                                !rBad.ReadTextEntry("test/payload.txt", decBad);
+            std::error_code rmEc;
+            std::filesystem::remove(tmpPak, rmEc);
+
+            const bool savedEnc = editorUI.settings.buildEncryptCpak;
+            const bool cvarOk = cvarSystem.executeCommand("build.encrypt_cpak 1").ok && editorUI.settings.buildEncryptCpak &&
+                                cvarSystem.executeCommand("build.encrypt_cpak 0").ok && !editorUI.settings.buildEncryptCpak;
+            editorUI.settings.buildEncryptCpak = savedEnc;
+
+            const bool f96Pass = deltaOk && goodOk && badRej && cvarOk;
+            char f96Buf[384];
+            snprintf(f96Buf, sizeof(f96Buf),
+                "[TEST-UI] FIX-96 DELTA-ENCRYPT %s: Delta1MB(%.2f%%<15%%,CRC32=0x%08X,Exact=%d)=%d | CPakChaCha20(Dec=%d,WrongKeyRej=%d)=%d | CVar=%d",
+                f96Pass ? "PASS" : "FAIL",
+                ps.patchRatioPct, ps.newCRC32, (rebuilt == newBuf) ? 1 : 0, deltaOk ? 1 : 0,
+                goodOk ? 1 : 0, badRej ? 1 : 0, (goodOk && badRej) ? 1 : 0, cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f96Buf));
+        }
     }
 }
 
@@ -6835,6 +6901,8 @@ void CogentEngine::executeBuildAndExport(const std::string& outDirOverride) {
     opts.optimizeMeshesLOD = true;
     opts.aotCompileScripts = true;
     opts.stripDeadAssets   = true;
+    opts.encryptCpak       = editorUI.settings.buildEncryptCpak;
+    opts.encryptionKey     = editorUI.settings.buildEncryptKey;
     opts.targetFps         = (editorUI.settings.maxFps > 0) ? editorUI.settings.maxFps : 60;
 
     bool vfxOn = (vfxSystem && vfxSystem->getConfig().enabled);
