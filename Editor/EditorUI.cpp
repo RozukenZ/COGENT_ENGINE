@@ -4525,7 +4525,8 @@ void EditorUI::RenderFolderBrowserModal() {
         auto awAct = aeroWaterDock.RenderImGui(
             &settings.panelAeroWater, deltaTime, *windSystem, *waterSystem, gameObjects,
             selectedIndex, sceneMeshes, settings.showAeroPressureOverlay, settings.gravity[2],
-            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+            false, modelPreviewTexture, animationController);
         if (awAct.launchWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
         if (awAct.launchWaterLabScene)   pendingWaterActions.spawnWaterLabScene  = true;
         if (awAct.spawnWaterPool)        pendingWaterActions.spawnWaterPool      = true;
@@ -4715,7 +4716,8 @@ void EditorUI::RenderFolderBrowserModal() {
                     auto awAct = aeroWaterDock.RenderImGui(
                         &dummyOpen, deltaTime, *windSystem, *waterSystem, gameObjects,
                         selectedIndex, sceneMeshes, settings.showAeroPressureOverlay, settings.gravity[2],
-                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+                        true, modelPreviewTexture, animationController);
                     if (awAct.launchWindTunnelScene) pendingWindActions.spawnWindTunnelScene = true;
                     if (awAct.launchWaterLabScene)   pendingWaterActions.spawnWaterLabScene  = true;
                     if (awAct.spawnWaterPool)        pendingWaterActions.spawnWaterPool      = true;
@@ -4804,10 +4806,11 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
-    // [FIX-48 / FIX-50 / FIX-104] Strict Edit-Mode Isolation & Preview visibility tracking
+    // [FIX-48 / FIX-50 / FIX-104 / FIX-105] Strict Edit-Mode Isolation & Preview visibility tracking
     skeletonImportDock.EnforceEditModeIsolation(isPlaying, gameObjects);
     avatarMappingScene.EndFrameVisibilityCheck();
     editModelScene.EndFrameVisibilitySync();
+    aeroWaterDock.EndFrameVisibilitySync();
     // [FIX-46] Unity-Style Scene Shader & LookDev Studio
     if (settings.panelShaderStudio) {
         shaderStudioPanel.RenderImGui(

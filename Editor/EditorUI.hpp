@@ -285,10 +285,14 @@ public:
         if (editModelScene.IsVisibleLastFrame()) {
             return editModelScene.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
         }
+        if (aeroWaterDock.IsVisibleLastFrame()) {
+            return aeroWaterDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
+        }
         return skeletonImportDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
     }
 
     Cogent::Editor::UI::SkeletonImportDock&    GetSkeletonImportDock()    { return skeletonImportDock; }
+    Cogent::Editor::UI::AeroWaterDock&         GetAeroWaterDock()         { return aeroWaterDock; }
     Cogent::Editor::UI::AnimStateMachineScene& GetAnimStateMachineScene() { return animStateMachineScene; }
     Cogent::Editor::UI::AnimBehaviorSyncScene& GetAnimBehaviorSyncScene() { return animBehaviorSyncScene; }
     float                                      pendingCameraShakeTrauma   = 0.0f; // [FIX-59] Inspector shake impulse trigger

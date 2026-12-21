@@ -4,6 +4,8 @@
 
 #include "AeroWaterDock.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Animation/SkeletonSystem.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 #include "../../Physics/FluidSolver.hpp"
 
 #include <glm/glm.hpp>
@@ -90,6 +92,75 @@ bool IsAnalyzablePhysicsObject(const GameObject& obj) {
 
 } // anonymous namespace
 
+// ============================================================================
+// [FIX-105] Dedicated 3D Vulkan Character Preview Request for Physics Lab
+// ============================================================================
+Cogent::Renderer::ModelPreviewRequest AeroWaterDock::BuildPreviewRequest(
+    const std::vector<GameObject>& gameObjects,
+    int selectedIndex,
+    const std::vector<Model>& sceneMeshes) const
+{
+    Cogent::Renderer::ModelPreviewRequest req{};
+    if (!m_visibleLastFrame) return req;
+
+    int targetIdx = -1;
+    if (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+        IsAnalyzablePhysicsObject(gameObjects[static_cast<size_t>(selectedIndex)])) {
+        targetIdx = selectedIndex;
+    } else {
+        // Fallback to first rigged character or analyzable 3D model so Lab always shows a real model when present
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (IsAnalyzablePhysicsObject(gameObjects[static_cast<size_t>(i)]) && gameObjects[static_cast<size_t>(i)].skeleton.enabled) {
+                targetIdx = i; break;
+            }
+        }
+        if (targetIdx < 0) {
+            for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+                if (IsAnalyzablePhysicsObject(gameObjects[static_cast<size_t>(i)])) { targetIdx = i; break; }
+            }
+        }
+    }
+    if (targetIdx < 0) return req;
+
+    const auto& obj = gameObjects[static_cast<size_t>(targetIdx)];
+    if (obj.meshID < 0 || obj.meshID >= static_cast<int>(sceneMeshes.size())) return req;
+
+    const auto& mesh = sceneMeshes[static_cast<size_t>(obj.meshID)];
+    const glm::vec3 bMin = mesh.getLocalAabbMin();
+    const float zOff = -bMin.z;
+
+    const float yawR   = glm::radians(m_camYawDeg + m_modelTurntableYawDeg);
+    const float pitchR = glm::radians(std::clamp(m_camPitchDeg, -60.0f, 75.0f));
+    const float dist   = std::clamp(m_camDistance, 0.55f, 14.0f);
+    glm::vec3 camOffset(
+        std::sin(yawR) * std::cos(pitchR) * dist,
+       -std::cos(yawR) * std::cos(pitchR) * dist,
+        std::sin(pitchR) * dist);
+    glm::vec3 camPos = m_camTarget + camOffset;
+
+    glm::mat4 view = glm::lookAt(camPos, m_camTarget, glm::vec3(0.0f, 0.0f, 1.0f));
+    glm::mat4 proj = glm::perspective(glm::radians(38.0f), 1.0f, 0.05f, 60.0f);
+    proj[1][1] *= -1.0f;
+
+    req.active        = true;
+    req.actorIndex    = targetIdx;
+    req.showMesh      = true;
+    req.showFloorGrid = m_showGrid;
+    req.shadeMode     = m_shadeMode;
+    req.cameraPos     = camPos;
+    req.viewMatrix    = view;
+    req.projMatrix    = proj;
+    req.modelZOffset  = zOff;
+    if (m_hasPreviewPose && !m_previewSkinMatrices.empty()) {
+        req.useSkinning  = true;
+        req.skinMatrices = &m_previewSkinMatrices;
+    } else if (obj.skeleton.enabled && !obj.skeleton.skinMatrices.empty()) {
+        req.useSkinning  = true;
+        req.skinMatrices = &obj.skeleton.skinMatrices;
+    }
+    return req;
+}
+
 AeroWaterDockActions AeroWaterDock::RenderImGui(
     bool* pOpen,
     float deltaTime,
@@ -101,34 +172,133 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
     bool& showAeroPressureOverlay,
     float gravityZ,
     const std::function<void(const std::string&, const std::string&, int)>& onToast,
-    bool embedded)
+    bool embedded,
+    VkDescriptorSet modelPreviewTexture,
+    Cogent::Animation::AnimationController* animController)
 {
     AeroWaterDockActions act{};
     // [OLD CODE] if (!pOpen || !*pOpen) return act;
     if (!embedded && (!pOpen || !*pOpen)) return act; // [FIX-43] embedded mode ignores standalone open flag
+    m_visibleThisFrame = true;
 
     auto& wCfg  = windSystem.GetConfig();
     auto& wtCfg = waterSystem.GetConfig();
     const auto& wSt  = windSystem.GetStats();
     const auto& wtSt = waterSystem.GetStats();
 
+    const float clampedDt = std::clamp(deltaTime, 0.001f, 0.05f);
     if (m_simRunning) {
-        m_simTime += std::clamp(deltaTime, 0.001f, 0.05f);
+        m_simTime += clampedDt;
+    }
+    if (m_autoSpinModel) {
+        m_modelTurntableYawDeg += clampedDt * 42.0f;
+        if (m_modelTurntableYawDeg > 180.0f) m_modelTurntableYawDeg -= 360.0f;
     }
 
     GameObject* selObj = (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
                           IsAnalyzablePhysicsObject(gameObjects[selectedIndex]))
                              ? &gameObjects[selectedIndex]
                              : nullptr;
+    if (!selObj) {
+        for (auto& g : gameObjects) {
+            if (IsAnalyzablePhysicsObject(g) && g.skeleton.enabled) { selObj = &g; break; }
+        }
+    }
 
-    // [FIX-15] Real Physical Quantities for the Selected/Imported Object
+    // [FIX-105] Auto-frame studio camera & initialize isolated physics actor copy when switching target model
+    const int curActorId = selObj ? selObj->id : -1;
+    if (curActorId != m_lastActorId) {
+        m_lastActorId = curActorId;
+        m_isolatedActorId = -1;
+        m_hasPreviewPose = false;
+        m_previewSkinMatrices.clear();
+        m_lastBoneDeflectDeg = 0.0f;
+        if (selObj && sceneMeshes && selObj->meshID >= 0 && selObj->meshID < static_cast<int>(sceneMeshes->size())) {
+            const auto& m = (*sceneMeshes)[static_cast<size_t>(selObj->meshID)];
+            const glm::vec3 ext = m.getLocalAabbMax() - m.getLocalAabbMin();
+            const float h = std::max(0.25f, ext.z);
+            const float r = std::max({ 0.25f, ext.x, ext.y, h });
+            m_camTarget   = glm::vec3(0.0f, 0.0f, h * 0.50f);
+            m_camDistance = std::clamp(r * 1.65f, 0.85f, 8.5f);
+        }
+    }
+
+    // [FIX-105] Live Animation Playback + 120 Hz Hair/Cloth/Skirt Bone Physics driven by Wind/Water Direction!
+    if (selObj && selObj->skeleton.enabled && !selObj->skeleton.bones.empty()) {
+        if (m_isolatedActorId != selObj->id ||
+            m_isolatedPhysicsActor.skeleton.bones.size() != selObj->skeleton.bones.size()) {
+            m_isolatedPhysicsActor = *selObj;
+            m_isolatedPhysicsActor.model = glm::mat4(1.0f);
+            m_isolatedActorId = selObj->id;
+            // Ensure hair/cloth/skirt/ribbon tags exist so physics immediately responds!
+            bool anyTagged = false;
+            for (const auto& b : m_isolatedPhysicsActor.skeleton.bones) {
+                if (b.physicsTag != BonePhysicsTag::None) { anyTagged = true; break; }
+            }
+            if (!anyTagged) {
+                Cogent::Animation::SkeletonSystem::AutoTagPhysicsBones(m_isolatedPhysicsActor.skeleton);
+            }
+            Cogent::Animation::SkeletonSystem::ResetToBindPose(m_isolatedPhysicsActor);
+        }
+
+        bool evaluatedClip = false;
+        if (m_animPlaying && animController) {
+            auto& clips = animController->getClips();
+            if (m_selectedClipIdx >= 0 && m_selectedClipIdx < static_cast<int>(clips.size()) &&
+                clips[static_cast<size_t>(m_selectedClipIdx)].hasBoneTracks()) {
+                const auto& c = clips[static_cast<size_t>(m_selectedClipIdx)];
+                const float tStart = c.getEffectiveStart();
+                const float tEnd   = std::max(tStart + 0.05f, c.getEffectiveEnd());
+                m_animTime += clampedDt;
+                if (m_animTime > tEnd) m_animTime = tStart + std::fmod(m_animTime - tStart, tEnd - tStart);
+                Cogent::Animation::SkeletonSystem::EvaluateBoneClip(m_isolatedPhysicsActor, c, m_animTime, true, 1.0f, nullptr);
+                evaluatedClip = true;
+            } else {
+                m_animPlaying = false;
+            }
+        }
+        if (!evaluatedClip) {
+            Cogent::Animation::SkeletonSystem::ResetToBindPose(m_isolatedPhysicsActor);
+        }
+
+        if (m_liveBonePhysics && m_simRunning) {
+            // Rotate effective flow vector by -m_modelTurntableYawDeg so rotating the model visibly changes wind/water impact on hair & cloth!
+            Cogent::Physics::WindSystem labWind;
+            labWind.GetConfig() = wCfg;
+            labWind.GetConfig().enabled = true;
+            if (m_activeTab == 1) {
+                labWind.GetConfig().azimuthDeg = wtCfg.flowAzimuthDeg - m_modelTurntableYawDeg;
+                labWind.GetConfig().pitchDeg   = 0.0f;
+                labWind.GetConfig().baseSpeed  = std::max(1.5f, wtCfg.flowSpeed * 4.5f);
+            } else {
+                labWind.GetConfig().azimuthDeg = wCfg.azimuthDeg - m_modelTurntableYawDeg;
+            }
+            Cogent::Animation::SkeletonSystem::StepSpringBoneXPBD(
+                m_isolatedPhysicsActor, clampedDt, &labWind, m_simTime, &m_lastBoneDeflectDeg);
+        } else {
+            m_lastBoneDeflectDeg = 0.0f;
+        }
+        m_previewSkinMatrices = m_isolatedPhysicsActor.skeleton.skinMatrices;
+        m_hasPreviewPose = !m_previewSkinMatrices.empty();
+    } else {
+        m_hasPreviewPose = false;
+        m_lastBoneDeflectDeg = 0.0f;
+    }
+
+    // [FIX-15 / FIX-105] Real Physical Quantities for the Selected/Imported Object (Wind OR Water Current Direction!)
     const float gMag      = std::abs(gravityZ);
     const float speedMs   = std::max(0.0f, wCfg.baseSpeed);
-    const glm::vec3 wDir  = (glm::length(windSystem.getBaseWindDirection()) > 1e-4f)
-                              ? glm::normalize(windSystem.getBaseWindDirection())
-                              : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 baseFlowDir = (m_activeTab == 1)
+        ? wtCfg.getFlowDirection()
+        : ((glm::length(windSystem.getBaseWindDirection()) > 1e-4f)
+            ? glm::normalize(windSystem.getBaseWindDirection())
+            : glm::vec3(1.0f, 0.0f, 0.0f));
+    // Apply relative turntable yaw so force vectors & streamlines physically rotate relative to the model!
+    const float relYawR   = glm::radians(-m_modelTurntableYawDeg);
+    const glm::mat3 relR  = glm::mat3(glm::rotate(glm::mat4(1.0f), relYawR, glm::vec3(0.0f, 0.0f, 1.0f)));
+    const glm::vec3 wDir  = glm::normalize(relR * baseFlowDir);
     const float rhoFluid  = (m_activeTab == 1) ? 1000.0f : std::max(0.1f, m_airDensity);
-    const float flowSpeed = (m_activeTab == 1) ? std::max(0.2f, speedMs * 0.18f) : speedMs;
+    const float flowSpeed = (m_activeTab == 1) ? std::max(0.1f, wtCfg.flowSpeed) : speedMs;
     const float qPa       = 0.5f * rhoFluid * flowSpeed * flowSpeed; // Dynamic stagnation pressure (Pa)
     constexpr float kMaxPressureRefPa = 850.0f;
 
@@ -216,28 +386,41 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
 
         bool vpHov = ImGui::IsWindowHovered();
         ImGuiIO& io = ImGui::GetIO();
-        if (vpHov) {
+        if (vpHov && !ImGui::IsAnyItemHovered()) {
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
-                m_camYawDeg   += io.MouseDelta.x * 0.40f;
-                m_camPitchDeg  = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.30f, 4.0f, 68.0f);
+                m_camYawDeg   += io.MouseDelta.x * 0.45f;
+                m_camPitchDeg  = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.32f, -55.0f, 72.0f);
+            }
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+                m_camTarget.z = std::clamp(m_camTarget.z + io.MouseDelta.y * 0.004f * m_camDistance, -1.0f, 3.5f);
             }
             if (std::abs(io.MouseWheel) > 0.001f) {
-                m_camDistance = std::clamp(m_camDistance - io.MouseWheel * 0.35f, 3.0f, 14.0f);
+                m_camDistance = std::clamp(m_camDistance * (1.0f - io.MouseWheel * 0.12f), 0.55f, 14.0f);
             }
         }
 
-        // Perspective Camera (Z-Up)
-        float yawR = glm::radians(m_camYawDeg);
-        float pitR = glm::radians(m_camPitchDeg);
-        glm::vec3 target(0.0f, 0.0f, 0.45f);
+        // [FIX-105] Exact 1:1 Studio Perspective Camera matching ModelPreviewPass so streamlines & force arrows align on the real character!
+        const float side = std::min(vSz.x, vSz.y);
+        const ImVec2 imgMin(vMin.x + (vSz.x - side) * 0.5f, vMin.y + (vSz.y - side) * 0.5f);
+        const ImVec2 imgSz(side, side);
+        const float effYawR = glm::radians(m_camYawDeg + m_modelTurntableYawDeg);
+        const float pitR    = glm::radians(std::clamp(m_camPitchDeg, -60.0f, 75.0f));
+        const float dist    = std::clamp(m_camDistance, 0.55f, 14.0f);
+        glm::vec3 target = m_camTarget;
         glm::vec3 camPos = target + glm::vec3(
-            std::cos(pitR) * std::sin(yawR) * m_camDistance,
-            -std::cos(pitR) * std::cos(yawR) * m_camDistance,
-            std::sin(pitR) * m_camDistance
+            std::sin(effYawR) * std::cos(pitR) * dist,
+           -std::cos(effYawR) * std::cos(pitR) * dist,
+            std::sin(pitR) * dist
         );
         glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0.0f, 0.0f, 1.0f));
-        glm::mat4 proj = glm::perspective(glm::radians(40.0f), vSz.x / std::max(1.0f, vSz.y), 0.1f, 80.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(38.0f), 1.0f, 0.05f, 60.0f);
         glm::mat4 vp   = proj * view;
+
+        // [FIX-105] Render REAL 3D Vulkan Textured/Lit/Clay Character Model (ModelPreviewPass)!
+        if (selObj && modelPreviewTexture != VK_NULL_HANDLE) {
+            ImGui::SetCursorScreenPos(imgMin);
+            ImGui::Image((ImTextureID)modelPreviewTexture, imgSz);
+        }
 
         // [FIX-15] Real Selected / Imported 3D Object Surface Pressure Heatmap Lab (ZERO fake hydrofoil!)
         if (!selObj) {
@@ -270,167 +453,105 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
         } else {
             // 1. Optional Gerstner Water Reference Plane (only in Water tab or when WaterVolume exists)
             if (m_activeTab == 1 || hasWaterVol) {
-                float waveAmp = std::clamp(wtCfg.globalWaveScale * 0.10f, 0.01f, 0.35f);
+                float waveAmp = std::clamp(wtCfg.globalWaveScale * 0.08f, 0.01f, 0.25f);
                 for (int iy = -4; iy <= 4; ++iy) {
-                    float y = static_cast<float>(iy) * 0.65f;
+                    float y = static_cast<float>(iy) * 0.55f;
                     ImVec2 prevPt;
                     bool hp = false;
                     for (int ix = -5; ix <= 5; ++ix) {
-                        float x = static_cast<float>(ix) * 0.65f;
-                        float wz = -0.35f + waveAmp * std::sin(x * 1.4f - m_simTime * 2.2f) * std::cos(y * 1.2f);
+                        float x = static_cast<float>(ix) * 0.55f;
+                        float phase = glm::dot(glm::vec2(x, y), glm::vec2(wDir.x, wDir.y)) * 1.6f - m_simTime * (1.8f + flowSpeed * 0.35f);
+                        float wz = 0.04f + waveAmp * std::sin(phase) * std::cos((x - y) * 0.8f);
                         ImVec2 pt;
-                        if (Proj3D({ x, y, wz }, vp, vMin, vSz, pt)) {
-                            if (hp) dl->AddLine(prevPt, pt, C::ToU32(C::Hex(0x38BDF8, 0.35f)), 1.0f);
+                        if (Proj3D({ x, y, wz }, vp, imgMin, imgSz, pt)) {
+                            if (hp) dl->AddLine(prevPt, pt, C::ToU32(C::Hex(0x38BDF8, 0.42f)), 1.1f);
                             prevPt = pt; hp = true;
                         } else hp = false;
                     }
                 }
-            } else {
-                // Clean floor reference grid
-                for (int g = -4; g <= 4; ++g) {
-                    float fg = static_cast<float>(g) * 0.65f;
-                    ImVec2 a, b, c, d;
-                    if (Proj3D({ fg, -2.6f, -0.75f }, vp, vMin, vSz, a) && Proj3D({ fg, 2.6f, -0.75f }, vp, vMin, vSz, b))
-                        dl->AddLine(a, b, C::ToU32(C::BorderSubtle), 1.0f);
-                    if (Proj3D({ -2.6f, fg, -0.75f }, vp, vMin, vSz, c) && Proj3D({ 2.6f, fg, -0.75f }, vp, vMin, vSz, d))
-                        dl->AddLine(c, d, C::ToU32(C::BorderSubtle), 1.0f);
-                }
             }
 
-            // 2. Build Real Object Orientation + Normalized Scale Matrix from selected GameObject!
-            glm::vec3 axX(selObj->model[0]);
-            glm::vec3 axY(selObj->model[1]);
-            glm::vec3 axZ(selObj->model[2]);
-            float sx = std::max(0.05f, glm::length(axX));
-            float sy = std::max(0.05f, glm::length(axY));
-            float sz = std::max(0.05f, glm::length(axZ));
-            glm::mat3 rotMat(axX / sx, axY / sy, axZ / sz);
-
-            const Model* mdl = (sceneMeshes && selObj->meshID >= 0 && static_cast<size_t>(selObj->meshID) < sceneMeshes->size())
-                                   ? &(*sceneMeshes)[static_cast<size_t>(selObj->meshID)]
-                                   : nullptr;
-
-            glm::vec3 lMin(-0.5f), lMax(0.5f);
-            if (mdl && !mdl->getVertices().empty()) {
-                lMin = mdl->getLocalAabbMin();
-                lMax = mdl->getLocalAabbMax();
-            }
-            glm::vec3 lCenter = (lMin + lMax) * 0.5f;
-            glm::vec3 worldExt = (lMax - lMin) * glm::vec3(sx, sy, sz);
-            float maxExt = std::max(0.1f, std::max(worldExt.x, std::max(worldExt.y, worldExt.z)));
-            float normScale = 1.65f / maxExt; // Fits cleanly in Lab orbit camera while preserving true aspect ratio!
-
-            auto toPreviewPos = [&](const glm::vec3& localPos) -> glm::vec3 {
-                glm::vec3 centered = (localPos - lCenter) * glm::vec3(sx, sy, sz) * normScale;
-                return rotMat * centered + glm::vec3(0.0f, 0.0f, 0.45f);
-            };
-
-            m_triBuffer.clear();
-            if (mdl && !mdl->getVertices().empty() && mdl->getIndices().size() >= 3) {
-                const auto& verts = mdl->getVertices();
-                const auto& inds  = mdl->getIndices();
-                size_t totalTris = inds.size() / 3;
-                // Cap rendered preview triangles cleanly at ~900 for high-poly imported models so FPS stays rock-solid
-                size_t triStep = std::max<size_t>(1, totalTris / 900);
-                m_triBuffer.reserve(std::min<size_t>(totalTris, 960));
-
-                for (size_t t = 0; t < totalTris; t += triStep) {
-                    uint32_t i0 = inds[t * 3 + 0];
-                    uint32_t i1 = inds[t * 3 + 1];
-                    uint32_t i2 = inds[t * 3 + 2];
-                    if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
-
-                    glm::vec3 p0 = toPreviewPos(verts[i0].pos);
-                    glm::vec3 p1 = toPreviewPos(verts[i1].pos);
-                    glm::vec3 p2 = toPreviewPos(verts[i2].pos);
-                    glm::vec3 fn = glm::cross(p1 - p0, p2 - p0);
-                    float fnLen = glm::length(fn);
-                    if (fnLen < 1e-6f) continue;
-                    fn /= fnLen;
-
-                    // Real stagnation + shear surface pressure ratio [0=Green, 0.5=Orange, 1.0=Red]
-                    float ndot = glm::dot(fn, -wDir);
-                    float impact = std::max(0.0f, ndot);
-                    float shear  = 0.14f * (1.0f - std::abs(ndot));
-                    float localPa = qPa * (impact + shear);
-                    float pRatio  = std::clamp(localPa / kMaxPressureRefPa, 0.0f, 1.0f);
-
-                    ImVec2 s0, s1, s2;
-                    float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f;
-                    if (!Proj3DDepth(p0, vp, vMin, vSz, s0, d0) ||
-                        !Proj3DDepth(p1, vp, vMin, vSz, s1, d1) ||
-                        !Proj3DDepth(p2, vp, vMin, vSz, s2, d2)) continue;
-
-                    m_triBuffer.push_back({ s0.x, s0.y, s1.x, s1.y, s2.x, s2.y, (d0 + d1 + d2) * 0.3333f, pRatio });
+            // 2. [FIX-105] Optional Translucent Pressure Heatmap Overlay (OFF by default so real Vulkan character shines!)
+            if (m_showHeatmapOverlay || modelPreviewTexture == VK_NULL_HANDLE) {
+                const Model* mdl = (sceneMeshes && selObj->meshID >= 0 && static_cast<size_t>(selObj->meshID) < sceneMeshes->size())
+                                       ? &(*sceneMeshes)[static_cast<size_t>(selObj->meshID)]
+                                       : nullptr;
+                glm::vec3 lMin(-0.5f), lMax(0.5f);
+                if (mdl && !mdl->getVertices().empty()) {
+                    lMin = mdl->getLocalAabbMin();
+                    lMax = mdl->getLocalAabbMax();
                 }
-            } else {
-                // Fallback 12-triangle box preserving exact object bounds
-                glm::vec3 corners[8] = {
-                    toPreviewPos({ -0.5f, -0.5f, -0.5f }), toPreviewPos({  0.5f, -0.5f, -0.5f }),
-                    toPreviewPos({  0.5f,  0.5f, -0.5f }), toPreviewPos({ -0.5f,  0.5f, -0.5f }),
-                    toPreviewPos({ -0.5f, -0.5f,  0.5f }), toPreviewPos({  0.5f, -0.5f,  0.5f }),
-                    toPreviewPos({  0.5f,  0.5f,  0.5f }), toPreviewPos({ -0.5f,  0.5f,  0.5f })
+                const float zOffMdl = -lMin.z;
+                auto toPreviewPos = [&](const glm::vec3& localPos) -> glm::vec3 {
+                    return localPos + glm::vec3(0.0f, 0.0f, zOffMdl);
                 };
-                static const int kBoxTris[12][3] = {
-                    {0,2,1},{0,3,2}, {4,5,6},{4,6,7}, {0,1,5},{0,5,4},
-                    {2,3,7},{2,7,6}, {1,2,6},{1,6,5}, {3,0,4},{3,4,7}
-                };
-                for (const auto& tri : kBoxTris) {
-                    glm::vec3 p0 = corners[tri[0]], p1 = corners[tri[1]], p2 = corners[tri[2]];
-                    glm::vec3 fn = glm::normalize(glm::cross(p1 - p0, p2 - p0));
-                    float ndot = glm::dot(fn, -wDir);
-                    float localPa = qPa * (std::max(0.0f, ndot) + 0.14f * (1.0f - std::abs(ndot)));
-                    float pRatio = std::clamp(localPa / kMaxPressureRefPa, 0.0f, 1.0f);
-                    ImVec2 s0, s1, s2;
-                    float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f;
-                    if (Proj3DDepth(p0, vp, vMin, vSz, s0, d0) &&
-                        Proj3DDepth(p1, vp, vMin, vSz, s1, d1) &&
-                        Proj3DDepth(p2, vp, vMin, vSz, s2, d2)) {
+
+                m_triBuffer.clear();
+                if (mdl && !mdl->getVertices().empty() && mdl->getIndices().size() >= 3) {
+                    const auto& verts = mdl->getVertices();
+                    const auto& inds  = mdl->getIndices();
+                    size_t totalTris = inds.size() / 3;
+                    size_t triStep = std::max<size_t>(1, totalTris / 720);
+                    m_triBuffer.reserve(std::min<size_t>(totalTris, 760));
+                    for (size_t t = 0; t < totalTris; t += triStep) {
+                        uint32_t i0 = inds[t * 3 + 0], i1 = inds[t * 3 + 1], i2 = inds[t * 3 + 2];
+                        if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
+                        glm::vec3 p0 = toPreviewPos(verts[i0].pos);
+                        glm::vec3 p1 = toPreviewPos(verts[i1].pos);
+                        glm::vec3 p2 = toPreviewPos(verts[i2].pos);
+                        glm::vec3 fn = glm::cross(p1 - p0, p2 - p0);
+                        float fnLen = glm::length(fn);
+                        if (fnLen < 1e-6f) continue;
+                        fn /= fnLen;
+                        float ndot = glm::dot(fn, -wDir);
+                        float localPa = qPa * (std::max(0.0f, ndot) + 0.14f * (1.0f - std::abs(ndot)));
+                        float pRatio  = std::clamp(localPa / kMaxPressureRefPa, 0.0f, 1.0f);
+                        ImVec2 s0, s1, s2;
+                        float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f;
+                        if (!Proj3DDepth(p0, vp, imgMin, imgSz, s0, d0) ||
+                            !Proj3DDepth(p1, vp, imgMin, imgSz, s1, d1) ||
+                            !Proj3DDepth(p2, vp, imgMin, imgSz, s2, d2)) continue;
                         m_triBuffer.push_back({ s0.x, s0.y, s1.x, s1.y, s2.x, s2.y, (d0 + d1 + d2) * 0.3333f, pRatio });
+                    }
+                    std::sort(m_triBuffer.begin(), m_triBuffer.end(), [](const ProjectedPressureTri& a, const ProjectedPressureTri& b) {
+                        return a.depth > b.depth;
+                    });
+                    const float triAlpha = (modelPreviewTexture != VK_NULL_HANDLE) ? 0.36f : 0.85f;
+                    for (const auto& t : m_triBuffer) {
+                        dl->AddTriangleFilled(ImVec2(t.ax, t.ay), ImVec2(t.bx, t.by), ImVec2(t.cx, t.cy),
+                            C::ToU32(PressureHeatmapColor(t.pressureRatio, triAlpha)));
                     }
                 }
             }
 
-            // Painter's depth sort (back-to-front)
-            std::sort(m_triBuffer.begin(), m_triBuffer.end(), [](const ProjectedPressureTri& a, const ProjectedPressureTri& b) {
-                return a.depth > b.depth;
-            });
-
-            // 3. Draw Real Pressure-Colored Triangles (Green -> Orange -> Red!)
-            ImU32 edgeCol = C::ToU32(C::Hex(0x0B0E14, 0.42f));
-            for (const auto& t : m_triBuffer) {
-                ImVec2 pa(t.ax, t.ay), pb(t.bx, t.by), pc(t.cx, t.cy);
-                ImVec4 fillCol = PressureHeatmapColor(t.pressureRatio, 0.88f);
-                dl->AddTriangleFilled(pa, pb, pc, C::ToU32(fillCol));
-                dl->AddTriangle(pa, pb, pc, edgeCol, 0.85f);
-            }
-
-            // 4. Animated Wind/Flow Streamlines approaching along REAL wind direction
+            // 4. Animated Wind/Water Streamlines aligned 1:1 over the Real 3D Vulkan Character!
             if (flowSpeed > 0.15f) {
-                glm::vec3 sideVec = glm::normalize(glm::cross(wDir, glm::vec3(0.0f, 0.0f, 1.0f)));
+                glm::vec3 sideVec = glm::cross(wDir, glm::vec3(0.0f, 0.0f, 1.0f));
                 if (glm::length(sideVec) < 0.01f) sideVec = glm::vec3(0.0f, 1.0f, 0.0f);
-                float flowRate = std::max(0.5f, flowSpeed * 0.14f);
+                else sideVec = glm::normalize(sideVec);
+                float flowRate = std::max(0.6f, flowSpeed * 0.18f);
                 for (int lane = -3; lane <= 3; ++lane) {
-                    float lat = static_cast<float>(lane) * 0.32f;
-                    float zOff = 0.45f + static_cast<float>((lane + 3) % 3 - 1) * 0.24f;
+                    float lat = static_cast<float>(lane) * 0.28f;
+                    float zOff = m_camTarget.z + static_cast<float>((lane + 3) % 3 - 1) * 0.34f;
                     ImVec2 prev;
                     bool hp = false;
                     constexpr int PTS = 18;
                     for (int k = 0; k <= PTS; ++k) {
                         float u = static_cast<float>(k) / static_cast<float>(PTS);
-                        float along = -2.2f + u * 4.4f;
-                        float deflect = std::exp(-(along * along) * 1.1f) * std::exp(-(lat * lat) * 1.2f);
-                        glm::vec3 pt = wDir * along
-                                     + sideVec * (lat + deflect * (lat >= 0.0f ? 0.42f : -0.42f))
-                                     + glm::vec3(0.0f, 0.0f, zOff + deflect * 0.38f + wCfg.turbulence * 0.06f * std::sin(along * 3.0f - m_simTime * flowRate));
+                        float along = -1.75f + u * 3.5f;
+                        float deflect = std::exp(-(along * along) * 1.4f) * std::exp(-(lat * lat) * 1.6f);
+                        glm::vec3 pt = glm::vec3(0.0f, 0.0f, zOff)
+                                     + wDir * along
+                                     + sideVec * (lat + deflect * (lat >= 0.0f ? 0.38f : -0.38f))
+                                     + glm::vec3(0.0f, 0.0f, deflect * 0.22f + wCfg.turbulence * 0.05f * std::sin(along * 3.0f - m_simTime * flowRate));
                         ImVec2 sp;
-                        if (Proj3D(pt, vp, vMin, vSz, sp)) {
+                        if (Proj3D(pt, vp, imgMin, imgSz, sp)) {
                             if (hp) {
                                 float pulse = 0.4f + 0.6f * std::sin(u * 9.0f - m_simTime * flowRate * 1.8f + static_cast<float>(lane));
                                 ImVec4 sCol = (m_activeTab == 1)
-                                    ? C::Hex(0x38BDF8, pulse > 0.72f ? 0.85f : 0.36f)
-                                    : C::Hex(0xD4AF37, pulse > 0.72f ? 0.85f : 0.36f);
-                                dl->AddLine(prev, sp, C::ToU32(sCol), pulse > 0.72f ? 1.8f : 1.1f);
+                                    ? C::Hex(0x38BDF8, pulse > 0.72f ? 0.88f : 0.38f)
+                                    : C::Hex(0xD4AF37, pulse > 0.72f ? 0.88f : 0.38f);
+                                dl->AddLine(prev, sp, C::ToU32(sCol), pulse > 0.72f ? 2.0f : 1.15f);
                             }
                             prev = sp; hp = true;
                         } else hp = false;
@@ -438,30 +559,47 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                 }
             }
 
-            // 5. Three REAL 3D Force Vectors from Center of Mass (Gravity -Z, Wind Drag, Buoyancy/Lift +Z)
-            glm::vec3 com(0.0f, 0.0f, 0.45f);
+            // 5. Three REAL 3D Force Vectors from Character Center of Mass (Gravity -Z, Wind/Current Flow, Buoyancy/Lift +Z)
+            glm::vec3 com(0.0f, 0.0f, m_camTarget.z);
             char lblGrav[48], lblDrag[48], lblBuoy[48];
             snprintf(lblGrav, sizeof(lblGrav), "Gravity %.1f N", objGravN);
-            snprintf(lblDrag, sizeof(lblDrag), "Drag %.1f N", objDragN);
-            snprintf(lblBuoy, sizeof(lblBuoy), "Lift/Buoy %.1f N", objBuoyN);
+            snprintf(lblDrag, sizeof(lblDrag), m_activeTab == 1 ? "Flow %.1f N" : "Wind %.1f N", objDragN);
+            snprintf(lblBuoy, sizeof(lblBuoy), "Buoy/Lift %.1f N", objBuoyN);
 
-            float gLen = std::clamp(0.65f + objGravN * 0.015f, 0.65f, 1.55f);
-            float dLen = std::clamp(0.55f + objDragN * 0.004f, 0.55f, 1.65f);
-            float bLen = std::clamp(0.55f + objBuoyN * 0.003f, 0.55f, 1.55f);
+            float gLen = std::clamp(0.45f + objGravN * 0.010f, 0.45f, 1.05f);
+            float dLen = std::clamp(0.55f + objDragN * 0.004f, 0.55f, 1.35f);
+            float bLen = std::clamp(0.45f + objBuoyN * 0.002f, 0.45f, 1.05f);
 
-            Draw3DArrowLabeled(dl, com, com + glm::vec3(0.0f, 0.0f, -gLen), vp, vMin, vSz, C::Danger, lblGrav, 2.8f);
+            Draw3DArrowLabeled(dl, com, com + glm::vec3(0.0f, 0.0f, -gLen), vp, imgMin, imgSz, C::Danger, lblGrav, 2.5f);
             if (objDragN > 0.05f) {
-                Draw3DArrowLabeled(dl, com, com + wDir * dLen, vp, vMin, vSz, C::Warning, lblDrag, 2.8f);
+                Draw3DArrowLabeled(dl, com, com + wDir * dLen, vp, imgMin, imgSz,
+                    m_activeTab == 1 ? C::InfoCyan : C::Warning, lblDrag, 2.8f);
             }
             if (objBuoyN > 0.05f) {
-                Draw3DArrowLabeled(dl, com, com + glm::vec3(0.0f, 0.0f, bLen), vp, vMin, vSz, C::InfoCyan, lblBuoy, 2.8f);
+                Draw3DArrowLabeled(dl, com, com + glm::vec3(0.0f, 0.0f, bLen), vp, imgMin, imgSz, C::Success, lblBuoy, 2.4f);
             }
 
-            // 6. Bottom-Right Surface Pressure Heatmap Legend (Green -> Orange -> Red, Pascals)
+            // 6. Top-Right Floating Viewport Toolbar (Grid | Clay/Lit/Tex | Heatmap | 360 Spin | Reset)
+            const float tbW = 310.0f;
+            ImGui::SetCursorScreenPos(ImVec2(std::max(vMin.x + 8.0f, vMax.x - tbW - 10.0f), vMin.y + 10.0f));
+            const char* shLbl = (m_shadeMode == 0) ? "Clay" : ((m_shadeMode == 1) ? "Lit" : "Tex");
+            if (UI::OutlineButton(m_showGrid ? "Grid" : "NoGrid", ImVec2(50.0f, 22.0f), m_showGrid)) m_showGrid = !m_showGrid;
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::OutlineButton(shLbl, ImVec2(44.0f, 22.0f), m_shadeMode == 2)) m_shadeMode = (m_shadeMode + 1) % 3;
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::OutlineButton("Heatmap", ImVec2(64.0f, 22.0f), m_showHeatmapOverlay)) m_showHeatmapOverlay = !m_showHeatmapOverlay;
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::OutlineButton(m_autoSpinModel ? "Spin:ON" : "Spin", ImVec2(58.0f, 22.0f), m_autoSpinModel)) m_autoSpinModel = !m_autoSpinModel;
+            ImGui::SameLine(0.0f, 4.0f);
+            if (UI::SecondaryButton("Reset", ImVec2(52.0f, 22.0f))) {
+                m_camYawDeg = -28.0f; m_camPitchDeg = 14.0f; m_modelTurntableYawDeg = 0.0f; m_autoSpinModel = false; m_lastActorId = -1;
+            }
+
+            // 7. Bottom-Right Surface Pressure Heatmap Legend (Green -> Orange -> Red, Pascals)
             float legW = 196.0f, legH = 44.0f;
             ImVec2 legMin(vMax.x - legW - 12.0f, vMax.y - legH - 10.0f);
             ImVec2 legMax(legMin.x + legW, legMin.y + legH);
-            dl->AddRectFilled(legMin, legMax, C::ToU32(C::Hex(0x11141A, 0.90f)), 5.0f);
+            dl->AddRectFilled(legMin, legMax, C::ToU32(C::Hex(0x11141A, 0.88f)), 5.0f);
             dl->AddRect(legMin, legMax, C::ToU32(C::BorderDefault), 5.0f, 0, 1.0f);
             char legHdr[64];
             snprintf(legHdr, sizeof(legHdr), "Pressure (Peak %.0f Pa)", peakFacePa);
@@ -725,6 +863,76 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
         // Layer 4: Scrollable Collapsible Parameter Groups
         UI::BeginStickyScrollBody("##AWLabScroll", 50.0f);
         {
+            if (selObj && UI::StudioGroupBegin("AWCharAnim", "Character Animation & 360 Rotation", true)) {
+                if (UI::BeginPropertyTable("##AWRotTbl")) {
+                    UI::PropertyRow("Model Yaw");
+                    UI::GoldSliderFloat("AWModYaw", &m_modelTurntableYawDeg, -180.0f, 180.0f, "%.0f deg");
+                    UI::PropertyRow("Auto-Spin 360");
+                    UI::ToggleSwitch("##AWSpin360", &m_autoSpinModel);
+                    if (selObj->skeleton.enabled) {
+                        UI::PropertyRow("Hair/Cloth Phys");
+                        UI::ToggleSwitch("##AWLiveBP", &m_liveBonePhysics);
+                    }
+                    UI::EndPropertyTable();
+                }
+                if (selObj->skeleton.enabled && animController) {
+                    auto& clips = animController->getClips();
+                    if (m_selectedClipIdx < 0 || m_selectedClipIdx >= static_cast<int>(clips.size())) {
+                        m_selectedClipIdx = -1;
+                        for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
+                            if (clips[static_cast<size_t>(ci)].hasBoneTracks()) { m_selectedClipIdx = ci; break; }
+                        }
+                        if (m_selectedClipIdx < 0 && !clips.empty()) m_selectedClipIdx = 0;
+                    }
+                    const char* clLbl = (m_selectedClipIdx >= 0 && m_selectedClipIdx < static_cast<int>(clips.size()))
+                        ? clips[static_cast<size_t>(m_selectedClipIdx)].name.c_str() : "(No Clip)";
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::BeginCombo("##AWClipSel", clLbl)) {
+                        for (int ci = 0; ci < static_cast<int>(clips.size()); ++ci) {
+                            char opt[128];
+                            snprintf(opt, sizeof(opt), "%s [%.1fs]##AWc%d",
+                                clips[static_cast<size_t>(ci)].name.c_str(),
+                                clips[static_cast<size_t>(ci)].getEffectiveDuration(), ci);
+                            if (ImGui::Selectable(opt, ci == m_selectedClipIdx)) {
+                                m_selectedClipIdx = ci;
+                                m_animTime = clips[static_cast<size_t>(ci)].getEffectiveStart();
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    const float thirdW = std::max(54.0f, (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f);
+                    const bool canAnim = (m_selectedClipIdx >= 0 && m_selectedClipIdx < static_cast<int>(clips.size()) &&
+                                          clips[static_cast<size_t>(m_selectedClipIdx)].hasBoneTracks());
+                    ImGui::BeginDisabled(!canAnim);
+                    if (UI::OutlineButton(m_animPlaying ? "Pause" : "Play", ImVec2(thirdW, 22.0f), m_animPlaying)) {
+                        m_animPlaying = !m_animPlaying;
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::SecondaryButton("T-Pose", ImVec2(thirdW, 22.0f))) {
+                        m_animPlaying = false;
+                        m_animTime = 0.0f;
+                        Cogent::Animation::SkeletonSystem::ResetToBindPose(m_isolatedPhysicsActor);
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::OutlineButton("Import...", ImVec2(thirdW, 22.0f), false)) {
+                        auto files = Cogent::Platform::PickAnimationFilesNative(L"Import Animation(s) for Physics Lab", true);
+                        if (!files.empty()) {
+                            auto br = animController->importClipsFromFiles(files, true);
+                            if (br.importedCount > 0 && br.firstAddedIdx >= 0) {
+                                m_selectedClipIdx = br.firstAddedIdx;
+                                m_animPlaying = false;
+                                if (onToast) onToast("Physics Lab Import", std::to_string(br.importedCount) + " clip(s) ready", 0);
+                            }
+                        }
+                    }
+                    if (m_liveBonePhysics) {
+                        ImGui::TextColored(C::InfoCyan, "Cloth/Hair Deflect: %.1f deg", m_lastBoneDeflectDeg);
+                    }
+                }
+            }
+            if (selObj) UI::StudioGroupEnd();
+
             if (selObj && UI::StudioGroupBegin("AWObjProps", "Selected Object Physics", true)) {
                 if (UI::BeginPropertyTable("##AWObjTbl")) {
                     UI::PropertyRow("Actor");
@@ -754,6 +962,9 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                         UI::PropertyRow("Azimuth");
                         UI::GoldSliderFloat("AWAz", &wCfg.azimuthDeg, -180.0f, 180.0f, "%.0f deg");
 
+                        UI::PropertyRow("Elevation");
+                        UI::GoldSliderFloat("AWPit", &wCfg.pitchDeg, -45.0f, 45.0f, "%.0f deg");
+
                         UI::PropertyRow("Turbulence");
                         UI::GoldSliderFloat("AWTurb", &wCfg.turbulence, 0.0f, 1.5f, "%.2f");
 
@@ -763,6 +974,17 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                         UI::PropertyRow("3D Streamlines");
                         UI::ToggleSwitch("##AWVis", &wCfg.showWindVisuals);
                         UI::EndPropertyTable();
+                    }
+                    // Quick 4-way Wind Direction Compass Buttons
+                    {
+                        const float qW = std::max(40.0f, (ImGui::GetContentRegionAvail().x - 12.0f) / 4.0f);
+                        if (UI::SecondaryButton("+X##WDirPX", ImVec2(qW, 20.0f))) { wCfg.azimuthDeg = 0.0f; }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (UI::SecondaryButton("-X##WDirNX", ImVec2(qW, 20.0f))) { wCfg.azimuthDeg = 180.0f; }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (UI::SecondaryButton("+Y##WDirPY", ImVec2(qW, 20.0f))) { wCfg.azimuthDeg = 90.0f; }
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (UI::SecondaryButton("-Y##WDirNY", ImVec2(qW, 20.0f))) { wCfg.azimuthDeg = -90.0f; }
                     }
                     ImGui::Dummy(ImVec2(0.0f, 4.0f));
                     ImGui::TextColored(C::TextMuted, "Scene Wind Awake: %u | Sleep: %u (%.1f KB)",
@@ -793,6 +1015,20 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                     if (UI::BeginPropertyTable("##AWWatTbl")) {
                         UI::PropertyRow("Enable Water");
                         UI::ToggleSwitch("##AWWatEn", &wtCfg.enabled);
+
+                        UI::PropertyRow("Flow Dir");
+                        bool flowDirChanged = UI::GoldSliderFloat("AWFlowAz", &wtCfg.flowAzimuthDeg, -180.0f, 180.0f, "%.0f deg");
+
+                        UI::PropertyRow("Flow Speed");
+                        bool flowSpdChanged = UI::GoldSliderFloat("AWFlowSpd", &wtCfg.flowSpeed, 0.0f, 12.0f, "%.1f m/s");
+                        if (flowDirChanged || flowSpdChanged) {
+                            const glm::vec3 fd = wtCfg.getFlowDirection();
+                            for (auto& g : gameObjects) {
+                                if (g.waterVolume.enabled) {
+                                    g.waterVolume.flowVelocity = glm::vec2(fd.x, fd.y) * wtCfg.flowSpeed;
+                                }
+                            }
+                        }
 
                         UI::PropertyRow("Water Drag");
                         UI::GoldSliderFloat("AWWDrg2", &m_waterDrag, 0.0f, 3.0f, "%.2f");

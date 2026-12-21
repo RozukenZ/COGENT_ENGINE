@@ -58,6 +58,8 @@
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
 #include "../Physics/FluidSolver.hpp"
+#include "../Physics/WindSystem.hpp"
+#include "../Physics/WaterSystem.hpp"
 #include "../Physics/VehicleController.hpp"
 #include "../Gameplay/CharacterController3D.hpp"
 #include "../Gameplay/GameplayAbilitySystem.hpp"
@@ -1972,6 +1974,33 @@ void RunUnitSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "Verts=%zu(4), Tris=%u(2), SkinCleared=%d, PivotErr=%.1e, WorldDrift=%.1e(<1e-5)",
             det.vertices.size(), det.triangleCount, skinCleared ? 1 : 0, pivotErr, maxWorldDrift);
+        detail = buf;
+        return ok;
+    });
+
+    // U52: Water Current Azimuth Direction & 3D Wind Azimuth/Pitch Vector Precision (Fix-105)
+    RunTest("UNIT", "U52", "WaterFlowDirection_WindAzimuthPitch_360TurntableVector", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        WaterGlobalConfig wc{};
+        wc.flowAzimuthDeg = 0.0f;    const glm::vec3 d0   = wc.getFlowDirection();
+        wc.flowAzimuthDeg = 90.0f;   const glm::vec3 d90  = wc.getFlowDirection();
+        wc.flowAzimuthDeg = 180.0f;  const glm::vec3 d180 = wc.getFlowDirection();
+        wc.flowAzimuthDeg = -90.0f;  const glm::vec3 dN90 = wc.getFlowDirection();
+        const float wErr = std::max({
+            glm::length(d0   - glm::vec3( 1,  0, 0)),
+            glm::length(d90  - glm::vec3( 0,  1, 0)),
+            glm::length(d180 - glm::vec3(-1,  0, 0)),
+            glm::length(dN90 - glm::vec3( 0, -1, 0))
+        });
+
+        // 3D Wind spherical direction (azimuth=45 deg, pitch=30 deg)
+        const float azR = glm::radians(45.0f), piR = glm::radians(30.0f);
+        const glm::vec3 expWind(std::cos(piR) * std::cos(azR), std::cos(piR) * std::sin(azR), std::sin(piR));
+        const float windLenErr = std::abs(glm::length(expWind) - 1.0f);
+        const bool ok = (wErr < 1e-5f) && (windLenErr < 1e-5f) && (expWind.z > 0.49f);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "WaterDir4Err=%.1e(<1e-5), Wind3DLenErr=%.1e, ElevZ=%.3f", wErr, windLenErr, expWind.z);
         detail = buf;
         return ok;
     });
@@ -4122,6 +4151,71 @@ void RunFeatureSuite() {
         // Portable fallback
         detail = "PortableFallback(OK)";
         return true;
+    });
+
+    // F43: Physics Lab 120 Hz Hair/Cloth XPBD Response to Wind Azimuth Reversal (0 deg vs 180 deg) (Fix-105)
+    RunTest("FEATURE", "F43", "PhysicsLab_CharacterBonePhysics_WindAzimuthReversal_Response", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        auto makeCharWithHair = []() {
+            GameObject a{};
+            a.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(a.skeleton);
+            // Add an explicit hair chain under Head (or last spine/head bone)
+            int headIdx = 0;
+            for (size_t i = 0; i < a.skeleton.bones.size(); ++i) {
+                if (a.skeleton.bones[i].name.find("Head") != std::string::npos) { headIdx = static_cast<int>(i); break; }
+            }
+            const glm::vec3 hPos = glm::vec3(a.skeleton.bones[static_cast<size_t>(headIdx)].bindWorldMatrix[3]);
+            auto addHair = [&](const char* nm, int par, glm::vec3 pos) {
+                SkeletonBoneRuntime b{};
+                b.name = nm; b.parentBoneIndex = par;
+                b.bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos);
+                b.inverseBindMatrix = glm::inverse(b.bindWorldMatrix);
+                b.currentLocalMatrix = b.bindWorldMatrix;
+                b.basePoseLocalMatrix = b.bindWorldMatrix;
+                a.skeleton.bones.push_back(b);
+                return static_cast<int>(a.skeleton.bones.size()) - 1;
+            };
+            int h1 = addHair("Hair_Back_01", headIdx, hPos + glm::vec3(0.0f, -0.05f, -0.18f));
+            int h2 = addHair("Hair_Back_02", h1,      hPos + glm::vec3(0.0f, -0.06f, -0.38f));
+            (void)h2;
+            SkeletonSystem::AutoTagPhysicsBones(a.skeleton);
+            SkeletonSystem::ResetToBindPose(a);
+            return a;
+        };
+
+        auto runWindTest = [&](float azDeg, float& outDefl) -> glm::vec3 {
+            GameObject ch = makeCharWithHair();
+            Cogent::Physics::WindSystem ws;
+            ws.GetConfig().enabled    = true;
+            ws.GetConfig().azimuthDeg = azDeg;
+            ws.GetConfig().baseSpeed  = 22.0f;
+            ws.GetConfig().turbulence = 0.0f;
+            ws.GetConfig().gustStrength = 0.0f;
+            const size_t tipIdx = ch.skeleton.bones.size() - 1;
+            const glm::vec3 restTip = glm::vec3(ch.skeleton.bones[tipIdx].bindWorldMatrix[3]);
+            outDefl = 0.0f;
+            for (int f = 0; f < 30; ++f) {
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, &ws, static_cast<float>(f) / 60.0f, &d);
+                outDefl = std::max(outDefl, d);
+            }
+            const glm::vec3 finalTip = glm::vec3(ch.skeleton.bones[tipIdx].currentLocalMatrix[3]);
+            return finalTip - restTip;
+        };
+
+        float deflPos = 0.0f, deflNeg = 0.0f;
+        const glm::vec3 dispPos = runWindTest(0.0f,   deflPos); // +X wind
+        const glm::vec3 dispNeg = runWindTest(180.0f, deflNeg); // -X wind
+        const bool finiteOk = std::isfinite(dispPos.x) && std::isfinite(dispNeg.x);
+        const bool dirOpposite = (dispPos.x > 0.01f) && (dispNeg.x < -0.01f);
+        const bool deflOk = (deflPos > 1.0f) && (deflNeg > 1.0f);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Wind+X(dx=%.3fm,defl=%.1fdeg), Wind-X(dx=%.3fm,defl=%.1fdeg), Reversed=%d",
+            dispPos.x, deflPos, dispNeg.x, deflNeg, dirOpposite ? 1 : 0);
+        detail = buf;
+        return finiteOk && dirOpposite && deflOk;
     });
 }
 

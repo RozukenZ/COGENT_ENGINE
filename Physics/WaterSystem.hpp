@@ -20,6 +20,14 @@ struct WaterGlobalConfig {
     bool  autoSplashVFX       = true;
     bool  autoSplashAudio     = true;
     float minSplashSpeed      = 1.15f; // m/s downward impact speed required to trigger splash
+    // [FIX-105] Interactive Water Current Direction & Speed Controls (Azimuth -180..+180 deg)
+    float flowAzimuthDeg      = 0.0f;  // 0 deg = +X, 90 deg = +Y, -90 deg = -Y, 180 deg = -X
+    float flowSpeed           = 2.2f;  // m/s water current velocity
+
+    glm::vec3 getFlowDirection() const noexcept {
+        const float r = glm::radians(flowAzimuthDeg);
+        return glm::vec3(std::cos(r), std::sin(r), 0.0f);
+    }
 };
 
 struct WaterStats {

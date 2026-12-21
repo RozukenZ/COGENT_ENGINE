@@ -4533,6 +4533,40 @@ void CogentEngine::initResources() {
                 srcRemovedOk ? "OK" : "ERR");
             LOG_INFO(std::string(f104Buf));
         }
+        // [TEST-UI] FIX-105: Aero & Water Physics Lab Real 3D Vulkan Model Viewport, 360 Orbit & Wind/Water Direction
+        {
+            auto& awDock = editorUI.GetAeroWaterDock();
+            awDock.ForceVisibleForTest(true);
+            awDock.SetShadeMode(2); // Tex (real textured model)
+            awDock.SetOrbitAngles(0.0f, 15.0f, 3.0f);
+            awDock.SetModelTurntableYaw(0.0f);
+            auto req0 = editorUI.BuildModelPreviewRequest(gameObjects, selectedObjectIndex, meshes);
+            awDock.SetModelTurntableYaw(90.0f);
+            auto req90 = editorUI.BuildModelPreviewRequest(gameObjects, selectedObjectIndex, meshes);
+            awDock.SetModelTurntableYaw(0.0f);
+            awDock.ForceVisibleForTest(false);
+            auto reqClosed = editorUI.BuildModelPreviewRequest(gameObjects, selectedObjectIndex, meshes);
+
+            const bool activeTexOk   = req0.active && (req0.shadeMode == 2) && req90.active;
+            const float orbitDelta   = glm::length(req90.cameraPos - req0.cameraPos);
+            const bool orbit360Ok    = (orbitDelta > 1.0f);
+            const bool closedZeroOk  = !reqClosed.active;
+            waterSystem.GetConfig().flowAzimuthDeg = 90.0f;
+            const glm::vec3 wf90     = waterSystem.GetConfig().getFlowDirection();
+            waterSystem.GetConfig().flowAzimuthDeg = 0.0f;
+            const bool waterDirOk    = (std::abs(wf90.y - 1.0f) < 1e-4f);
+
+            const bool f105Pass = activeTexOk && orbit360Ok && closedZeroOk && waterDirOk;
+            char f105Buf[280];
+            snprintf(f105Buf, sizeof(f105Buf),
+                "[TEST-UI] FIX-105 AERO-LAB-3D-MODEL %s: RealVulkanTex=%s | Orbit360Delta=%.2fm | ClosedZeroCost=%s | WaterDir90=%s",
+                f105Pass ? "PASS" : "FAIL",
+                activeTexOk ? "OK" : "ERR",
+                orbitDelta,
+                closedZeroOk ? "OK" : "ERR",
+                waterDirOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f105Buf));
+        }
     }
 }
 
