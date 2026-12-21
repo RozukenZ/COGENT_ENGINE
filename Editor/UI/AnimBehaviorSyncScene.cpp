@@ -4,6 +4,7 @@
 
 #include "AnimBehaviorSyncScene.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Animation/SkeletonSystem.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
 
 #include <glm/glm.hpp>
@@ -278,8 +279,17 @@ void AnimBehaviorSyncScene::RenderImGui(
                 targetNode.title = "Play: " + importedName;
             }
             btGraph.lastPlayedClip.clear();
-            animController->playClipByName(importedName, targetNode.blendDuration);
-            if (onToast) onToast("Animation Imported", importedName + " bound to " + targetNode.title, 0);
+            // [OLD CODE] animController->playClipByName(importedName, targetNode.blendDuration);
+            // [FIX-102] Adding/importing an animation while playing immediately halts preview & resets cleanly to T-Pose!
+            if (!isGamePlaying) {
+                m_livePreviewRun = false;
+                if (actor.skeleton.enabled) {
+                    Cogent::Animation::SkeletonSystem::ResetToBindPose(actor);
+                }
+            } else {
+                animController->playClipByName(importedName, targetNode.blendDuration);
+            }
+            if (onToast) onToast("Animation Imported", importedName + " bound to " + targetNode.title + " (Reset to T-Pose)", 0);
         } else if (onToast) {
             onToast("Animation Import Failed", std::filesystem::path(picked).filename().string(), 2);
         }

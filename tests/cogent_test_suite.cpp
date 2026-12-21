@@ -85,6 +85,7 @@
 #include "../Scene/SaveGameManager.hpp"
 #include "../Core/Platform/PlatformServices.hpp"
 #include "../Editor/UI/ViewportInputState.hpp"
+#include "../Vendor/ufbx/ufbx.h"
 
 namespace {
 
@@ -1817,6 +1818,73 @@ void RunUnitSuite() {
             (stayedMinOnDown && poppedOnDragUp) ? 1 : 0, multiCamOk ? 1 : 0);
         detail = buf;
         return rayOk && stayedMinOnDown && poppedOnDragUp && multiCamOk;
+    });
+
+    // U49: 512-Bone GPU Skinning Palette & Hierarchy-Verified Humanoid Auto-Mapping (Decoy _JNT Rejected!) (Fix-102)
+    RunTest("UNIT", "U49", "Skinning512_HierarchyAncestorAutoMap_DecoyJntRejected", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        const bool cap512 = (MAX_SKIN_BONES_PER_ACTOR == 512u);
+
+        // Construct a 300-bone humanoid rig matching the exact trap:
+        // Decoy leaf bones Shoulder_L_JNT(137) / Shoulder_R_JNT(138) appear BEFORE true Shoulder_L(287) / Shoulder_R(288)!
+        GameObject actor{};
+        actor.skeleton.enabled = true;
+        actor.skeleton.heightMeters = 1.65f;
+        actor.skeleton.bones.resize(300);
+        auto setB = [&](int idx, int par, const char* nm, glm::vec3 pos) {
+            auto& b = actor.skeleton.bones[static_cast<size_t>(idx)];
+            b.name = nm;
+            b.parentBoneIndex = par;
+            b.bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos);
+            b.inverseBindMatrix = glm::inverse(b.bindWorldMatrix);
+            b.currentLocalMatrix = b.bindWorldMatrix;
+            b.basePoseLocalMatrix = b.bindWorldMatrix;
+        };
+        for (int i = 0; i < 300; ++i) {
+            char nm[32]; snprintf(nm, sizeof(nm), "RibbonBone_%03d", i);
+            setB(i, 7, nm, glm::vec3(0.0f, 0.0f, 0.90f));
+        }
+        setB(7,   -1, "Root_M",         {  0.00f,  0.00f, 0.95f });
+        setB(5,    7, "Spine1_M",       {  0.00f,  0.00f, 1.05f });
+        setB(6,    5, "Spine2_M",       {  0.00f,  0.00f, 1.12f });
+        setB(4,    6, "Chest_M",        {  0.00f,  0.00f, 1.20f });
+        setB(39,   4, "Neck_M",         {  0.00f,  0.00f, 1.35f });
+        setB(0,   39, "Head_M",         {  0.00f,  0.00f, 1.45f });
+        setB(15,   4, "Scapula_L",      {  0.02f,  0.00f, 1.30f });
+        setB(8,    4, "Scapula_R",      { -0.02f,  0.00f, 1.30f });
+        setB(287, 15, "Shoulder_L",     {  0.10f,  0.00f, 1.28f });
+        setB(288,  8, "Shoulder_R",     { -0.10f,  0.00f, 1.28f });
+        setB(137,287, "Shoulder_L_JNT", {  0.10f,  0.00f, 1.28f }); // Decoy leaf BEFORE 287!
+        setB(138,288, "Shoulder_R_JNT", { -0.10f,  0.00f, 1.28f }); // Decoy leaf BEFORE 288!
+        setB(19, 287, "Elbow_L",        {  0.26f,  0.00f, 1.12f });
+        setB(21,  19, "Wrist_L",        {  0.39f,  0.00f, 0.98f });
+        setB(40, 288, "Elbow_R",        { -0.26f,  0.00f, 1.12f });
+        setB(1,   40, "Wrist_R",        { -0.39f,  0.00f, 0.98f });
+        setB(12,   7, "Hip_L",          {  0.07f,  0.00f, 0.94f });
+        setB(14,  12, "Knee_L",         {  0.07f,  0.00f, 0.54f });
+        setB(10,  14, "Ankle_L",        {  0.07f,  0.00f, 0.12f });
+        setB(46,  10, "Toes_L",         {  0.07f, -0.07f, 0.02f });
+        setB(9,    7, "Hip_R",          { -0.07f,  0.00f, 0.94f });
+        setB(11,   9, "Knee_R",         { -0.07f,  0.00f, 0.54f });
+        setB(13,  11, "Ankle_R",        { -0.07f,  0.00f, 0.12f });
+        setB(45,  13, "Toes_R",         { -0.07f, -0.07f, 0.02f });
+
+        SkeletonSystem::AutoMapHumanoidAvatar(actor.skeleton);
+        SkeletonSystem::ResetToBindPose(actor);
+        int reqOk = 0, totOk = 0;
+        const bool validAv = SkeletonSystem::ValidateHumanoidAvatar(actor.skeleton, &reqOk, &totOk);
+        const int lu = actor.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::LeftUpperArm)];
+        const int ru = actor.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::RightUpperArm)];
+        const int ls = actor.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::LeftShoulder)];
+        const int rs = actor.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::RightShoulder)];
+        const bool mapOk = validAv && (lu == 287) && (ru == 288) && (ls == 15) && (rs == 8);
+        const bool palOk = (actor.skeleton.skinMatrices.size() == 300);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "MaxBones=%u, Req=%d/15, LU=%d(287), RU=%d(288), SkinPal=%zu(300)",
+            MAX_SKIN_BONES_PER_ACTOR, reqOk, lu, ru, actor.skeleton.skinMatrices.size());
+        detail = buf;
+        return cap512 && mapOk && palOk;
     });
 }
 
@@ -3637,6 +3705,182 @@ void RunFeatureSuite() {
             initIdx, sel3, (f1 && f2 && f3) ? 1 : 0, clickPop ? 1 : 0, bestIdx, bestT, nearestOk ? 1 : 0);
         detail = buf;
         return (initIdx == 0) && (sel3 == 2) && f1 && f2 && f3 && clickPop && nearestOk;
+    });
+
+    // F40: 512-Bone Retargeting Parity (Art_Hanya_00 vs Art_Rappa_00 across ALL 7 Real Mixamo FBX Animations!) (Fix-102)
+    RunTest("FEATURE", "F40", "RealFBX_RappaVsHanya_RetargetParity_7MixamoAnims", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        auto loadFbxRig = [](const std::string& path, GameObject& outActor) -> bool {
+            ufbx_load_opts opts{};
+            opts.target_axes = ufbx_axes_right_handed_z_up;
+            opts.target_unit_meters = 1.0f;
+            opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            ufbx_error err{};
+            ufbx_scene* scene = ufbx_load_file(path.c_str(), &opts, &err);
+            if (!scene) return false;
+
+            std::vector<const ufbx_node*> fbxBones;
+            std::unordered_map<const ufbx_node*, int> nodeToIdx;
+            auto addNode = [&](const ufbx_node* n) {
+                if (!n || nodeToIdx.count(n)) return;
+                nodeToIdx[n] = static_cast<int>(fbxBones.size());
+                fbxBones.push_back(n);
+            };
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* mn = scene->nodes.data[ni];
+                if (!mn || !mn->mesh) continue;
+                for (size_t di = 0; di < mn->mesh->skin_deformers.count; ++di) {
+                    const ufbx_skin_deformer* sd = mn->mesh->skin_deformers.data[di];
+                    if (!sd) continue;
+                    for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                        if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addNode(sd->clusters.data[ci]->bone_node);
+                    }
+                }
+            }
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                if (scene->nodes.data[ni] && scene->nodes.data[ni]->bone) addNode(scene->nodes.data[ni]);
+            }
+
+            outActor = GameObject{};
+            outActor.skeleton.enabled = true;
+            outActor.skeleton.bones.reserve(fbxBones.size());
+            float minZ = 1e9f, maxZ = -1e9f;
+            for (const ufbx_node* n : fbxBones) {
+                SkeletonBoneRuntime b{};
+                b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
+                const ufbx_matrix& m = n->node_to_world;
+                glm::mat4 bw(1.0f);
+                bw[0] = glm::vec4(static_cast<float>(m.m00), static_cast<float>(m.m10), static_cast<float>(m.m20), 0.0f);
+                bw[1] = glm::vec4(static_cast<float>(m.m01), static_cast<float>(m.m11), static_cast<float>(m.m21), 0.0f);
+                bw[2] = glm::vec4(static_cast<float>(m.m02), static_cast<float>(m.m12), static_cast<float>(m.m22), 0.0f);
+                bw[3] = glm::vec4(static_cast<float>(m.m03), static_cast<float>(m.m13), static_cast<float>(m.m23), 1.0f);
+                b.bindWorldMatrix = bw;
+                float det = glm::determinant(glm::mat3(bw));
+                b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(bw) : glm::mat4(1.0f);
+                b.currentLocalMatrix = bw;
+                b.basePoseLocalMatrix = bw;
+                minZ = std::min(minZ, bw[3].z);
+                maxZ = std::max(maxZ, bw[3].z);
+                const ufbx_node* p = n->parent;
+                while (p) {
+                    auto it = nodeToIdx.find(p);
+                    if (it != nodeToIdx.end()) { b.parentBoneIndex = it->second; break; }
+                    p = p->parent;
+                }
+                outActor.skeleton.bones.push_back(std::move(b));
+            }
+            outActor.skeleton.heightMeters = std::max(0.5f, maxZ - minZ);
+            ufbx_free_scene(scene);
+            SkeletonSystem::AutoMapHumanoidAvatar(outActor.skeleton);
+            SkeletonSystem::ResetToBindPose(outActor);
+            return !outActor.skeleton.bones.empty();
+        };
+
+        auto limbDir = [](const GameObject& a, HumanoidBoneSlot s0, HumanoidBoneSlot s1) -> glm::vec3 {
+            int i0 = a.skeleton.humanoidAvatar.boneIndices[static_cast<int>(s0)];
+            int i1 = a.skeleton.humanoidAvatar.boneIndices[static_cast<int>(s1)];
+            if (i0 < 0 || i1 < 0) return glm::vec3(0.0f);
+            glm::vec3 d = glm::vec3(a.skeleton.bones[static_cast<size_t>(i1)].currentLocalMatrix[3])
+                        - glm::vec3(a.skeleton.bones[static_cast<size_t>(i0)].currentLocalMatrix[3]);
+            float len = glm::length(d);
+            return (len > 1e-5f) ? (d / len) : glm::vec3(0.0f);
+        };
+
+        auto maxLimbAngleDiffDeg = [&](const GameObject& a, const GameObject& b) -> float {
+            const std::pair<HumanoidBoneSlot, HumanoidBoneSlot> pairs[8] = {
+                { HumanoidBoneSlot::LeftUpperArm,  HumanoidBoneSlot::LeftLowerArm  },
+                { HumanoidBoneSlot::LeftLowerArm,  HumanoidBoneSlot::LeftHand      },
+                { HumanoidBoneSlot::RightUpperArm, HumanoidBoneSlot::RightLowerArm },
+                { HumanoidBoneSlot::RightLowerArm, HumanoidBoneSlot::RightHand     },
+                { HumanoidBoneSlot::LeftUpperLeg,  HumanoidBoneSlot::LeftLowerLeg  },
+                { HumanoidBoneSlot::LeftLowerLeg,  HumanoidBoneSlot::LeftFoot      },
+                { HumanoidBoneSlot::RightUpperLeg, HumanoidBoneSlot::RightLowerLeg },
+                { HumanoidBoneSlot::RightLowerLeg, HumanoidBoneSlot::RightFoot     }
+            };
+            float worstDeg = 0.0f;
+            for (const auto& pr : pairs) {
+                glm::vec3 da = limbDir(a, pr.first, pr.second);
+                glm::vec3 db = limbDir(b, pr.first, pr.second);
+                if (glm::length(da) < 0.5f || glm::length(db) < 0.5f) return 180.0f;
+                float c = std::clamp(glm::dot(da, db), -1.0f, 1.0f);
+                worstDeg = std::max(worstDeg, glm::degrees(std::acos(c)));
+            }
+            return worstDeg;
+        };
+
+        const std::string hanyaPath = "D:\\Model\\HSR\\Hanya\\Art_Hanya_00\\Art_Hanya_00\\Art_Hanya_00.fbx";
+        const std::string rappaPath = "D:\\Model\\HSR\\Rappa\\Art_Rappa_00\\Art_Rappa_00\\Art_Rappa_00.fbx";
+        const std::vector<std::string> animPaths = {
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Catwalk Walk.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Walking.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Fast Run.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Slow Run.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Run To Dive.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Hip Hop Dancing.fbx"
+        };
+
+        std::error_code ec;
+        if (fs::exists(hanyaPath, ec) && fs::exists(rappaPath, ec)) {
+            GameObject hanya{}, rappa{};
+            if (!loadFbxRig(hanyaPath, hanya) || !loadFbxRig(rappaPath, rappa)) {
+                detail = "Failed to parse Hanya/Rappa FBX";
+                return false;
+            }
+            const int rLU = rappa.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::LeftUpperArm)];
+            const int rRU = rappa.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::RightUpperArm)];
+            const bool rappaMapOk = (rappa.skeleton.bones.size() == 294) &&
+                                    (rappa.skeleton.skinMatrices.size() == 294) &&
+                                    (rLU >= 0 && rappa.skeleton.bones[static_cast<size_t>(rLU)].name == "Shoulder_L") &&
+                                    (rRU >= 0 && rappa.skeleton.bones[static_cast<size_t>(rRU)].name == "Shoulder_R");
+
+            AnimationController ctrl;
+            int testedAnims = 0;
+            float worstAngDeg = 0.0f;
+            int nanCount = 0;
+            for (const auto& ap : animPaths) {
+                if (!fs::exists(ap, ec)) continue;
+                int ci = ctrl.importClipFromFile(ap);
+                if (ci < 0) continue;
+                const auto& clip = ctrl.getClips()[static_cast<size_t>(ci)];
+                const float tMid = 0.5f * (clip.getEffectiveStart() + clip.getEffectiveEnd());
+                SkeletonSystem::EvaluateBoneClip(hanya, clip, tMid, true, 1.0f, nullptr);
+                SkeletonSystem::EvaluateBoneClip(rappa, clip, tMid, true, 1.0f, nullptr);
+                for (const auto& sm : rappa.skeleton.skinMatrices) {
+                    if (!std::isfinite(sm[3][0]) || !std::isfinite(sm[3][1]) || !std::isfinite(sm[3][2])) ++nanCount;
+                }
+                worstAngDeg = std::max(worstAngDeg, maxLimbAngleDiffDeg(hanya, rappa));
+                ++testedAnims;
+            }
+            const bool parityOk = rappaMapOk && (testedAnims == 7) && (nanCount == 0) && (worstAngDeg < 12.0f);
+            char buf[256];
+            snprintf(buf, sizeof(buf), "RealFBX(Hanya=%zu,Rappa=%zu,LU=%s[%d],RU=%s[%d]), Anims=%d/7, WorstLimbDiff=%.2fdeg(<12), NaN=%d",
+                hanya.skeleton.bones.size(), rappa.skeleton.bones.size(),
+                (rLU >= 0 ? rappa.skeleton.bones[static_cast<size_t>(rLU)].name.c_str() : "NONE"), rLU,
+                (rRU >= 0 ? rappa.skeleton.bones[static_cast<size_t>(rRU)].name.c_str() : "NONE"), rRU,
+                testedAnims, worstAngDeg, nanCount);
+            detail = buf;
+            return parityOk;
+        }
+
+        // Portable fallback when external D:\Model files are absent: synthetic 233-bone vs 294-bone cross-rig parity
+        GameObject rigA{}, rigB{};
+        SkeletonSystem::BuildBoneHierarchy(rigA.skeleton);
+        SkeletonSystem::BuildBoneHierarchy(rigB.skeleton);
+        for (int i = static_cast<int>(rigB.skeleton.bones.size()); i < 294; ++i) {
+            SkeletonBoneRuntime bn{}; bn.name = "Extra_" + std::to_string(i); bn.parentBoneIndex = 0;
+            bn.bindWorldMatrix = glm::mat4(1.0f); bn.inverseBindMatrix = glm::mat4(1.0f);
+            rigB.skeleton.bones.push_back(bn);
+        }
+        SkeletonSystem::AutoMapHumanoidAvatar(rigA.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(rigB.skeleton);
+        SkeletonSystem::ResetToBindPose(rigA);
+        SkeletonSystem::ResetToBindPose(rigB);
+        const bool ok = (rigB.skeleton.skinMatrices.size() == 294);
+        detail = "PortableFallback(RigB_SkinPal=294)";
+        return ok;
     });
 }
 

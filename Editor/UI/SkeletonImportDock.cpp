@@ -155,12 +155,29 @@ void SkeletonImportDock::StopPreview(std::vector<GameObject>& gameObjects) {
     m_previewActorIdx = -1;
 }
 
-void SkeletonImportDock::SelectClipForPreview(int clipIdx, float startTime) {
+void SkeletonImportDock::SelectClipForPreview(int clipIdx, float startTime, std::vector<GameObject>* gameObjectsToReset) {
+    /* [OLD CODE - Fix-48 only cleared m_previewPlaying without wiping m_previewSkinMatrices/m_hasIsolatedPose or resetting actor to T-Pose!]
     m_previewClipIdx   = clipIdx;
     m_previewTime      = startTime;
-    // [FIX-48] Selecting/importing a clip NEVER auto-plays in Edit Mode!
     m_previewPlaying   = false;
     m_previewPoseDirty = false;
+    */
+    // [FIX-102] Importing/adding a new animation while playing IMMEDIATELY stops playback & resets cleanly to T-Pose / Bind Pose!
+    if (gameObjectsToReset) {
+        StopPreview(*gameObjectsToReset);
+        for (auto& obj : *gameObjectsToReset) {
+            if (obj.skeleton.enabled) Cogent::Animation::SkeletonSystem::ResetToBindPose(obj);
+        }
+    } else {
+        m_previewPlaying   = false;
+        m_previewPoseDirty = false;
+        m_lastRetargetStats = {};
+        m_previewSkinMatrices.clear();
+        m_previewBoneLocalPos.clear();
+        m_hasIsolatedPose = false;
+    }
+    m_previewClipIdx = clipIdx;
+    m_previewTime    = startTime;
 }
 
 void SkeletonImportDock::StartPreview() {
@@ -1251,8 +1268,12 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                                     m_previewLockRoot, 1.0f, &m_lastRetargetStats);
                             }
                             */
-                            // [FIX-48] Strict Edit-Mode Isolation: importing a clip NEVER auto-plays or mutates Bind Pose!
-                            SelectClipForPreview(addedIdx, clips[addedIdx].getEffectiveStart());
+                            // [FIX-48 / FIX-102] Strict Edit-Mode Isolation + Immediate T-Pose Reset if currently playing!
+                            SelectClipForPreview(addedIdx, clips[addedIdx].getEffectiveStart(), &gameObjects);
+                            if (activeRootIdx >= 0 && activeRootIdx < static_cast<int>(gameObjects.size()) &&
+                                gameObjects[activeRootIdx].skeleton.enabled) {
+                                Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[activeRootIdx]);
+                            }
                             if (onToast) {
                                 size_t btCnt = clips[addedIdx].boneTracks.size();
                                 onToast("Animation Imported",

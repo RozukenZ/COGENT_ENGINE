@@ -14,9 +14,10 @@ layout(location = 1) out vec3 fragNormal;
 layout(location = 2) out vec2 fragTexCoord;
 layout(location = 3) out vec3 fragVertColor;
 
-// Set 0, Binding 0: Isolated Studio Bone Palette SSBO (256 mat4s — decoupled from main 3D scene!)
+// Set 0, Binding 0: Isolated Studio Bone Palette SSBO ([FIX-102] 512 mat4s — decoupled from main 3D scene!)
 layout(std430, set = 0, binding = 0) readonly buffer StudioBoneSSBO {
-    mat4 bones[256];
+    // [OLD CODE] mat4 bones[256];
+    mat4 bones[512];
 } studioBones;
 
 // 128-byte Push Constant (strictly within Vulkan 128B minimum guarantee)
@@ -37,10 +38,11 @@ void main() {
         float wSum = inBoneWeights.x + inBoneWeights.y + inBoneWeights.z + inBoneWeights.w;
         if (wSum > 0.001) {
             mat4 skinMat = mat4(0.0);
-            if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.x), 255u)] * inBoneWeights.x;
-            if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.y), 255u)] * inBoneWeights.y;
-            if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.z), 255u)] * inBoneWeights.z;
-            if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.w), 255u)] * inBoneWeights.w;
+            // [OLD CODE] clamped to 255u
+            if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.x), 511u)] * inBoneWeights.x;
+            if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.y), 511u)] * inBoneWeights.y;
+            if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.z), 511u)] * inBoneWeights.z;
+            if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += studioBones.bones[min(uint(inBoneIndices.w), 511u)] * inBoneWeights.w;
             localPos = (skinMat * vec4(inPosition, 1.0)).xyz;
             vec3 sn = mat3(skinMat) * inNormal;
             float snLen = length(sn);

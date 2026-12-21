@@ -4358,6 +4358,82 @@ void CogentEngine::initResources() {
                 hitT);
             LOG_INFO(std::string(f101Buf));
         }
+        // [TEST-UI] FIX-102: 512-Bone GPU Skinning Palette, Hierarchy-Verified Retarget Parity & Auto T-Pose Reset on Animation Import
+        {
+            const uint32_t gpuCap = (!skinMatrixBuffers.empty() && skinMatrixBuffers[0])
+                ? skinMatrixBuffers[0]->getCapacity() : 0u;
+            const bool cap512Ok = (MAX_SKIN_BONES_PER_ACTOR == 512u) &&
+                                  (gpuCap == MAX_SKINNED_ACTORS * 512u);
+
+            // Build a 300-bone humanoid rig with decoy Shoulder_L_JNT(137)/Shoulder_R_JNT(138) BEFORE real Shoulder_L(287)/Shoulder_R(288)!
+            GameObject rig300{};
+            rig300.id = 9201; rig300.name = "Rig300_DecoyTest";
+            rig300.skeleton.enabled = true;
+            rig300.skeleton.heightMeters = 1.65f;
+            rig300.skeleton.bones.resize(300);
+            auto setB = [&](int idx, int par, const char* nm, glm::vec3 pos) {
+                auto& b = rig300.skeleton.bones[static_cast<size_t>(idx)];
+                b.name = nm; b.parentBoneIndex = par;
+                b.bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos);
+                b.inverseBindMatrix = glm::inverse(b.bindWorldMatrix);
+                b.currentLocalMatrix = b.bindWorldMatrix;
+                b.basePoseLocalMatrix = b.bindWorldMatrix;
+            };
+            for (int i = 0; i < 300; ++i) {
+                char nm[32]; snprintf(nm, sizeof(nm), "AuxCloth_%03d", i);
+                setB(i, 7, nm, glm::vec3(0.0f, 0.0f, 0.9f));
+            }
+            setB(7,   -1, "Root_M",         {  0.00f,  0.00f, 0.95f });
+            setB(5,    7, "Spine1_M",       {  0.00f,  0.00f, 1.05f });
+            setB(6,    5, "Spine2_M",       {  0.00f,  0.00f, 1.12f });
+            setB(4,    6, "Chest_M",        {  0.00f,  0.00f, 1.20f });
+            setB(39,   4, "Neck_M",         {  0.00f,  0.00f, 1.35f });
+            setB(0,   39, "Head_M",         {  0.00f,  0.00f, 1.45f });
+            setB(15,   4, "Scapula_L",      {  0.02f,  0.00f, 1.30f });
+            setB(8,    4, "Scapula_R",      { -0.02f,  0.00f, 1.30f });
+            setB(287, 15, "Shoulder_L",     {  0.10f,  0.00f, 1.28f });
+            setB(288,  8, "Shoulder_R",     { -0.10f,  0.00f, 1.28f });
+            setB(137,287, "Shoulder_L_JNT", {  0.10f,  0.00f, 1.28f }); // Decoy leaf BEFORE 287!
+            setB(138,288, "Shoulder_R_JNT", { -0.10f,  0.00f, 1.28f }); // Decoy leaf BEFORE 288!
+            setB(19, 287, "Elbow_L",        {  0.26f,  0.00f, 1.12f });
+            setB(21,  19, "Wrist_L",        {  0.39f,  0.00f, 0.98f });
+            setB(40, 288, "Elbow_R",        { -0.26f,  0.00f, 1.12f });
+            setB(1,   40, "Wrist_R",        { -0.39f,  0.00f, 0.98f });
+            setB(12,   7, "Hip_L",          {  0.07f,  0.00f, 0.94f });
+            setB(14,  12, "Knee_L",         {  0.07f,  0.00f, 0.54f });
+            setB(10,  14, "Ankle_L",        {  0.07f,  0.00f, 0.12f });
+            setB(46,  10, "Toes_L",         {  0.07f, -0.07f, 0.02f });
+            setB(9,    7, "Hip_R",          { -0.07f,  0.00f, 0.94f });
+            setB(11,   9, "Knee_R",         { -0.07f,  0.00f, 0.54f });
+            setB(13,  11, "Ankle_R",        { -0.07f,  0.00f, 0.12f });
+            setB(45,  13, "Toes_R",         { -0.07f, -0.07f, 0.02f });
+
+            Cogent::Animation::SkeletonSystem::AutoMapHumanoidAvatar(rig300.skeleton);
+            Cogent::Animation::SkeletonSystem::ResetToBindPose(rig300);
+            const int mappedLU = rig300.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::LeftUpperArm)];
+            const int mappedRU = rig300.skeleton.humanoidAvatar.boneIndices[static_cast<int>(HumanoidBoneSlot::RightUpperArm)];
+            const bool mapHierarchyOk = (mappedLU == 287) && (mappedRU == 288) && (rig300.skeleton.skinMatrices.size() == 300);
+
+            // Auto T-Pose Reset on Animation Import while Playing!
+            auto& skDock = editorUI.GetSkeletonImportDock();
+            skDock.StartPreview();
+            std::vector<GameObject> tmpActors = { rig300 };
+            tmpActors[0].skeleton.skinMatrices[287] = glm::rotate(glm::mat4(1.0f), 1.0f, glm::vec3(1, 0, 0));
+            skDock.SelectClipForPreview(0, 0.0f, &tmpActors);
+            const float resetErr = glm::length(glm::vec3(tmpActors[0].skeleton.skinMatrices[287][0] - glm::vec4(1, 0, 0, 0)));
+            const bool tposeResetOk = !skDock.IsPreviewPlaying() && !skDock.HasIsolatedPose() &&
+                                      skDock.GetPreviewSkinMatrices().empty() && (resetErr < 1e-5f);
+
+            const bool f102Pass = cap512Ok && mapHierarchyOk && tposeResetOk;
+            char f102Buf[320];
+            snprintf(f102Buf, sizeof(f102Buf),
+                "[TEST-UI] FIX-102 BONE512-RETARGET-PARITY %s: MaxBones=%u | GpuCap=%u | DecoyJntRejected(LU=%d==287,RU=%d==288) | Skin300=%zu | ImportTPoseReset=%s",
+                f102Pass ? "PASS" : "FAIL",
+                MAX_SKIN_BONES_PER_ACTOR, gpuCap, mappedLU, mappedRU,
+                rig300.skeleton.skinMatrices.size(),
+                tposeResetOk ? "OK" : "FAIL");
+            LOG_INFO(std::string(f102Buf));
+        }
     }
 }
 

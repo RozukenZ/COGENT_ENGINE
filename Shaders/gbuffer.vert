@@ -50,7 +50,7 @@ layout(std430, set = 1, binding = 1) readonly buffer InstanceSSBO {
     GPUInstanceData instances[];
 } instanceBuf;
 
-// [FIX-41] GPU Linear Blend Skinning Bone Palette SSBO (Set 1, Binding 2: 256 mat4s per actor slot)
+// [FIX-41 / FIX-102] GPU Linear Blend / Dual Quaternion Skinning Bone Palette SSBO (Set 1, Binding 2: 512 mat4s per actor slot)
 layout(std430, set = 1, binding = 2) readonly buffer BonePaletteSSBO {
     mat4 bones[];
 } boneBuf;
@@ -107,7 +107,8 @@ void main() {
     if (skinSlot > 0u) {
         float wSum = inBoneWeights.x + inBoneWeights.y + inBoneWeights.z + inBoneWeights.w;
         if (wSum > 0.001) {
-            uint baseBone = skinSlot * 256u;
+            // [OLD CODE] uint baseBone = skinSlot * 256u;
+            uint baseBone = skinSlot * 512u;
             if (useDQS) {
                 vec4 bReal = vec4(0.0);
                 vec4 bDual = vec4(0.0);
@@ -118,7 +119,8 @@ void main() {
                 for (int k = 0; k < 4; ++k) {
                     if (bi[k] >= 0 && bw[k] > 0.0) {
                         vec4 qr, qd;
-                        mat4ToDualQuat(boneBuf.bones[baseBone + min(uint(bi[k]), 255u)], qr, qd);
+                        // [OLD CODE] mat4ToDualQuat(boneBuf.bones[baseBone + min(uint(bi[k]), 255u)], qr, qd);
+                        mat4ToDualQuat(boneBuf.bones[baseBone + min(uint(bi[k]), 511u)], qr, qd);
                         float sgn = 1.0;
                         if (!hasRef) { refReal = qr; hasRef = true; }
                         else if (dot(refReal, qr) < 0.0) { sgn = -1.0; }
@@ -139,10 +141,11 @@ void main() {
                 }
             } else {
                 mat4 skinMat = mat4(0.0);
-                if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.x), 255u)] * inBoneWeights.x;
-                if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.y), 255u)] * inBoneWeights.y;
-                if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.z), 255u)] * inBoneWeights.z;
-                if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.w), 255u)] * inBoneWeights.w;
+                // [OLD CODE] clamped to 255u
+                if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.x), 511u)] * inBoneWeights.x;
+                if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.y), 511u)] * inBoneWeights.y;
+                if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.z), 511u)] * inBoneWeights.z;
+                if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.w), 511u)] * inBoneWeights.w;
                 localPos = (skinMat * vec4(inPosition, 1.0)).xyz;
                 vec3 sn = mat3(skinMat) * inNormal;
                 float snLen = length(sn);

@@ -35,7 +35,8 @@ namespace Cogent::Core {
 // Phase 1 Scale-Up Constants (Bindless Textures + GPU Instancing)
 static constexpr uint32_t MAX_BINDLESS_TEXTURES = 64;
 static constexpr uint32_t MAX_GPU_INSTANCES       = 65536;
-static constexpr uint32_t MAX_SKIN_BONES_PER_ACTOR = 256; // [FIX-41] Fits HSR characters (e.g. Hanya 233 bones)
+// [OLD CODE] static constexpr uint32_t MAX_SKIN_BONES_PER_ACTOR = 256; // Truncated >256-bone rigs (e.g. 294-bone characters)!
+static constexpr uint32_t MAX_SKIN_BONES_PER_ACTOR = 512; // [FIX-102] Supports complex 294..512-bone characters with zero bone truncation!
 static constexpr uint32_t MAX_SKINNED_ACTORS       = 64;  // [FIX-41] Up to 64 simultaneous GPU-skinned actors (slot 0 = Identity)
 
 enum class ProjectMode {

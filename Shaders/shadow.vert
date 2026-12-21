@@ -34,17 +34,19 @@ void main() {
     GPUInstanceData inst = instanceBuf.instances[gl_InstanceIndex];
     vec3 localPos = inPosition;
 
-    // [FIX-41] 4-Bone GPU Linear Blend Skinning for accurate animated shadows!
-    uint skinSlot = (inst.materialData.z >> 16u);
+    // [FIX-41 / FIX-102] 4-Bone GPU Linear Blend Skinning (512-bone palette + DQS flag bit-31 mask!)
+    // [OLD CODE] uint skinSlot = (inst.materialData.z >> 16u);
+    uint skinSlot = ((inst.materialData.z >> 16u) & 0x7FFFu);
     if (skinSlot > 0u) {
         float wSum = inBoneWeights.x + inBoneWeights.y + inBoneWeights.z + inBoneWeights.w;
         if (wSum > 0.001) {
-            uint baseBone = skinSlot * 256u;
+            // [OLD CODE] uint baseBone = skinSlot * 256u;
+            uint baseBone = skinSlot * 512u;
             mat4 skinMat = mat4(0.0);
-            if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.x), 255u)] * inBoneWeights.x;
-            if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.y), 255u)] * inBoneWeights.y;
-            if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.z), 255u)] * inBoneWeights.z;
-            if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.w), 255u)] * inBoneWeights.w;
+            if (inBoneIndices.x >= 0 && inBoneWeights.x > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.x), 511u)] * inBoneWeights.x;
+            if (inBoneIndices.y >= 0 && inBoneWeights.y > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.y), 511u)] * inBoneWeights.y;
+            if (inBoneIndices.z >= 0 && inBoneWeights.z > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.z), 511u)] * inBoneWeights.z;
+            if (inBoneIndices.w >= 0 && inBoneWeights.w > 0.0) skinMat += boneBuf.bones[baseBone + min(uint(inBoneIndices.w), 511u)] * inBoneWeights.w;
             localPos = (skinMat * vec4(inPosition, 1.0)).xyz;
         }
     }

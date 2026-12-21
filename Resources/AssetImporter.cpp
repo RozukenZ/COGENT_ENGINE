@@ -32,7 +32,8 @@ namespace {
         char     magic[4]     = { 'C', 'M', 'S', 'H' };
         // [OLD CODE] uint32_t version = 2;
         // [OLD CODE] uint32_t version = 3;
-        uint32_t version      = 4;
+        // [OLD CODE] uint32_t version = 4; // 256-bone vertex clamp
+        uint32_t version      = 5; // [FIX-102] 512-bone GPU skinning palette (invalidates old 256-clamped .cmesh caches!)
         uint64_t sourceSize   = 0;
         int64_t  sourceMtime  = 0;
         uint32_t vertexCount  = 0;
@@ -270,7 +271,8 @@ namespace {
             CMeshCacheHeader hdr{};
             in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
             // [OLD CODE] if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 2) return false;
-            if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 4) return false;
+            // [OLD CODE] if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 4) return false;
+            if (!in || std::memcmp(hdr.magic, "CMSH", 4) != 0 || hdr.version != 5) return false;
 
             if (checkSourceMeta) {
                 if (hdr.sourceSize != expectedSize || hdr.sourceMtime != expectedMtime) return false;

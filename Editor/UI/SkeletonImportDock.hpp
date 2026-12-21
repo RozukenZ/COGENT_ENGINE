@@ -67,9 +67,10 @@ public:
     // whenever Studio is not visible or global Play Mode takes over!
     void EnforceEditModeIsolation(bool isGamePlaying, std::vector<GameObject>& gameObjects);
     void StopPreview(std::vector<GameObject>& gameObjects);
-    void SelectClipForPreview(int clipIdx, float startTime = 0.0f);
+    void SelectClipForPreview(int clipIdx, float startTime = 0.0f, std::vector<GameObject>* gameObjectsToReset = nullptr);
     void StartPreview();
     bool IsPreviewPlaying() const { return m_previewPlaying; }
+    bool HasIsolatedPose() const { return m_hasIsolatedPose; }
     bool IsStudioVisibleLastFrame() const { return m_studioVisibleLastFrame; }
     int  GetPreviewActorIndex() const { return m_previewActorIdx; }
     const std::vector<glm::mat4>& GetPreviewSkinMatrices() const { return m_previewSkinMatrices; }

@@ -1642,6 +1642,21 @@ glm::quat ExtractBindWorldQuat(const glm::mat4& m) {
 // ============================================================================
 // [FIX-50] UNITY-STYLE UNIVERSAL HUMANOID AVATAR AUTO-MAPPER & T-POSE CALIBRATOR
 // ============================================================================
+bool IsAccessoryOrAuxSuffix(const std::string& lowRaw) {
+    return (lowRaw.find("_jnt")   != std::string::npos ||
+            lowRaw.find("_aux")   != std::string::npos ||
+            lowRaw.find("_deco")  != std::string::npos ||
+            lowRaw.find("_pad")   != std::string::npos ||
+            lowRaw.find("_acc")   != std::string::npos ||
+            lowRaw.find("_armor") != std::string::npos ||
+            lowRaw.find("_prop")  != std::string::npos ||
+            lowRaw.find("_dyn")   != std::string::npos ||
+            lowRaw.find("_phy")   != std::string::npos ||
+            lowRaw.find("_sim")   != std::string::npos ||
+            lowRaw.find("_dummy") != std::string::npos ||
+            lowRaw.find("_null")  != std::string::npos);
+}
+
 int SkeletonSystem::AutoMapHumanoidAvatar(SkeletonRootComponent& skel) {
     auto& av = skel.humanoidAvatar;
     av.boneIndices.fill(-1);
@@ -1662,34 +1677,173 @@ int SkeletonSystem::AutoMapHumanoidAvatar(SkeletonRootComponent& skel) {
         }
     }
 
-    // STAGE 1: Universal Generic International Anatomy Token Matching
+    // [FIX-102] STAGE 1: Universal Generic International Anatomy Token Matching WITH Hierarchy-Consistency Ancestor Verification!
+    // Collects ALL candidate bones per slot and resolves bottom-up so true structural joints (e.g. Shoulder_L parent of Elbow_L)
+    // ALWAYS beat decorative/accessory leaf bones (e.g. Shoulder_L_JNT with 0 children) regardless of bone array order!
+    /* [OLD CODE - Fix-50 first-come-first-served let early accessory leaf bones like Shoulder_L_JNT hijack LeftUpperArm/RightUpperArm!]
     std::vector<uint8_t> usedBone(static_cast<size_t>(n), 0);
     for (int i = 0; i < n; ++i) {
         int slot = ClassifyUniversalHumanoidSlot(skel.bones[i].name, hasSeparateClavicleAndElbow);
         if (slot < 0 || slot >= kHumanoidSlotCount) continue;
-        // Handle 3-segment spine rigs (e.g. Spine1_M + Spine2_M + Chest_M, or Spine + Spine1 + Spine2):
-        // promote the higher torso bone to UpperChest when Chest is already occupied!
-        if (slot == static_cast<int>(HumanoidBoneSlot::Chest) && av.boneIndices[slot] >= 0) {
-            int ucSlot = static_cast<int>(HumanoidBoneSlot::UpperChest);
-            if (av.boneIndices[ucSlot] < 0) {
-                int existing = av.boneIndices[slot];
-                float zExist = skel.bones[existing].bindWorldMatrix[3].z;
-                float zCur   = skel.bones[i].bindWorldMatrix[3].z;
-                if (zCur >= zExist) {
-                    av.boneIndices[ucSlot] = i;
-                } else {
-                    av.boneIndices[ucSlot] = existing;
-                    av.boneIndices[slot]   = i;
-                }
-                usedBone[i] = 1;
-                continue;
-            }
-        }
+        if (slot == static_cast<int>(HumanoidBoneSlot::Chest) && av.boneIndices[slot] >= 0) { ... }
         if (av.boneIndices[slot] < 0) {
             av.boneIndices[slot] = i;
             usedBone[i] = 1;
         }
     }
+    */
+    std::vector<uint8_t> usedBone(static_cast<size_t>(n), 0);
+    std::vector<std::vector<int>> childrenAll(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        int p = skel.bones[i].parentBoneIndex;
+        if (p >= 0 && p < n && p != i) childrenAll[static_cast<size_t>(p)].push_back(i);
+    }
+
+    // Compute subtree descendant counts (cycle-safe) & exact ancestor step distance
+    std::vector<int> subtreeSize(static_cast<size_t>(n), -1);
+    std::vector<uint8_t> visiting(static_cast<size_t>(n), 0);
+    std::function<int(int)> calcSubtree = [&](int u) -> int {
+        if (u < 0 || u >= n) return 0;
+        if (subtreeSize[static_cast<size_t>(u)] >= 0) return subtreeSize[static_cast<size_t>(u)];
+        if (visiting[static_cast<size_t>(u)]) return 0;
+        visiting[static_cast<size_t>(u)] = 1;
+        int total = 0;
+        for (int c : childrenAll[static_cast<size_t>(u)]) total += 1 + calcSubtree(c);
+        visiting[static_cast<size_t>(u)] = 0;
+        subtreeSize[static_cast<size_t>(u)] = total;
+        return total;
+    };
+    for (int i = 0; i < n; ++i) calcSubtree(i);
+
+    auto ancestorDist = [&](int anc, int desc) -> int {
+        if (anc < 0 || anc >= n || desc < 0 || desc >= n || anc == desc) return -1;
+        int cur = skel.bones[static_cast<size_t>(desc)].parentBoneIndex;
+        int steps = 1;
+        while (cur >= 0 && cur < n && steps <= n) {
+            if (cur == anc) return steps;
+            int nxt = skel.bones[static_cast<size_t>(cur)].parentBoneIndex;
+            if (nxt == cur) break;
+            cur = nxt;
+            ++steps;
+        }
+        return -1;
+    };
+
+    std::array<std::vector<int>, kHumanoidSlotCount> slotCandidates;
+    for (int i = 0; i < n; ++i) {
+        int slot = ClassifyUniversalHumanoidSlot(skel.bones[i].name, hasSeparateClavicleAndElbow);
+        if (slot >= 0 && slot < kHumanoidSlotCount) {
+            slotCandidates[static_cast<size_t>(slot)].push_back(i);
+        }
+    }
+
+    auto scoreCandidate = [&](int bi, const std::vector<HumanoidBoneSlot>& desiredChildSlots) -> int {
+        int sc = 0;
+        const std::string low = ToLowerStr(skel.bones[static_cast<size_t>(bi)].name);
+        if (IsAccessoryOrAuxSuffix(low)) sc -= 250;
+        sc += std::min(subtreeSize[static_cast<size_t>(bi)], 24) * 10;
+        sc -= static_cast<int>(low.size());
+        for (HumanoidBoneSlot cSlot : desiredChildSlots) {
+            int cBone = av.boneIndices[static_cast<int>(cSlot)];
+            if (cBone < 0) continue;
+            int dist = ancestorDist(bi, cBone);
+            if (dist > 0) {
+                sc += 1000;
+                if (dist <= 2) sc += 250;
+                else sc += std::max(0, 120 - dist * 10);
+            }
+        }
+        return sc;
+    };
+
+    auto pickBestForSlot = [&](HumanoidBoneSlot slot, const std::vector<HumanoidBoneSlot>& desiredChildSlots) {
+        const int s = static_cast<int>(slot);
+        const auto& cands = slotCandidates[static_cast<size_t>(s)];
+        if (cands.empty() || av.boneIndices[s] >= 0) return;
+        int bestBi = -1;
+        int bestSc = -1000000000;
+        for (int bi : cands) {
+            if (usedBone[static_cast<size_t>(bi)]) continue;
+            int sc = scoreCandidate(bi, desiredChildSlots);
+            if (sc > bestSc) {
+                bestSc = sc;
+                bestBi = bi;
+            }
+        }
+        if (bestBi >= 0) {
+            av.boneIndices[s] = bestBi;
+            usedBone[static_cast<size_t>(bestBi)] = 1;
+        }
+    };
+
+    // Pass 1A: Distal leaves (Fingers distal->interm->proximal, Hands, Toes, Head, Jaw, Eyes)
+    for (int sideBase : { static_cast<int>(HumanoidBoneSlot::LeftThumbProximal), static_cast<int>(HumanoidBoneSlot::RightThumbProximal) }) {
+        for (int fg = 0; fg < 5; ++fg) {
+            const auto sProx = static_cast<HumanoidBoneSlot>(sideBase + fg * 3 + 0);
+            const auto sMid  = static_cast<HumanoidBoneSlot>(sideBase + fg * 3 + 1);
+            const auto sDist = static_cast<HumanoidBoneSlot>(sideBase + fg * 3 + 2);
+            pickBestForSlot(sDist, {});
+            pickBestForSlot(sMid,  { sDist });
+            pickBestForSlot(sProx, { sMid, sDist });
+        }
+    }
+    pickBestForSlot(HumanoidBoneSlot::LeftHand,  { HumanoidBoneSlot::LeftIndexProximal,  HumanoidBoneSlot::LeftMiddleProximal,  HumanoidBoneSlot::LeftThumbProximal });
+    pickBestForSlot(HumanoidBoneSlot::RightHand, { HumanoidBoneSlot::RightIndexProximal, HumanoidBoneSlot::RightMiddleProximal, HumanoidBoneSlot::RightThumbProximal });
+    pickBestForSlot(HumanoidBoneSlot::LeftToes,  {});
+    pickBestForSlot(HumanoidBoneSlot::RightToes, {});
+    pickBestForSlot(HumanoidBoneSlot::Jaw,       {});
+    pickBestForSlot(HumanoidBoneSlot::LeftEye,   {});
+    pickBestForSlot(HumanoidBoneSlot::RightEye,  {});
+    pickBestForSlot(HumanoidBoneSlot::Head,      { HumanoidBoneSlot::Jaw, HumanoidBoneSlot::LeftEye, HumanoidBoneSlot::RightEye });
+
+    // Pass 1B: Limb chains bottom-up (Foot -> LowerLeg -> UpperLeg, LowerArm -> UpperArm -> Shoulder, Neck)
+    pickBestForSlot(HumanoidBoneSlot::LeftFoot,      { HumanoidBoneSlot::LeftToes });
+    pickBestForSlot(HumanoidBoneSlot::RightFoot,     { HumanoidBoneSlot::RightToes });
+    pickBestForSlot(HumanoidBoneSlot::LeftLowerLeg,  { HumanoidBoneSlot::LeftFoot, HumanoidBoneSlot::LeftToes });
+    pickBestForSlot(HumanoidBoneSlot::RightLowerLeg, { HumanoidBoneSlot::RightFoot, HumanoidBoneSlot::RightToes });
+    pickBestForSlot(HumanoidBoneSlot::LeftUpperLeg,  { HumanoidBoneSlot::LeftLowerLeg, HumanoidBoneSlot::LeftFoot });
+    pickBestForSlot(HumanoidBoneSlot::RightUpperLeg, { HumanoidBoneSlot::RightLowerLeg, HumanoidBoneSlot::RightFoot });
+
+    pickBestForSlot(HumanoidBoneSlot::LeftLowerArm,  { HumanoidBoneSlot::LeftHand });
+    pickBestForSlot(HumanoidBoneSlot::RightLowerArm, { HumanoidBoneSlot::RightHand });
+    pickBestForSlot(HumanoidBoneSlot::LeftUpperArm,  { HumanoidBoneSlot::LeftLowerArm, HumanoidBoneSlot::LeftHand });
+    pickBestForSlot(HumanoidBoneSlot::RightUpperArm, { HumanoidBoneSlot::RightLowerArm, HumanoidBoneSlot::RightHand });
+    pickBestForSlot(HumanoidBoneSlot::LeftShoulder,  { HumanoidBoneSlot::LeftUpperArm, HumanoidBoneSlot::LeftLowerArm });
+    pickBestForSlot(HumanoidBoneSlot::RightShoulder, { HumanoidBoneSlot::RightUpperArm, HumanoidBoneSlot::RightLowerArm });
+    pickBestForSlot(HumanoidBoneSlot::Neck,          { HumanoidBoneSlot::Head });
+
+    // Pass 1C: Torso (UpperChest / Chest 3-segment spine promotion) -> Spine -> Hips
+    const std::vector<HumanoidBoneSlot> upperTargets = {
+        HumanoidBoneSlot::Neck, HumanoidBoneSlot::Head,
+        HumanoidBoneSlot::LeftShoulder, HumanoidBoneSlot::RightShoulder,
+        HumanoidBoneSlot::LeftUpperArm, HumanoidBoneSlot::RightUpperArm
+    };
+    pickBestForSlot(HumanoidBoneSlot::UpperChest, upperTargets);
+    {
+        auto chestCands = slotCandidates[static_cast<size_t>(HumanoidBoneSlot::Chest)];
+        // Remove already used candidates
+        chestCands.erase(std::remove_if(chestCands.begin(), chestCands.end(),
+            [&](int bi) { return usedBone[static_cast<size_t>(bi)] != 0; }), chestCands.end());
+        if (chestCands.size() >= 2 && av.boneIndices[static_cast<int>(HumanoidBoneSlot::UpperChest)] < 0) {
+            std::sort(chestCands.begin(), chestCands.end(), [&](int a, int b) {
+                return scoreCandidate(a, upperTargets) > scoreCandidate(b, upperTargets);
+            });
+            int c0 = chestCands[0];
+            int c1 = chestCands[1];
+            float z0 = skel.bones[static_cast<size_t>(c0)].bindWorldMatrix[3].z;
+            float z1 = skel.bones[static_cast<size_t>(c1)].bindWorldMatrix[3].z;
+            int upperB = (z0 >= z1) ? c0 : c1;
+            int lowerB = (z0 >= z1) ? c1 : c0;
+            av.boneIndices[static_cast<int>(HumanoidBoneSlot::UpperChest)] = upperB;
+            av.boneIndices[static_cast<int>(HumanoidBoneSlot::Chest)]      = lowerB;
+            usedBone[static_cast<size_t>(upperB)] = 1;
+            usedBone[static_cast<size_t>(lowerB)] = 1;
+        } else {
+            pickBestForSlot(HumanoidBoneSlot::Chest, upperTargets);
+        }
+    }
+    pickBestForSlot(HumanoidBoneSlot::Spine, { HumanoidBoneSlot::Chest, HumanoidBoneSlot::UpperChest, HumanoidBoneSlot::Neck, HumanoidBoneSlot::Head });
+    pickBestForSlot(HumanoidBoneSlot::Hips,  { HumanoidBoneSlot::Spine, HumanoidBoneSlot::LeftUpperLeg, HumanoidBoneSlot::RightUpperLeg });
 
     // STAGE 2: Pure Skeleton Topology & Spatial Graph Solver (maps anonymous Bone_00..Bone_N rigs!)
     int reqMapped = 0;
