@@ -108,15 +108,69 @@ namespace Metrics {
     constexpr float PaddingModal     = 18.0f;
 } // namespace Metrics
 
+struct TypographyPaths {
+    std::string regularPath;
+    std::string semiboldPath;
+    std::string boldPath;
+    std::string monoPath;
+    std::string iconPath;
+};
+
+inline TypographyPaths ResolveTypographyPaths() {
+    namespace fs = std::filesystem;
+    TypographyPaths tp{};
+    const char* regularCandidates[] = {
+        "Assets/Fonts/Inter-Regular.ttf",
+        "C:/Windows/Fonts/SegUIVar.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arial.ttf"
+    };
+    const char* semiboldCandidates[] = {
+        "Assets/Fonts/Inter-SemiBold.ttf",
+        "C:/Windows/Fonts/seguisb.ttf",
+        "C:/Windows/Fonts/SegUIVar.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf"
+    };
+    const char* boldCandidates[] = {
+        "Assets/Fonts/Inter-Bold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/seguisb.ttf",
+        "C:/Windows/Fonts/arialbd.ttf"
+    };
+    const char* monoCandidates[] = {
+        "Assets/Fonts/JetBrainsMono-Regular.ttf",
+        "C:/Windows/Fonts/CascadiaMono.ttf",
+        "C:/Windows/Fonts/CascadiaCode.ttf",
+        "C:/Windows/Fonts/consola.ttf",
+        "C:/Windows/Fonts/lucon.ttf"
+    };
+    const char* iconCandidates[] = {
+        "C:/Windows/Fonts/SegoeIcons.ttf",
+        "C:/Windows/Fonts/segmdl2.ttf"
+    };
+    for (const char* p : regularCandidates)  { if (fs::exists(p)) { tp.regularPath  = p; break; } }
+    for (const char* p : semiboldCandidates) { if (fs::exists(p)) { tp.semiboldPath = p; break; } }
+    for (const char* p : boldCandidates)     { if (fs::exists(p)) { tp.boldPath     = p; break; } }
+    for (const char* p : monoCandidates)     { if (fs::exists(p)) { tp.monoPath     = p; break; } }
+    for (const char* p : iconCandidates)     { if (fs::exists(p)) { tp.iconPath     = p; break; } }
+    return tp;
+}
+
 struct EditorFonts {
-    ImFont* regular  = nullptr; // 14.5px Segoe UI (default UI)
+    ImFont* regular  = nullptr; // 15.5px Segoe UI Variable / Inter Regular (default UI)
     // [OLD BUG] Named "small" which collided with Windows SDK rpcndr.h macro (#define small char):
     // ImFont* small = nullptr;
-    ImFont* caption  = nullptr; // 12.5px Segoe UI (compact inspector/captions)
-    ImFont* semibold = nullptr; // 14.5px Segoe UI Bold (labels/buttons)
-    ImFont* heading  = nullptr; // 19.0px Segoe UI Bold (modal/section headers)
-    ImFont* display  = nullptr; // 26.0px Segoe UI Bold (hero banner / loading)
-    ImFont* mono     = nullptr; // 13.5px Consolas (console/telemetry)
+    ImFont* caption  = nullptr; // 13.0px Segoe UI Variable (compact inspector/captions)
+    ImFont* semibold = nullptr; // 15.5px True Segoe UI Semibold / Inter SemiBold (labels/tabs/buttons)
+    ImFont* heading  = nullptr; // 19.5px Segoe UI Bold / Inter Bold (modal/section headers)
+    ImFont* display  = nullptr; // 26.0px Segoe UI Bold / Inter Bold (hero banner / loading)
+    ImFont* mono     = nullptr; // 14.0px Cascadia Mono / JetBrains Mono (console/telemetry/code)
+
+    // [FIX-100] Live Typography Telemetry
+    TypographyPaths loadedPaths{};
+    int             oversampleH         = 3;
+    int             oversampleV         = 2;
+    int             loadedTrueTypeSlots = 0;
 };
 
 inline EditorFonts& GetFonts() {
@@ -126,83 +180,83 @@ inline EditorFonts& GetFonts() {
 
 inline void LoadEditorFonts(ImGuiIO& io) {
     auto& f = GetFonts();
-    namespace fs = std::filesystem;
-
-    const char* regularCandidates[] = {
-        "C:/Windows/Fonts/segoeui.ttf",
-        "C:/Windows/Fonts/arial.ttf"
-    };
-    const char* boldCandidates[] = {
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/seguisb.ttf",
-        "C:/Windows/Fonts/arialbd.ttf"
-    };
-    const char* monoCandidates[] = {
-        "C:/Windows/Fonts/consola.ttf",
-        "C:/Windows/Fonts/lucon.ttf"
-    };
-    const char* iconCandidates[] = {
-        "C:/Windows/Fonts/SegoeIcons.ttf",
-        "C:/Windows/Fonts/segmdl2.ttf"
-    };
-
-    std::string regularPath, boldPath, monoPath, iconPath;
-    for (const char* p : regularCandidates) {
-        if (fs::exists(p)) { regularPath = p; break; }
-    }
-    for (const char* p : boldCandidates) {
-        if (fs::exists(p)) { boldPath = p; break; }
-    }
-    for (const char* p : monoCandidates) {
-        if (fs::exists(p)) { monoPath = p; break; }
-    }
-    for (const char* p : iconCandidates) {
-        if (fs::exists(p)) { iconPath = p; break; }
-    }
+    /* [OLD CODE - Loaded legacy segoeui.ttf + segoeuib.ttf for semibold + consola.ttf at OversampleH=2]
+    const char* regularCandidates[] = { "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf" };
+    const char* boldCandidates[]    = { "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/seguisb.ttf", "C:/Windows/Fonts/arialbd.ttf" };
+    const char* monoCandidates[]    = { "C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/lucon.ttf" };
+    */
+    // [FIX-100] Modern Windows 11 Typography Stack: SegUIVar (Regular/Caption) + True SemiBold (seguisb) + Bold (segoeuib) + Cascadia Mono, Oversample 3x2!
+    const TypographyPaths tp = ResolveTypographyPaths();
+    f.loadedPaths         = tp;
+    f.oversampleH         = 3;
+    f.oversampleV         = 2;
+    f.loadedTrueTypeSlots = 0;
 
     static const ImWchar kIconRanges[] = { 0xE700, 0xF8FF, 0 };
     auto mergeIcons = [&](float iconPx) {
-        if (iconPath.empty()) return;
+        if (tp.iconPath.empty()) return;
         ImFontConfig icfg;
-        icfg.MergeMode        = true;
-        icfg.PixelSnapH       = true;
-        icfg.OversampleH      = 2;
-        icfg.OversampleV      = 2;
-        icfg.GlyphMinAdvanceX = iconPx;
-        icfg.GlyphOffset      = ImVec2(0.0f, 1.5f);
-        io.Fonts->AddFontFromFileTTF(iconPath.c_str(), iconPx, &icfg, kIconRanges);
+        icfg.MergeMode          = true;
+        icfg.PixelSnapH         = true;
+        icfg.OversampleH        = 3;
+        icfg.OversampleV        = 2;
+        icfg.RasterizerMultiply = 1.05f;
+        icfg.GlyphMinAdvanceX   = iconPx;
+        icfg.GlyphOffset        = ImVec2(0.0f, 1.0f);
+        io.Fonts->AddFontFromFileTTF(tp.iconPath.c_str(), iconPx, &icfg, kIconRanges);
     };
 
-    ImFontConfig cfg;
-    cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
-    cfg.PixelSnapH = true;
+    ImFontConfig cfgBody;
+    cfgBody.OversampleH        = 3;
+    cfgBody.OversampleV        = 2;
+    cfgBody.PixelSnapH         = true;
+    cfgBody.RasterizerMultiply = 1.06f;
+    cfgBody.GlyphExtraAdvanceX = 0.15f;
 
-    if (!regularPath.empty()) {
-        f.regular = io.Fonts->AddFontFromFileTTF(regularPath.c_str(), 15.0f, &cfg);
-        mergeIcons(14.0f);
-        f.caption = io.Fonts->AddFontFromFileTTF(regularPath.c_str(), 13.0f, &cfg);
+    ImFontConfig cfgHeading = cfgBody;
+    cfgHeading.RasterizerMultiply = 1.04f;
+    cfgHeading.GlyphExtraAdvanceX = 0.10f;
+
+    ImFontConfig cfgMono = cfgBody;
+    cfgMono.RasterizerMultiply = 1.05f;
+    cfgMono.GlyphExtraAdvanceX = 0.0f;
+
+    if (!tp.regularPath.empty()) {
+        f.regular = io.Fonts->AddFontFromFileTTF(tp.regularPath.c_str(), 15.5f, &cfgBody);
+        mergeIcons(14.5f);
+        f.caption = io.Fonts->AddFontFromFileTTF(tp.regularPath.c_str(), 13.0f, &cfgBody);
         mergeIcons(12.0f);
+        if (f.regular) ++f.loadedTrueTypeSlots;
+        if (f.caption) ++f.loadedTrueTypeSlots;
     } else {
         f.regular = io.Fonts->AddFontDefault();
         f.caption = f.regular;
     }
 
-    const std::string& boldSrc = !boldPath.empty() ? boldPath : regularPath;
-    if (!boldSrc.empty()) {
-        f.semibold = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 15.0f, &cfg);
-        mergeIcons(14.0f);
-        f.heading  = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 19.0f, &cfg);
-        mergeIcons(17.0f);
-        f.display  = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 26.0f, &cfg);
+    const std::string& semiSrc = !tp.semiboldPath.empty() ? tp.semiboldPath : tp.regularPath;
+    if (!semiSrc.empty()) {
+        f.semibold = io.Fonts->AddFontFromFileTTF(semiSrc.c_str(), 15.5f, &cfgHeading);
+        mergeIcons(14.5f);
+        if (f.semibold) ++f.loadedTrueTypeSlots;
     } else {
         f.semibold = f.regular;
-        f.heading  = f.regular;
-        f.display  = f.regular;
     }
 
-    if (!monoPath.empty()) {
-        f.mono = io.Fonts->AddFontFromFileTTF(monoPath.c_str(), 13.5f, &cfg);
+    const std::string& boldSrc = !tp.boldPath.empty() ? tp.boldPath : semiSrc;
+    if (!boldSrc.empty()) {
+        f.heading = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 19.5f, &cfgHeading);
+        mergeIcons(17.5f);
+        f.display = io.Fonts->AddFontFromFileTTF(boldSrc.c_str(), 26.0f, &cfgHeading);
+        if (f.heading) ++f.loadedTrueTypeSlots;
+        if (f.display) ++f.loadedTrueTypeSlots;
+    } else {
+        f.heading = f.semibold;
+        f.display = f.semibold;
+    }
+
+    if (!tp.monoPath.empty()) {
+        f.mono = io.Fonts->AddFontFromFileTTF(tp.monoPath.c_str(), 14.0f, &cfgMono);
+        if (f.mono) ++f.loadedTrueTypeSlots;
     } else {
         f.mono = f.regular;
     }
@@ -211,15 +265,17 @@ inline void LoadEditorFonts(ImGuiIO& io) {
 }
 
 inline void ApplyObsidianGoldTheme(ImGuiStyle& style) {
-    // Geometry & Spacing (Crisp, dense, breathable editor ergonomics)
-    style.WindowPadding       = ImVec2(10.0f, 10.0f);
-    style.FramePadding        = ImVec2(8.0f, 5.0f);
-    style.CellPadding         = ImVec2(6.0f, 4.0f);
-    style.ItemSpacing         = ImVec2(8.0f, 6.0f);
+    // [FIX-100] Refined Modern Spacing & Vertical Text Centering
+    style.WindowPadding       = ImVec2(11.0f, 10.0f);
+    style.FramePadding        = ImVec2(9.0f, 5.5f);
+    style.CellPadding         = ImVec2(7.0f, 4.5f);
+    style.ItemSpacing         = ImVec2(8.0f, 6.5f);
     style.ItemInnerSpacing    = ImVec2(6.0f, 5.0f);
     style.IndentSpacing       = 16.0f;
     style.ScrollbarSize       = 11.0f;
     style.GrabMinSize         = 10.0f;
+    style.SelectableTextAlign = ImVec2(0.0f, 0.5f);
+    style.ButtonTextAlign     = ImVec2(0.5f, 0.5f);
 
     // Hairline 1px borders everywhere
     style.WindowBorderSize    = Metrics::HairlineBorder;

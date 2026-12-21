@@ -1757,6 +1757,31 @@ void RunUnitSuite() {
         detail = buf;
         return shortOpens && holdBlocked && dragReturnBlocked;
     });
+
+    // U47: Modern Typography Font Stack Resolution & True SemiBold/Bold Separation (Fix-100)
+    RunTest("UNIT", "U47", "Typography_ModernFontResolution_WeightSeparation", [](std::string& detail) {
+        namespace fs = std::filesystem;
+        const auto pickFirst = [](std::initializer_list<const char*> cands) -> std::string {
+            for (const char* p : cands) { if (fs::exists(p)) return std::string(p); }
+            return {};
+        };
+        const std::string reg  = pickFirst({ "Assets/Fonts/Inter-Regular.ttf", "C:/Windows/Fonts/SegUIVar.ttf", "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf" });
+        const std::string semi = pickFirst({ "Assets/Fonts/Inter-SemiBold.ttf", "C:/Windows/Fonts/seguisb.ttf", "C:/Windows/Fonts/SegUIVar.ttf", "C:/Windows/Fonts/segoeuib.ttf" });
+        const std::string bold = pickFirst({ "Assets/Fonts/Inter-Bold.ttf", "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/seguisb.ttf", "C:/Windows/Fonts/arialbd.ttf" });
+        const std::string mono = pickFirst({ "Assets/Fonts/JetBrainsMono-Regular.ttf", "C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/CascadiaCode.ttf", "C:/Windows/Fonts/consola.ttf" });
+
+        const bool allFound = !reg.empty() && !semi.empty() && !bold.empty() && !mono.empty();
+        const bool distinctWeights = (semi != bold) || (reg.find("SegUIVar") != std::string::npos);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Reg=%s, Semi=%s, Mono=%s, Distinct=%d",
+            fs::path(reg).filename().string().c_str(),
+            fs::path(semi).filename().string().c_str(),
+            fs::path(mono).filename().string().c_str(),
+            distinctWeights ? 1 : 0);
+        detail = buf;
+        return allFound && distinctWeights;
+    });
 }
 
 // ============================================================================
@@ -3511,6 +3536,34 @@ void RunFeatureSuite() {
             orbitBlocked ? 1 : 0, cleanFollowup ? 1 : 0);
         detail = buf;
         return flyBlocked && overlayBlocked && gizmoBlocked && orbitBlocked && cleanFollowup;
+    });
+
+    // F38: Modern TrueType Font File Header Integrity (SFNT 0x00010000 / 'OTTO' / 'true') Across All 4 UI Weights (Fix-100)
+    RunTest("FEATURE", "F38", "Typography_TrueTypeSFNTHeaders_All4WeightsValid", [](std::string& detail) {
+        namespace fs = std::filesystem;
+        auto verifyTTF = [](const char* path) -> bool {
+            if (!fs::exists(path)) return false;
+            std::ifstream in(path, std::ios::binary);
+            if (!in.is_open()) return false;
+            uint8_t h[4]{};
+            in.read(reinterpret_cast<char*>(h), 4);
+            if (!in) return false;
+            // TrueType (00 01 00 00), OpenType CFF ('OTTO'), or Apple TrueType ('true')
+            const bool isTTF  = (h[0] == 0x00 && h[1] == 0x01 && h[2] == 0x00 && h[3] == 0x00);
+            const bool isOTF  = (h[0] == 'O'  && h[1] == 'T'  && h[2] == 'T'  && h[3] == 'O');
+            const bool isTrue = (h[0] == 't'  && h[1] == 'r'  && h[2] == 'u'  && h[3] == 'e');
+            return isTTF || isOTF || isTrue;
+        };
+        const bool regOk  = verifyTTF("C:/Windows/Fonts/SegUIVar.ttf") || verifyTTF("C:/Windows/Fonts/segoeui.ttf");
+        const bool semiOk = verifyTTF("C:/Windows/Fonts/seguisb.ttf")  || verifyTTF("C:/Windows/Fonts/segoeuib.ttf");
+        const bool boldOk = verifyTTF("C:/Windows/Fonts/segoeuib.ttf") || verifyTTF("C:/Windows/Fonts/arialbd.ttf");
+        const bool monoOk = verifyTTF("C:/Windows/Fonts/CascadiaMono.ttf") || verifyTTF("C:/Windows/Fonts/consola.ttf");
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "SFNT_TTF(Reg=%d,Semi=%d,Bold=%d,Mono=%d)",
+            regOk ? 1 : 0, semiOk ? 1 : 0, boldOk ? 1 : 0, monoOk ? 1 : 0);
+        detail = buf;
+        return regOk && semiOk && boldOk && monoOk;
     });
 }
 

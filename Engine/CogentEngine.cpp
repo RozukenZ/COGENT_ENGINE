@@ -4265,6 +4265,33 @@ void CogentEngine::initResources() {
                 holdSuppressed ? 1 : 0, dragSuppressed ? 1 : 0, flySuppressed ? 1 : 0, shortClickOpens ? 1 : 0);
             LOG_INFO(std::string(f99Buf));
         }
+
+        // [FIX-100] Modern Typography Engine Verification (SegUIVar + True SemiBold + Cascadia Mono, Oversample 3x2)
+        {
+            const auto& f = Cogent::Editor::Theme::GetFonts();
+            const bool fontsLoaded = (f.regular && f.regular->IsLoaded()) &&
+                                     (f.caption && f.caption->IsLoaded()) &&
+                                     (f.semibold && f.semibold->IsLoaded()) &&
+                                     (f.heading && f.heading->IsLoaded()) &&
+                                     (f.display && f.display->IsLoaded()) &&
+                                     (f.mono && f.mono->IsLoaded());
+            const bool oversampleOk = (f.oversampleH >= 3 && f.oversampleV >= 2);
+            const bool ttfSlotsOk   = (f.loadedTrueTypeSlots >= 6);
+            const bool sizeScaleOk  = (f.regular && f.regular->LegacySize >= 15.0f) &&
+                                      (f.heading && f.heading->LegacySize > f.regular->LegacySize);
+            const bool f100Pass     = fontsLoaded && oversampleOk && ttfSlotsOk && sizeScaleOk;
+
+            char f100Buf[360];
+            snprintf(f100Buf, sizeof(f100Buf),
+                "[TEST-UI] FIX-100 TYPOGRAPHY %s: TTFSlots=%d/6 | Oversample=%dx%d | Reg=%s(%.1fpx) | Semi=%s | Mono=%s",
+                f100Pass ? "PASS" : "FAIL",
+                f.loadedTrueTypeSlots, f.oversampleH, f.oversampleV,
+                std::filesystem::path(f.loadedPaths.regularPath).filename().string().c_str(),
+                f.regular ? f.regular->LegacySize : 0.0f,
+                std::filesystem::path(f.loadedPaths.semiboldPath).filename().string().c_str(),
+                std::filesystem::path(f.loadedPaths.monoPath).filename().string().c_str());
+            LOG_INFO(std::string(f100Buf));
+        }
     }
 }
 
