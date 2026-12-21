@@ -97,6 +97,7 @@
 #include "../Scene/WorldPartition.hpp"
 #include "../Scene/SaveGameManager.hpp"
 #include "../Core/Platform/PlatformServices.hpp"
+#include "../Editor/UI/ViewportInputState.hpp"
 #include "../Tools/DeltaPatcher.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"

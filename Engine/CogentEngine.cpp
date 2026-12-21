@@ -4234,6 +4234,37 @@ void CogentEngine::initResources() {
                 r0.lastLeftMotor, rMid.lastLeftMotor, rumbleOk ? 1 : 0, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f98Buf));
         }
+
+        // [FIX-99] Viewport RMB Hold-vs-Click State Machine & Redesigned "+ ADD ACTOR" Context Menu Verification
+        {
+            using namespace Cogent::Editor::UI;
+            ViewportRmbContextTracker tr;
+
+            tr.onPress(400.0f, 300.0f, true);
+            tr.onHeld(0.35f, 400.0f, 300.0f, 0.0f, 0.0f, false);
+            const bool holdSuppressed = !tr.onRelease(true, false, false);
+
+            tr.onPress(400.0f, 300.0f, true);
+            tr.onHeld(0.04f, 430.0f, 300.0f, 30.0f, 0.0f, false);
+            tr.onHeld(0.04f, 400.0f, 300.0f, -30.0f, 0.0f, false);
+            const bool dragSuppressed = !tr.onRelease(true, false, false);
+
+            tr.onPress(400.0f, 300.0f, true);
+            tr.onHeld(0.10f, 400.0f, 300.0f, 0.0f, 0.0f, true);
+            const bool flySuppressed = !tr.onRelease(true, false, false);
+
+            tr.onPress(400.0f, 300.0f, true);
+            tr.onHeld(0.07f, 401.0f, 301.0f, 1.0f, 1.0f, false);
+            const bool shortClickOpens = tr.onRelease(true, false, false);
+
+            const bool f99Pass = holdSuppressed && dragSuppressed && flySuppressed && shortClickOpens;
+            char f99Buf[320];
+            snprintf(f99Buf, sizeof(f99Buf),
+                "[TEST-UI] FIX-99 RMB-MENU %s: Hold350msBlk=%d | DragReturnBlk=%d | FlyKeyBlk=%d | ShortClickOpen=%d",
+                f99Pass ? "PASS" : "FAIL",
+                holdSuppressed ? 1 : 0, dragSuppressed ? 1 : 0, flySuppressed ? 1 : 0, shortClickOpens ? 1 : 0);
+            LOG_INFO(std::string(f99Buf));
+        }
     }
 }
 

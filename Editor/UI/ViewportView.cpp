@@ -4,6 +4,7 @@
 
 #include "../EditorUI.hpp"
 #include "ThemeComponents.hpp"
+#include "ViewportInputState.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -43,6 +44,7 @@ void EditorUI::RenderViewportPanel(
     ImGui::Begin("3D Viewport", nullptr,
                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                  ImGuiWindowFlags_NoBackground);
+    ImGui::PopStyleVar(); // [FIX-99] Restore default WindowPadding so popups & tooltips inside Viewport never clip their borders!
 
     if (ImGui::IsWindowFocused()) activeCenterTab = 0;
 
@@ -552,13 +554,45 @@ void EditorUI::RenderViewportPanel(
         }
     }
 
-    // 4. Camera Look (RMB), Pan (MMB) & Zoom (Wheel)
+    // 4. [FIX-99] Camera Look (RMB), Pan (MMB), Zoom (Wheel) & Hold-vs-Click Context Menu Tracker
+    /* [OLD CODE - Dear ImGui IsMouseDragging(RMB) always returns false on the release frame, so holding/dragging RMB ALWAYS opened SpawnContextV2!]
     static bool rmbCameraActive = false;
     if (isSceneViewHovered && !overFloatingOverlay && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) rmbCameraActive = true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) rmbCameraActive = false;
     if (rmbCameraActive) {
         ImVec2 delta = ImGui::GetIO().MouseDelta;
         if (delta.x != 0.0f || delta.y != 0.0f) camera.processMouseMovement(delta.x, -delta.y);
+    }
+    */
+    static bool rmbCameraActive = false;
+    static Cogent::Editor::UI::ViewportRmbContextTracker rmbContextTracker;
+    const bool rmbAllowedStart = showCursor && isSceneViewHovered && !overFloatingOverlay && !gizmoActive;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        rmbCameraActive = rmbAllowedStart;
+        rmbContextTracker.onPress(mouseScreen.x, mouseScreen.y, rmbAllowedStart);
+    }
+    if (rmbCameraActive && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        const ImVec2 delta = ImGui::GetIO().MouseDelta;
+        const bool flyKeyHeld =
+            ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) ||
+            ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_D) ||
+            ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E) ||
+            ImGui::IsKeyDown(ImGuiKey_UpArrow) || ImGui::IsKeyDown(ImGuiKey_DownArrow) ||
+            ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_RightArrow);
+        rmbContextTracker.onHeld(deltaTime, mouseScreen.x, mouseScreen.y, delta.x, delta.y, flyKeyHeld);
+        if (delta.x != 0.0f || delta.y != 0.0f) {
+            camera.processMouseMovement(delta.x, -delta.y);
+        }
+    }
+    bool openRmbSpawnMenu = false;
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+        rmbCameraActive = false;
+        openRmbSpawnMenu = rmbContextTracker.onRelease(
+            showCursor && ImGui::IsWindowHovered(),
+            overFloatingOverlay,
+            gizmoActive);
+    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        rmbCameraActive = false;
     }
     if (isSceneViewHovered && !gizmoActive && !overFloatingOverlay) {
         if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
@@ -653,7 +687,8 @@ void EditorUI::RenderViewportPanel(
         ImGui::PopStyleColor(2);
     }
 
-    // 6. Right-Click Viewport Spawn Context Menu
+    // 6. [FIX-99] Right-Click Viewport Spawn Context Menu (Short Click Only + Redesigned Obsidian-Gold Styling!)
+    /* [OLD CODE - Opened even after holding/dragging RMB & inherited Viewport WindowPadding(0,0) clipping bottom border!]
     if (showCursor && !overFloatingOverlay && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
         ImGui::IsWindowHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.0f)) {
         ImGui::OpenPopup("SpawnContextV2");
@@ -661,29 +696,55 @@ void EditorUI::RenderViewportPanel(
     ImGui::PushStyleColor(ImGuiCol_PopupBg, C::ModalBg);
     ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
     if (ImGui::BeginPopup("SpawnContextV2")) {
+    */
+    if (openRmbSpawnMenu) {
+        ImGui::OpenPopup("SpawnContextV2");
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 6.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, C::SurfaceL1);
+    ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, C::GoldSubtle);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, C::GoldTintStrong);
+    ImGui::PushStyleColor(ImGuiCol_Separator, C::BorderDefault);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(248.0f, 0.0f), ImVec2(340.0f, 640.0f));
+    if (ImGui::BeginPopup("SpawnContextV2")) {
+        if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
         ImGui::TextColored(C::GoldPrimary, "%s  ADD ACTOR", Icons::Plus);
+        if (Theme::GetFonts().semibold) ImGui::PopFont();
+        if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
+        ImGui::TextColored(C::TextMuted, "Spawn primitive, system, or import asset");
+        if (Theme::GetFonts().caption) ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::Separator();
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
         if (onSpawn) {
-            if (ImGui::MenuItem("Cube"))     { PushUndoState(gameObjects); onSpawn(MESH_CUBE); sceneDirty = true; }
-            if (ImGui::MenuItem("Sphere"))   { PushUndoState(gameObjects); onSpawn(MESH_SPHERE); sceneDirty = true; }
-            if (ImGui::MenuItem("Capsule"))  { PushUndoState(gameObjects); onSpawn(MESH_CAPSULE); sceneDirty = true; }
-            if (ImGui::MenuItem("Cylinder")) { PushUndoState(gameObjects); onSpawn(MESH_CYLINDER); sceneDirty = true; }
-            if (ImGui::MenuItem("Plane"))    { PushUndoState(gameObjects); onSpawn(MESH_PLANE); sceneDirty = true; }
-            if (ImGui::MenuItem("2D Sprite / Flipbook")) { PushUndoState(gameObjects); onSpawn(SPAWN_SPRITE_2D); sceneDirty = true; }
-            if (ImGui::MenuItem("2D Tilemap (47-Tile Auto-Tile)")) { PushUndoState(gameObjects); onSpawn(SPAWN_TILEMAP_2D); sceneDirty = true; }
-            if (ImGui::MenuItem("Empty Actor")) { PushUndoState(gameObjects); onSpawn(MESH_EMPTY); sceneDirty = true; }
-            ImGui::Separator();
-            if (ImGui::BeginMenu("Light")) {
-                if (ImGui::MenuItem("Directional Light (Sun)")) { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_DIRECTIONAL); sceneDirty = true; }
-                if (ImGui::MenuItem("Point Light"))             { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_POINT); sceneDirty = true; }
-                if (ImGui::MenuItem("Spot Light"))              { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_SPOT); sceneDirty = true; }
-                if (ImGui::MenuItem("Area Light"))              { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_AREA); sceneDirty = true; }
+            if (ImGui::BeginMenu((std::string(Icons::Cube) + "  3D & 2D Primitives").c_str())) {
+                if (ImGui::MenuItem("Cube"))                            { PushUndoState(gameObjects); onSpawn(MESH_CUBE);        sceneDirty = true; }
+                if (ImGui::MenuItem("Sphere"))                          { PushUndoState(gameObjects); onSpawn(MESH_SPHERE);      sceneDirty = true; }
+                if (ImGui::MenuItem("Capsule"))                         { PushUndoState(gameObjects); onSpawn(MESH_CAPSULE);     sceneDirty = true; }
+                if (ImGui::MenuItem("Cylinder"))                        { PushUndoState(gameObjects); onSpawn(MESH_CYLINDER);    sceneDirty = true; }
+                if (ImGui::MenuItem("Plane"))                           { PushUndoState(gameObjects); onSpawn(MESH_PLANE);       sceneDirty = true; }
                 ImGui::Separator();
-                if (ImGui::MenuItem("2D Light (Visibility Shadows)")) { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_2D); sceneDirty = true; }
-                if (ImGui::MenuItem("2D Shadow Caster Wall"))         { PushUndoState(gameObjects); onSpawn(SPAWN_SHADOW_CASTER_2D); sceneDirty = true; }
+                if (ImGui::MenuItem("2D Sprite / Flipbook"))            { PushUndoState(gameObjects); onSpawn(SPAWN_SPRITE_2D);  sceneDirty = true; }
+                if (ImGui::MenuItem("2D Tilemap (47-Tile Auto-Tile)"))  { PushUndoState(gameObjects); onSpawn(SPAWN_TILEMAP_2D); sceneDirty = true; }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Empty Actor"))                     { PushUndoState(gameObjects); onSpawn(MESH_EMPTY);       sceneDirty = true; }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Environment")) {
+            if (ImGui::BeginMenu((std::string(Icons::Light) + "  Lighting").c_str())) {
+                if (ImGui::MenuItem("Directional Light (Sun)"))         { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_DIRECTIONAL); sceneDirty = true; }
+                if (ImGui::MenuItem("Point Light"))                     { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_POINT);       sceneDirty = true; }
+                if (ImGui::MenuItem("Spot Light"))                      { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_SPOT);        sceneDirty = true; }
+                if (ImGui::MenuItem("Area Light"))                      { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_AREA);        sceneDirty = true; }
+                ImGui::Separator();
+                if (ImGui::MenuItem("2D Light (Visibility Shadows)"))   { PushUndoState(gameObjects); onSpawn(SPAWN_LIGHT_2D);          sceneDirty = true; }
+                if (ImGui::MenuItem("2D Shadow Caster Wall"))           { PushUndoState(gameObjects); onSpawn(SPAWN_SHADOW_CASTER_2D);  sceneDirty = true; }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu((std::string(Icons::Globe) + "  Environment & Physics").c_str())) {
                 if (ImGui::MenuItem("Water Volume (Buoyancy + RT)"))    { PushUndoState(gameObjects); onSpawn(SPAWN_WATER_VOLUME);     sceneDirty = true; }
                 if (ImGui::MenuItem("Post-Process Volume (AAA Stack)")) { PushUndoState(gameObjects); onSpawn(SPAWN_POST_PROCESS_VOL); sceneDirty = true; }
                 if (ImGui::MenuItem("Spline Path / Road Mesh"))         { PushUndoState(gameObjects); onSpawn(SPAWN_SPLINE_ACTOR);     sceneDirty = true; }
@@ -698,36 +759,41 @@ void EditorUI::RenderViewportPanel(
                 if (ImGui::MenuItem("3D Parkour Character + Stairs"))   { PushUndoState(gameObjects); onSpawn(SPAWN_CHAR_3D_PARKOUR);  sceneDirty = true; }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Camera")) {
+            if (ImGui::BeginMenu((std::string(Icons::Camera) + "  Camera").c_str())) {
                 if (ImGui::MenuItem("Virtual Camera (Cinemachine)"))    { PushUndoState(gameObjects); onSpawn(SPAWN_VIRTUAL_CAMERA); sceneDirty = true; }
-                if (ImGui::MenuItem("2D Pixel-Perfect Camera (Fix-81)")) { PushUndoState(gameObjects); onSpawn(SPAWN_CAMERA_2D);      sceneDirty = true; }
+                if (ImGui::MenuItem("2D Pixel-Perfect Camera"))         { PushUndoState(gameObjects); onSpawn(SPAWN_CAMERA_2D);      sceneDirty = true; }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Effects")) {
-                if (ImGui::MenuItem("VFX Particle Emitter (GPU)")) { PushUndoState(gameObjects); onSpawn(SPAWN_VFX_EMITTER);    sceneDirty = true; }
-                if (ImGui::MenuItem("Deferred Decal Box"))         { PushUndoState(gameObjects); onSpawn(SPAWN_DEFERRED_DECAL); sceneDirty = true; }
+            if (ImGui::BeginMenu((std::string(Icons::Sparkle) + "  Effects & VFX").c_str())) {
+                if (ImGui::MenuItem("VFX Particle Emitter (GPU)"))      { PushUndoState(gameObjects); onSpawn(SPAWN_VFX_EMITTER);    sceneDirty = true; }
+                if (ImGui::MenuItem("Deferred Decal Box"))              { PushUndoState(gameObjects); onSpawn(SPAWN_DEFERRED_DECAL); sceneDirty = true; }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Audio")) {
+            if (ImGui::BeginMenu((std::string(Icons::Audio) + "  Audio").c_str())) {
                 if (ImGui::MenuItem("Audio Reverb Zone (Schroeder DSP)")) { PushUndoState(gameObjects); onSpawn(SPAWN_AUDIO_REVERB_ZONE); sceneDirty = true; }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("UI")) {
-                if (ImGui::MenuItem("UI Canvas"))        { PushUndoState(gameObjects); onSpawn(SPAWN_UI_CANVAS);   sceneDirty = true; }
-                if (ImGui::MenuItem("UI Text"))          { PushUndoState(gameObjects); onSpawn(SPAWN_UI_TEXT);     sceneDirty = true; }
-                if (ImGui::MenuItem("UI Button"))        { PushUndoState(gameObjects); onSpawn(SPAWN_UI_BUTTON);   sceneDirty = true; }
-                if (ImGui::MenuItem("UI Shape / Panel")) { PushUndoState(gameObjects); onSpawn(SPAWN_UI_SHAPE);    sceneDirty = true; }
-                if (ImGui::MenuItem("UI Image"))         { PushUndoState(gameObjects); onSpawn(SPAWN_UI_IMAGE);    sceneDirty = true; }
-                if (ImGui::MenuItem("UI Progress Bar"))  { PushUndoState(gameObjects); onSpawn(SPAWN_UI_PROGRESS); sceneDirty = true; }
+            if (ImGui::BeginMenu((std::string(Icons::Template) + "  UI Canvas & Widgets").c_str())) {
+                if (ImGui::MenuItem("UI Canvas"))                       { PushUndoState(gameObjects); onSpawn(SPAWN_UI_CANVAS);   sceneDirty = true; }
+                if (ImGui::MenuItem("UI Text"))                         { PushUndoState(gameObjects); onSpawn(SPAWN_UI_TEXT);     sceneDirty = true; }
+                if (ImGui::MenuItem("UI Button"))                       { PushUndoState(gameObjects); onSpawn(SPAWN_UI_BUTTON);   sceneDirty = true; }
+                if (ImGui::MenuItem("UI Shape / Panel"))                { PushUndoState(gameObjects); onSpawn(SPAWN_UI_SHAPE);    sceneDirty = true; }
+                if (ImGui::MenuItem("UI Image"))                        { PushUndoState(gameObjects); onSpawn(SPAWN_UI_IMAGE);    sceneDirty = true; }
+                if (ImGui::MenuItem("UI Progress Bar"))                 { PushUndoState(gameObjects); onSpawn(SPAWN_UI_PROGRESS); sceneDirty = true; }
                 ImGui::EndMenu();
             }
         }
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::Separator();
-        if (ImGui::MenuItem("Import 3D Model (.fbx / .gltf / .obj)...")) showAssetImporterModal = true;
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        if (ImGui::MenuItem((std::string(Icons::FolderOpen) + "  Import 3D Model (.fbx / .gltf / .obj)...").c_str())) {
+            showAssetImporterModal = true;
+        }
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::EndPopup();
     }
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(4);
 
     ImGui::End();
-    ImGui::PopStyleVar();
 }

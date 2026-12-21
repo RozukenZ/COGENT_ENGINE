@@ -84,6 +84,7 @@
 #include "../Scene/WorldPartition.hpp"
 #include "../Scene/SaveGameManager.hpp"
 #include "../Core/Platform/PlatformServices.hpp"
+#include "../Editor/UI/ViewportInputState.hpp"
 
 namespace {
 
@@ -1727,6 +1728,34 @@ void RunUnitSuite() {
             mons.empty() ? 0 : mons[0].refreshRateHz, monOk ? 1 : 0, lHalf, rumbleMathOk ? 1 : 0, swizOk ? 1 : 0);
         detail = buf;
         return monOk && rumbleMathOk && swizOk;
+    });
+
+    // U46: Viewport RMB Hold-vs-Click State Machine (Short Click=Open, Hold/Drag/Drag-Return=Suppressed) (Fix-99)
+    RunTest("UNIT", "U46", "ViewportRmb_ShortClick_HoldCancel_DragAndReturnCancel", [](std::string& detail) {
+        using namespace Cogent::Editor::UI;
+        ViewportRmbContextTracker tr;
+
+        // 1. Short crisp click (80ms, 1px jitter) -> MUST open
+        tr.onPress(500.0f, 300.0f, true);
+        tr.onHeld(0.08f, 501.0f, 300.0f, 1.0f, 0.0f, false);
+        const bool shortOpens = tr.onRelease(true, false, false);
+
+        // 2. Stationary hold (350ms, 0px drag) -> MUST NOT open
+        tr.onPress(500.0f, 300.0f, true);
+        tr.onHeld(0.35f, 500.0f, 300.0f, 0.0f, 0.0f, false);
+        const bool holdBlocked = !tr.onRelease(true, false, false);
+
+        // 3. Fast drag-and-return (60ms, moved +25px then back -25px to exact origin!) -> MUST NOT open
+        tr.onPress(500.0f, 300.0f, true);
+        tr.onHeld(0.03f, 525.0f, 300.0f, 25.0f, 0.0f, false);
+        tr.onHeld(0.03f, 500.0f, 300.0f, -25.0f, 0.0f, false);
+        const bool dragReturnBlocked = !tr.onRelease(true, false, false);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "ShortClick=%d, Hold350msBlk=%d, DragReturnBlk=%d",
+            shortOpens ? 1 : 0, holdBlocked ? 1 : 0, dragReturnBlocked ? 1 : 0);
+        detail = buf;
+        return shortOpens && holdBlocked && dragReturnBlocked;
     });
 }
 
@@ -3445,6 +3474,43 @@ void RunFeatureSuite() {
             s0.lastLeftMotor, sMid.lastLeftMotor, sEnd.lastLeftMotor, rumbleSafe ? 1 : 0);
         detail = buf;
         return verified && rumbleSafe;
+    });
+
+    // F37: Viewport RMB Camera Look, WASD Fly-Hold, Gizmo & Floating Overlay Suppression Workflow (Fix-99)
+    RunTest("FEATURE", "F37", "ViewportRmb_CameraLookFly_OverlayGizmoSuppression", [](std::string& detail) {
+        using namespace Cogent::Editor::UI;
+        ViewportRmbContextTracker tr;
+
+        // 1. 120ms RMB + W fly key held (0px mouse move) -> MUST NOT open menu
+        tr.onPress(400.0f, 250.0f, true);
+        tr.onHeld(0.12f, 400.0f, 250.0f, 0.0f, 0.0f, true);
+        const bool flyBlocked = !tr.onRelease(true, false, false);
+
+        // 2. Press over floating toolbar (allowed=false) -> MUST NOT open menu
+        tr.onPress(100.0f, 30.0f, false);
+        tr.onHeld(0.05f, 100.0f, 30.0f, 0.0f, 0.0f, false);
+        const bool overlayBlocked = !tr.onRelease(true, true, false);
+
+        // 3. Release over active ImGuizmo handle -> MUST NOT open menu
+        tr.onPress(500.0f, 300.0f, true);
+        tr.onHeld(0.05f, 500.0f, 300.0f, 0.0f, 0.0f, false);
+        const bool gizmoBlocked = !tr.onRelease(true, false, true);
+
+        // 4. Multi-frame 360-deg camera orbit drag (10 frames * 18px) -> MUST NOT open menu, followed by clean short click -> OPENS!
+        tr.onPress(600.0f, 400.0f, true);
+        for (int f = 0; f < 10; ++f) tr.onHeld(0.016f, 600.0f + (f + 1) * 18.0f, 400.0f, 18.0f, 0.0f, false);
+        const bool orbitBlocked = !tr.onRelease(true, false, false);
+
+        tr.onPress(600.0f, 400.0f, true);
+        tr.onHeld(0.06f, 601.0f, 401.0f, 1.0f, 1.0f, false);
+        const bool cleanFollowup = tr.onRelease(true, false, false);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "FlyBlk=%d, OverlayBlk=%d, GizmoBlk=%d, OrbitBlk=%d, FollowupClick=%d",
+            flyBlocked ? 1 : 0, overlayBlocked ? 1 : 0, gizmoBlocked ? 1 : 0,
+            orbitBlocked ? 1 : 0, cleanFollowup ? 1 : 0);
+        detail = buf;
+        return flyBlocked && overlayBlocked && gizmoBlocked && orbitBlocked && cleanFollowup;
     });
 }
 
