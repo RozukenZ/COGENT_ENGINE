@@ -4434,6 +4434,36 @@ void CogentEngine::initResources() {
                 tposeResetOk ? "OK" : "FAIL");
             LOG_INFO(std::string(f102Buf));
         }
+        // [TEST-UI] FIX-103: Batch Multi-File & Folder Animation Importer (Dedup + Smart Stem Naming)
+        {
+            namespace fs = std::filesystem;
+            const fs::path tmpDir = Cogent::Core::RuntimePaths::Get().GetTempDir() / "fix103_batch_anim_test";
+            std::error_code ec;
+            fs::remove_all(tmpDir, ec);
+            fs::create_directories(tmpDir, ec);
+
+            Cogent::Animation::AnimationClip cA{}; cA.name = "Combo_A"; cA.duration = 1.0f; cA.fps = 30.0f;
+            Cogent::Animation::AnimationClip cB{}; cB.name = "Combo_B"; cB.duration = 1.2f; cB.fps = 30.0f;
+            Cogent::Animation::AnimationClip cC{}; cC.name = "Combo_C"; cC.duration = 0.9f; cC.fps = 30.0f;
+            cA.saveToFile((tmpDir / "Combo_A.canim").string());
+            cB.saveToFile((tmpDir / "Combo_B.canim").string());
+            cC.saveToFile((tmpDir / "Combo_C.canim").string());
+            { std::ofstream ign(tmpDir / "ignore_me.txt"); ign << "not an anim"; }
+
+            Cogent::Animation::AnimationController tmpCtrl;
+            auto br1 = tmpCtrl.importClipsFromFolder(tmpDir.string(), true, true);
+            auto br2 = tmpCtrl.importClipsFromFolder(tmpDir.string(), true, true);
+            fs::remove_all(tmpDir, ec);
+
+            const bool f103Pass = (br1.importedCount == 3) && (br1.failedCount == 0) &&
+                                  (br2.importedCount == 0) && (br2.skippedCount == 3);
+            char f103Buf[256];
+            snprintf(f103Buf, sizeof(f103Buf),
+                "[TEST-UI] FIX-103 BATCH-ANIM-IMPORT %s: FolderImp=%d/3 | NonAnimIgnored=OK | DedupSkip=%d/3 | ErrCnt=%d",
+                f103Pass ? "PASS" : "FAIL",
+                br1.importedCount, br2.skippedCount, br1.failedCount);
+            LOG_INFO(std::string(f103Buf));
+        }
     }
 }
 

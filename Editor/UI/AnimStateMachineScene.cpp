@@ -4,6 +4,8 @@
 
 #include "AnimStateMachineScene.hpp"
 #include "ThemeComponents.hpp"
+#include "../../Animation/SkeletonSystem.hpp"
+#include "../../Core/Platform/NativeFileDialog.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -373,6 +375,45 @@ void AnimStateMachineScene::RenderImGui(
                 if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
                 ImGui::TextColored(C::TextPrimary, "Shared Clip Library");
                 if (Theme::GetFonts().semibold) ImGui::PopFont();
+                if (animController) {
+                    const float halfW = std::max(56.0f, (ImGui::GetContentRegionAvail().x - 4.0f) * 0.5f);
+                    if (UI::OutlineButton("+ Import Anims", ImVec2(halfW, 21.0f), true)) {
+                        auto files = Cogent::Platform::PickAnimationFilesNative(
+                            L"Import Animation Clip(s) — Multi-Select Supported", true);
+                        if (!files.empty()) {
+                            auto br = animController->importClipsFromFiles(files, true);
+                            if (br.importedCount > 0) {
+                                animController->stopPlayback();
+                                if (selObj && selObj->skeleton.enabled) {
+                                    Cogent::Animation::SkeletonSystem::ResetToBindPose(*selObj);
+                                }
+                            }
+                            if (onToast) {
+                                onToast("Batch Import",
+                                    std::to_string(br.importedCount) + " clip(s) added, " +
+                                    std::to_string(br.skippedCount) + " skipped", br.importedCount > 0 ? 0 : 2);
+                            }
+                        }
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (UI::OutlineButton("Folder...", ImVec2(halfW, 21.0f), false)) {
+                        std::string folder = Cogent::Platform::PickFolderNative(L"Select Animation Folder");
+                        if (!folder.empty()) {
+                            auto br = animController->importClipsFromFolder(folder, true, true);
+                            if (br.importedCount > 0) {
+                                animController->stopPlayback();
+                                if (selObj && selObj->skeleton.enabled) {
+                                    Cogent::Animation::SkeletonSystem::ResetToBindPose(*selObj);
+                                }
+                            }
+                            if (onToast) {
+                                onToast("Folder Import",
+                                    std::to_string(br.importedCount) + " clip(s) added, " +
+                                    std::to_string(br.skippedCount) + " skipped", br.importedCount > 0 ? 0 : 2);
+                            }
+                        }
+                    }
+                }
                 ImGui::Dummy(ImVec2(0.0f, 3.0f));
 
                 if (animController && !animController->getClips().empty()) {

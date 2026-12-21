@@ -40,6 +40,40 @@ inline bool IsAudioExtension(const std::filesystem::path& p) {
     return ext == ".wav" || ext == ".mp3" || ext == ".ogg";
 }
 
+// [FIX-103] Supported skeletal/keyframe animation clip extensions
+inline bool IsAnimationExtension(const std::filesystem::path& p) {
+    const std::string ext = ToLowerExt(p);
+    return ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".canim";
+}
+
+inline std::vector<std::string> ScanFolderForAnimations(const std::string& folderPath, bool recursive = true) {
+    std::vector<std::string> results;
+    std::error_code ec;
+    std::filesystem::path root(folderPath);
+    if (!std::filesystem::exists(root, ec) || !std::filesystem::is_directory(root, ec)) {
+        return results;
+    }
+    if (recursive) {
+        for (auto it = std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (!ec && it->is_regular_file(ec) && IsAnimationExtension(it->path())) {
+                results.push_back(it->path().string());
+            }
+        }
+    } else {
+        for (auto it = std::filesystem::directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+            if (!ec && it->is_regular_file(ec) && IsAnimationExtension(it->path())) {
+                results.push_back(it->path().string());
+            }
+        }
+    }
+    std::sort(results.begin(), results.end());
+    return results;
+}
+
 inline bool IsSupportedAssetExtension(const std::filesystem::path& p) {
     return Is3DModelExtension(p) || IsTextureExtension(p) || IsAudioExtension(p);
 }
@@ -297,9 +331,12 @@ inline std::string PickVFXPresetFileNative(const wchar_t* title = L"Load Custom 
     return result;
 }
 
-// [FIX-40] Native Windows Explorer Picker for Animation Files (*.fbx;*.gltf;*.glb;*.canim)
-inline std::string PickAnimationFileNative(const wchar_t* title = L"Import Animation Clip (.fbx / .gltf / .glb / .canim)") {
-    std::string result;
+// [FIX-103] Native Windows Explorer Multi-File Picker for Animation Clips (*.fbx;*.gltf;*.glb;*.canim)
+inline std::vector<std::string> PickAnimationFilesNative(
+    const wchar_t* title = L"Import Animation Clip(s) (.fbx / .gltf / .glb / .canim)",
+    bool allowMultiSelect = true)
+{
+    std::vector<std::string> results;
     HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     bool shouldUninit = SUCCEEDED(hrInit);
 
@@ -309,6 +346,7 @@ inline std::string PickAnimationFileNative(const wchar_t* title = L"Import Anima
         DWORD opts = 0;
         if (SUCCEEDED(pDialog->GetOptions(&opts))) {
             opts |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+            if (allowMultiSelect) opts |= FOS_ALLOWMULTISELECT;
             pDialog->SetOptions(opts);
         }
         if (title) pDialog->SetTitle(title);
@@ -324,21 +362,39 @@ inline std::string PickAnimationFileNative(const wchar_t* title = L"Import Anima
         pDialog->SetFileTypeIndex(1);
 
         if (SUCCEEDED(pDialog->Show(nullptr))) {
-            IShellItem* pItem = nullptr;
-            if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
-                PWSTR pszPath = nullptr;
-                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
-                    result = WideToUtf8(pszPath);
-                    CoTaskMemFree(pszPath);
+            IShellItemArray* pItems = nullptr;
+            if (SUCCEEDED(pDialog->GetResults(&pItems)) && pItems) {
+                DWORD count = 0;
+                pItems->GetCount(&count);
+                for (DWORD i = 0; i < count; ++i) {
+                    IShellItem* pItem = nullptr;
+                    if (SUCCEEDED(pItems->GetItemAt(i, &pItem)) && pItem) {
+                        PWSTR pszPath = nullptr;
+                        if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                            std::string utf8 = WideToUtf8(pszPath);
+                            if (!utf8.empty()) results.push_back(std::move(utf8));
+                            CoTaskMemFree(pszPath);
+                        }
+                        pItem->Release();
+                    }
                 }
-                pItem->Release();
+                pItems->Release();
             }
         }
         pDialog->Release();
     }
 
     if (shouldUninit) CoUninitialize();
-    return result;
+    return results;
+}
+
+// [FIX-40 / FIX-103] Single-file wrapper (delegates to PickAnimationFilesNative)
+/* [OLD CODE - single-file only IFileOpenDialog without FOS_ALLOWMULTISELECT]
+inline std::string PickAnimationFileNative(const wchar_t* title = L"Import Animation Clip (.fbx / .gltf / .glb / .canim)") { ... }
+*/
+inline std::string PickAnimationFileNative(const wchar_t* title = L"Import Animation Clip (.fbx / .gltf / .glb / .canim)") {
+    auto files = PickAnimationFilesNative(title, false);
+    return files.empty() ? std::string{} : files.front();
 }
 
 // [FIX-46] Native Windows Explorer Save/Load Dialog for Scene Shader Style (.cshader)
@@ -505,6 +561,7 @@ inline std::vector<std::string> PickFilesNative(const wchar_t* = nullptr, bool =
 inline std::vector<std::string> PickAudioFilesNative(const wchar_t* = nullptr, bool = true) { return {}; }
 inline std::string PickImageFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickVFXPresetFileNative(const wchar_t* = nullptr) { return {}; }
+inline std::vector<std::string> PickAnimationFilesNative(const wchar_t* = nullptr, bool = true) { return {}; }
 inline std::string PickAnimationFileNative(const wchar_t* = nullptr) { return {}; }
 inline std::string PickShaderPresetFileNative(bool, const wchar_t* = nullptr) { return {}; }
 inline std::string PickPrefabFileNative(bool, const wchar_t* = nullptr) { return {}; }

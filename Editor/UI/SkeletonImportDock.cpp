@@ -1249,42 +1249,58 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                     if (m_previewClipIdx < 0 && !clips.empty()) m_previewClipIdx = 0;
                 }
 
-                // 1. Direct File Importer (Mixamo .fbx / .gltf / .glb / .canim)
+                // 1. [FIX-103] Batch Multi-File & Folder Animation Importer (select 1..N .fbx/.glb/.canim at once!)
+                /* [OLD CODE - Fix-42 single-file picker forced users to import Mixamo animations one by one!]
                 if (UI::OutlineButton("Import Animation (.fbx/.glb)...", ImVec2(-FLT_MIN, 24.0f), true)) {
                     std::string animPath = Cogent::Platform::PickAnimationFileNative(
                         L"Import Skeletal Animation (.fbx, .gltf, .glb, .canim)");
-                    if (!animPath.empty()) {
-                        std::string importedName;
-                        int addedIdx = animController->importClipFromFile(animPath, &importedName);
-                        if (addedIdx >= 0 && addedIdx < static_cast<int>(clips.size())) {
-                            /* [OLD CODE - Fix-42 auto-played and mutated character immediately on import in Edit Mode!]
-                            m_previewClipIdx   = addedIdx;
-                            m_previewTime      = clips[addedIdx].getEffectiveStart();
-                            m_previewPlaying   = clips[addedIdx].hasBoneTracks();
-                            m_previewPoseDirty = true;
-                            if (activeRootIdx >= 0 && clips[addedIdx].hasBoneTracks()) {
-                                Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
-                                    gameObjects[activeRootIdx], clips[addedIdx], m_previewTime,
-                                    m_previewLockRoot, 1.0f, &m_lastRetargetStats);
-                            }
-                            */
-                            // [FIX-48 / FIX-102] Strict Edit-Mode Isolation + Immediate T-Pose Reset if currently playing!
-                            SelectClipForPreview(addedIdx, clips[addedIdx].getEffectiveStart(), &gameObjects);
-                            if (activeRootIdx >= 0 && activeRootIdx < static_cast<int>(gameObjects.size()) &&
-                                gameObjects[activeRootIdx].skeleton.enabled) {
-                                Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[activeRootIdx]);
-                            }
-                            if (onToast) {
-                                size_t btCnt = clips[addedIdx].boneTracks.size();
-                                onToast("Animation Imported",
-                                    importedName + " (" + std::to_string(btCnt) + " bone tracks)" +
-                                    (btCnt > 0 ? " - Ready (click Play Preview to test)" : " - No bone tracks found"),
-                                    btCnt > 0 ? 0 : 2);
-                            }
-                        } else if (onToast) {
-                            onToast("Import Failed", "Could not read animation from selected file.", 1);
+                    ...
+                }
+                */
+                auto finalizeBatchImport = [&](const Cogent::Animation::AnimationController::BatchImportResult& br, const char* srcLabel) {
+                    if (br.importedCount > 0 && br.firstAddedIdx >= 0 && br.firstAddedIdx < static_cast<int>(clips.size())) {
+                        // [FIX-48 / FIX-102] Immediate T-Pose Reset if currently playing + never auto-play on import!
+                        SelectClipForPreview(br.firstAddedIdx, clips[br.firstAddedIdx].getEffectiveStart(), &gameObjects);
+                        if (activeRootIdx >= 0 && activeRootIdx < static_cast<int>(gameObjects.size()) &&
+                            gameObjects[activeRootIdx].skeleton.enabled) {
+                            Cogent::Animation::SkeletonSystem::ResetToBindPose(gameObjects[activeRootIdx]);
+                        }
+                        if (onToast) {
+                            std::string msg = std::to_string(br.importedCount) + " clip(s) imported";
+                            if (br.skippedCount > 0) msg += ", " + std::to_string(br.skippedCount) + " skipped";
+                            if (br.failedCount > 0)  msg += ", " + std::to_string(br.failedCount) + " failed";
+                            msg += " (Reset to T-Pose)";
+                            onToast(srcLabel, msg, 0);
+                        }
+                    } else if (onToast) {
+                        if (br.skippedCount > 0) {
+                            onToast(srcLabel, "All " + std::to_string(br.skippedCount) + " selected animation(s) already imported.", 2);
+                        } else {
+                            onToast("Import Failed", "No valid animation clips found.", 1);
                         }
                     }
+                };
+                {
+                    const float halfImpW = std::max(64.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                    if (UI::OutlineButton("Import Anims...", ImVec2(halfImpW, 24.0f), true)) {
+                        auto animPaths = Cogent::Platform::PickAnimationFilesNative(
+                            L"Import Animation Clip(s) — Multi-Select Supported (.fbx, .gltf, .glb, .canim)", true);
+                        if (!animPaths.empty()) {
+                            auto br = animController->importClipsFromFiles(animPaths, true);
+                            finalizeBatchImport(br, "Batch Animations Imported");
+                        }
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select multiple .fbx / .gltf / .glb / .canim files at once (Ctrl/Shift-Click)");
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (UI::OutlineButton("Import Folder...", ImVec2(halfImpW, 24.0f), false)) {
+                        std::string folder = Cogent::Platform::PickFolderNative(
+                            L"Select Folder Containing Animation Clips (.fbx, .gltf, .glb, .canim)");
+                        if (!folder.empty()) {
+                            auto br = animController->importClipsFromFolder(folder, true, true);
+                            finalizeBatchImport(br, "Folder Animations Imported");
+                        }
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Recursively import all animations from a folder into the Clip Library");
                 }
 
                 ImGui::Dummy(ImVec2(0.0f, 3.0f));

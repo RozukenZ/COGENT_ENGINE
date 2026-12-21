@@ -266,20 +266,26 @@ void AnimBehaviorSyncScene::RenderImGui(
     }
     m_signalTracker.update(btGraph, dt, animateSignals);
 
-    // [FIX-40] Shared helper to import an animation file directly into AnimationController and bind to any PlayAnim node
+    // [FIX-40 / FIX-103] Shared multi-file batch helper to import 1..N animation files directly into AnimationController & bind the first to targetNode
     auto importAndBindAnimToNode = [&](Cogent::Animation::BTGraphNode& targetNode) {
+        /* [OLD CODE - single-file PickAnimationFileNative]
         std::string picked = Cogent::Platform::PickAnimationFileNative(
             L"Import Animation Clip for PlayAnim Node (.fbx / .gltf / .glb / .canim)");
         if (picked.empty() || !animController) return;
         std::string importedName;
         int idx = animController->importClipFromFile(picked, &importedName);
-        if (idx >= 0 && !importedName.empty()) {
-            targetNode.clipName = importedName;
+        */
+        auto pickedFiles = Cogent::Platform::PickAnimationFilesNative(
+            L"Import Animation Clip(s) — Multi-Select Supported (.fbx / .gltf / .glb / .canim)", true);
+        if (pickedFiles.empty() || !animController) return;
+        auto br = animController->importClipsFromFiles(pickedFiles, true);
+        if (br.importedCount > 0 && !br.importedNames.empty()) {
+            const std::string& firstName = br.importedNames.front();
+            targetNode.clipName = firstName;
             if (targetNode.title == "Play Anim" || targetNode.title == "Node") {
-                targetNode.title = "Play: " + importedName;
+                targetNode.title = "Play: " + firstName;
             }
             btGraph.lastPlayedClip.clear();
-            // [OLD CODE] animController->playClipByName(importedName, targetNode.blendDuration);
             // [FIX-102] Adding/importing an animation while playing immediately halts preview & resets cleanly to T-Pose!
             if (!isGamePlaying) {
                 m_livePreviewRun = false;
@@ -287,11 +293,14 @@ void AnimBehaviorSyncScene::RenderImGui(
                     Cogent::Animation::SkeletonSystem::ResetToBindPose(actor);
                 }
             } else {
-                animController->playClipByName(importedName, targetNode.blendDuration);
+                animController->playClipByName(firstName, targetNode.blendDuration);
             }
-            if (onToast) onToast("Animation Imported", importedName + " bound to " + targetNode.title + " (Reset to T-Pose)", 0);
+            if (onToast) {
+                std::string msg = std::to_string(br.importedCount) + " clip(s) imported; '" + firstName + "' bound (Reset to T-Pose)";
+                onToast("Batch Animation Import", msg, 0);
+            }
         } else if (onToast) {
-            onToast("Animation Import Failed", std::filesystem::path(picked).filename().string(), 2);
+            onToast("Animation Import", br.skippedCount > 0 ? "Selected clip(s) already in library" : "Import failed", 2);
         }
     };
 

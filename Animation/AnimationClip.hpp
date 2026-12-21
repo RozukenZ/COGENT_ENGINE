@@ -176,6 +176,20 @@ public:
     // [FIX-40] Import downloaded animation clip (.fbx / .gltf / .glb / .canim) directly into library
     int importClipFromFile(const std::string& filepath, std::string* outClipName = nullptr);
 
+    // [FIX-103] Batch Multi-File & Folder Animation Importer (with duplicate source-path deduplication & smart filename stem naming!)
+    struct BatchImportResult {
+        int totalAttempted = 0;
+        int importedCount  = 0;
+        int skippedCount   = 0;
+        int failedCount    = 0;
+        int firstAddedIdx  = -1;
+        int lastAddedIdx   = -1;
+        std::vector<int>         importedIndices;
+        std::vector<std::string> importedNames;
+    };
+    BatchImportResult importClipsFromFiles(const std::vector<std::string>& filepaths, bool skipDuplicateSourcePaths = true);
+    BatchImportResult importClipsFromFolder(const std::string& folderPath, bool recursive = true, bool skipDuplicateSourcePaths = true);
+
     // Advances playhead (when playing) and applies evaluated tracks to GameObjects + Camera
     void update(float deltaTime, std::vector<GameObject>& objects, Camera& camera);
     void evaluateAtTime(float timeSec, std::vector<GameObject>& objects, Camera& camera);

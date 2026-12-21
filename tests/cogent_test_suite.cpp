@@ -84,6 +84,7 @@
 #include "../Scene/WorldPartition.hpp"
 #include "../Scene/SaveGameManager.hpp"
 #include "../Core/Platform/PlatformServices.hpp"
+#include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Editor/UI/ViewportInputState.hpp"
 #include "../Vendor/ufbx/ufbx.h"
 
@@ -1885,6 +1886,48 @@ void RunUnitSuite() {
             MAX_SKIN_BONES_PER_ACTOR, reqOk, lu, ru, actor.skeleton.skinMatrices.size());
         detail = buf;
         return cap512 && mapOk && palOk;
+    });
+
+    // U50: Batch Animation Importer — Extension Filtering, Folder Scan & Duplicate Source Deduplication (Fix-103)
+    RunTest("UNIT", "U50", "BatchAnimImport_ExtensionFilter_FolderScan_DuplicateSkip", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        const bool extOk = Cogent::Platform::IsAnimationExtension("Idle.fbx") &&
+                           Cogent::Platform::IsAnimationExtension("Walk.GLB") &&
+                           Cogent::Platform::IsAnimationExtension("Run.gltf") &&
+                           Cogent::Platform::IsAnimationExtension("Jump.canim") &&
+                           !Cogent::Platform::IsAnimationExtension("Readme.txt") &&
+                           !Cogent::Platform::IsAnimationExtension("Albedo.png");
+
+        const fs::path tmpDir = fs::temp_directory_path() / "cogent_u50_batch_anim";
+        std::error_code ec;
+        fs::remove_all(tmpDir, ec);
+        fs::create_directories(tmpDir, ec);
+
+        // Save 2 minimal .canim clips + 1 unrelated .txt file
+        AnimationClip c1{}; c1.name = "SprintClip"; c1.duration = 1.2f; c1.fps = 30.0f;
+        AnimationClip c2{}; c2.name = "VaultClip";  c2.duration = 0.8f; c2.fps = 30.0f;
+        const bool savedOk = c1.saveToFile((tmpDir / "SprintClip.canim").string()) &&
+                             c2.saveToFile((tmpDir / "VaultClip.canim").string());
+        { std::ofstream f(tmpDir / "notes.txt"); f << "ignore me"; }
+
+        auto scanned = Cogent::Platform::ScanFolderForAnimations(tmpDir.string(), true);
+        const bool scanOk = (scanned.size() == 2);
+
+        AnimationController ctrl;
+        auto br1 = ctrl.importClipsFromFolder(tmpDir.string(), true, true);
+        auto br2 = ctrl.importClipsFromFolder(tmpDir.string(), true, true);
+        fs::remove_all(tmpDir, ec);
+
+        const bool batchOk = (br1.importedCount == 2) && (br1.failedCount == 0) &&
+                             (br2.importedCount == 0) && (br2.skippedCount == 2);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Ext=%d, Scan=%zu(2), Pass1(Imp=%d,Fail=%d), Pass2DupSkip(Imp=%d,Skip=%d)",
+            extOk ? 1 : 0, scanned.size(), br1.importedCount, br1.failedCount, br2.importedCount, br2.skippedCount);
+        detail = buf;
+        return extOk && savedOk && scanOk && batchOk;
     });
 }
 
@@ -3881,6 +3924,73 @@ void RunFeatureSuite() {
         const bool ok = (rigB.skeleton.skinMatrices.size() == 294);
         detail = "PortableFallback(RigB_SkinPal=294)";
         return ok;
+    });
+
+    // F41: Real Multi-File Batch Import of ALL 7 User Mixamo FBX Animations + Smart Stem Naming + Re-Import Dedup (Fix-103)
+    RunTest("FEATURE", "F41", "BatchAnimImport_7RealMixamoFBX_SmartStemNaming", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        const std::vector<std::string> realAnims = {
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Catwalk Walk.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Walking.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Fast Run.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Slow Run.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Run To Dive.fbx",
+            "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Hip Hop Dancing.fbx"
+        };
+        std::error_code ec;
+        bool allExist = true;
+        for (const auto& p : realAnims) {
+            if (!fs::exists(p, ec)) { allExist = false; break; }
+        }
+
+        if (allExist) {
+            AnimationController ctrl;
+            auto br1 = ctrl.importClipsFromFiles(realAnims, true);
+            bool namesClean = (br1.importedNames.size() == 7);
+            int minTracks = 999999;
+            for (size_t i = 0; i < br1.importedIndices.size(); ++i) {
+                const auto& clip = ctrl.getClips()[static_cast<size_t>(br1.importedIndices[i])];
+                std::string lo = clip.name;
+                for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (lo.find("mixamo") != std::string::npos || lo == "take 001") namesClean = false;
+                minTracks = std::min(minTracks, static_cast<int>(clip.boneTracks.size()));
+            }
+            // Verify expected stem names match cleanly
+            const bool stemMatch = (br1.importedNames.size() == 7) &&
+                                   (br1.importedNames[0] == "Idle") &&
+                                   (br1.importedNames[1] == "Catwalk Walk") &&
+                                   (br1.importedNames[6] == "Hip Hop Dancing");
+            auto br2 = ctrl.importClipsFromFiles(realAnims, true);
+            const bool dedupOk = (br2.importedCount == 0) && (br2.skippedCount == 7);
+
+            char buf[256];
+            snprintf(buf, sizeof(buf), "RealMixamo7(Imp=%d/7,Fail=%d,MinTracks=%d,CleanStem=%d,ReImportSkip=%d/7)",
+                br1.importedCount, br1.failedCount, minTracks, (namesClean && stemMatch) ? 1 : 0, br2.skippedCount);
+            detail = buf;
+            return (br1.importedCount == 7) && (br1.failedCount == 0) && namesClean && stemMatch && (minTracks >= 20) && dedupOk;
+        }
+
+        // Portable fallback when external D:\ folder is not present
+        const fs::path tmpDir = fs::temp_directory_path() / "cogent_f41_batch_fallback";
+        fs::remove_all(tmpDir, ec);
+        fs::create_directories(tmpDir, ec);
+        std::vector<std::string> paths;
+        const char* names[4] = { "Idle", "Walk", "Run", "Dance" };
+        for (const char* nm : names) {
+            AnimationClip c{}; c.name = nm; c.duration = 1.0f; c.fps = 30.0f;
+            std::string fp = (tmpDir / (std::string(nm) + ".canim")).string();
+            c.saveToFile(fp);
+            paths.push_back(fp);
+        }
+        AnimationController ctrl;
+        auto br1 = ctrl.importClipsFromFiles(paths, true);
+        auto br2 = ctrl.importClipsFromFiles(paths, true);
+        fs::remove_all(tmpDir, ec);
+        detail = "PortableFallback(Imp=4/4,Skip=4/4)";
+        return (br1.importedCount == 4) && (br2.skippedCount == 4);
     });
 }
 

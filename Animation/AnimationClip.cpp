@@ -1009,7 +1009,15 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
                 std::string rawName = (st->name.length > 0) ? std::string(st->name.data, st->name.length) : stem;
                 std::string lowRaw = rawName;
                 for (char& ch : lowRaw) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (lowRaw.find("mixamo") != std::string::npos || lowRaw == "take 001" || lowRaw == "animstack") {
+                // [FIX-103] Replace generic exporter stack names (Mixamo, Take 001, Scene, Default, Armature|...) with clean filename stem!
+                auto isGenericStackName = [](const std::string& low) {
+                    return low.empty() ||
+                           low.find("mixamo") != std::string::npos ||
+                           low == "take 001" || low == "take_001" || low == "animstack" ||
+                           low == "scene" || low == "default" || low == "animation" ||
+                           low == "anim_0" || low == "cinematic" || low.rfind("armature|", 0) == 0;
+                };
+                if (isGenericStackName(lowRaw)) {
                     rawName = (scene->anim_stacks.count == 1) ? stem : (stem + "_" + std::to_string(i + 1));
                 }
                 int idx = bakeFbxStack(st->anim, rawName, st->time_end - st->time_begin);
@@ -1068,8 +1076,14 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
         if (data->animations_count > 0) {
             for (cgltf_size i = 0; i < data->animations_count; ++i) {
                 const cgltf_animation& anim = data->animations[i];
-                std::string rawName = (anim.name && anim.name[0]) ? std::string(anim.name)
-                    : ((data->animations_count == 1) ? stem : (stem + "_" + std::to_string(i + 1)));
+                std::string rawName = (anim.name && anim.name[0]) ? std::string(anim.name) : std::string{};
+                std::string lowRaw = rawName;
+                for (char& ch : lowRaw) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (lowRaw.empty() || lowRaw.find("mixamo") != std::string::npos ||
+                    lowRaw == "take 001" || lowRaw == "take_001" || lowRaw == "scene" ||
+                    lowRaw == "default" || lowRaw == "animation" || lowRaw == "anim_0") {
+                    rawName = (data->animations_count == 1) ? stem : (stem + "_" + std::to_string(i + 1));
+                }
 
                 float maxDur = 0.0f;
                 std::unordered_map<const cgltf_node*, size_t> nodeToTrack;
@@ -1178,6 +1192,106 @@ int AnimationController::importClipFromFile(const std::string& filepath, std::st
     }
 
     return -1;
+}
+
+// ============================================================================
+// [FIX-103] Batch Multi-File & Folder Animation Importer
+// ============================================================================
+AnimationController::BatchImportResult AnimationController::importClipsFromFiles(
+    const std::vector<std::string>& filepaths,
+    bool skipDuplicateSourcePaths)
+{
+    BatchImportResult res{};
+    res.totalAttempted = static_cast<int>(filepaths.size());
+    if (filepaths.empty()) return res;
+
+    auto normKey = [](const std::string& p) -> std::string {
+        std::error_code ec;
+        fs::path cp = fs::weakly_canonical(fs::path(p), ec);
+        std::string s = ec ? p : cp.string();
+        for (char& c : s) {
+            if (c == '/') c = '\\';
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return s;
+    };
+
+    std::unordered_map<std::string, int> existingSources;
+    if (skipDuplicateSourcePaths) {
+        for (size_t i = 0; i < clips.size(); ++i) {
+            if (!clips[i].sourceFilePath.empty()) {
+                existingSources[normKey(clips[i].sourceFilePath)] = static_cast<int>(i);
+            }
+        }
+    }
+
+    for (const auto& fp : filepaths) {
+        if (fp.empty()) { ++res.skippedCount; continue; }
+        std::string ext = fs::path(fp).extension().string();
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ext != ".fbx" && ext != ".gltf" && ext != ".glb" && ext != ".canim") {
+            ++res.skippedCount;
+            continue;
+        }
+        const std::string key = normKey(fp);
+        if (skipDuplicateSourcePaths && existingSources.find(key) != existingSources.end()) {
+            ++res.skippedCount;
+            continue;
+        }
+        std::string importedName;
+        int idx = importClipFromFile(fp, &importedName);
+        if (idx >= 0) {
+            existingSources[key] = idx;
+            ++res.importedCount;
+            if (res.firstAddedIdx < 0) res.firstAddedIdx = idx;
+            res.lastAddedIdx = idx;
+            res.importedIndices.push_back(idx);
+            res.importedNames.push_back(importedName);
+        } else {
+            ++res.failedCount;
+        }
+    }
+
+    LOG_INFO("AnimationController: Batch import complete (Attempted=" + std::to_string(res.totalAttempted) +
+             ", Imported=" + std::to_string(res.importedCount) +
+             ", Skipped=" + std::to_string(res.skippedCount) +
+             ", Failed=" + std::to_string(res.failedCount) + ")");
+    return res;
+}
+
+AnimationController::BatchImportResult AnimationController::importClipsFromFolder(
+    const std::string& folderPath,
+    bool recursive,
+    bool skipDuplicateSourcePaths)
+{
+    std::vector<std::string> files;
+    std::error_code ec;
+    fs::path root(folderPath);
+    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
+        return BatchImportResult{};
+    }
+    auto isAnimExt = [](const fs::path& p) {
+        std::string e = p.extension().string();
+        for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return e == ".fbx" || e == ".gltf" || e == ".glb" || e == ".canim";
+    };
+    if (recursive) {
+        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!ec && it->is_regular_file(ec) && isAnimExt(it->path())) {
+                files.push_back(it->path().string());
+            }
+        }
+    } else {
+        for (auto it = fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+             !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            if (!ec && it->is_regular_file(ec) && isAnimExt(it->path())) {
+                files.push_back(it->path().string());
+            }
+        }
+    }
+    std::sort(files.begin(), files.end());
+    return importClipsFromFiles(files, skipDuplicateSourcePaths);
 }
 
 } // namespace Cogent::Animation
