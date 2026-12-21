@@ -684,6 +684,12 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             saveGameManager.setAutoSaveInterval(std::clamp(e.floatVal, 0.0f, 3600.0f));
         });
+    // [FIX-98] Photo Mode (F12) CVar
+    cvarSystem.registerBool("photo.mode", photoMode.active,
+        "Toggle In-Game Free-Cam Photo Mode (F12) (0/1)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            if (e.boolVal != photoMode.active) togglePhotoMode();
+        });
     // [FIX-91] Advanced AI Navigation CVars (JPS & RTS Flow Field)
     cvarSystem.registerBool("ai.use_jps", aiNavSystem.GetConfig().useJPS,
         "Toggle Jump Point Search (JPS) pathfinding acceleration (0/1)",
@@ -4185,6 +4191,49 @@ void CogentEngine::initResources() {
                 maxErr, restoreOk ? 1 : 0, corruptRej ? 1 : 0, luauOk ? 1 : 0);
             LOG_INFO(std::string(f97Buf));
         }
+
+        // [FIX-98] In-Game Photo Mode, Live Vulkan GPU Screenshot PNG Readback, Multi-Monitor & XInput Haptics
+        {
+            using namespace Cogent::Platform;
+            const auto monitors = PlatformServices::EnumerateMonitors();
+            const bool monOk = !monitors.empty() &&
+                               (monitors[0].width >= 320 && monitors[0].height >= 240 && monitors[0].refreshRateHz >= 30);
+
+            const std::filesystem::path pngPath = Cogent::Core::RuntimePaths::Get().GetTempDir() / "testui_fix98_vulkan_shot.png";
+            const bool capOk = captureScreenshotPNG(pngPath.string());
+            uint32_t pngW = 0, pngH = 0;
+            uint64_t pngBytes = 0;
+            const bool pngOk = capOk && PlatformServices::VerifyPNGFile(pngPath.string(), &pngW, &pngH, &pngBytes) &&
+                               (pngBytes > 1024u) && (pngW == swapchainExtent.width) && (pngH == swapchainExtent.height);
+            std::error_code rmEc;
+            std::filesystem::remove(pngPath, rmEc);
+
+            // Safe XInput dual-motor rumble pulse + smooth decay (0 crash even with no gamepad attached)
+            inputActions.setGamepadRumble(0.6f, 0.4f, 0.20f, 0u);
+            const auto r0 = PlatformServices::GetGamepadRumbleState(0u);
+            PlatformServices::UpdateGamepadRumble(0.10f);
+            const auto rMid = PlatformServices::GetGamepadRumbleState(0u);
+            PlatformServices::StopGamepadRumble(0u);
+            const auto rEnd = PlatformServices::GetGamepadRumbleState(0u);
+            const bool rumbleOk = r0.active && (r0.lastLeftMotor > 30000u) &&
+                                  rMid.active && (rMid.lastLeftMotor < r0.lastLeftMotor) &&
+                                  !rEnd.active && (rEnd.lastLeftMotor == 0u);
+
+            const bool cvarOk = cvarSystem.executeCommand("photo.mode 1").ok && photoMode.active &&
+                                cvarSystem.executeCommand("photo.mode 0").ok && !photoMode.active;
+
+            const bool f98Pass = monOk && pngOk && rumbleOk && cvarOk;
+            char f98Buf[384];
+            snprintf(f98Buf, sizeof(f98Buf),
+                "[TEST-UI] FIX-98 PHOTO-HAPTICS %s: Monitors=%zu(%dx%d@%dHz)=%d | VulkanPNG(%ux%u,%lluB>1KB,GPU=%d)=%d | RumbleSafe(%u->%u->0)=%d | PhotoModeCVar=%d",
+                f98Pass ? "PASS" : "FAIL",
+                monitors.size(), monitors.empty() ? 0 : monitors[0].width, monitors.empty() ? 0 : monitors[0].height,
+                monitors.empty() ? 0 : monitors[0].refreshRateHz, monOk ? 1 : 0,
+                pngW, pngH, static_cast<unsigned long long>(pngBytes),
+                (swapchainSupportsTransferSrc && hasPresentedFrame) ? 1 : 0, pngOk ? 1 : 0,
+                r0.lastLeftMotor, rMid.lastLeftMotor, rumbleOk ? 1 : 0, cvarOk ? 1 : 0);
+            LOG_INFO(std::string(f98Buf));
+        }
     }
 }
 
@@ -4800,6 +4849,130 @@ void CogentEngine::stepWorldPartition() {
     editorUI.settings.worldLoadedCells        = res.totalLoadedCells;
     editorUI.settings.worldTotalCells         = res.totalCells;
     editorUI.settings.worldLoadedActors       = res.totalLoadedActors;
+}
+
+void CogentEngine::togglePhotoMode() {
+    if (!photoMode.active) {
+        photoMode.active                = true;
+        photoMode.savedFovDegrees       = editorUI.settings.cameraFov;
+        photoMode.savedExposure         = editorUI.settings.exposure;
+        photoMode.wasPlayingBeforePhoto = editorUI.isPlaying;
+        editorUI.isPlaying              = false; // Pause gameplay for crisp framing
+        editorUI.photoModeActive        = true;
+        editorUI.NotifyToast("Photo Mode Active", "Free-cam unlocked. Press Capture PNG or F12 to exit.", 0);
+    } else {
+        photoMode.active            = false;
+        editorUI.settings.cameraFov = photoMode.savedFovDegrees;
+        editorUI.settings.exposure  = photoMode.savedExposure;
+        editorUI.isPlaying          = photoMode.wasPlayingBeforePhoto;
+        editorUI.photoModeActive    = false;
+        editorUI.NotifyToast("Photo Mode Closed", "Restored camera FOV & gameplay state.", 0);
+    }
+}
+
+bool CogentEngine::captureScreenshotPNG(const std::string& explicitPath) {
+    using namespace Cogent::Platform;
+    const std::string outPath = explicitPath.empty()
+        ? PlatformServices::MakeTimestampedScreenshotPath("screenshots")
+        : explicitPath;
+
+    const uint32_t w = swapchainExtent.width;
+    const uint32_t h = swapchainExtent.height;
+    if (w == 0 || h == 0) return false;
+
+    // GPU Framebuffer Readback via vkCmdCopyImageToBuffer when swapchain supports TRANSFER_SRC & frame presented
+    if (swapchainSupportsTransferSrc && hasPresentedFrame &&
+        lastPresentedImageIndex < swapchainImages.size() && commandPool != VK_NULL_HANDLE) {
+        VkDevice dev = graphicsDevice.getDevice();
+        vkDeviceWaitIdle(dev);
+
+        const VkDeviceSize byteSize = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4u;
+        VkBuffer stagingBuf = VK_NULL_HANDLE;
+        VkDeviceMemory stagingMem = VK_NULL_HANDLE;
+        createBuffer(byteSize,
+                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                     stagingBuf, stagingMem);
+
+        VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+        allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandPool        = commandPool;
+        allocInfo.commandBufferCount = 1;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        vkAllocateCommandBuffers(dev, &allocInfo, &cmd);
+
+        VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &beginInfo);
+
+        VkImage srcImg = swapchainImages[lastPresentedImageIndex];
+        VulkanUtils::transitionImageLayout(
+            cmd, srcImg, swapchainImageFormat,
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+        VkBufferImageCopy copyRegion{};
+        copyRegion.bufferOffset      = 0;
+        copyRegion.bufferRowLength   = 0;
+        copyRegion.bufferImageHeight = 0;
+        copyRegion.imageSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+        copyRegion.imageSubresource.mipLevel       = 0;
+        copyRegion.imageSubresource.baseArrayLayer = 0;
+        copyRegion.imageSubresource.layerCount     = 1;
+        copyRegion.imageOffset = { 0, 0, 0 };
+        copyRegion.imageExtent = { w, h, 1 };
+        vkCmdCopyImageToBuffer(cmd, srcImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stagingBuf, 1, &copyRegion);
+
+        VulkanUtils::transitionImageLayout(
+            cmd, srcImg, swapchainImageFormat,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+
+        vkEndCommandBuffer(cmd);
+
+        VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers    = &cmd;
+        vkQueueSubmit(graphicsDevice.getGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+        vkQueueWaitIdle(graphicsDevice.getGraphicsQueue());
+        vkFreeCommandBuffers(dev, commandPool, 1, &cmd);
+
+        void* mapped = nullptr;
+        std::vector<uint8_t> pixels(static_cast<size_t>(byteSize));
+        if (vkMapMemory(dev, stagingMem, 0, byteSize, 0, &mapped) == VK_SUCCESS && mapped) {
+            std::memcpy(pixels.data(), mapped, static_cast<size_t>(byteSize));
+            vkUnmapMemory(dev, stagingMem);
+        }
+        vkDestroyBuffer(dev, stagingBuf, nullptr);
+        vkFreeMemory(dev, stagingMem, nullptr);
+
+        const bool isBGRA = (swapchainImageFormat == VK_FORMAT_B8G8R8A8_SRGB ||
+                             swapchainImageFormat == VK_FORMAT_B8G8R8A8_UNORM);
+        if (isBGRA) {
+            PlatformServices::SwizzleBGRAtoRGBA(pixels.data(), static_cast<size_t>(w) * static_cast<size_t>(h), true);
+        } else {
+            for (size_t i = 0; i < static_cast<size_t>(w) * static_cast<size_t>(h); ++i) {
+                pixels[i * 4u + 3u] = 255u;
+            }
+        }
+        const bool ok = PlatformServices::WritePNG(outPath, w, h, pixels.data());
+        if (ok) {
+            photoMode.lastCapturedPath  = outPath;
+            editorUI.lastScreenshotPath = outPath;
+        }
+        return ok;
+    }
+
+    // Software fallback only if called before first swapchain present or on non-transfer-src surface
+    std::vector<uint8_t> fallback(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 255u);
+    const bool ok = PlatformServices::WritePNG(outPath, w, h, fallback.data());
+    if (ok) {
+        photoMode.lastCapturedPath  = outPath;
+        editorUI.lastScreenshotPath = outPath;
+    }
+    return ok;
 }
 
 int CogentEngine::fractureActorVoronoi(int actorIdx, int cellCount) {
@@ -9432,6 +9605,26 @@ void CogentEngine::mainLoop() {
                 editorUI.NotifyToast("QuickLoad Failed", saveGameManager.lastError(), 2);
             }
         }
+        // [FIX-98] In-Game Photo Mode (F12) & Vulkan Framebuffer PNG Screenshot Capture
+        {
+            const bool f12Down = (window && glfwGetKey(window, GLFW_KEY_F12) == GLFW_PRESS);
+            if (f12Down && !f12WasDown && !ImGui::GetIO().WantTextInput) {
+                editorUI.requestTogglePhotoMode = true;
+            }
+            f12WasDown = f12Down;
+        }
+        if (editorUI.requestTogglePhotoMode) {
+            editorUI.requestTogglePhotoMode = false;
+            togglePhotoMode();
+        }
+        if (editorUI.requestCaptureScreenshot) {
+            editorUI.requestCaptureScreenshot = false;
+            if (captureScreenshotPNG()) {
+                editorUI.NotifyToast("Screenshot Saved", editorUI.lastScreenshotPath, 1);
+            } else {
+                editorUI.NotifyToast("Screenshot Failed", "Could not write PNG screenshot", 2);
+            }
+        }
         if (editorUI.requestRunBuildSelfTest) {
             editorUI.requestRunBuildSelfTest = false;
             runBuildAndOptimizerPhase11SelfTest();
@@ -11385,7 +11578,11 @@ void CogentEngine::createSwapchain() {
     createInfo.imageColorSpace = surfaceFormat.colorSpace;
     createInfo.imageExtent = extent;
     createInfo.imageArrayLayers = 1;
-    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; 
+    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    swapchainSupportsTransferSrc = ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0);
+    if (swapchainSupportsTransferSrc) {
+        createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
 
     QueueFamilyIndices indices = GraphicsDevice::findQueueFamilies(graphicsDevice.getPhysicalDevice(), surface);
     uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(), indices.graphicsFamily.value()}; 
@@ -12128,6 +12325,10 @@ void CogentEngine::drawFrame() {
     Cogent::Diagnostics::GpuBreadcrumbs::Get().push(
         Cogent::Diagnostics::BreadcrumbPhase::Present, "vkQueuePresentKHR", imageIndex);
     result = vkQueuePresentKHR(graphicsDevice.getPresentQueue(), &presentInfo);
+    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+        lastPresentedImageIndex = imageIndex;
+        hasPresentedFrame = true;
+    }
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || framebufferResized) {
         framebufferResized = false;

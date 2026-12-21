@@ -83,6 +83,7 @@
 #include "../Scene/SceneSerializer.hpp"
 #include "../Scene/WorldPartition.hpp"
 #include "../Scene/SaveGameManager.hpp"
+#include "../Core/Platform/PlatformServices.hpp"
 
 namespace {
 
@@ -1699,6 +1700,33 @@ void RunUnitSuite() {
             wrote ? 1 : 0, noTmp ? 1 : 0, readMeta.payloadCRC32, metaOk ? 1 : 0, listed.size());
         detail = buf;
         return wrote && noTmp && metaOk && listOk;
+    });
+
+    // U45: Multi-Monitor Enumeration (>=1 Monitor, >=30Hz), XInput Motor Decay Math & BGRA->RGBA Swizzle (Fix-98)
+    RunTest("UNIT", "U45", "Platform_Monitors_RumbleDecay_BGRA_Swizzle", [](std::string& detail) {
+        using namespace Cogent::Platform;
+        const auto mons = PlatformServices::EnumerateMonitors();
+        const bool monOk = !mons.empty() &&
+                           (mons[0].width >= 320 && mons[0].height >= 240 && mons[0].refreshRateHz >= 30);
+
+        uint16_t l0 = 0, r0 = 0, lHalf = 0, rHalf = 0, lEnd = 0, rEnd = 0;
+        PlatformServices::ComputeMotorWords(1.0f, 0.5f, 0.0f, 1.0f, l0, r0);
+        PlatformServices::ComputeMotorWords(1.0f, 0.5f, 0.5f, 1.0f, lHalf, rHalf);
+        PlatformServices::ComputeMotorWords(1.0f, 0.5f, 1.0f, 1.0f, lEnd, rEnd);
+        const bool rumbleMathOk = (l0 == 65535u && r0 == 32768u) &&
+                                  (lHalf >= 32767u && lHalf <= 32768u && rHalf == 16384u) &&
+                                  (lEnd == 0u && rEnd == 0u);
+
+        uint8_t px[4] = { 10u, 20u, 30u, 0u }; // BGRA
+        PlatformServices::SwizzleBGRAtoRGBA(px, 1u, true);
+        const bool swizOk = (px[0] == 30u && px[1] == 20u && px[2] == 10u && px[3] == 255u);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Monitors=%zu(%dx%d@%dHz)=%d, Motor(65535->%u->0)=%d, Swizzle=%d",
+            mons.size(), mons.empty() ? 0 : mons[0].width, mons.empty() ? 0 : mons[0].height,
+            mons.empty() ? 0 : mons[0].refreshRateHz, monOk ? 1 : 0, lHalf, rumbleMathOk ? 1 : 0, swizOk ? 1 : 0);
+        detail = buf;
+        return monOk && rumbleMathOk && swizOk;
     });
 }
 
@@ -3374,6 +3402,49 @@ void RunFeatureSuite() {
             saved ? 1 : 0, autoSaved ? 1 : 0, maxPosErr, restoreOk ? 1 : 0, corruptRej ? 1 : 0);
         detail = buf;
         return saved && autoSaved && restoreOk && corruptRej;
+    });
+
+    // F36: RFC 2083 PNG Screenshot Writer (>1KB, Valid Signature/IHDR) & Safe XInput Gamepad Rumble Lifecycle (Fix-98)
+    RunTest("FEATURE", "F36", "Platform_PNGScreenshot_HeaderVerify_XInputRumbleSafe", [&](std::string& detail) {
+        using namespace Cogent::Platform;
+        // 1. Render synthetic 64x48 BGRA frame -> swizzle RGBA -> write PNG -> verify header + size > 1KB
+        constexpr uint32_t kW = 64u, kH = 48u;
+        std::vector<uint8_t> pixels(kW * kH * 4u);
+        for (uint32_t y = 0; y < kH; ++y) {
+            for (uint32_t x = 0; x < kW; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * kW + x) * 4u;
+                pixels[idx + 0] = static_cast<uint8_t>((x * 4u) & 0xFFu);        // B
+                pixels[idx + 1] = static_cast<uint8_t>((y * 5u) & 0xFFu);        // G
+                pixels[idx + 2] = static_cast<uint8_t>(((x + y) * 2u) & 0xFFu);  // R
+                pixels[idx + 3] = 255u;                                          // A
+            }
+        }
+        PlatformServices::SwizzleBGRAtoRGBA(pixels.data(), kW * kH, true);
+        const std::string pngPath = (scratch / "ci_fix98_shot.png").string();
+        const bool wrote = PlatformServices::WritePNG(pngPath, kW, kH, pixels.data());
+        uint32_t vw = 0, vh = 0;
+        uint64_t fbytes = 0;
+        const bool verified = wrote && PlatformServices::VerifyPNGFile(pngPath, &vw, &vh, &fbytes) &&
+                              (vw == kW) && (vh == kH) && (fbytes > 1024u);
+
+        // 2. XInput rumble lifecycle via InputActionSystem (100% crash-free even with no gamepad plugged in!)
+        Cogent::Core::InputActionSystem inp;
+        inp.setGamepadRumble(0.8f, 0.4f, 0.20f, 0u);
+        const auto s0 = PlatformServices::GetGamepadRumbleState(0u);
+        inp.tick(0.10f, nullptr);
+        const auto sMid = PlatformServices::GetGamepadRumbleState(0u);
+        inp.tick(0.15f, nullptr);
+        const auto sEnd = PlatformServices::GetGamepadRumbleState(0u);
+        const bool rumbleSafe = s0.active && (s0.lastLeftMotor > 50000u) &&
+                                sMid.active && (sMid.lastLeftMotor < s0.lastLeftMotor) &&
+                                !sEnd.active && (sEnd.lastLeftMotor == 0u && sEnd.lastRightMotor == 0u);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "PNG(%ux%u,%lluB>1KB,Hdr=%d)=%d, RumbleSafe(%u->%u->%u)=%d",
+            vw, vh, static_cast<unsigned long long>(fbytes), verified ? 1 : 0, verified ? 1 : 0,
+            s0.lastLeftMotor, sMid.lastLeftMotor, sEnd.lastLeftMotor, rumbleSafe ? 1 : 0);
+        detail = buf;
+        return verified && rumbleSafe;
     });
 }
 

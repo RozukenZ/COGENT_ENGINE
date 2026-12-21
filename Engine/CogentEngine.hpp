@@ -96,6 +96,7 @@
 #include "../Animation/NLASystem.hpp"
 #include "../Scene/WorldPartition.hpp"
 #include "../Scene/SaveGameManager.hpp"
+#include "../Core/Platform/PlatformServices.hpp"
 #include "../Tools/DeltaPatcher.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"
@@ -511,6 +512,15 @@ private:
 
     // [FIX-97] Local Save-Slot & Autosave Serialization Manager (Atomic Write-Then-Rename + CRC32)
     Cogent::Scene::SaveGameManager saveGameManager;
+
+    // [FIX-98] In-Game Photo Mode (F12), Vulkan Framebuffer PNG Capture, Multi-Monitor & XInput Haptics
+    Cogent::Platform::PhotoModeState photoMode;
+    uint32_t lastPresentedImageIndex     = 0;
+    bool     hasPresentedFrame           = false;
+    bool     swapchainSupportsTransferSrc = false;
+    bool     f12WasDown                  = false;
+    void     togglePhotoMode();
+    bool     captureScreenshotPNG(const std::string& explicitPath = "");
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

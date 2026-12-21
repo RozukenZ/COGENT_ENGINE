@@ -92,6 +92,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/ObjectPool.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.hpp
@@ -109,12 +111,16 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/BuildCooker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/BuildCooker.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VulkanUtils.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Camera.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Logger.hpp
@@ -405,6 +411,8 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/EmbeddedShaders.cpp
@@ -587,6 +595,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CVarSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Localization.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/InputActionSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c

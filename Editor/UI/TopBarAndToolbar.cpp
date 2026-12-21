@@ -234,6 +234,13 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
             requestQuickLoad = true;
         }
         ImGui::Separator();
+        if (ImGui::MenuItem(photoModeActive ? "Exit Photo Mode" : "Photo Mode", "F12")) {
+            requestTogglePhotoMode = true;
+        }
+        if (ImGui::MenuItem("Capture Screenshot (.png)")) {
+            requestCaptureScreenshot = true;
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Import Asset...")) showAssetImporterModal = true;
         if (ImGui::MenuItem("Build & Export...")) showBuildExportModal = true;
         ImGui::Separator();

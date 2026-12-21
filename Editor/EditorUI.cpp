@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include "../Core/Platform/PlatformServices.hpp"
 #include "EditorUI.hpp"
 #include <array>
 #include <iostream>
@@ -387,6 +388,35 @@ void EditorUI::Update(AppState& currentState, ProjectMode& projectMode, bool& sh
         // [FIX] Passing data Camera & Object ke Workspace
         // Agar Gizmo dan Inspector bisa bekerja!
         RenderEditorWorkspace(showCursor, deltaTime, camera, selectedObject, gameObjects, selectedIndex, sceneTexture, onSpawn, outSceneSize, textureSize);
+    }
+
+    // 3a. [FIX-98] Floating Photo Mode HUD Overlay (F12)
+    if (photoModeActive) {
+        namespace Theme = Cogent::Editor::Theme;
+        ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f - 210.0f, vp->WorkPos.y + 42.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.86f);
+        ImGuiWindowFlags pmFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking;
+        if (ImGui::Begin("Photo Mode (F12)", nullptr, pmFlags)) {
+            ImGui::TextColored(Theme::Colors::GoldPrimary, "FREE-CAM PHOTO MODE");
+            ImGui::Separator();
+            ImGui::SetNextItemWidth(220.0f);
+            ImGui::SliderFloat("FOV (deg)", &settings.cameraFov, 20.0f, 110.0f, "%.1f");
+            ImGui::SetNextItemWidth(220.0f);
+            ImGui::SliderFloat("Exposure", &settings.exposure, 0.25f, 3.0f, "%.2f");
+            if (Theme::GoldOutlineButton("Capture PNG", ImVec2(140.0f, 28.0f), true)) {
+                requestCaptureScreenshot = true;
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (Theme::SecondaryButton("Exit (F12)", ImVec2(110.0f, 28.0f))) {
+                requestTogglePhotoMode = true;
+            }
+            if (!lastScreenshotPath.empty()) {
+                ImGui::TextColored(Theme::Colors::Success, "Saved: %s", lastScreenshotPath.c_str());
+            }
+        }
+        ImGui::End();
     }
 
     // 3b. Render Non-Blocking Obsidian/Gold Toasts overlay
@@ -6215,6 +6245,21 @@ void EditorUI::RenderSettingsContent(bool embeddedInHub) {
                 ImGui::SameLine(lblCol);
                 ImGui::TextColored(inputActions->isGamepadConnected() ? C::Success : C::TextMuted,
                     "%s", inputActions->isGamepadConnected() ? inputActions->getConnectedGamepadName().c_str() : "No Gamepad Detected (XInput / GLFW Ready)");
+                ImGui::SameLine(0.0f, 12.0f);
+                if (Theme::GoldOutlineButton("Test Rumble", ImVec2(108.0f, 22.0f), true)) {
+                    const bool applied = inputActions->setGamepadRumble(0.65f, 0.45f, 0.35f, 0u);
+                    PushToast("Gamepad Haptics", applied ? "Dual-motor rumble pulse sent (0.35s)" : "XInput pulse queued (no controller attached)", 0);
+                }
+                {
+                    const auto monitors = Cogent::Platform::PlatformServices::EnumerateMonitors();
+                    ImGui::TextColored(C::TextSecondary, "Displays (%zu):", monitors.size());
+                    ImGui::SameLine(lblCol);
+                    if (!monitors.empty()) {
+                        ImGui::TextColored(C::TextPrimary, "%s (%dx%d @ %d Hz%s)",
+                            monitors[0].name.c_str(), monitors[0].width, monitors[0].height,
+                            monitors[0].refreshRateHz, monitors[0].isPrimary ? ", Primary" : "");
+                    }
+                }
 
                 ImGui::Dummy(ImVec2(0.0f, 6.0f));
                 auto& bindings = inputActions->getBindings();

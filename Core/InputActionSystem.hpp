@@ -98,6 +98,10 @@ public:
     bool                                   isGamepadConnected() const { return m_gamepadConnected; }
     const std::string&                     getConnectedGamepadName() const { return m_gamepadName; }
 
+    // [FIX-98] XInput Dual-Motor Gamepad Haptics (safe no-crash even when no gamepad connected)
+    bool setGamepadRumble(float lowFreq01, float highFreq01, float durationSec = 0.35f, uint32_t userIndex = 0);
+    void stopGamepadRumble(uint32_t userIndex = 0);
+
 private:
     int findIndex(const std::string& name) const;
 

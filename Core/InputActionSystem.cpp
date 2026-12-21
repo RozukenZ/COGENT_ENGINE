@@ -1,4 +1,5 @@
 #include "InputActionSystem.hpp"
+#include "Platform/PlatformServices.hpp"
 #include "Logger.hpp"
 
 #define GLFW_INCLUDE_NONE
@@ -127,6 +128,16 @@ void InputActionSystem::tick(float deltaTime, GLFWwindow* window) {
             st.bufferRemainingSec = b.bufferWindowSec;
         }
     }
+    // [FIX-98] Advance smooth XInput dual-motor rumble decay
+    Cogent::Platform::PlatformServices::UpdateGamepadRumble(deltaTime);
+}
+
+bool InputActionSystem::setGamepadRumble(float lowFreq01, float highFreq01, float durationSec, uint32_t userIndex) {
+    return Cogent::Platform::PlatformServices::SetGamepadRumble(userIndex, lowFreq01, highFreq01, durationSec);
+}
+
+void InputActionSystem::stopGamepadRumble(uint32_t userIndex) {
+    Cogent::Platform::PlatformServices::StopGamepadRumble(userIndex);
 }
 
 void InputActionSystem::injectSyntheticPress(const std::string& actionName) {
