@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "AutoPositioning.hpp"
+#include "../UI/ViewportInputState.hpp"
 #include "../UI/ThemeTokens.hpp"
 #include <algorithm>
 #include <cmath>
@@ -842,6 +843,172 @@ void AutoPositioning::DrawLightGizmos(
             if (ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sC) &&
                 ProjectWorldToViewport(pos + dir * 1.4f, viewProj, vpOrigin, vpSize, sN)) {
                 dl->AddLine(sC, sN, col, 1.8f);
+            }
+        }
+    }
+
+    dl->PopClipRect();
+}
+
+void AutoPositioning::DrawVirtualCameraGizmos(
+    ImDrawList* dl,
+    const std::vector<GameObject>& objects,
+    int selectedIndex,
+    Camera& camera,
+    const ImVec2& vpOrigin,
+    const ImVec2& vpSize,
+    int* outClickedCamIdx)
+{
+    if (outClickedCamIdx) *outClickedCamIdx = -1;
+    if (!dl || vpSize.x < 16.0f || vpSize.y < 16.0f) return;
+
+    const float aspect = vpSize.x / vpSize.y;
+    const glm::mat4 viewProj = camera.getProjectionMatrix(aspect) * camera.getViewMatrix();
+
+    dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+
+    const ImVec2 mousePos = ImGui::GetMousePos();
+    const bool   lmbClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+
+    for (size_t i = 0; i < objects.size(); ++i) {
+        const auto& obj = objects[i];
+        if (!obj.visible || !obj.virtualCamera.enabled) continue;
+
+        const bool isSel = (static_cast<int>(i) == selectedIndex);
+        const auto& vc   = obj.virtualCamera;
+
+        const glm::vec3 pos = glm::vec3(obj.model[3]);
+        glm::vec3 fwd = glm::vec3(obj.model[1]);
+        if (glm::length(fwd) < 1e-4f) fwd = glm::vec3(0.0f, 1.0f, 0.0f);
+        else fwd = glm::normalize(fwd);
+
+        // If LookAt actor is assigned, orient gizmo frustum & raycast straight at it!
+        if (vc.lookAtActorId >= 0) {
+            for (const auto& t : objects) {
+                if (t.id == vc.lookAtActorId) {
+                    glm::vec3 d = (glm::vec3(t.model[3]) + vc.lookAtOffset) - pos;
+                    if (glm::length(d) > 1e-4f) fwd = glm::normalize(d);
+                    break;
+                }
+            }
+        }
+
+        glm::vec3 worldUp(0.0f, 0.0f, 1.0f);
+        if (std::abs(glm::dot(fwd, worldUp)) > 0.98f) worldUp = glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec3 right = glm::normalize(glm::cross(fwd, worldUp));
+        const glm::vec3 up    = glm::normalize(glm::cross(right, fwd));
+
+        const ImU32 frustCol = isSel ? IM_COL32(229, 199, 107, 235) : IM_COL32(56, 189, 248, 175);
+        const ImU32 rayCol   = isSel ? IM_COL32(56, 189, 248, 240)  : IM_COL32(56, 189, 248, 145);
+        const ImU32 bodyFill = isSel ? IM_COL32(212, 175, 55, 225)  : IM_COL32(28, 34, 44, 215);
+        const ImU32 bodyEdge = isSel ? IM_COL32(255, 235, 160, 255) : IM_COL32(56, 189, 248, 235);
+
+        // 1. 3D Perspective View Frustum Wireframe + Top UP Orientation Indicator
+        const float fovRad   = glm::radians(std::clamp(vc.computeVerticalFovDeg(), 15.0f, 120.0f));
+        const float nearD    = 0.35f;
+        const float farD     = isSel ? 9.0f : 4.2f;
+        const float camAsp   = 16.0f / 9.0f;
+        const float nH       = std::tan(fovRad * 0.5f) * nearD;
+        const float nW       = nH * camAsp;
+        const float fH       = std::tan(fovRad * 0.5f) * farD;
+        const float fW       = fH * camAsp;
+
+        const glm::vec3 nC = pos + fwd * nearD;
+        const glm::vec3 fC = pos + fwd * farD;
+        const glm::vec3 nPts[4] = {
+            nC - right * nW + up * nH,
+            nC + right * nW + up * nH,
+            nC + right * nW - up * nH,
+            nC - right * nW - up * nH
+        };
+        const glm::vec3 fPts[4] = {
+            fC - right * fW + up * fH,
+            fC + right * fW + up * fH,
+            fC + right * fW - up * fH,
+            fC - right * fW - up * fH
+        };
+
+        ImVec2 sN[4]{}, sF[4]{}, sPos{};
+        bool okN[4]{}, okF[4]{};
+        const bool okPos = ProjectWorldToViewport(pos, viewProj, vpOrigin, vpSize, sPos);
+        for (int k = 0; k < 4; ++k) {
+            okN[k] = ProjectWorldToViewport(nPts[k], viewProj, vpOrigin, vpSize, sN[k]);
+            okF[k] = ProjectWorldToViewport(fPts[k], viewProj, vpOrigin, vpSize, sF[k]);
+        }
+        const float lineW = isSel ? 1.6f : 1.1f;
+        for (int k = 0; k < 4; ++k) {
+            const int nxt = (k + 1) & 3;
+            if (okN[k] && okN[nxt]) dl->AddLine(sN[k], sN[nxt], frustCol, lineW);
+            if (okF[k] && okF[nxt]) dl->AddLine(sF[k], sF[nxt], frustCol, lineW);
+            if (okN[k] && okF[k])   dl->AddLine(sN[k], sF[k],   frustCol, lineW);
+            if (okPos  && okN[k])   dl->AddLine(sPos,  sN[k],   frustCol, 1.0f);
+        }
+        // Top UP indicator triangle above the near plane
+        ImVec2 sUpTip{};
+        if (okN[0] && okN[1] && ProjectWorldToViewport(nC + up * (nH * 1.65f), viewProj, vpOrigin, vpSize, sUpTip)) {
+            dl->AddTriangleFilled(sN[0], sN[1], sUpTip, isSel ? IM_COL32(212, 175, 55, 130) : IM_COL32(56, 189, 248, 95));
+            dl->AddTriangle(sN[0], sN[1], sUpTip, frustCol, 1.2f);
+        }
+
+        // 2. Center Forward Sightline Raycast (shows exact aim direction & hit distance!)
+        constexpr float kMaxSightDist = 45.0f;
+        float bestT = kMaxSightDist;
+        bool  hitSomething = false;
+        for (size_t j = 0; j < objects.size(); ++j) {
+            if (j == i) continue;
+            const auto& o = objects[j];
+            if (!o.visible || o.isLight || o.virtualCamera.enabled || o.hasUIWidget) continue;
+            float tHit = 0.0f;
+            if (Cogent::Editor::UI::IntersectRayAABBSlab(pos, fwd, o.aabbMin, o.aabbMax, bestT, tHit)) {
+                bestT = tHit;
+                hitSomething = true;
+            }
+        }
+        const glm::vec3 rayEnd = pos + fwd * bestT;
+        ImVec2 sEnd{};
+        if (okPos && ProjectWorldToViewport(rayEnd, viewProj, vpOrigin, vpSize, sEnd)) {
+            DrawDashedLine(dl, sPos, sEnd, rayCol, isSel ? 1.8f : 1.2f, 6.0f, 4.0f);
+            if (hitSomething) {
+                dl->AddCircle(sEnd, isSel ? 6.5f : 4.5f, IM_COL32(46, 204, 113, 240), 16, 1.6f);
+                dl->AddCircleFilled(sEnd, 2.5f, IM_COL32(46, 204, 113, 255), 10);
+                char distLbl[32];
+                std::snprintf(distLbl, sizeof(distLbl), "%.1fm", bestT);
+                dl->AddText(ImVec2(sEnd.x + 8.0f, sEnd.y - 7.0f), IM_COL32(210, 250, 225, 240), distLbl);
+            } else {
+                dl->AddCircleFilled(sEnd, 2.5f, rayCol, 8);
+            }
+        }
+
+        // 3. Always-Visible 3D Camera Icon Badge (body + lens cone + clickable hit target!)
+        if (okPos) {
+            const float bw = 13.0f, bh = 9.0f;
+            const ImVec2 bMin(sPos.x - bw, sPos.y - bh);
+            const ImVec2 bMax(sPos.x + bw * 0.65f, sPos.y + bh);
+            dl->AddRectFilled(bMin, bMax, bodyFill, 3.0f);
+            dl->AddRect(bMin, bMax, bodyEdge, 3.0f, 0, 1.5f);
+            // Lens trapezoid on right side of icon
+            const ImVec2 l0(bMax.x, sPos.y - 4.0f);
+            const ImVec2 l1(bMax.x + 7.5f, sPos.y - 7.0f);
+            const ImVec2 l2(bMax.x + 7.5f, sPos.y + 7.0f);
+            const ImVec2 l3(bMax.x, sPos.y + 4.0f);
+            dl->AddQuadFilled(l0, l1, l2, l3, bodyFill);
+            dl->AddQuad(l0, l1, l2, l3, bodyEdge, 1.4f);
+            // Lens circle indicator
+            dl->AddCircleFilled(ImVec2(sPos.x - 2.0f, sPos.y), 3.2f, isSel ? IM_COL32(15, 18, 22, 230) : IM_COL32(56, 189, 248, 230), 12);
+
+            // Label badge below icon
+            const ImVec2 tsz = ImGui::CalcTextSize(obj.name.c_str());
+            const ImVec2 lPos(sPos.x - tsz.x * 0.5f, bMax.y + 3.0f);
+            dl->AddRectFilled(ImVec2(lPos.x - 4.0f, lPos.y - 1.0f),
+                              ImVec2(lPos.x + tsz.x + 4.0f, lPos.y + tsz.y + 1.0f),
+                              IM_COL32(12, 15, 20, 185), 3.0f);
+            dl->AddText(lPos, isSel ? IM_COL32(235, 205, 110, 255) : IM_COL32(215, 235, 250, 230), obj.name.c_str());
+
+            // Click on 3D Camera Icon selects this Virtual Camera!
+            if (outClickedCamIdx && lmbClick &&
+                mousePos.x >= bMin.x - 4.0f && mousePos.x <= l1.x + 4.0f &&
+                mousePos.y >= bMin.y - 4.0f && mousePos.y <= bMax.y + 4.0f) {
+                *outClickedCamIdx = static_cast<int>(i);
             }
         }
     }

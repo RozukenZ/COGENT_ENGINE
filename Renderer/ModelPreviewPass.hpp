@@ -39,7 +39,8 @@ public:
     static constexpr uint32_t kPreviewSize        = 768;
     static constexpr uint32_t kMaxFramesInFlight  = 2;
 
-    bool init(GraphicsDevice& device, VkDescriptorSetLayout bindlessTexSetLayout);
+    bool init(GraphicsDevice& device, VkDescriptorSetLayout bindlessTexSetLayout,
+              uint32_t width = kPreviewSize, uint32_t height = kPreviewSize);
     void cleanup(VkDevice device);
 
     // Records isolated 1-model offscreen render pass ONLY when req.active == true!
@@ -53,8 +54,24 @@ public:
         VkDescriptorSet bindlessTexSet
     );
 
+    // [FIX-101] Records live multi-actor scene preview from a Virtual Camera into this offscreen target!
+    void recordScene(
+        VkCommandBuffer cmd,
+        uint32_t frameIndex,
+        const glm::vec3& cameraPos,
+        const glm::mat4& viewMatrix,
+        const glm::mat4& projMatrix,
+        const std::vector<GameObject>& gameObjects,
+        const std::vector<Model>& meshes,
+        const Cogent::Resources::AssetRegistry& assetRegistry,
+        VkDescriptorSet bindlessTexSet,
+        bool showFloorGrid = true
+    );
+
     VkDescriptorSet getImGuiTexture() const { return m_imguiTexSet; }
-    uint32_t        getResolution()   const { return kPreviewSize; }
+    uint32_t        getResolution()   const { return m_width; }
+    uint32_t        getWidth()        const { return m_width; }
+    uint32_t        getHeight()       const { return m_height; }
     bool            isInitialized()   const { return m_initialized; }
     uint32_t        getLastDrawCount() const { return m_lastDrawCount; }
     uint32_t        getTotalRenderedFrames() const { return m_totalRenderedFrames; }
@@ -75,7 +92,9 @@ private:
     bool createGridVertexBuffer(GraphicsDevice& device);
     bool createPipelines(VkDevice device, VkDescriptorSetLayout bindlessTexSetLayout);
 
-    bool m_initialized = false;
+    bool     m_initialized = false;
+    uint32_t m_width       = kPreviewSize;
+    uint32_t m_height      = kPreviewSize;
 
     VkImage        m_colorImage  = VK_NULL_HANDLE;
     VkDeviceMemory m_colorMemory = VK_NULL_HANDLE;

@@ -42,6 +42,7 @@
 #include "UI/ShaderStudioPanel.hpp"
 #include "UI/ViewportUIRenderer.hpp"
 #include "UI/ThemeTokens.hpp"
+#include "UI/ViewportInputState.hpp"
 #include "UI/ThemeComponents.hpp"
 #include "../Renderer/RayTracing/ReflectionPass.hpp"
 #include "../Geometry/SmartSurfaceStitcher.hpp"
@@ -213,6 +214,64 @@ public:
     }
     // [FIX-49 / FIX-50] Dedicated Isolated 3D Model Preview Texture & Request Builder
     // When Avatar & T-Pose tab is active, locks strictly to T-Pose Calibration Pose (0 animation clips!)
+    // [FIX-101] Collapsible Multi-Camera Live Vulkan PiP Drawer (384x216, 0ms GPU cost when minimized or 0 VCams!)
+    VkDescriptorSet cameraPipTexture = VK_NULL_HANDLE;
+    Cogent::Editor::UI::CameraPipDrawerState cameraPipState;
+
+    struct CameraPipRenderRequest {
+        bool      active     = false;
+        int       camIndex   = -1;
+        glm::vec3 cameraPos  = glm::vec3(0.0f);
+        glm::mat4 viewMatrix = glm::mat4(1.0f);
+        glm::mat4 projMatrix = glm::mat4(1.0f);
+    };
+
+    CameraPipRenderRequest BuildCameraPipRequest(const std::vector<GameObject>& gameObjects) {
+        CameraPipRenderRequest req{};
+        if (isPlaying || cameraPipState.minimized) return req;
+
+        std::vector<int> vcamIds;
+        std::vector<int> vcamIndices;
+        for (size_t i = 0; i < gameObjects.size(); ++i) {
+            if (gameObjects[i].visible && gameObjects[i].virtualCamera.enabled) {
+                vcamIds.push_back(gameObjects[i].id);
+                vcamIndices.push_back(static_cast<int>(i));
+            }
+        }
+        const int pick = cameraPipState.resolveActiveIndex(vcamIds);
+        if (pick < 0 || pick >= static_cast<int>(vcamIndices.size())) return req;
+
+        const int camIdx = vcamIndices[static_cast<size_t>(pick)];
+        const auto& camObj = gameObjects[static_cast<size_t>(camIdx)];
+        const auto& vc = camObj.virtualCamera;
+
+        glm::vec3 pos = glm::vec3(camObj.model[3]);
+        glm::vec3 fwd = glm::vec3(camObj.model[1]);
+        if (glm::length(fwd) < 1e-4f) fwd = glm::vec3(0.0f, 1.0f, 0.0f);
+        else fwd = glm::normalize(fwd);
+
+        if (vc.lookAtActorId >= 0) {
+            for (const auto& t : gameObjects) {
+                if (t.id == vc.lookAtActorId) {
+                    glm::vec3 d = (glm::vec3(t.model[3]) + vc.lookAtOffset) - pos;
+                    if (glm::length(d) > 1e-4f) fwd = glm::normalize(d);
+                    break;
+                }
+            }
+        }
+
+        glm::vec3 up(0.0f, 0.0f, 1.0f);
+        if (std::abs(glm::dot(fwd, up)) > 0.98f) up = glm::vec3(0.0f, 1.0f, 0.0f);
+
+        req.active     = true;
+        req.camIndex   = camIdx;
+        req.cameraPos  = pos;
+        req.viewMatrix = glm::lookAt(pos, pos + fwd, up);
+        req.projMatrix = glm::perspective(glm::radians(std::clamp(vc.computeVerticalFovDeg(), 15.0f, 120.0f)), 16.0f / 9.0f, 0.1f, 150.0f);
+        req.projMatrix[1][1] *= -1.0f;
+        return req;
+    }
+
     VkDescriptorSet modelPreviewTexture = VK_NULL_HANDLE;
     Cogent::Renderer::ModelPreviewRequest BuildModelPreviewRequest(
         const std::vector<GameObject>& gameObjects,

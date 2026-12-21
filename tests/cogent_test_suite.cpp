@@ -1782,6 +1782,42 @@ void RunUnitSuite() {
         detail = buf;
         return allFound && distinctWeights;
     });
+
+    // U48: Virtual Camera Sightline Ray-AABB Slab Intersection & Collapsible PiP Pull-Bar State Machine (Fix-101)
+    RunTest("UNIT", "U48", "VirtualCam_SightlineRaycast_PipDrawerMinimizePullUp", [](std::string& detail) {
+        using namespace Cogent::Editor::UI;
+        // 1. Exact sightline ray-AABB hit test (camera at (0,-5,1) looking +Y at box [(-1,1,0)..(1,3,2)] -> hit at t=6.0m!)
+        float tHit = 0.0f;
+        const bool hitBox = IntersectRayAABBSlab(
+            glm::vec3(0.0f, -5.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+            glm::vec3(-1.0f, 1.0f, 0.0f), glm::vec3(1.0f, 3.0f, 2.0f), 50.0f, tHit);
+        float tMiss = 0.0f;
+        const bool missBox = !IntersectRayAABBSlab(
+            glm::vec3(0.0f, -5.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f),
+            glm::vec3(-1.0f, 1.0f, 0.0f), glm::vec3(1.0f, 3.0f, 2.0f), 50.0f, tMiss);
+        const bool rayOk = hitBox && (std::abs(tHit - 6.0f) < 1e-4f) && missBox;
+
+        // 2. Collapsible PiP Drawer: Expanded -> Minimize -> Drag Down (stays min) -> Drag Up -12px (pops up!)
+        CameraPipDrawerState pip;
+        pip.minimize();
+        const bool stayedMinOnDown = !pip.updatePullBar(true, 10.0f, false) && pip.minimized;
+        const bool poppedOnDragUp  = pip.updatePullBar(true, -12.0f, false) && !pip.minimized;
+
+        // 3. Multi-Camera selector resolves multiple cameras cleanly
+        std::vector<int> cams = { 10, 20, 30 };
+        pip.selectedCamActorId = 20;
+        const int idx20 = pip.resolveActiveIndex(cams);
+        cams = { 10, 30 }; // Camera 20 deleted -> cleanly falls back to first camera (idx 0, id 10)
+        const int idxFallback = pip.resolveActiveIndex(cams);
+        const bool multiCamOk = (idx20 == 1) && (idxFallback == 0) && (pip.selectedCamActorId == 10);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "RayHit(%.2fm==6.0)=%d, PullBar(DownMin=%d,UpPop=%d)=%d, MultiCam=%d",
+            tHit, rayOk ? 1 : 0, stayedMinOnDown ? 1 : 0, poppedOnDragUp ? 1 : 0,
+            (stayedMinOnDown && poppedOnDragUp) ? 1 : 0, multiCamOk ? 1 : 0);
+        detail = buf;
+        return rayOk && stayedMinOnDown && poppedOnDragUp && multiCamOk;
+    });
 }
 
 // ============================================================================
@@ -3564,6 +3600,43 @@ void RunFeatureSuite() {
             regOk ? 1 : 0, semiOk ? 1 : 0, boldOk ? 1 : 0, monoOk ? 1 : 0);
         detail = buf;
         return regOk && semiOk && boldOk && monoOk;
+    });
+
+    // F39: Multi-Camera PiP Zero-Cost Minimize & Incremental Upward Drag Pull-Bar Workflow (Fix-101)
+    RunTest("FEATURE", "F39", "VirtualCam_MultiCamSelector_PullUpIncremental_SightlineNearest", [](std::string& detail) {
+        using namespace Cogent::Editor::UI;
+        CameraPipDrawerState pip;
+        std::vector<int> cams = { 101, 102, 103 };
+        const int initIdx = pip.resolveActiveIndex(cams);
+        pip.selectedCamActorId = 103;
+        const int sel3 = pip.resolveActiveIndex(cams);
+        pip.minimize();
+        // Incremental upward drag across 3 frames (-3px, -3px, -4px = -10px <= -8px threshold!)
+        const bool f1 = !pip.updatePullBar(true, -3.0f, false) && pip.minimized;
+        const bool f2 = !pip.updatePullBar(true, -3.0f, false) && pip.minimized;
+        const bool f3 =  pip.updatePullBar(true, -4.0f, false) && !pip.minimized;
+        // Minimize again & click to restore
+        pip.minimize();
+        const bool clickPop = pip.updatePullBar(false, 0.0f, true) && !pip.minimized;
+
+        // Nearest actor hit among 2 boxes along +Y (Box A at y=4..6, Box B at y=10..12 -> must hit Box A at 4.0m!)
+        float bestT = 50.0f;
+        int bestIdx = -1;
+        glm::vec3 mins[2] = { glm::vec3(-1, 10, 0), glm::vec3(-1, 4, 0) };
+        glm::vec3 maxs[2] = { glm::vec3( 1, 12, 2), glm::vec3( 1, 6, 2) };
+        for (int b = 0; b < 2; ++b) {
+            float t = 0.0f;
+            if (IntersectRayAABBSlab(glm::vec3(0, 0, 1), glm::vec3(0, 1, 0), mins[b], maxs[b], bestT, t)) {
+                bestT = t; bestIdx = b;
+            }
+        }
+        const bool nearestOk = (bestIdx == 1) && (std::abs(bestT - 4.0f) < 1e-4f);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "MultiCam(Init=%d,Sel3=%d), IncDragUp=%d, ClickPop=%d, NearestHit(Idx=%d,%.1fm)=%d",
+            initIdx, sel3, (f1 && f2 && f3) ? 1 : 0, clickPop ? 1 : 0, bestIdx, bestT, nearestOk ? 1 : 0);
+        detail = buf;
+        return (initIdx == 0) && (sel3 == 2) && f1 && f2 && f3 && clickPop && nearestOk;
     });
 }
 

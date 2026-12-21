@@ -497,6 +497,20 @@ void EditorUI::RenderViewportPanel(
             Cogent::Editor::Tools::AutoPositioning::DrawCollaboratorPresence(dl, collabSession->GetPeers(), collabSession->GetActiveLocks(), gameObjects, camera, viewportOrigin, imgSize);
         }
         Cogent::Editor::Tools::AutoPositioning::DrawLightGizmos(dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize);
+        // [FIX-101] Always render 3D Virtual Camera Icons, Frustum Wireframe & Center Sightline Raycast (even when unselected!)
+        {
+            int clickedCamIdx = -1;
+            Cogent::Editor::Tools::AutoPositioning::DrawVirtualCameraGizmos(
+                dl, gameObjects, selectedIndex, camera, viewportOrigin, imgSize,
+                (!overFloatingOverlay && !gizmoActive) ? &clickedCamIdx : nullptr);
+            if (clickedCamIdx >= 0 && clickedCamIdx < static_cast<int>(gameObjects.size())) {
+                selectedIndex = clickedCamIdx;
+                selectedIndices.clear();
+                selectedIndices.push_back(clickedCamIdx);
+                cameraPipState.selectedCamActorId = gameObjects[static_cast<size_t>(clickedCamIdx)].id;
+                overFloatingOverlay = true;
+            }
+        }
         // [OLD CODE] Drew moving wind streamlines continuously in Edit Mode even when NOT playing!
         // if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals) {
         if (windSystem && windSystem->GetConfig().enabled && windSystem->GetConfig().showWindVisuals &&
@@ -659,7 +673,8 @@ void EditorUI::RenderViewportPanel(
         }
     }
 
-    // 5B. [FIX-59] Edit-Mode Virtual Camera PiP Telemetry & 1-Click Live Preview Card (bottom-right)
+    // 5B. [FIX-101] Collapsible Multi-Camera Real-Time Vulkan PiP Drawer (bottom-right, 0ms GPU when minimized!)
+    /* [OLD CODE - FIX-59 only showed a static text telemetry card when a VCam was actively selected, no live preview & no multi-camera drawer]
     if (!isPlaying && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
         gameObjects[selectedIndex].virtualCamera.enabled && imgSize.x > 360.0f && imgSize.y > 220.0f) {
         auto& vcObj = gameObjects[selectedIndex];
@@ -685,6 +700,169 @@ void EditorUI::RenderViewportPanel(
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
+    }
+    */
+    if (!isPlaying && imgSize.x > 360.0f && imgSize.y > 240.0f) {
+        std::vector<int> vcamIds;
+        std::vector<int> vcamIndices;
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (gameObjects[static_cast<size_t>(i)].visible && gameObjects[static_cast<size_t>(i)].virtualCamera.enabled) {
+                vcamIds.push_back(gameObjects[static_cast<size_t>(i)].id);
+                vcamIndices.push_back(i);
+            }
+        }
+        const int activePick = cameraPipState.resolveActiveIndex(vcamIds);
+        if (activePick >= 0 && activePick < static_cast<int>(vcamIndices.size())) {
+            const int activeCamIdx = vcamIndices[static_cast<size_t>(activePick)];
+            auto& vcObj = gameObjects[static_cast<size_t>(activeCamIdx)];
+            auto& vc    = vcObj.virtualCamera;
+
+            if (cameraPipState.minimized) {
+                // Single-line bottom-right pull-bar: drag upward (dy <= -8px) OR click to pop back up!
+                const float pullW = 244.0f;
+                const float pullH = 22.0f;
+                const ImVec2 pullPos(viewportOrigin.x + imgSize.x - pullW - 14.0f,
+                                     viewportOrigin.y + imgSize.y - pullH - 4.0f);
+                ImGui::SetCursorScreenPos(pullPos);
+                ImGui::InvisibleButton("##VCamPipPullBar", ImVec2(pullW, pullH));
+                const bool barHovered = ImGui::IsItemHovered();
+                const bool barActive  = ImGui::IsItemActive();
+                if (barHovered || barActive) {
+                    overFloatingOverlay = true;
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+                }
+                ImDrawList* pdl = ImGui::GetWindowDrawList();
+                const ImVec2 pMax(pullPos.x + pullW, pullPos.y + pullH);
+                pdl->AddRectFilled(pullPos, pMax,
+                    barHovered || barActive ? IM_COL32(28, 31, 38, 240) : IM_COL32(18, 20, 25, 228),
+                    6.0f, ImDrawFlags_RoundCornersTop);
+                pdl->AddRect(pullPos, pMax,
+                    barHovered || barActive ? C::ToU32(C::GoldPrimary) : C::ToU32(C::GoldBorderSoft),
+                    6.0f, ImDrawFlags_RoundCornersTop, 1.0f);
+                // Center sleek gold drag-handle bar
+                pdl->AddRectFilled(
+                    ImVec2(pullPos.x + pullW * 0.5f - 22.0f, pullPos.y + 3.0f),
+                    ImVec2(pullPos.x + pullW * 0.5f + 22.0f, pullPos.y + 6.0f),
+                    C::ToU32(C::GoldPrimary), 2.0f);
+                char pullLabel[96];
+                snprintf(pullLabel, sizeof(pullLabel), "%s  (%d/%d)  ^ Drag up",
+                    vcObj.name.c_str(), activePick + 1, static_cast<int>(vcamIndices.size()));
+                pdl->AddText(ImVec2(pullPos.x + 10.0f, pullPos.y + 7.5f),
+                    barHovered ? C::ToU32(C::GoldPrimary) : C::ToU32(C::TextSecondary), pullLabel);
+
+                cameraPipState.updatePullBar(
+                    barActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
+                    ImGui::GetIO().MouseDelta.y,
+                    ImGui::IsItemClicked(ImGuiMouseButton_Left));
+            } else {
+                // Expanded Real-Time Vulkan Multi-Camera PiP Drawer
+                const float pipW = 332.0f;
+                const float pipH = 236.0f;
+                const ImVec2 pipPos(viewportOrigin.x + imgSize.x - pipW - 14.0f,
+                                    viewportOrigin.y + imgSize.y - pipH - 14.0f);
+                ImGui::SetCursorScreenPos(pipPos);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.08f, 0.10f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Border, vc.previewInEdit ? C::GoldPrimary : C::GoldBorderSoft);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+                if (ImGui::BeginChild("##VCamPiPOverlay", ImVec2(pipW, pipH), true,
+                                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+                        overFloatingOverlay = true;
+                    }
+
+                    // Header: Multi-Camera Selector Dropdown + Look-Through + Minimize Button
+                    ImGui::SetNextItemWidth(174.0f);
+                    char curLabel[96];
+                    snprintf(curLabel, sizeof(curLabel), "%s (%d/%d)",
+                        vcObj.name.c_str(), activePick + 1, static_cast<int>(vcamIndices.size()));
+                    if (ImGui::BeginCombo("##PipCamCombo", curLabel, ImGuiComboFlags_HeightSmall)) {
+                        overFloatingOverlay = true;
+                        for (size_t ci = 0; ci < vcamIndices.size(); ++ci) {
+                            const int idx = vcamIndices[ci];
+                            const auto& cObj = gameObjects[static_cast<size_t>(idx)];
+                            const bool isCur = (static_cast<int>(ci) == activePick);
+                            char optLbl[112];
+                            snprintf(optLbl, sizeof(optLbl), "%s  [P%d]##pipcam_%d",
+                                cObj.name.c_str(), cObj.virtualCamera.priority, cObj.id);
+                            if (ImGui::Selectable(optLbl, isCur)) {
+                                cameraPipState.selectedCamActorId = cObj.id;
+                                selectedIndex = idx;
+                                selectedIndices.clear();
+                                selectedIndices.push_back(idx);
+                            }
+                            if (isCur) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+
+                    ImGui::SameLine(0.0f, 5.0f);
+                    if (Cogent::UI::OutlineButton(vc.previewInEdit ? "Exit" : "Look", ImVec2(56.0f, 22.0f), vc.previewInEdit)) {
+                        const bool nextPreview = !vc.previewInEdit;
+                        for (auto& g : gameObjects) {
+                            if (g.virtualCamera.enabled) g.virtualCamera.previewInEdit = false;
+                        }
+                        vc.previewInEdit = nextPreview;
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Switch main 3D Viewport to look through this camera");
+
+                    ImGui::SameLine(0.0f, 5.0f);
+                    if (Cogent::UI::OutlineButton("Sel", ImVec2(40.0f, 22.0f), selectedIndex == activeCamIdx)) {
+                        selectedIndex = activeCamIdx;
+                        selectedIndices.clear();
+                        selectedIndices.push_back(activeCamIdx);
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select camera in Hierarchy & Inspector");
+
+                    ImGui::SameLine(0.0f, 5.0f);
+                    if (Cogent::UI::OutlineButton("_", ImVec2(24.0f, 22.0f), false)) {
+                        cameraPipState.minimize();
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Minimize PiP to bottom pull-bar (0 ms GPU cost)");
+
+                    // Live Vulkan 16:9 Render Target Area
+                    const float previewW = pipW - 16.0f;
+                    const float previewH = 176.0f;
+                    const ImVec2 imgMin = ImGui::GetCursorScreenPos();
+                    const ImVec2 imgMax(imgMin.x + previewW, imgMin.y + previewH);
+                    if (cameraPipTexture != VK_NULL_HANDLE) {
+                        ImGui::Image((ImTextureID)cameraPipTexture, ImVec2(previewW, previewH));
+                    } else {
+                        ImGui::Dummy(ImVec2(previewW, previewH));
+                        ImGui::GetWindowDrawList()->AddRectFilled(imgMin, imgMax, IM_COL32(16, 18, 22, 255), 4.0f);
+                    }
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                        selectedIndex = activeCamIdx;
+                        selectedIndices.clear();
+                        selectedIndices.push_back(activeCamIdx);
+                    }
+
+                    // Viewfinder brackets + subtle Rule-of-Thirds guides
+                    ImDrawList* vdl = ImGui::GetWindowDrawList();
+                    vdl->AddRect(imgMin, imgMax, C::ToU32(C::BorderDefault), 3.0f, 0, 1.0f);
+                    const ImU32 guideCol = IM_COL32(255, 255, 255, 26);
+                    vdl->AddLine(ImVec2(imgMin.x + previewW / 3.0f, imgMin.y), ImVec2(imgMin.x + previewW / 3.0f, imgMax.y), guideCol, 1.0f);
+                    vdl->AddLine(ImVec2(imgMin.x + previewW * 2.0f / 3.0f, imgMin.y), ImVec2(imgMin.x + previewW * 2.0f / 3.0f, imgMax.y), guideCol, 1.0f);
+                    vdl->AddLine(ImVec2(imgMin.x, imgMin.y + previewH / 3.0f), ImVec2(imgMax.x, imgMin.y + previewH / 3.0f), guideCol, 1.0f);
+                    vdl->AddLine(ImVec2(imgMin.x, imgMin.y + previewH * 2.0f / 3.0f), ImVec2(imgMax.x, imgMin.y + previewH * 2.0f / 3.0f), guideCol, 1.0f);
+
+                    // Top-left live dot + lens telemetry footer
+                    vdl->AddCircleFilled(ImVec2(imgMin.x + 11.0f, imgMin.y + 11.0f), 3.5f,
+                        vc.previewInEdit ? IM_COL32(238, 72, 72, 240) : C::ToU32(C::GoldPrimary));
+                    vdl->AddText(ImVec2(imgMin.x + 19.0f, imgMin.y + 4.0f), IM_COL32(235, 238, 245, 220),
+                        vc.previewInEdit ? "LIVE MAIN" : "LIVE PIP");
+
+                    ImGui::Spacing();
+                    if (Theme::GetFonts().caption) ImGui::PushFont(Theme::GetFonts().caption);
+                    ImGui::TextColored(C::TextSecondary, "%.0fmm  f/%.1f  |  FOV %.1f deg  |  Prio %d",
+                        vc.focalLengthMm, vc.apertureFStop, vc.computeVerticalFovDeg(), vc.priority);
+                    if (Theme::GetFonts().caption) ImGui::PopFont();
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor(2);
+            }
+        }
     }
 
     // 6. [FIX-99] Right-Click Viewport Spawn Context Menu (Short Click Only + Redesigned Obsidian-Gold Styling!)

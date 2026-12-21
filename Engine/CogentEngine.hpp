@@ -431,6 +431,7 @@ private:
     std::unique_ptr<Cogent::Memory::LinearAllocator> frameAllocator;
     std::unique_ptr<RenderGraph> renderGraph; // Fixed namespace
     std::unique_ptr<Cogent::Renderer::ModelPreviewPass> modelPreviewPass; // [FIX-49] Dedicated Isolated 3D Studio Stage
+    std::unique_ptr<Cogent::Renderer::ModelPreviewPass> cameraPipPass;    // [FIX-101] Collapsible Multi-Camera PiP Live Preview (384x216, 0ms when minimized!)
     std::unique_ptr<Cogent::Renderer::VisibilitySystem> visibilitySystem;
     std::unique_ptr<Cogent::Resources::Streamer> streamer;
     

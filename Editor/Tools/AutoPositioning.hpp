@@ -114,6 +114,17 @@ public:
         const ImVec2& vpSize
     );
 
+    // [FIX-101] Always renders 3D Camera Icon, Perspective Frustum Wireframe & Forward Sightline Raycast for ALL Virtual Cameras
+    static void DrawVirtualCameraGizmos(
+        ImDrawList* dl,
+        const std::vector<GameObject>& objects,
+        int selectedIndex,
+        Camera& camera,
+        const ImVec2& vpOrigin,
+        const ImVec2& vpSize,
+        int* outClickedCamIdx = nullptr
+    );
+
     // [PHASE F - v0.7.0] Draws 3D Wind Tunnel Streamlines (color-coded by velocity & deflecting around objects) + Drag/Lift Force Vectors!
     static void DrawWindVisuals(
         ImDrawList* dl,

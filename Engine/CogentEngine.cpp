@@ -791,6 +791,12 @@ void CogentEngine::initResources() {
         editorUI.modelPreviewTexture = modelPreviewPass->getImGuiTexture();
     }
 
+    // [FIX-101] Initialize Multi-Camera Real-Time PiP Render Target (384x216 offscreen, 0ms when minimized/no VCams!)
+    cameraPipPass = std::make_unique<Cogent::Renderer::ModelPreviewPass>();
+    if (cameraPipPass->init(graphicsDevice, textureDescriptorLayout, 384, 216)) {
+        editorUI.cameraPipTexture = cameraPipPass->getImGuiTexture();
+    }
+
     LOG_INFO("Initializing Ray Tracer...");
     rayTracer.init(graphicsDevice.getDevice(), graphicsDevice.getPhysicalDevice(), graphicsDevice.getCommandPool(), graphicsDevice.getGraphicsQueue(), swapchainExtent);
 
@@ -4291,6 +4297,66 @@ void CogentEngine::initResources() {
                 std::filesystem::path(f.loadedPaths.semiboldPath).filename().string().c_str(),
                 std::filesystem::path(f.loadedPaths.monoPath).filename().string().c_str());
             LOG_INFO(std::string(f100Buf));
+        }
+        // [TEST-UI] FIX-101: Virtual Camera 3D Icon, Sightline Raycast & Collapsible Multi-Camera Live Vulkan PiP Drawer
+        {
+            const bool pipPassOk = (cameraPipPass && cameraPipPass->isInitialized() &&
+                                    cameraPipPass->getWidth() == 384 && cameraPipPass->getHeight() == 216 &&
+                                    editorUI.cameraPipTexture != VK_NULL_HANDLE);
+            auto savedState = editorUI.cameraPipState;
+            auto savedPlay  = editorUI.isPlaying;
+            editorUI.isPlaying = false;
+
+            // Build 2 temporary Virtual Cameras to verify multi-camera selector, zero-cost minimize & pull-up!
+            std::vector<GameObject> testScene = gameObjects;
+            GameObject camA{};
+            camA.id = 9101; camA.name = "TestCam_A"; camA.visible = true;
+            camA.virtualCamera.enabled = true; camA.virtualCamera.priority = 10;
+            camA.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -4.0f, 1.5f));
+            GameObject camB{};
+            camB.id = 9102; camB.name = "TestCam_B"; camB.visible = true;
+            camB.virtualCamera.enabled = true; camB.virtualCamera.priority = 20;
+            camB.model = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, -3.0f, 2.0f));
+            testScene.push_back(camA);
+            testScene.push_back(camB);
+
+            editorUI.cameraPipState.expand();
+            editorUI.cameraPipState.selectedCamActorId = 9102;
+            auto reqExpanded = editorUI.BuildCameraPipRequest(testScene);
+            const bool selectedCamB = reqExpanded.active &&
+                                      reqExpanded.camIndex >= 0 &&
+                                      testScene[static_cast<size_t>(reqExpanded.camIndex)].id == 9102;
+
+            editorUI.cameraPipState.minimize();
+            auto reqMinimized = editorUI.BuildCameraPipRequest(testScene);
+            const bool zeroCostWhenMin = !reqMinimized.active;
+
+            const bool poppedUp = editorUI.cameraPipState.updatePullBar(true, -12.0f, false);
+            auto reqAfterPull = editorUI.BuildCameraPipRequest(testScene);
+            const bool restoredAfterPull = poppedUp && reqAfterPull.active;
+
+            // Sightline slab raycast sanity check (cam at y=-4 looking +Y hits 1x1x1 cube at origin at t=3.5m)
+            float hitT = 0.0f;
+            const bool rayHit = Cogent::Editor::UI::IntersectRayAABBSlab(
+                glm::vec3(0.0f, -4.0f, 0.5f), glm::vec3(0.0f, 1.0f, 0.0f),
+                glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(0.5f, 0.5f, 1.0f), 100.0f, hitT);
+            const bool rayPrecise = rayHit && std::abs(hitT - 3.5f) < 1e-3f;
+
+            editorUI.cameraPipState = savedState;
+            editorUI.isPlaying = savedPlay;
+
+            const bool f101Pass = pipPassOk && selectedCamB && zeroCostWhenMin && restoredAfterPull && rayPrecise;
+            char f101Buf[320];
+            snprintf(f101Buf, sizeof(f101Buf),
+                "[TEST-UI] FIX-101 MULTICAM-PIP %s: Pass=%ux%u | MultiCamSel=%s | MinZeroCost=%s | PullUpRestore=%s | SightlineHit=%.2fm",
+                f101Pass ? "PASS" : "FAIL",
+                cameraPipPass ? cameraPipPass->getWidth() : 0u,
+                cameraPipPass ? cameraPipPass->getHeight() : 0u,
+                selectedCamB ? "OK" : "FAIL",
+                zeroCostWhenMin ? "OK" : "FAIL",
+                restoredAfterPull ? "OK" : "FAIL",
+                hitT);
+            LOG_INFO(std::string(f101Buf));
         }
     }
 }
@@ -11421,6 +11487,12 @@ void CogentEngine::cleanup() {
         modelPreviewPass.reset();
         editorUI.modelPreviewTexture = VK_NULL_HANDLE;
     }
+    // [FIX-101] Clean up Camera PiP Pass BEFORE editorUI.Cleanup(dev) (0 VUID!)
+    if (cameraPipPass) {
+        cameraPipPass->cleanup(dev);
+        cameraPipPass.reset();
+        editorUI.cameraPipTexture = VK_NULL_HANDLE;
+    }
 
     if (dev != VK_NULL_HANDLE) {
         editorUI.Cleanup(dev);
@@ -13032,6 +13104,17 @@ void CogentEngine::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t i
                 modelPreviewPass->record(
                     commandBuffer, currentFrame, previewReq, targetActor,
                     meshes, assetRegistry, textureDescriptorSets[currentFrame]);
+            }
+        }
+        // [FIX-101] Multi-Camera Live Vulkan PiP Render Pass (0 draw calls when minimized or no Virtual Cameras!)
+        if (cameraPipPass && cameraPipPass->isInitialized()) {
+            auto pipReq = editorUI.BuildCameraPipRequest(gameObjects);
+            if (pipReq.active) {
+                cameraPipPass->recordScene(
+                    commandBuffer, currentFrame,
+                    pipReq.cameraPos, pipReq.viewMatrix, pipReq.projMatrix,
+                    gameObjects, meshes, assetRegistry, textureDescriptorSets[currentFrame],
+                    editorUI.settings.showInfiniteGrid);
             }
         }
     }

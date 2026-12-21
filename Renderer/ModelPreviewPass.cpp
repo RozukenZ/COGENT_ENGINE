@@ -22,10 +22,13 @@ uint32_t FloatToBitsU32(float f) {
 }
 } // anonymous namespace
 
-bool ModelPreviewPass::init(GraphicsDevice& device, VkDescriptorSetLayout bindlessTexSetLayout) {
+bool ModelPreviewPass::init(GraphicsDevice& device, VkDescriptorSetLayout bindlessTexSetLayout,
+                            uint32_t width, uint32_t height) {
     if (m_initialized) return true;
     VkDevice dev = device.getDevice();
     if (dev == VK_NULL_HANDLE || bindlessTexSetLayout == VK_NULL_HANDLE) return false;
+    m_width  = std::max<uint32_t>(64u, width);
+    m_height = std::max<uint32_t>(64u, height);
 
     if (!createAttachments(device)) return false;
     if (!createRenderPassAndFramebuffer(dev)) return false;
@@ -59,8 +62,8 @@ bool ModelPreviewPass::init(GraphicsDevice& device, VkDescriptorSetLayout bindle
 
     m_imguiTexSet = ImGui_ImplVulkan_AddTexture(m_sampler, m_colorView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     m_initialized = true;
-    LOG_INFO("ModelPreviewPass [FIX-49]: Initialized isolated " + std::to_string(kPreviewSize) + "x" +
-             std::to_string(kPreviewSize) + " offscreen Vulkan Studio stage (3-Point Lit + GPU LBS).");
+    LOG_INFO("ModelPreviewPass [FIX-49/101]: Initialized offscreen " + std::to_string(m_width) + "x" +
+             std::to_string(m_height) + " Vulkan render target (3-Point Lit + GPU LBS).");
     return true;
 }
 
@@ -69,7 +72,7 @@ bool ModelPreviewPass::createAttachments(GraphicsDevice& device) {
     VkPhysicalDevice phys = device.getPhysicalDevice();
 
     VulkanUtils::createImage(
-        dev, phys, kPreviewSize, kPreviewSize,
+        dev, phys, m_width, m_height,
         VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -77,7 +80,7 @@ bool ModelPreviewPass::createAttachments(GraphicsDevice& device) {
     m_colorView = VulkanUtils::createImageView(dev, m_colorImage, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT);
 
     VulkanUtils::createImage(
-        dev, phys, kPreviewSize, kPreviewSize,
+        dev, phys, m_width, m_height,
         VK_FORMAT_D32_SFLOAT, VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -158,8 +161,8 @@ bool ModelPreviewPass::createRenderPassAndFramebuffer(VkDevice dev) {
     fbInfo.renderPass      = m_renderPass;
     fbInfo.attachmentCount = static_cast<uint32_t>(fbViews.size());
     fbInfo.pAttachments    = fbViews.data();
-    fbInfo.width           = kPreviewSize;
-    fbInfo.height          = kPreviewSize;
+    fbInfo.width           = m_width;
+    fbInfo.height          = m_height;
     fbInfo.layers          = 1;
 
     if (vkCreateFramebuffer(dev, &fbInfo, nullptr, &m_framebuffer) != VK_SUCCESS) {
@@ -331,8 +334,8 @@ bool ModelPreviewPass::createPipelines(VkDevice dev, VkDescriptorSetLayout bindl
     iaInfo.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     iaInfo.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-    VkViewport vp{ 0.0f, 0.0f, static_cast<float>(kPreviewSize), static_cast<float>(kPreviewSize), 0.0f, 1.0f };
-    VkRect2D   sc{ { 0, 0 }, { kPreviewSize, kPreviewSize } };
+    VkViewport vp{ 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f };
+    VkRect2D   sc{ { 0, 0 }, { m_width, m_height } };
     VkPipelineViewportStateCreateInfo vpInfo{};
     vpInfo.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     vpInfo.viewportCount = 1;
@@ -453,7 +456,7 @@ void ModelPreviewPass::record(
     rpBegin.renderPass        = m_renderPass;
     rpBegin.framebuffer       = m_framebuffer;
     rpBegin.renderArea.offset = { 0, 0 };
-    rpBegin.renderArea.extent = { kPreviewSize, kPreviewSize };
+    rpBegin.renderArea.extent = { m_width, m_height };
     rpBegin.clearValueCount   = static_cast<uint32_t>(clears.size());
     rpBegin.pClearValues      = clears.data();
 
@@ -550,6 +553,123 @@ void ModelPreviewPass::record(
     }
 
     vkCmdEndRenderPass(cmd);
+    ++m_totalRenderedFrames;
+}
+
+void ModelPreviewPass::recordScene(
+    VkCommandBuffer cmd,
+    uint32_t frameIndex,
+    const glm::vec3& cameraPos,
+    const glm::mat4& viewMatrix,
+    const glm::mat4& projMatrix,
+    const std::vector<GameObject>& gameObjects,
+    const std::vector<Model>& meshes,
+    const Cogent::Resources::AssetRegistry& assetRegistry,
+    VkDescriptorSet bindlessTexSet,
+    bool showFloorGrid)
+{
+    if (!m_initialized || bindlessTexSet == VK_NULL_HANDLE) return;
+
+    const uint32_t fi = frameIndex % kMaxFramesInFlight;
+    if (m_boneMapped[fi]) {
+        glm::mat4* dst = reinterpret_cast<glm::mat4*>(m_boneMapped[fi]);
+        for (size_t b = 0; b < MAX_SKIN_BONES_PER_ACTOR; ++b) {
+            dst[b] = glm::mat4(1.0f);
+        }
+    }
+
+    std::array<VkClearValue, 2> clears{};
+    clears[0].color        = { { 0.085f, 0.115f, 0.165f, 1.0f } }; // Clean sky-tinted PiP backdrop
+    clears[1].depthStencil = { 1.0f, 0 };
+
+    VkRenderPassBeginInfo rpBegin{};
+    rpBegin.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rpBegin.renderPass        = m_renderPass;
+    rpBegin.framebuffer       = m_framebuffer;
+    rpBegin.renderArea.offset = { 0, 0 };
+    rpBegin.renderArea.extent = { m_width, m_height };
+    rpBegin.clearValueCount   = static_cast<uint32_t>(clears.size());
+    rpBegin.pClearValues      = clears.data();
+
+    vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+    std::array<VkDescriptorSet, 2> sets = { m_boneSets[fi], bindlessTexSet };
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0,
+                            static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
+
+    const glm::mat4 vp = projMatrix * viewMatrix;
+    uint32_t drawnActors = 0;
+
+    for (const auto& obj : gameObjects) {
+        if (!obj.visible || obj.worldStreamedOut || obj.isLight || obj.hasUIWidget || obj.virtualCamera.enabled) continue;
+        if (obj.meshID < 0 || obj.meshID >= static_cast<int>(meshes.size())) continue;
+
+        const Model& mdl = meshes[static_cast<size_t>(obj.meshID)];
+        const glm::mat4 mvp = vp * obj.model;
+        const auto& subs = mdl.getSubMeshes();
+        if (!subs.empty()) {
+            for (size_t si = 0; si < subs.size(); ++si) {
+                if (!obj.isSubMeshRenderable(si)) continue;
+                const auto& sm = subs[si];
+                uint32_t matId = sm.materialID;
+                if (si < obj.subMeshMaterialOverride.size() && obj.subMeshMaterialOverride[si] != 0u) {
+                    matId = obj.subMeshMaterialOverride[si];
+                }
+                const auto& ma = assetRegistry.getMaterial(matId);
+                uint32_t texSlot  = ma.albedoTexIndex;
+                glm::vec4 tint    = (matId != 0u) ? ma.baseColorTint : sm.baseColor;
+                uint8_t alphaMode = (matId != 0u) ? ma.alphaMode : sm.alphaMode;
+                float alphaCut    = (matId != 0u) ? ma.alphaCutoff : sm.alphaCutoff;
+                bool doubleSided  = (matId != 0u) ? ma.doubleSided : sm.doubleSided;
+
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                  doubleSided ? m_modelPipelineDouble : m_modelPipelineBack);
+                PreviewPushConstant pc{};
+                pc.mvp         = mvp;
+                pc.camPosShade = glm::vec4(cameraPos, 2.0f); // Textured PBR
+                pc.baseColor   = tint;
+                pc.matParams   = glm::vec4(sm.metallic, sm.roughness, alphaCut, 0.0f);
+                pc.texFlags    = glm::uvec4(texSlot, (alphaMode == 1) ? 1u : 0u, 0u, 0u);
+                vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                   0, sizeof(pc), &pc);
+                mdl.drawSubMeshInstanced(cmd, sm.firstIndex, sm.indexCount, 1u, 0u);
+            }
+            ++drawnActors;
+        } else {
+            const auto& ma = assetRegistry.getMaterial(obj.materialID);
+            uint32_t texSlot = ma.albedoTexIndex;
+            glm::vec4 tint   = (obj.materialID != 0u) ? (obj.color * ma.baseColorTint) : obj.color;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              ma.doubleSided ? m_modelPipelineDouble : m_modelPipelineBack);
+            PreviewPushConstant pc{};
+            pc.mvp         = mvp;
+            pc.camPosShade = glm::vec4(cameraPos, 2.0f);
+            pc.baseColor   = tint;
+            pc.matParams   = glm::vec4(obj.metallic, obj.roughness, 0.5f, 0.0f);
+            pc.texFlags    = glm::uvec4(texSlot, 0u, 0u, 0u);
+            vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(pc), &pc);
+            mdl.draw(cmd);
+            ++drawnActors;
+        }
+    }
+
+    if (showFloorGrid && m_gridVB != VK_NULL_HANDLE) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_gridPipeline);
+        PreviewPushConstant gpc{};
+        gpc.mvp         = vp;
+        gpc.camPosShade = glm::vec4(cameraPos, 0.0f);
+        gpc.texFlags    = glm::uvec4(0u, 0u, 1u, 0u);
+        vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(gpc), &gpc);
+        VkBuffer vbs[] = { m_gridVB };
+        VkDeviceSize offs[] = { 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 1, vbs, offs);
+        vkCmdDraw(cmd, 6, 1, 0, 0);
+    }
+
+    vkCmdEndRenderPass(cmd);
+    m_lastDrawCount = drawnActors;
     ++m_totalRenderedFrames;
 }
 
