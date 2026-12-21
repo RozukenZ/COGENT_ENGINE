@@ -95,6 +95,7 @@
 #include "../Animation/FCurveEditor.hpp"
 #include "../Animation/NLASystem.hpp"
 #include "../Scene/WorldPartition.hpp"
+#include "../Scene/SaveGameManager.hpp"
 #include "../Tools/DeltaPatcher.hpp"
 #include "../AI/Navigation/AINavSystem.hpp"
 #include "../AI/Navigation/AdvancedNav.hpp"
@@ -507,6 +508,9 @@ private:
     Cogent::Scene::WorldPartitionSystem worldPartition;
     bool worldPartitionWasEnabled = false;
     void stepWorldPartition();
+
+    // [FIX-97] Local Save-Slot & Autosave Serialization Manager (Atomic Write-Then-Rename + CRC32)
+    Cogent::Scene::SaveGameManager saveGameManager;
 
     // Constants
     static constexpr uint32_t WIDTH = 1920;

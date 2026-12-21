@@ -82,6 +82,7 @@
 #include "../Scene/PrefabSystem.hpp"
 #include "../Scene/SceneSerializer.hpp"
 #include "../Scene/WorldPartition.hpp"
+#include "../Scene/SaveGameManager.hpp"
 
 namespace {
 
@@ -1660,6 +1661,44 @@ void RunUnitSuite() {
             encOk ? 1 : 0, decOk ? 1 : 0, wrongKeyRej ? 1 : 0, tamperRej ? 1 : 0);
         detail = buf;
         return crcOk && rollOk && rfcOk && encOk && decOk && wrongKeyRej && tamperRej;
+    });
+
+    // U44: SaveGameManager Typed Variables, Slot Paths, Metadata & Atomic Write (Zero .tmp Leftover) (Fix-97)
+    RunTest("UNIT", "U44", "SaveGame_Vars_Metadata_AtomicWrite_ZeroTmpLeftover", [](std::string& detail) {
+        using namespace Cogent::Scene;
+        const auto dir = MakeScratchDir() / "u44_saves";
+        SaveGameManager mgr;
+        mgr.setSaveDirectory(dir.string());
+        mgr.setPlaytimeSeconds(142.5);
+        mgr.setNumber("score", 9500.0);
+        mgr.setBool("bossDefeated", true);
+        mgr.setString("checkpoint", "NorthGate");
+
+        std::vector<GameObject> actors(1);
+        actors[0].name = "Hero";
+        actors[0].model = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, 2.5f, 3.5f));
+        actors[0].localModel = actors[0].model;
+
+        SaveSlotMetadata meta{};
+        const bool wrote = mgr.writeSlot(1, actors, "CastleCourtyard", "{\"gold\":250}", &meta);
+        const bool noTmp = !std::filesystem::exists(mgr.getSlotFilePath(1) + ".tmp");
+
+        SaveSlotMetadata readMeta{};
+        const bool metaOk = mgr.readSlotMetadata(1, readMeta) &&
+                            (readMeta.slotId == 1) &&
+                            (readMeta.mapName == "CastleCourtyard") &&
+                            (readMeta.actorCount == 1u) &&
+                            (readMeta.variableCount == 3u) &&
+                            (std::abs(readMeta.playtimeSeconds - 142.5) < 1e-6) &&
+                            (readMeta.payloadCRC32 == meta.payloadCRC32);
+        const auto listed = mgr.listSlots();
+        const bool listOk = (listed.size() == 1u && listed[0].slotId == 1);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Write=%d, NoTmp=%d, Meta(CRC=0x%08X,Map=1,Play=142.5)=%d, List=%zu",
+            wrote ? 1 : 0, noTmp ? 1 : 0, readMeta.payloadCRC32, metaOk ? 1 : 0, listed.size());
+        detail = buf;
+        return wrote && noTmp && metaOk && listOk;
     });
 }
 
@@ -3255,6 +3294,86 @@ void RunFeatureSuite() {
             pakSaved ? 1 : 0, pakDecOk ? 1 : 0, pakWrongRej ? 1 : 0, pakTamperRej ? 1 : 0);
         detail = buf;
         return sizeSmall && exactMatch && patchCorruptRej && pakSaved && pakDecOk && pakWrongRej && pakTamperRej;
+    });
+
+    // F35: Save-Slot 3-Actor Transform + GAS + Vars Exact Restore (<1e-4), 1-Byte Corruption Rejection & AutoSave (Fix-97)
+    RunTest("FEATURE", "F35", "SaveGame_3Actors_TransformRestore_1ByteCorruptReject_AutoSave", [&](std::string& detail) {
+        using namespace Cogent::Scene;
+        const auto dir = scratch / "f35_saves";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+
+        SaveGameManager mgr;
+        mgr.setSaveDirectory(dir.string());
+        mgr.setAutoSaveInterval(5.0f);
+
+        std::vector<GameObject> actors(3);
+        const glm::vec3 origPos[3] = {
+            glm::vec3(12.25f, -4.50f, 1.75f),
+            glm::vec3(-8.125f, 19.0f, 3.25f),
+            glm::vec3(0.50f, 0.25f, 6.0f)
+        };
+        for (int i = 0; i < 3; ++i) {
+            actors[i].name  = "Actor_" + std::to_string(i);
+            actors[i].model = glm::translate(glm::mat4(1.0f), origPos[i]);
+            actors[i].localModel = actors[i].model;
+            actors[i].gas.enabled = true;
+            actors[i].gas.hp      = 80.0f - static_cast<float>(i) * 10.0f;
+            actors[i].gas.mp      = 55.0f;
+        }
+        mgr.setNumber("gold", 420.0);
+        mgr.setBool("questDone", true);
+        mgr.setString("zone", "FrostPeak");
+
+        // 1. Save to Slot 1 + AutoSave tick test
+        const bool saved = mgr.writeSlot(1, actors, "FrostPeakMap", "{\"items\":3}");
+        const bool autoSaved = mgr.tickAutoSave(5.5f, true, actors, "FrostPeakMap") && mgr.hasSlot(AUTOSAVE_SLOT);
+
+        // 2. Mutate all 3 actor positions, GAS HP, and gameplay variables
+        for (int i = 0; i < 3; ++i) {
+            actors[i].model = glm::translate(glm::mat4(1.0f), glm::vec3(99.0f, 88.0f, 77.0f));
+            actors[i].localModel = actors[i].model;
+            actors[i].gas.hp = 1.0f;
+        }
+        mgr.setNumber("gold", 0.0);
+        mgr.setBool("questDone", false);
+        mgr.setString("zone", "CorruptedZone");
+
+        // 3. Load Slot 1 -> verify exact transform (<1e-4), GAS vitals & gameplay vars
+        std::string restoredRpg;
+        SaveSlotMetadata loadedMeta{};
+        const bool loaded = mgr.loadSlot(1, actors, &loadedMeta, &restoredRpg);
+        float maxPosErr = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            const float e = glm::length(glm::vec3(actors[i].model[3]) - origPos[i]);
+            if (e > maxPosErr) maxPosErr = e;
+        }
+        const bool restoreOk = loaded && (maxPosErr < 1e-4f) &&
+                               (std::abs(actors[0].gas.hp - 80.0f) < 1e-4f) &&
+                               (std::abs(mgr.getNumber("gold") - 420.0) < 1e-6) &&
+                               mgr.getBool("questDone") &&
+                               (mgr.getString("zone") == "FrostPeak") &&
+                               (restoredRpg == "{\"items\":3}");
+
+        // 4. Flip 1 byte in save_slot_1.csave -> loadSlot MUST return false & NOT mutate actors!
+        const std::string slotPath = mgr.getSlotFilePath(1);
+        std::vector<uint8_t> bytes;
+        {
+            std::ifstream in(slotPath, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        if (bytes.size() > 32u) bytes[bytes.size() / 2u] ^= 0x01u;
+        {
+            std::ofstream out(slotPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        const bool corruptRej = !mgr.loadSlot(1, actors);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Save=%d, AutoSave=%d, Restore(MaxErr=%.1e<1e-4,Vars=1,GAS=1)=%d, Corrupt1BRej=%d",
+            saved ? 1 : 0, autoSaved ? 1 : 0, maxPosErr, restoreOk ? 1 : 0, corruptRej ? 1 : 0);
+        detail = buf;
+        return saved && autoSaved && restoreOk && corruptRej;
     });
 }
 

@@ -227,6 +227,13 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
             }
         }
         ImGui::Separator();
+        if (ImGui::MenuItem("QuickSave Game Slot", "F5")) {
+            requestQuickSave = true;
+        }
+        if (ImGui::MenuItem("QuickLoad Game Slot", "F9")) {
+            requestQuickLoad = true;
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Import Asset...")) showAssetImporterModal = true;
         if (ImGui::MenuItem("Build & Export...")) showBuildExportModal = true;
         ImGui::Separator();

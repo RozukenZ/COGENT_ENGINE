@@ -1104,6 +1104,117 @@ int l_dlg_selectChoice(lua_State* L) {
     return 1;
 }
 
+// ============================================================================
+// [FIX-97] Save.* Global Library (Atomic CRC32 Save-Slots, QuickSave & Vars)
+// ============================================================================
+int l_save_writeSlot(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int32_t slotId = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    const char* mapName  = luaL_optstring(L, 2, "DefaultScene");
+    if (!ctx || !ctx->saveManager || !ctx->gameObjects) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const bool ok = ctx->saveManager->writeSlot(slotId, *ctx->gameObjects, mapName);
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_save_loadSlot(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int32_t slotId = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    if (!ctx || !ctx->saveManager || !ctx->gameObjects) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const bool ok = ctx->saveManager->loadSlot(slotId, *ctx->gameObjects);
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int l_save_quickSave(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* mapName = luaL_optstring(L, 1, "DefaultScene");
+    if (!ctx || !ctx->saveManager || !ctx->gameObjects) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, ctx->saveManager->quickSave(*ctx->gameObjects, mapName) ? 1 : 0);
+    return 1;
+}
+
+int l_save_quickLoad(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    if (!ctx || !ctx->saveManager || !ctx->gameObjects) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, ctx->saveManager->quickLoad(*ctx->gameObjects) ? 1 : 0);
+    return 1;
+}
+
+int l_save_hasSlot(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int32_t slotId = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    lua_pushboolean(L, (ctx && ctx->saveManager && ctx->saveManager->hasSlot(slotId)) ? 1 : 0);
+    return 1;
+}
+
+int l_save_deleteSlot(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const int32_t slotId = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    lua_pushboolean(L, (ctx && ctx->saveManager && ctx->saveManager->deleteSlot(slotId)) ? 1 : 0);
+    return 1;
+}
+
+int l_save_setVar(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* key = luaL_checkstring(L, 1);
+    if (!ctx || !ctx->saveManager || !key) return 0;
+    const int t = lua_type(L, 2);
+    if (t == LUA_TBOOLEAN)      ctx->saveManager->setBool(key, lua_toboolean(L, 2) != 0);
+    else if (t == LUA_TNUMBER)  ctx->saveManager->setNumber(key, lua_tonumber(L, 2));
+    else if (t == LUA_TSTRING)  ctx->saveManager->setString(key, lua_tostring(L, 2));
+    return 0;
+}
+
+int l_save_getVar(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    const char* key = luaL_checkstring(L, 1);
+    if (!ctx || !ctx->saveManager || !key) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const auto* sv = ctx->saveManager->getVar(key);
+    if (!sv) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (sv->type == Cogent::Scene::SaveVarType::Number)      lua_pushnumber(L, sv->numVal);
+    else if (sv->type == Cogent::Scene::SaveVarType::Bool)   lua_pushboolean(L, sv->boolVal ? 1 : 0);
+    else                                                     lua_pushstring(L, sv->strVal.c_str());
+    return 1;
+}
+
+int l_save_listSlots(lua_State* L) {
+    LuauExecContext* ctx = GetActiveCtx(L);
+    lua_newtable(L);
+    if (!ctx || !ctx->saveManager) return 1;
+    const auto slots = ctx->saveManager->listSlots();
+    int idx = 1;
+    for (const auto& s : slots) {
+        lua_newtable(L);
+        lua_pushinteger(L, s.slotId);                lua_setfield(L, -2, "slotId");
+        lua_pushstring(L, s.slotName.c_str());       lua_setfield(L, -2, "slotName");
+        lua_pushstring(L, s.mapName.c_str());        lua_setfield(L, -2, "mapName");
+        lua_pushstring(L, s.timestampISO.c_str());   lua_setfield(L, -2, "timestamp");
+        lua_pushnumber(L, s.playtimeSeconds);        lua_setfield(L, -2, "playtime");
+        lua_pushinteger(L, static_cast<int>(s.actorCount)); lua_setfield(L, -2, "actorCount");
+        lua_rawseti(L, -2, idx++);
+    }
+    return 1;
+}
+
 std::string ReadFileText(const std::string& path) {
     std::ifstream in(path);
     if (!in.is_open()) return {};
@@ -1371,6 +1482,22 @@ void LuauRuntime::init() {
         { nullptr,        nullptr }
     };
     luaL_register(L, "Dialogue", dlgLib);
+    lua_pop(L, 1);
+
+    // [FIX-97] Save.* Global Library (Local Save-Slots, QuickSave/Load & Gameplay Variables)
+    static const luaL_Reg saveLib[] = {
+        { "writeSlot",  l_save_writeSlot },
+        { "loadSlot",   l_save_loadSlot },
+        { "quickSave",  l_save_quickSave },
+        { "quickLoad",  l_save_quickLoad },
+        { "hasSlot",    l_save_hasSlot },
+        { "deleteSlot", l_save_deleteSlot },
+        { "setVar",     l_save_setVar },
+        { "getVar",     l_save_getVar },
+        { "listSlots",  l_save_listSlots },
+        { nullptr,      nullptr }
+    };
+    luaL_register(L, "Save", saveLib);
     lua_pop(L, 1);
 
     // Shared Actor Metatable (self:getPosition(), self:rotate(), self:addImpulse(), ...)

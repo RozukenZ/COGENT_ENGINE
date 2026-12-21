@@ -678,6 +678,12 @@ void CogentEngine::initResources() {
         [this](const Cogent::Core::CVarEntry& e) {
             editorUI.settings.buildEncryptCpak = e.boolVal;
         });
+    // [FIX-97] Local Save-Slot & Autosave Serialization CVar
+    cvarSystem.registerFloat("save.autosave_interval", saveGameManager.getAutoSaveInterval(),
+        "Set periodic Play-Mode AutoSave interval in seconds (0 = disabled, default 300s)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            saveGameManager.setAutoSaveInterval(std::clamp(e.floatVal, 0.0f, 3600.0f));
+        });
     // [FIX-91] Advanced AI Navigation CVars (JPS & RTS Flow Field)
     cvarSystem.registerBool("ai.use_jps", aiNavSystem.GetConfig().useJPS,
         "Toggle Jump Point Search (JPS) pathfinding acceleration (0/1)",
@@ -4094,6 +4100,90 @@ void CogentEngine::initResources() {
                 ps.patchRatioPct, ps.newCRC32, (rebuilt == newBuf) ? 1 : 0, deltaOk ? 1 : 0,
                 goodOk ? 1 : 0, badRej ? 1 : 0, (goodOk && badRej) ? 1 : 0, cvarOk ? 1 : 0);
             LOG_INFO(std::string(f96Buf));
+        }
+
+        // [FIX-97] Local Save-Slot & Autosave Serialization (3 Actors + Vars Restore <1e-4, 1-Byte Corrupt Reject & Luau Save.*)
+        {
+            using namespace Cogent::Scene;
+            const std::filesystem::path saveDir = Cogent::Core::RuntimePaths::Get().GetTempDir() / "testui_fix97_saves";
+            std::error_code ec;
+            std::filesystem::remove_all(saveDir, ec);
+
+            SaveGameManager sm;
+            sm.setSaveDirectory(saveDir.string());
+            sm.setPlaytimeSeconds(77.25);
+
+            std::vector<GameObject> testActors(3);
+            const glm::vec3 origPos[3] = {
+                glm::vec3(4.5f, -3.25f, 1.0f),
+                glm::vec3(-7.0f, 11.5f, 2.5f),
+                glm::vec3(2.25f, 6.75f, 0.5f)
+            };
+            for (int i = 0; i < 3; ++i) {
+                testActors[i].name = "SaveTest_" + std::to_string(i);
+                testActors[i].model = glm::translate(glm::mat4(1.0f), origPos[i]);
+                testActors[i].localModel = testActors[i].model;
+            }
+            sm.setNumber("hp", 92.5);
+            sm.setBool("keyFound", true);
+            sm.setString("stage", "Citadel");
+
+            SaveSlotMetadata meta{};
+            const bool wrote = sm.writeSlot(1, testActors, "CitadelMap", "", &meta);
+            const bool noTmp = !std::filesystem::exists(sm.getSlotFilePath(1) + ".tmp");
+
+            // Mutate transforms & vars
+            for (int i = 0; i < 3; ++i) {
+                testActors[i].model = glm::translate(glm::mat4(1.0f), glm::vec3(50.0f, 50.0f, 50.0f));
+                testActors[i].localModel = testActors[i].model;
+            }
+            sm.setNumber("hp", 0.0);
+            sm.setBool("keyFound", false);
+
+            // Load Slot 1 and measure max transform restoration error
+            const bool loaded = sm.loadSlot(1, testActors);
+            float maxErr = 0.0f;
+            for (int i = 0; i < 3; ++i) {
+                const float e = glm::length(glm::vec3(testActors[i].model[3]) - origPos[i]);
+                if (e > maxErr) maxErr = e;
+            }
+            const bool restoreOk = loaded && (maxErr < 1e-4f) &&
+                                   (std::abs(sm.getNumber("hp") - 92.5) < 1e-6) &&
+                                   sm.getBool("keyFound") && (sm.getString("stage") == "Citadel");
+
+            // Corrupt 1 byte on disk -> loadSlot MUST reject cleanly
+            const std::string p1 = sm.getSlotFilePath(1);
+            std::vector<uint8_t> raw;
+            {
+                std::ifstream in(p1, std::ios::binary);
+                raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+            if (raw.size() > 30u) raw[24] ^= 0x04u;
+            {
+                std::ofstream out(p1, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+            }
+            const bool corruptRej = !sm.loadSlot(1, testActors);
+
+            // Verify Luau Save.writeSlot / Save.loadSlot / Save.setVar / Save.getVar compile cleanly
+            std::string luauErr;
+            const bool luauOk = luauRuntime.validateSource(
+                "function onBeginPlay(self)\n"
+                "  Save.setVar('level', 3)\n"
+                "  local ok = Save.writeSlot(1, 'TestMap')\n"
+                "  if ok then Save.loadSlot(1) end\n"
+                "end\n", "fix97_save_test.luau", luauErr);
+
+            std::filesystem::remove_all(saveDir, ec);
+
+            const bool f97Pass = wrote && noTmp && restoreOk && corruptRej && luauOk;
+            char f97Buf[384];
+            snprintf(f97Buf, sizeof(f97Buf),
+                "[TEST-UI] FIX-97 SAVE-SLOTS %s: Atomic(Write=%d,NoTmp=%d,CRC=0x%08X) | Restore3Actors(MaxErr=%.1e<1e-4,Vars=1)=%d | Corrupt1BRej=%d | Luau=%d",
+                f97Pass ? "PASS" : "FAIL",
+                wrote ? 1 : 0, noTmp ? 1 : 0, meta.payloadCRC32,
+                maxErr, restoreOk ? 1 : 0, corruptRej ? 1 : 0, luauOk ? 1 : 0);
+            LOG_INFO(std::string(f97Buf));
         }
     }
 }
@@ -9198,6 +9288,10 @@ void CogentEngine::mainLoop() {
             stepMeshModifierActors();
             // [FIX-95] World Partition Cell Streaming & Floating Origin Rebasing (0 ms when world.streaming == 0!)
             stepWorldPartition();
+            // [FIX-97] Periodic Play-Mode AutoSave (atomic .csave.tmp -> rename)
+            if (editorUI.isPlaying && saveGameManager.tickAutoSave(frameGameplayDt, true, gameObjects, editorUI.settings.defaultSceneFile)) {
+                editorUI.NotifyToast("AutoSave", "autosave.csave updated atomically", 0);
+            }
             // [FIX-85] Lazy-Allocated Shallow Water Ripples & PBF Fluid Step (0 MB / 0 ms when phys.fluid == 0!)
             if (editorUI.settings.enableFluidSim != Cogent::Physics::FluidSolverManager::GlobalEnabled()) {
                 editorUI.settings.enableFluidSim = Cogent::Physics::FluidSolverManager::GlobalEnabled();
@@ -9318,6 +9412,25 @@ void CogentEngine::mainLoop() {
         if (editorUI.requestBuildAndExport) {
             editorUI.requestBuildAndExport = false;
             executeBuildAndExport();
+        }
+        if (editorUI.requestQuickSave) {
+            editorUI.requestQuickSave = false;
+            Cogent::Scene::SaveSlotMetadata meta{};
+            if (saveGameManager.quickSave(gameObjects, editorUI.settings.defaultSceneFile, &meta)) {
+                editorUI.NotifyToast("QuickSave Complete", "Slot 0 (" + std::to_string(meta.actorCount) + " actors)", 1);
+            } else {
+                editorUI.NotifyToast("QuickSave Failed", saveGameManager.lastError(), 2);
+            }
+        }
+        if (editorUI.requestQuickLoad) {
+            editorUI.requestQuickLoad = false;
+            Cogent::Scene::SaveSlotMetadata meta{};
+            if (saveGameManager.quickLoad(gameObjects, &meta)) {
+                updateSceneHierarchyAndAABBs();
+                editorUI.NotifyToast("QuickLoad Restored", "Slot 0 (" + meta.timestampISO + ")", 1);
+            } else {
+                editorUI.NotifyToast("QuickLoad Failed", saveGameManager.lastError(), 2);
+            }
         }
         if (editorUI.requestRunBuildSelfTest) {
             editorUI.requestRunBuildSelfTest = false;
@@ -10166,6 +10279,7 @@ void CogentEngine::mainLoop() {
         luauCtx.objectPools  = &scriptPoolManager; // [FIX-62]
         luauCtx.gasManager   = &gasCombatManager;  // [FIX-89]
         luauCtx.rpgManager   = &rpgManager;        // [FIX-90]
+        luauCtx.saveManager  = &saveGameManager;   // [FIX-97]
         luauCtx.deltaTime    = deltaTime;
         luauCtx.elapsedTime  = currentFrame;
         luauCtx.onToast      = [this](const std::string& t, const std::string& d, int k) { editorUI.NotifyToast(t, d, k); };

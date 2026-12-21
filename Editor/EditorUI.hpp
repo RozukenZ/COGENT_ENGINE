@@ -121,6 +121,8 @@ public:
     Cogent::Optimization::PlayAutoOptimizer* playAutoOptimizer = nullptr;
     bool requestBuildAndExport = false;
     bool requestRunBuildSelfTest = false;
+    bool requestQuickSave = false; // [FIX-97] Atomic QuickSave (Slot 0)
+    bool requestQuickLoad = false; // [FIX-97] Verified QuickLoad (Slot 0)
     Cogent::Tools::BuildCookReport lastBuildReport;
 
     // [PHASE A - v0.4.1] Interactive Learn & Live Showcase Launcher

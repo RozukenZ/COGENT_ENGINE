@@ -13,6 +13,7 @@
 #include "../../Physics/PhysicsWorld.hpp"
 #include "../../Gameplay/GameplayAbilitySystem.hpp"
 #include "../../Gameplay/RPGSystems.hpp"
+#include "../../Scene/SaveGameManager.hpp"
 
 struct GLFWwindow;
 
@@ -35,6 +36,7 @@ struct LuauExecContext {
     Cogent::Core::ScriptObjectPoolManager* objectPools  = nullptr; // [FIX-62] Zero-Alloc Object Pool
     Cogent::Gameplay::GameplayCombatManager* gasManager = nullptr; // [FIX-89] Gameplay Ability System & Combat
     Cogent::Gameplay::RPGManager*            rpgManager = nullptr; // [FIX-90] Inventory, Loot, Quest DAG & Dialogue
+    Cogent::Scene::SaveGameManager*          saveManager = nullptr;// [FIX-97] Local Save-Slot & Autosave Serialization
     float                          deltaTime    = 0.0f;
     float                          elapsedTime  = 0.0f;
     std::function<void(const std::string&, const std::string&, int)> onToast;
