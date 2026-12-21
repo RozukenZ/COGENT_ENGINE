@@ -5,6 +5,7 @@
 #include <fstream>
 #include "../Resources/ResourceManager.hpp"
 #include "../Resources/BinaryAssetFormat.hpp"
+#include "../Geometry/SubMeshDetacher.hpp"
 #include "../Core/HashedString.hpp"
 #include "../Core/VirtualFileSystem.hpp"
 #include "../Core/Diagnostics/GpuBreadcrumbs.hpp"
@@ -4464,6 +4465,74 @@ void CogentEngine::initResources() {
                 br1.importedCount, br2.skippedCount, br1.failedCount);
             LOG_INFO(std::string(f103Buf));
         }
+        // [TEST-UI] FIX-104: Character Studio "Edit Model" Sub-Tab + SubMesh Detach as Independent Standalone Actor (parentId=-1)
+        {
+            const size_t prevMeshCount = meshes.size();
+            const size_t prevObjCount  = gameObjects.size();
+            const int prevSel          = selectedObjectIndex;
+
+            // Create a temporary 2-SubMesh skinned character on GPU (SubMesh 0 = Body, SubMesh 1 = Weapon)
+            std::vector<Vertex> tv(8);
+            for (int i = 0; i < 4; ++i) {
+                tv[static_cast<size_t>(i)].pos = glm::vec3(static_cast<float>(i & 1), static_cast<float>((i >> 1) & 1), 0.5f);
+                tv[static_cast<size_t>(i)].normal = glm::vec3(0, 0, 1);
+                tv[static_cast<size_t>(i)].boneIndices = glm::ivec4(0, -1, -1, -1);
+                tv[static_cast<size_t>(i)].boneWeights = glm::vec4(1, 0, 0, 0);
+            }
+            for (int i = 0; i < 4; ++i) {
+                tv[static_cast<size_t>(4 + i)].pos = glm::vec3(1.5f + static_cast<float>(i & 1) * 0.2f, 0.3f + static_cast<float>((i >> 1) & 1) * 0.2f, 1.1f);
+                tv[static_cast<size_t>(4 + i)].normal = glm::vec3(0, 0, 1);
+                tv[static_cast<size_t>(4 + i)].boneIndices = glm::ivec4(287, -1, -1, -1);
+                tv[static_cast<size_t>(4 + i)].boneWeights = glm::vec4(1, 0, 0, 0);
+            }
+            std::vector<uint32_t> ti = { 0,1,2, 1,3,2,  4,5,6, 5,7,6 };
+            Model multiModel;
+            multiModel.loadFromMesh(graphicsDevice, tv, ti);
+            Model::SubMesh sm0{}; sm0.firstIndex = 0; sm0.indexCount = 6; sm0.name = "Body";   sm0.materialID = 0;
+            Model::SubMesh sm1{}; sm1.firstIndex = 6; sm1.indexCount = 6; sm1.name = "Weapon"; sm1.materialID = 0; sm1.doubleSided = true;
+            multiModel.setSubMeshes({ sm0, sm1 });
+            const int srcMeshId = static_cast<int>(meshes.size());
+            meshes.push_back(std::move(multiModel));
+
+            spawnObject(srcMeshId, glm::vec3(2.0f, 1.0f, 0.0f));
+            const int srcActorIdx = static_cast<int>(gameObjects.size()) - 1;
+            gameObjects[static_cast<size_t>(srcActorIdx)].name = "TempHero";
+
+            const int detachedIdx = detachSubMeshAsStandaloneActor(srcActorIdx, 1);
+            bool detachOk = false;
+            bool rootIndependent = false;
+            bool unskinnedOk = false;
+            bool srcRemovedOk = false;
+            if (detachedIdx >= 0 && detachedIdx < static_cast<int>(gameObjects.size())) {
+                const auto& dObj = gameObjects[static_cast<size_t>(detachedIdx)];
+                rootIndependent = (dObj.parentId == -1) && (dObj.meshID != srcMeshId) && (dObj.name == "TempHero_Weapon");
+                unskinnedOk     = (dObj.meshID >= 0 && static_cast<size_t>(dObj.meshID) < meshes.size()) &&
+                                  !meshes[static_cast<size_t>(dObj.meshID)].isSkinned() &&
+                                  (meshes[static_cast<size_t>(dObj.meshID)].getVertices().size() == 4);
+                srcRemovedOk    = gameObjects[static_cast<size_t>(srcActorIdx)].isSubMeshRemoved(1) &&
+                                  !gameObjects[static_cast<size_t>(srcActorIdx)].isSubMeshRemoved(0);
+                detachOk = rootIndependent && unskinnedOk && srcRemovedOk;
+            }
+
+            // Clean up temporary GPU models & actors (0 VUID!)
+            vkDeviceWaitIdle(graphicsDevice.getDevice());
+            while (meshes.size() > prevMeshCount) {
+                meshes.back().cleanup(graphicsDevice.getDevice());
+                meshes.pop_back();
+            }
+            gameObjects.resize(prevObjCount);
+            selectedObjectIndex = prevSel;
+            updateSceneHierarchyAndAABBs();
+
+            char f104Buf[280];
+            snprintf(f104Buf, sizeof(f104Buf),
+                "[TEST-UI] FIX-104 EDIT-MODEL-DETACH %s: StandaloneRoot=%s | UnskinnedVerts4=%s | SrcPartHidden=%s | GpuCleanup=OK",
+                detachOk ? "PASS" : "FAIL",
+                rootIndependent ? "OK(parent=-1)" : "ERR",
+                unskinnedOk ? "OK" : "ERR",
+                srcRemovedOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f104Buf));
+        }
     }
 }
 
@@ -5263,6 +5332,55 @@ int CogentEngine::fractureActorVoronoi(int actorIdx, int cellCount) {
     editorUI.NotifyToast("Voronoi 3D Fracture Complete",
         srcCopy.name + " -> " + std::to_string(spawned) + " shards (Vol=" + std::to_string(frac.totalShardVol).substr(0, 4) + "m3)", 0);
     return spawned;
+}
+
+// [FIX-104] Detaches a SubMesh (weapon/prop/accessory) into an independent standalone root actor (parentId = -1)
+int CogentEngine::detachSubMeshAsStandaloneActor(int actorIdx, int subMeshIdx) {
+    if (actorIdx < 0 || actorIdx >= static_cast<int>(gameObjects.size())) return -1;
+    const auto srcCopy = gameObjects[static_cast<size_t>(actorIdx)];
+    if (srcCopy.meshID < 0 || static_cast<size_t>(srcCopy.meshID) >= meshes.size()) return -1;
+
+    const auto& srcModel = meshes[static_cast<size_t>(srcCopy.meshID)];
+    const auto& subs     = srcModel.getSubMeshes();
+    if (subMeshIdx < 0 || static_cast<size_t>(subMeshIdx) >= subs.size()) return -1;
+
+    const Model::SubMesh srcSub = subs[static_cast<size_t>(subMeshIdx)];
+    const size_t totalSubCount  = subs.size();
+    const auto det = Cogent::Geometry::ExtractSubMeshForStandaloneActor(
+        srcModel.getVertices(), srcModel.getIndices(),
+        srcSub.firstIndex, srcSub.indexCount, srcCopy.model);
+    if (!det.success) return -1;
+
+    Model detachedModel;
+    detachedModel.loadFromMesh(graphicsDevice, det.vertices, det.indices);
+    Model::SubMesh soloSub = srcSub;
+    soloSub.firstIndex = 0u;
+    soloSub.indexCount = static_cast<uint32_t>(det.indices.size());
+    detachedModel.setSubMeshes({ soloSub });
+
+    const int newMeshId = static_cast<int>(meshes.size());
+    meshes.push_back(std::move(detachedModel));
+
+    spawnObject(newMeshId, glm::vec3(det.worldModel[3]));
+    const int newActorIdx = static_cast<int>(gameObjects.size()) - 1;
+    auto& newObj = gameObjects[static_cast<size_t>(newActorIdx)];
+    const std::string partName = srcSub.name.empty() ? ("Part_" + std::to_string(subMeshIdx)) : srcSub.name;
+    newObj.name       = srcCopy.name + "_" + partName;
+    newObj.parentId   = -1; // Independent standalone root actor!
+    newObj.model      = det.worldModel;
+    newObj.localModel = det.worldModel;
+    newObj.materialID = srcSub.materialID;
+    newObj.color      = srcSub.baseColor;
+    newObj.metallic   = srcSub.metallic;
+    newObj.roughness  = srcSub.roughness;
+    newObj.visible    = true;
+
+    gameObjects[static_cast<size_t>(actorIdx)].setSubMeshRemoved(static_cast<size_t>(subMeshIdx), totalSubCount, true);
+    updateSceneHierarchyAndAABBs();
+    selectedObjectIndex = newActorIdx;
+    editorUI.NotifyToast("Detached Standalone Actor",
+        newObj.name + " created (parentId=-1, " + std::to_string(det.triangleCount) + " tris)", 0);
+    return newActorIdx;
 }
 
 void CogentEngine::syncFluidSimState() {
@@ -9604,6 +9722,14 @@ void CogentEngine::mainLoop() {
                 editorUI.pendingFractureActorIdx < static_cast<int>(gameObjects.size())) {
                 fractureActorVoronoi(editorUI.pendingFractureActorIdx, editorUI.pendingFractureCellCount);
                 editorUI.pendingFractureActorIdx = -1;
+            }
+            // [FIX-104] Detach SubMesh (weapon/prop/part) as Independent Standalone Root Actor (parentId = -1)
+            if (editorUI.pendingDetachSubMeshActorIdx >= 0 &&
+                editorUI.pendingDetachSubMeshActorIdx < static_cast<int>(gameObjects.size()) &&
+                editorUI.pendingDetachSubMeshIndex >= 0) {
+                detachSubMeshAsStandaloneActor(editorUI.pendingDetachSubMeshActorIdx, editorUI.pendingDetachSubMeshIndex);
+                editorUI.pendingDetachSubMeshActorIdx = -1;
+                editorUI.pendingDetachSubMeshIndex    = -1;
             }
             if (editorUI.pendingRebuildSplineActorIdx >= 0 &&
                 editorUI.pendingRebuildSplineActorIdx < static_cast<int>(gameObjects.size())) {

@@ -4608,27 +4608,33 @@ void EditorUI::RenderFolderBrowserModal() {
                 const float rightBlkW = tlBtnW + 4.0f + popBtnW + 14.0f;
                 const float tabsAreaW = std::max(240.0f, totalW - rightBlkW - 18.0f);
                 const float tabGap    = 4.0f;
+                /* [OLD CODE - 5 tabs before Edit Model sub-tab]
                 const float tabW      = std::clamp(std::floor((tabsAreaW - tabGap * 4.0f) / 5.0f), 46.0f, 164.0f);
+                const char* fullNames[5] = { ... };
+                */
+                const float tabW      = std::clamp(std::floor((tabsAreaW - tabGap * 5.0f) / 6.0f), 44.0f, 148.0f);
 
-                const char* fullNames[5] = {
+                const char* fullNames[6] = {
                     "Skeleton & Auto-Rig",
                     "Animator State Machine",
                     "Behavior Tree & Sync",
                     "Aero & Water Physics",
-                    "Avatar & T-Pose"
+                    "Avatar & T-Pose",
+                    "Edit Model"
                 };
-                const char* medNames[5] = {
+                const char* medNames[6] = {
                     "Skeleton & Rig",
                     "Animator",
                     "Behavior Sync",
                     "Physics Lab",
-                    "Avatar T-Pose"
+                    "Avatar T-Pose",
+                    "Edit Model"
                 };
-                const char* shortNames[5] = { "Rig", "Anim", "BT Sync", "Physics", "Avatar" };
-                const char* const* activeLbls = (tabW >= 142.0f) ? fullNames : ((tabW >= 96.0f) ? medNames : shortNames);
+                const char* shortNames[6] = { "Rig", "Anim", "BT Sync", "Physics", "Avatar", "Model" };
+                const char* const* activeLbls = (tabW >= 138.0f) ? fullNames : ((tabW >= 90.0f) ? medNames : shortNames);
 
                 ImGui::SetCursorPos(ImVec2(8.0f, 7.0f));
-                for (int ti = 0; ti < 5; ++ti) {
+                for (int ti = 0; ti < 6; ++ti) {
                     if (ti > 0) ImGui::SameLine(0.0f, tabGap);
                     if (characterStudioTab == ti) {
                         if (UI::PrimaryButton(activeLbls[ti], ImVec2(tabW, 24.0f))) characterStudioTab = ti;
@@ -4641,7 +4647,7 @@ void EditorUI::RenderFolderBrowserModal() {
                 }
 
                 // Right-side Collapsible Timeline Toggle + Pop-Out Standalone Button (never overlaps tabs!)
-                float rX = std::max(8.0f + 5.0f * tabW + 4.0f * tabGap + 8.0f, totalW - rightBlkW);
+                float rX = std::max(8.0f + 6.0f * tabW + 5.0f * tabGap + 8.0f, totalW - rightBlkW);
                 if (rX + tlBtnW + 4.0f <= totalW) {
                     ImGui::SetCursorPos(ImVec2(rX, 7.0f));
                     if (UI::OutlineButton(characterStudioShowTimeline ? "Timeline: ON" : "Timeline: OFF", ImVec2(tlBtnW, 24.0f), characterStudioShowTimeline)) {
@@ -4735,6 +4741,20 @@ void EditorUI::RenderFolderBrowserModal() {
                         &dummyOpen, gameObjects, selectedIndex,
                         modelPreviewTexture, sceneMeshes,
                         [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                } else if (characterStudioTab == 5) {
+                    // [FIX-104] Dedicated "Edit Model" Sub-Tab: SubMesh Detach as Standalone Actor / Delete Part + Unified Animation Apply & Authoring!
+                    auto emAct = editModelScene.RenderImGui(
+                        &dummyOpen, deltaTime, gameObjects, selectedIndex, animationController,
+                        modelPreviewTexture, sceneMeshes,
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                    if (emAct.pushUndo) PushUndoState(gameObjects);
+                    if (emAct.modifiedScene) sceneDirty = true;
+                    if (emAct.detachActorIdx >= 0 && emAct.detachSubMeshIdx >= 0) {
+                        PushUndoState(gameObjects);
+                        pendingDetachSubMeshActorIdx = emAct.detachActorIdx;
+                        pendingDetachSubMeshIndex    = emAct.detachSubMeshIdx;
+                        sceneDirty = true;
+                    }
                 } else {
                     animBehaviorSyncScene.RenderImGui(
                         &dummyOpen, deltaTime, animationController, sceneMeshes,
@@ -4784,9 +4804,10 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
-    // [FIX-48 / FIX-50] Strict Edit-Mode Isolation & Locked T-Pose visibility tracking
+    // [FIX-48 / FIX-50 / FIX-104] Strict Edit-Mode Isolation & Preview visibility tracking
     skeletonImportDock.EnforceEditModeIsolation(isPlaying, gameObjects);
     avatarMappingScene.EndFrameVisibilityCheck();
+    editModelScene.EndFrameVisibilitySync();
     // [FIX-46] Unity-Style Scene Shader & LookDev Studio
     if (settings.panelShaderStudio) {
         shaderStudioPanel.RenderImGui(

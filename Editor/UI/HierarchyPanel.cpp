@@ -458,6 +458,12 @@ void EditorUI::RenderHierarchyNode(std::vector<GameObject>& objects, int index, 
                             sceneDirty = true;
                         }
                         ImGui::Separator();
+                        if (ImGui::MenuItem("Detach as Standalone Actor")) {
+                            PushUndoState(objects);
+                            pendingDetachSubMeshActorIdx = index;
+                            pendingDetachSubMeshIndex    = static_cast<int>(si);
+                            sceneDirty = true;
+                        }
                         if (ImGui::MenuItem("Remove SubMesh Part")) {
                             PushUndoState(objects);
                             obj.setSubMeshRemoved(si, subs.size(), true);

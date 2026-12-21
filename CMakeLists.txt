@@ -158,6 +158,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/SkeletonImportDock.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AvatarMappingScene.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AvatarMappingScene.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/EditModelScene.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/EditModelScene.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AeroWaterDock.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AeroWaterDock.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/NavMeshDock.cpp

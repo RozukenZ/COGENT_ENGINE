@@ -485,6 +485,8 @@ private:
     // [FIX-86] Voronoi 3D Pre-Fracture & Structural Connectivity Debris Pool
     Cogent::Core::ObjectPool<Cogent::Geometry::DebrisRecord> debrisPool{ 256 };
     int fractureActorVoronoi(int actorIdx, int cellCount);
+    // [FIX-104] Detaches a SubMesh (weapon/prop/accessory) into an independent standalone root actor (parentId = -1)
+    int detachSubMeshAsStandaloneActor(int actorIdx, int subMeshIdx);
 
     // [FIX-87] 3D Raycast Vehicle Physics Simulators (Pacejka Magic Formula + Ackermann)
     std::unordered_map<uint64_t, Cogent::Physics::VehicleSimulator> vehicleSimulators;

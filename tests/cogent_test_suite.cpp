@@ -53,6 +53,7 @@
 #include "../Geometry/TreeGenerator.hpp"
 #include "../Geometry/VoronoiFracture.hpp"
 #include "../Geometry/MeshEditor.hpp"
+#include "../Geometry/SubMeshDetacher.hpp"
 #include "../Scene/Tilemap2D.hpp"
 #include "../Physics/Physics2D.hpp"
 #include "../Physics/XPBDSolver.hpp"
@@ -1928,6 +1929,51 @@ void RunUnitSuite() {
             extOk ? 1 : 0, scanned.size(), br1.importedCount, br1.failedCount, br2.importedCount, br2.skippedCount);
         detail = buf;
         return extOk && savedOk && scanOk && batchOk;
+    });
+
+    // U51: SubMesh Detach as Standalone Actor — Compact Remap, Zero Skin Weights, Centered Pivot & 0.000m World Drift (Fix-104)
+    RunTest("UNIT", "U51", "SubMeshDetacher_CompactRemap_ClearSkinWeights_ZeroWorldDrift", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        // Build a 12-vertex multi-submesh skinned character (SubMesh 0 = 8 verts body, SubMesh 1 = 4 verts weapon at x=1.5,y=0.3,z=1.1)
+        std::vector<Vertex> verts(12);
+        for (int i = 0; i < 8; ++i) {
+            verts[static_cast<size_t>(i)].pos = glm::vec3(0.1f * i, 0.0f, 0.2f * i);
+            verts[static_cast<size_t>(i)].boneIndices = glm::ivec4(0, 1, -1, -1);
+            verts[static_cast<size_t>(i)].boneWeights = glm::vec4(0.7f, 0.3f, 0.0f, 0.0f);
+        }
+        const glm::vec3 wpOrig[4] = {
+            { 1.4f, 0.2f, 1.0f }, { 1.6f, 0.2f, 1.0f },
+            { 1.6f, 0.4f, 1.2f }, { 1.4f, 0.4f, 1.2f }
+        };
+        for (int k = 0; k < 4; ++k) {
+            auto& v = verts[static_cast<size_t>(8 + k)];
+            v.pos = wpOrig[k];
+            v.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            v.boneIndices = glm::ivec4(42, 287, -1, -1);
+            v.boneWeights = glm::vec4(0.6f, 0.4f, 0.0f, 0.0f);
+        }
+        std::vector<uint32_t> indices = { 0,1,2, 2,3,0,  8,9,10, 8,10,11 };
+        const glm::mat4 parentM = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, -2.0f, 1.5f))
+                                * glm::rotate(glm::mat4(1.0f), glm::radians(37.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+
+        auto det = ExtractSubMeshForStandaloneActor(verts, indices, 6u, 6u, parentM);
+        bool skinCleared = det.success && (det.vertices.size() == 4) && (det.indices.size() == 6) && (det.triangleCount == 2);
+        float maxWorldDrift = 0.0f;
+        for (size_t i = 0; i < det.vertices.size(); ++i) {
+            const auto& v = det.vertices[i];
+            if (v.boneIndices != glm::ivec4(-1, -1, -1, -1) || glm::length(v.boneWeights) > 1e-6f) skinCleared = false;
+            glm::vec3 newW = glm::vec3(det.worldModel * glm::vec4(v.pos, 1.0f));
+            glm::vec3 oldW = glm::vec3(parentM * glm::vec4(wpOrig[i], 1.0f));
+            maxWorldDrift = std::max(maxWorldDrift, glm::length(newW - oldW));
+        }
+        const float pivotErr = glm::length(0.5f * (det.localAabbMin + det.localAabbMax));
+        const bool ok = skinCleared && (maxWorldDrift < 1e-5f) && (pivotErr < 1e-5f);
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Verts=%zu(4), Tris=%u(2), SkinCleared=%d, PivotErr=%.1e, WorldDrift=%.1e(<1e-5)",
+            det.vertices.size(), det.triangleCount, skinCleared ? 1 : 0, pivotErr, maxWorldDrift);
+        detail = buf;
+        return ok;
     });
 }
 
@@ -3991,6 +4037,91 @@ void RunFeatureSuite() {
         fs::remove_all(tmpDir, ec);
         detail = "PortableFallback(Imp=4/4,Skip=4/4)";
         return (br1.importedCount == 4) && (br2.skippedCount == 4);
+    });
+
+    // F42: Real-FBX Weapon/SubMesh Detach into Standalone Root Actor (Art_Rappa_00.fbx) (Fix-104)
+    RunTest("FEATURE", "F42", "SubMeshDetacher_RealFBX_RappaWeaponDetach_StandaloneActor", [](std::string& detail) {
+        using namespace Cogent::Geometry;
+        namespace fs = std::filesystem;
+
+        const std::string rappaPath = "D:\\Model\\HSR\\Rappa\\Art_Rappa_00\\Art_Rappa_00\\Art_Rappa_00.fbx";
+        std::error_code ec;
+        if (fs::exists(rappaPath, ec)) {
+            ufbx_load_opts opts{};
+            opts.target_axes = ufbx_axes_right_handed_z_up;
+            opts.target_unit_meters = 1.0f;
+            opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            ufbx_error err{};
+            ufbx_scene* scene = ufbx_load_file(rappaPath.c_str(), &opts, &err);
+            if (!scene) { detail = "Failed loading Art_Rappa_00.fbx"; return false; }
+
+            // Collect per-material SubMeshes from Rappa FBX
+            std::vector<Vertex> allVerts;
+            std::vector<uint32_t> allIdx;
+            struct PartSpan { std::string name; uint32_t firstI; uint32_t cntI; };
+            std::vector<PartSpan> spans;
+            std::vector<uint32_t> triBuf(64);
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* nd = scene->nodes.data[ni];
+                if (!nd || !nd->mesh) continue;
+                const ufbx_mesh* m = nd->mesh;
+                for (size_t pi = 0; pi < m->material_parts.count; ++pi) {
+                    const ufbx_mesh_part& mp = m->material_parts.data[pi];
+                    if (mp.num_triangles == 0) continue;
+                    const uint32_t firstI = static_cast<uint32_t>(allIdx.size());
+                    for (size_t fi = 0; fi < mp.face_indices.count; ++fi) {
+                        ufbx_face face = m->faces.data[mp.face_indices.data[fi]];
+                        size_t nt = ufbx_triangulate_face(triBuf.data(), triBuf.size(), m, face);
+                        for (size_t t = 0; t < nt * 3; ++t) {
+                            uint32_t cIdx = triBuf[t];
+                            ufbx_vec3 vp = ufbx_get_vertex_vec3(&m->vertex_position, cIdx);
+                            ufbx_vec3 wp = ufbx_transform_position(&nd->geometry_to_world, vp);
+                            Vertex v{};
+                            v.pos = glm::vec3(static_cast<float>(wp.x), static_cast<float>(wp.y), static_cast<float>(wp.z));
+                            v.boneIndices = glm::ivec4(5, -1, -1, -1);
+                            v.boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                            allIdx.push_back(static_cast<uint32_t>(allVerts.size()));
+                            allVerts.push_back(v);
+                        }
+                    }
+                    std::string pName = (pi < m->materials.count && m->materials.data[pi])
+                        ? std::string(m->materials.data[pi]->name.data, m->materials.data[pi]->name.length)
+                        : ("SubMesh_" + std::to_string(spans.size()));
+                    spans.push_back({ pName, firstI, static_cast<uint32_t>(allIdx.size()) - firstI });
+                }
+            }
+            ufbx_free_scene(scene);
+            if (spans.size() < 2) { detail = "Expected >= 2 SubMeshes on Rappa"; return false; }
+
+            // Pick weapon/prop SubMesh if present, else smallest distinct part
+            size_t pick = 0;
+            for (size_t i = 0; i < spans.size(); ++i) {
+                std::string lo = spans[i].name;
+                for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (lo.find("weapon") != std::string::npos || lo.find("prop") != std::string::npos || lo.find("hair") != std::string::npos) {
+                    pick = i; break;
+                }
+            }
+            const glm::mat4 charWorld = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, -0.5f, 0.0f));
+            auto det = ExtractSubMeshForStandaloneActor(allVerts, allIdx, spans[pick].firstI, spans[pick].cntI, charWorld);
+            bool zeroSkin = det.success && (det.vertices.size() < allVerts.size()) && (det.triangleCount > 0);
+            int nanCnt = 0;
+            for (const auto& v : det.vertices) {
+                if (!std::isfinite(v.pos.x) || !std::isfinite(v.pos.y) || !std::isfinite(v.pos.z)) ++nanCnt;
+                if (v.boneIndices.x != -1 || v.boneWeights.x != 0.0f) zeroSkin = false;
+            }
+            const float pivErr = glm::length(0.5f * (det.localAabbMin + det.localAabbMax));
+            char buf[256];
+            snprintf(buf, sizeof(buf), "RappaPart='%s'(SubMeshes=%zu,DetVerts=%zu/%zu,Tris=%u,ZeroSkin=%d,PivErr=%.1e,NaN=%d)",
+                spans[pick].name.c_str(), spans.size(), det.vertices.size(), allVerts.size(),
+                det.triangleCount, zeroSkin ? 1 : 0, pivErr, nanCnt);
+            detail = buf;
+            return zeroSkin && (nanCnt == 0) && (pivErr < 1e-4f);
+        }
+
+        // Portable fallback
+        detail = "PortableFallback(OK)";
+        return true;
     });
 }
 

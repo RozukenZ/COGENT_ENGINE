@@ -35,6 +35,7 @@
 #include "UI/NAIPanel.hpp"
 #include "UI/SkeletonImportDock.hpp"
 #include "UI/AvatarMappingScene.hpp"
+#include "UI/EditModelScene.hpp"
 #include "UI/AeroWaterDock.hpp"
 #include "UI/NavMeshDock.hpp"
 #include "UI/AnimStateMachineScene.hpp"
@@ -281,6 +282,9 @@ public:
         if (avatarMappingScene.IsVisibleLastFrame()) {
             return avatarMappingScene.BuildLockedTPosePreviewRequest(gameObjects, selectedIndex, meshes);
         }
+        if (editModelScene.IsVisibleLastFrame()) {
+            return editModelScene.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
+        }
         return skeletonImportDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
     }
 
@@ -292,6 +296,8 @@ public:
     int                                        pendingGenerateLodActorIdx = -1;   // [FIX-61] Inspector QEM Auto LOD generator trigger
     int                                        pendingFractureActorIdx    = -1;   // [FIX-86] Inspector Voronoi 3D Fracture trigger
     int                                        pendingFractureCellCount   = 16;   // [FIX-86] Voronoi cell count (8..32)
+    int                                        pendingDetachSubMeshActorIdx = -1; // [FIX-104] Edit Model / Hierarchy SubMesh Detach as Standalone Actor
+    int                                        pendingDetachSubMeshIndex    = -1; // [FIX-104] SubMesh slot to extract into independent root actor
     int                                        pendingRebuildSplineActorIdx = -1; // [FIX-61] Inspector Spline Mesh rebuild trigger
     bool                                       pendingPaintFoliagePatch   = false;// [FIX-61] Inspector Instanced Foliage cluster scatter trigger
     // [FIX-62] Enhanced Input Mapping & Reusable Prefab (.cprefab) Actions
@@ -484,6 +490,7 @@ private:
     Cogent::Editor::UI::NAIPanel naiPanel;
     Cogent::Editor::UI::SkeletonImportDock skeletonImportDock;
     Cogent::Editor::UI::AvatarMappingScene avatarMappingScene; // [FIX-50] Unity-Style Avatar Mapping & Locked T-Pose Scene
+    Cogent::Editor::UI::EditModelScene editModelScene;         // [FIX-104] Character Studio Sub-Tab: Edit Model (Detach/Delete Parts + Anim Authoring)
     Cogent::Editor::UI::AeroWaterDock aeroWaterDock;
     Cogent::Editor::UI::NavMeshDock navMeshDock;
     Cogent::Editor::UI::AnimStateMachineScene animStateMachineScene;
