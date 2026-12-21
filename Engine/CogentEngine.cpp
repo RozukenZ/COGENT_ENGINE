@@ -4567,6 +4567,43 @@ void CogentEngine::initResources() {
                 waterDirOk ? "OK" : "ERR");
             LOG_INFO(std::string(f105Buf));
         }
+        // [TEST-UI] FIX-106: Behavior Tree & Sync Real 3D Lit Clay (Shaded) / Textured Character Preview Viewport
+        {
+            auto& btSync = editorUI.GetAnimBehaviorSyncScene();
+            const int savedMode = btSync.GetShadingMode();
+            std::vector<GameObject> btTestObjs = gameObjects;
+            int btCharIdx = -1;
+            for (int i = 0; i < static_cast<int>(btTestObjs.size()); ++i) {
+                if (btTestObjs[static_cast<size_t>(i)].visible && btTestObjs[static_cast<size_t>(i)].meshID >= 0 &&
+                    !btTestObjs[static_cast<size_t>(i)].isLight && btTestObjs[static_cast<size_t>(i)].meshID != MESH_PLANE) {
+                    btTestObjs[static_cast<size_t>(i)].tag = "Player";
+                    btCharIdx = i;
+                    break;
+                }
+            }
+            btSync.ForceVisibleForTest(true);
+            btSync.SetShadingMode(0); // Shaded (Lit Clay Grey)
+            auto reqClay = editorUI.BuildModelPreviewRequest(btTestObjs, btCharIdx, meshes);
+            btSync.SetShadingMode(1); // Textured
+            auto reqTex  = editorUI.BuildModelPreviewRequest(btTestObjs, btCharIdx, meshes);
+            btSync.SetShadingMode(savedMode);
+            btSync.ForceVisibleForTest(false);
+            auto reqOff  = editorUI.BuildModelPreviewRequest(btTestObjs, btCharIdx, meshes);
+
+            const bool clayDefaultOk = reqClay.active && (reqClay.shadeMode == 1);
+            const bool texSwitchOk   = reqTex.active  && (reqTex.shadeMode == 2);
+            const bool offZeroOk     = !reqOff.active;
+            const bool f106Pass      = clayDefaultOk && texSwitchOk && offZeroOk;
+
+            char f106Buf[260];
+            snprintf(f106Buf, sizeof(f106Buf),
+                "[TEST-UI] FIX-106 BT-CLAY-PREVIEW %s: ShadedLitClay(mode=%d==1)=%s | TexSwitch(mode=%d==2)=%s | HiddenZeroCost=%s",
+                f106Pass ? "PASS" : "FAIL",
+                reqClay.shadeMode, clayDefaultOk ? "OK" : "ERR",
+                reqTex.shadeMode,  texSwitchOk ? "OK" : "ERR",
+                offZeroOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f106Buf));
+        }
     }
 }
 

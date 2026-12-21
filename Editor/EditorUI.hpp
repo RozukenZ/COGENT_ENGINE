@@ -288,6 +288,9 @@ public:
         if (aeroWaterDock.IsVisibleLastFrame()) {
             return aeroWaterDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
         }
+        if (animBehaviorSyncScene.IsVisibleLastFrame()) {
+            return animBehaviorSyncScene.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
+        }
         return skeletonImportDock.BuildPreviewRequest(gameObjects, selectedIndex, meshes);
     }
 

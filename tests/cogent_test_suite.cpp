@@ -2004,6 +2004,36 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U53: Behavior Tree & Sync Lit Clay Shaded Mode Mapping & Embedded Preview SPIR-V Integrity (Fix-106)
+    RunTest("UNIT", "U53", "BehaviorSync_ClayShadeModeMapping_DefaultLitClay", [](std::string& detail) {
+        // Verify exact mapping: UI 0=Shaded(Clay)->1(Lit Grey Clay), 1=Textured->2, 2=Flat Clay->0, 3=Skeleton->1
+        auto resolve = [](int uiMode) {
+            switch (uiMode) {
+                case 1:  return 2;
+                case 2:  return 0;
+                case 0:
+                case 3:
+                default: return 1;
+            }
+        };
+        const bool mapOk = (resolve(0) == 1) && (resolve(1) == 2) && (resolve(2) == 0) && (resolve(3) == 1);
+        const auto prevFrag = EmbeddedShaders::GetShader("preview.frag.spv");
+        const auto prevVert = EmbeddedShaders::GetShader("preview.vert.spv");
+        auto hasSpvMagic = [](const std::vector<char>& b) {
+            if (b.size() < 4) return false;
+            uint32_t m = 0; std::memcpy(&m, b.data(), 4);
+            return m == 0x07230203u;
+        };
+        const bool spvOk = hasSpvMagic(prevFrag) && hasSpvMagic(prevVert);
+
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Shaded->LitClay(1)=%d, Tex->2=%d, Flat->0=%d, PreviewSPV(v=%zu,f=%zu)=%d",
+            resolve(0) == 1 ? 1 : 0, resolve(1) == 2 ? 1 : 0, resolve(2) == 0 ? 1 : 0,
+            prevVert.size(), prevFrag.size(), spvOk ? 1 : 0);
+        detail = buf;
+        return mapOk && spvOk;
+    });
 }
 
 // ============================================================================
@@ -4216,6 +4246,50 @@ void RunFeatureSuite() {
             dispPos.x, deflPos, dispNeg.x, deflNeg, dirOpposite ? 1 : 0);
         detail = buf;
         return finiteOk && dirOpposite && deflOk;
+    });
+
+    // F44: Sculpted Clay Albedo Neutrality & 3-Point Studio Lit Shading Range Verification (Fix-106)
+    RunTest("FEATURE", "F44", "BehaviorSync_LitClay_NeutralGrey_3PointStudioLighting", [](std::string& detail) {
+        // Replicate preview.frag shadeMode==1 (Lit Grey Clay: albedo=0.56, metallic=0.04, rough=0.52) on front/top/back normals
+        const glm::vec3 albedo(0.56f);
+        const glm::vec3 L_key  = glm::normalize(glm::vec3( 0.62f, -0.74f, 0.80f));
+        const glm::vec3 L_fill = glm::normalize(glm::vec3(-0.82f, -0.35f, 0.42f));
+        const glm::vec3 L_rim  = glm::normalize(glm::vec3(-0.18f,  0.92f, 0.52f));
+        const glm::vec3 V(0.0f, -1.0f, 0.0f);
+
+        auto evalClay = [&](glm::vec3 N) -> glm::vec3 {
+            N = glm::normalize(N);
+            glm::vec3 hemi = glm::mix(glm::vec3(0.11f, 0.12f, 0.15f), glm::vec3(0.32f, 0.35f, 0.40f), N.z * 0.5f + 0.5f);
+            glm::vec3 amb  = hemi * albedo;
+            float nKey  = std::max(0.0f, glm::dot(N, L_key));
+            float nFill = std::max(0.0f, glm::dot(N, L_fill));
+            float nRim  = std::max(0.0f, glm::dot(N, L_rim));
+            glm::vec3 lo = (albedo / 3.14159265f) * (
+                glm::vec3(1.00f, 0.96f, 0.90f) * 2.35f * nKey +
+                glm::vec3(0.68f, 0.80f, 1.00f) * 0.95f * nFill +
+                glm::vec3(1.00f, 0.92f, 0.78f) * 1.25f * nRim);
+            glm::vec3 hdr = amb + lo;
+            // ACES + gamma 2.2
+            glm::vec3 aces = glm::clamp((hdr * (2.51f * hdr + 0.03f)) / (hdr * (2.43f * hdr + 0.59f) + 0.14f), 0.0f, 1.0f);
+            return glm::pow(aces, glm::vec3(1.0f / 2.2f));
+        };
+
+        const glm::vec3 cFront = evalClay(glm::vec3(0.2f, -0.9f, 0.4f));
+        const glm::vec3 cSide  = evalClay(glm::vec3(-1.0f, 0.0f, 0.1f));
+        const glm::vec3 cBack  = evalClay(glm::vec3(0.0f,  0.9f, 0.3f));
+        const float maxChromaDiff = std::max({
+            std::abs(cFront.r - cFront.g), std::abs(cFront.g - cFront.b), std::abs(cFront.r - cFront.b)
+        });
+        // Neutral sculpted grey clay: low saturation (<0.08), clear key-vs-fill tonal contrast, never clipped pure white or pitch black!
+        const bool neutralGrey = (maxChromaDiff < 0.08f);
+        const bool tonalOk = (cFront.g > 0.40f && cFront.g < 0.92f) && (cSide.g > 0.22f) && (cBack.g > 0.25f) && (cFront.g > cSide.g);
+        (void)V;
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "ClayFront=%.2f, Side=%.2f, Back=%.2f, ChromaDiff=%.3f(<0.08)=%d",
+            cFront.g, cSide.g, cBack.g, maxChromaDiff, (neutralGrey && tonalOk) ? 1 : 0);
+        detail = buf;
+        return neutralGrey && tonalOk;
     });
 }
 

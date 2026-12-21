@@ -4568,7 +4568,8 @@ void EditorUI::RenderFolderBrowserModal() {
             &settings.panelAnimBehaviorSync, deltaTime, animationController, sceneMeshes,
             gameObjects, selectedIndex, isPlaying,
             [this]() { showAssetImporterModal = true; },
-            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+            false, modelPreviewTexture);
     }
 
     // =========================================================================
@@ -4762,7 +4763,8 @@ void EditorUI::RenderFolderBrowserModal() {
                         &dummyOpen, deltaTime, animationController, sceneMeshes,
                         gameObjects, selectedIndex, isPlaying,
                         [this]() { showAssetImporterModal = true; },
-                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); }, true);
+                        [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+                        true, modelPreviewTexture);
                 }
             }
             ImGui::EndChild();
@@ -4806,11 +4808,12 @@ void EditorUI::RenderFolderBrowserModal() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
-    // [FIX-48 / FIX-50 / FIX-104 / FIX-105] Strict Edit-Mode Isolation & Preview visibility tracking
+    // [FIX-48 / FIX-50 / FIX-104 / FIX-105 / FIX-106] Strict Edit-Mode Isolation & Preview visibility tracking
     skeletonImportDock.EnforceEditModeIsolation(isPlaying, gameObjects);
     avatarMappingScene.EndFrameVisibilityCheck();
     editModelScene.EndFrameVisibilitySync();
     aeroWaterDock.EndFrameVisibilitySync();
+    animBehaviorSyncScene.EndFrameVisibilitySync();
     // [FIX-46] Unity-Style Scene Shader & LookDev Studio
     if (settings.panelShaderStudio) {
         shaderStudioPanel.RenderImGui(

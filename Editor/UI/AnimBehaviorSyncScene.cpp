@@ -144,6 +144,66 @@ void AnimBehaviorSyncScene::EnsureDefaultTreeForActor(const GameObject& obj) {
     m_selectedNodeIdx = m_activeLeafIdx;
 }
 
+// ============================================================================
+// [FIX-106] Dedicated 3D Vulkan Character Preview Request (Lit Clay Shaded / Textured)
+// ============================================================================
+Cogent::Renderer::ModelPreviewRequest AnimBehaviorSyncScene::BuildPreviewRequest(
+    const std::vector<GameObject>& gameObjects,
+    int selectedObjectIndex,
+    const std::vector<Model>& sceneMeshes) const
+{
+    Cogent::Renderer::ModelPreviewRequest req{};
+    if (!m_visibleLastFrame) return req;
+
+    int activeCharIdx = -1;
+    if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size()) &&
+        IsCharacterOrPlayerActor(gameObjects[static_cast<size_t>(selectedObjectIndex)])) {
+        activeCharIdx = selectedObjectIndex;
+    } else {
+        for (int i = 0; i < static_cast<int>(gameObjects.size()); ++i) {
+            if (IsCharacterOrPlayerActor(gameObjects[static_cast<size_t>(i)])) {
+                if (gameObjects[static_cast<size_t>(i)].id == m_boundActorId || activeCharIdx < 0) {
+                    activeCharIdx = i;
+                    if (gameObjects[static_cast<size_t>(i)].id == m_boundActorId) break;
+                }
+            }
+        }
+    }
+    if (activeCharIdx < 0) return req;
+    const auto& actor = gameObjects[static_cast<size_t>(activeCharIdx)];
+    if (actor.meshID < 0 || actor.meshID >= static_cast<int>(sceneMeshes.size())) return req;
+
+    const auto& mesh = sceneMeshes[static_cast<size_t>(actor.meshID)];
+    const float zOff = -mesh.getLocalAabbMin().z;
+
+    const float yawR   = glm::radians(m_camYawDeg);
+    const float pitchR = glm::radians(std::clamp(m_camPitchDeg, -50.0f, 70.0f));
+    const float dist   = std::clamp(m_camDistance, 0.55f, 12.0f);
+    const glm::vec3 camPos = m_camTarget + glm::vec3(
+        std::sin(yawR) * std::cos(pitchR) * dist,
+       -std::cos(yawR) * std::cos(pitchR) * dist,
+        std::sin(pitchR) * dist);
+
+    glm::mat4 view = glm::lookAt(camPos, m_camTarget, glm::vec3(0.0f, 0.0f, 1.0f));
+    glm::mat4 proj = glm::perspective(glm::radians(38.0f), 1.0f, 0.05f, 50.0f);
+    proj[1][1] *= -1.0f;
+
+    req.active        = true;
+    req.actorIndex    = activeCharIdx;
+    req.showMesh      = true;
+    req.showFloorGrid = true;
+    req.shadeMode     = ResolvePreviewPassShadeMode(m_shadingMode); // 0=Shaded -> 1 (Lit Grey Clay)!
+    req.cameraPos     = camPos;
+    req.viewMatrix    = view;
+    req.projMatrix    = proj;
+    req.modelZOffset  = zOff;
+    if (actor.skeleton.enabled && !actor.skeleton.skinMatrices.empty()) {
+        req.useSkinning  = true;
+        req.skinMatrices = &actor.skeleton.skinMatrices;
+    }
+    return req;
+}
+
 void AnimBehaviorSyncScene::RenderImGui(
     bool* pOpen,
     float deltaTime,
@@ -154,9 +214,11 @@ void AnimBehaviorSyncScene::RenderImGui(
     bool isGamePlaying,
     const std::function<void()>& onRequestImport,
     const std::function<void(const std::string&, const std::string&, int)>& onToast,
-    bool embedded)
+    bool embedded,
+    VkDescriptorSet modelPreviewTexture)
 {
     if (!embedded && (!pOpen || !*pOpen)) return;
+    m_visibleThisFrame = true;
 
     float dt = std::clamp(deltaTime, 0.001f, 0.05f);
     const bool animateSignals = isGamePlaying || m_livePreviewRun;
@@ -426,13 +488,28 @@ void AnimBehaviorSyncScene::RenderImGui(
             ImGui::TextColored(C::TextPrimary, "Live Character Preview");
             if (Theme::GetFonts().semibold) ImGui::PopFont();
             ImGui::SameLine(0.0f, 10.0f);
-            ImGui::PushItemWidth(98.0f);
-            const char* shOpts[] = { "Shaded", "Gold Wire", "Skeleton" };
-            ImGui::Combo("##SyncShd", &m_shadingMode, shOpts, 3);
+            ImGui::PushItemWidth(112.0f);
+            // [OLD CODE] const char* shOpts[] = { "Shaded", "Gold Wire", "Skeleton" };
+            // [FIX-106] Real 3D Vulkan Preview Modes: Shaded = Sculpted Lit Grey Clay!
+            const char* shOpts[] = { "Shaded (Clay)", "Textured", "Flat Clay", "Skeleton" };
+            ImGui::Combo("##SyncShd", &m_shadingMode, shOpts, 4);
             ImGui::PopItemWidth();
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
+
+        // Auto-frame camera cleanly when switching bound character
+        if (actor.id != m_lastFramedId) {
+            m_lastFramedId = actor.id;
+            if (sceneMeshes && actor.meshID >= 0 && static_cast<size_t>(actor.meshID) < sceneMeshes->size()) {
+                const auto& m = (*sceneMeshes)[static_cast<size_t>(actor.meshID)];
+                const glm::vec3 ext = m.getLocalAabbMax() - m.getLocalAabbMin();
+                const float h = std::max(0.25f, ext.z);
+                const float r = std::max({ 0.25f, ext.x, ext.y, h });
+                m_camTarget   = glm::vec3(0.0f, 0.0f, h * 0.50f);
+                m_camDistance = std::clamp(r * 1.55f, 0.75f, 8.0f);
+            }
+        }
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImVec2 vMin = ImGui::GetCursorScreenPos();
@@ -450,111 +527,63 @@ void AnimBehaviorSyncScene::RenderImGui(
         ImGuiIO& io = ImGui::GetIO();
         if (hov) {
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
-                m_camYawDeg  += io.MouseDelta.x * 0.42f;
-                m_camPitchDeg = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.32f, -15.0f, 65.0f);
+                m_camYawDeg  += io.MouseDelta.x * 0.45f;
+                m_camPitchDeg = std::clamp(m_camPitchDeg + io.MouseDelta.y * 0.32f, -45.0f, 68.0f);
+            }
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) {
+                m_camTarget.z = std::clamp(m_camTarget.z + io.MouseDelta.y * 0.004f * m_camDistance, -1.0f, 3.0f);
             }
             if (std::abs(io.MouseWheel) > 0.001f) {
-                m_camDistance = std::clamp(m_camDistance - io.MouseWheel * 0.25f, 1.8f, 9.0f);
+                m_camDistance = std::clamp(m_camDistance * (1.0f - io.MouseWheel * 0.12f), 0.55f, 12.0f);
             }
         }
 
-        float yawR = glm::radians(m_camYawDeg);
-        float pitR = glm::radians(m_camPitchDeg);
-        glm::vec3 target(0.0f, 0.0f, 0.55f);
-        glm::vec3 camPos = target + glm::vec3(
-            std::cos(pitR) * std::sin(yawR) * m_camDistance,
-            -std::cos(pitR) * std::cos(yawR) * m_camDistance,
-            std::sin(pitR) * m_camDistance
-        );
-        glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0, 0, 1));
-        glm::mat4 proj = glm::perspective(glm::radians(40.0f), vSz.x / std::max(1.0f, vSz.y), 0.1f, 50.0f);
-        glm::mat4 vp   = proj * view;
+        const float side = std::min(vSz.x, vSz.y);
+        const ImVec2 imgMin(vMin.x + (vSz.x - side) * 0.5f, vMin.y + (vSz.y - side) * 0.5f);
+        const ImVec2 imgSz(side, side);
 
-        // Clean floor reference grid
-        for (int g = -4; g <= 4; ++g) {
-            float fg = static_cast<float>(g) * 0.5f;
-            ImVec2 a, b, c, d;
-            if (ProjSync3D({ fg, -2.0f, 0.0f }, vp, vMin, vSz, a) && ProjSync3D({ fg, 2.0f, 0.0f }, vp, vMin, vSz, b))
-                dl->AddLine(a, b, C::ToU32(C::BorderSubtle), 1.0f);
-            if (ProjSync3D({ -2.0f, fg, 0.0f }, vp, vMin, vSz, c) && ProjSync3D({ 2.0f, fg, 0.0f }, vp, vMin, vSz, d))
-                dl->AddLine(c, d, C::ToU32(C::BorderSubtle), 1.0f);
+        const float yawR = glm::radians(m_camYawDeg);
+        const float pitR = glm::radians(std::clamp(m_camPitchDeg, -50.0f, 70.0f));
+        const float dist = std::clamp(m_camDistance, 0.55f, 12.0f);
+        const glm::vec3 camPos = m_camTarget + glm::vec3(
+            std::sin(yawR) * std::cos(pitR) * dist,
+           -std::cos(yawR) * std::cos(pitR) * dist,
+            std::sin(pitR) * dist
+        );
+        const glm::mat4 view = glm::lookAt(camPos, m_camTarget, glm::vec3(0, 0, 1));
+        const glm::mat4 proj = glm::perspective(glm::radians(38.0f), 1.0f, 0.05f, 50.0f);
+        const glm::mat4 vp   = proj * view;
+
+        // [FIX-106] Real 3D Vulkan Model Preview (Sculpted 3-Point Lit Grey Clay default, or Textured / Flat Clay!)
+        const bool hasGpuPreview = (modelPreviewTexture != VK_NULL_HANDLE &&
+                                    sceneMeshes && actor.meshID >= 0 &&
+                                    static_cast<size_t>(actor.meshID) < sceneMeshes->size());
+        if (hasGpuPreview) {
+            ImGui::SetCursorScreenPos(imgMin);
+            ImGui::Image((ImTextureID)modelPreviewTexture, imgSz);
         }
 
-        // Project REAL Skeleton bones if actor has a Skeleton rig, OR REAL CPU mesh triangles from sceneMeshes!
-        bool drewRealSkeleton = false;
-        if (actor.skeleton.enabled && !actor.skeleton.bones.empty() && (m_shadingMode == 2 || actor.meshID == MESH_EMPTY)) {
-            drewRealSkeleton = true;
-            glm::vec3 rootW = glm::vec3(actor.model[3]);
-            float invH = 1.6f / std::max(0.4f, actor.skeleton.heightMeters);
+        // Optional 3D Skeleton bone overlay in Skeleton mode (3) or when actor has no mesh
+        if (actor.skeleton.enabled && !actor.skeleton.bones.empty() && (m_shadingMode == 3 || !hasGpuPreview)) {
+            const float zOffSk = (hasGpuPreview)
+                ? -(*sceneMeshes)[static_cast<size_t>(actor.meshID)].getLocalAabbMin().z
+                : 0.0f;
             for (const auto& bone : actor.skeleton.bones) {
                 if (bone.parentBoneIndex < 0 || bone.parentBoneIndex >= static_cast<int>(actor.skeleton.bones.size())) continue;
-                glm::vec3 pa = (actor.skeleton.bones[bone.parentBoneIndex].worldPos - rootW) * invH;
-                glm::vec3 pb = (bone.worldPos - rootW) * invH;
+                glm::vec3 pa = glm::vec3(actor.skeleton.bones[static_cast<size_t>(bone.parentBoneIndex)].currentLocalMatrix[3]) + glm::vec3(0, 0, zOffSk);
+                glm::vec3 pb = glm::vec3(bone.currentLocalMatrix[3]) + glm::vec3(0, 0, zOffSk);
                 ImVec2 sa, sb;
-                if (ProjSync3D(pa, vp, vMin, vSz, sa) && ProjSync3D(pb, vp, vMin, vSz, sb)) {
-                    dl->AddLine(sa, sb, C::ToU32(C::GoldGlow), 6.0f);
-                    dl->AddLine(sa, sb, C::ToU32(C::GoldHover), 2.6f);
-                    dl->AddCircleFilled(sb, 3.2f, C::ToU32(C::Success), 10);
+                if (ProjSync3D(pa, vp, imgMin, imgSz, sa) && ProjSync3D(pb, vp, imgMin, imgSz, sb)) {
+                    dl->AddLine(sa, sb, C::ToU32(C::GoldGlow), 4.5f);
+                    dl->AddLine(sa, sb, C::ToU32(C::GoldHover), 2.0f);
+                    dl->AddCircleFilled(sb, 2.8f, C::ToU32(C::Success), 8);
                 }
             }
         }
 
-        if (!drewRealSkeleton) {
-            const Model* mdl = (sceneMeshes && actor.meshID >= 0 && static_cast<size_t>(actor.meshID) < sceneMeshes->size())
-                                   ? &(*sceneMeshes)[static_cast<size_t>(actor.meshID)]
-                                   : nullptr;
-            glm::vec3 axX(actor.model[0]), axY(actor.model[1]), axZ(actor.model[2]);
-            float sx = std::max(0.05f, glm::length(axX));
-            float sy = std::max(0.05f, glm::length(axY));
-            float sz = std::max(0.05f, glm::length(axZ));
-            glm::mat3 rotMat(axX / sx, axY / sy, axZ / sz);
-            glm::vec3 lMin = (mdl && !mdl->getVertices().empty()) ? mdl->getLocalAabbMin() : glm::vec3(-0.5f);
-            glm::vec3 lMax = (mdl && !mdl->getVertices().empty()) ? mdl->getLocalAabbMax() : glm::vec3( 0.5f);
-            glm::vec3 lCtr = (lMin + lMax) * 0.5f;
-            glm::vec3 wExt = (lMax - lMin) * glm::vec3(sx, sy, sz);
-            float maxExt   = std::max(0.1f, std::max(wExt.x, std::max(wExt.y, wExt.z)));
-            float normS    = 1.45f / maxExt;
-            auto toPrev = [&](const glm::vec3& lp) -> glm::vec3 {
-                return rotMat * ((lp - lCtr) * glm::vec3(sx, sy, sz) * normS) + glm::vec3(0.0f, 0.0f, 0.72f);
-            };
-
-            m_previewTris.clear();
-            if (mdl && !mdl->getVertices().empty() && mdl->getIndices().size() >= 3) {
-                const auto& verts = mdl->getVertices();
-                const auto& inds  = mdl->getIndices();
-                size_t totalT = inds.size() / 3;
-                size_t step   = std::max<size_t>(1, totalT / 700);
-                glm::vec3 lightDir = glm::normalize(glm::vec3(0.55f, -0.45f, 0.75f));
-                for (size_t t = 0; t < totalT; t += step) {
-                    uint32_t i0 = inds[t * 3 + 0], i1 = inds[t * 3 + 1], i2 = inds[t * 3 + 2];
-                    if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
-                    glm::vec3 p0 = toPrev(verts[i0].pos), p1 = toPrev(verts[i1].pos), p2 = toPrev(verts[i2].pos);
-                    glm::vec3 fn = glm::cross(p1 - p0, p2 - p0);
-                    float fl = glm::length(fn);
-                    if (fl < 1e-6f) continue;
-                    float ndl = std::clamp(0.28f + 0.72f * std::max(0.0f, glm::dot(fn / fl, lightDir)), 0.25f, 1.0f);
-                    ImVec2 s0, s1, s2; float d0 = 0, d1 = 0, d2 = 0;
-                    if (ProjSync3DDepth(p0, vp, vMin, vSz, s0, d0) &&
-                        ProjSync3DDepth(p1, vp, vMin, vSz, s1, d1) &&
-                        ProjSync3DDepth(p2, vp, vMin, vSz, s2, d2)) {
-                        m_previewTris.push_back({ s0.x, s0.y, s1.x, s1.y, s2.x, s2.y, (d0 + d1 + d2) * 0.3333f, ndl });
-                    }
-                }
-            }
-            std::sort(m_previewTris.begin(), m_previewTris.end(), [](const PreviewTri& a, const PreviewTri& b) {
-                return a.depth > b.depth;
-            });
-            for (const auto& t : m_previewTris) {
-                ImVec2 pa(t.ax, t.ay), pb(t.bx, t.by), pc(t.cx, t.cy);
-                if (m_shadingMode == 0) {
-                    ImVec4 col(actor.color.r * t.shade, actor.color.g * t.shade, actor.color.b * t.shade, 0.92f);
-                    dl->AddTriangleFilled(pa, pb, pc, C::ToU32(col));
-                    dl->AddTriangle(pa, pb, pc, C::ToU32(C::Hex(0x0B0E14, 0.30f)), 0.8f);
-                } else {
-                    dl->AddTriangle(pa, pb, pc, C::ToU32(C::GoldPrimary), 1.1f);
-                }
-            }
-        }
+        /* [OLD CODE - Fix-18 CPU-projected 700 jagged triangles in flat actor.color instead of smooth sculpted grey clay!]
+        if (!drewRealSkeleton) { ... dl->AddTriangleFilled(...) ... }
+        */
 
         // Top-Left HUD: Real Actor Tag & Animator State
         char hudA[96], hudB[96];
