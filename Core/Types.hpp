@@ -897,15 +897,16 @@ enum class FootSurfaceKind : int {
     Wood  = 3
 };
 
-// [FIX-44] Per-Bone Physics Tagging (VRM SpringBone / XPBD Cloth, Hair, Skirt, Ribbon & Body Colliders)
+// [FIX-44 / FIX-114] Per-Bone Physics Tagging (VRM SpringBone / XPBD Cloth, Hair, Skirt, Ribbon, Chest/Thigh Soft-Tissue & Body Colliders)
 enum class BonePhysicsTag : uint8_t {
-    None     = 0,
-    Hair     = 1,
-    Cloth    = 2,
-    Skirt    = 3,
-    Ribbon   = 4,
-    SoftBody = 5,
-    Collider = 6
+    None      = 0,
+    Hair      = 1,
+    Cloth     = 2,
+    Skirt     = 3,
+    Ribbon    = 4,
+    SoftBody  = 5, // Chest / Bust anisotropic 3-axis soft-tissue
+    Collider  = 6,
+    SoftThigh = 7  // [FIX-114] Thigh / Hip / Glute soft-tissue + footstep vertical recoil
 };
 
 struct SkeletonBoneRuntime {
@@ -934,6 +935,9 @@ struct SkeletonBoneRuntime {
     glm::vec3      prevTipWorld      = glm::vec3(0.0f);
     glm::vec3      currTipWorld      = glm::vec3(0.0f);
     glm::vec3      prevHeadWorld     = glm::vec3(0.0f); // [FIX-112] Per-bone attachment velocity for in-place animations
+    glm::vec3      softOffsetLocal   = glm::vec3(0.0f); // [FIX-114] Anisotropic 3-axis soft-tissue displacement (lateral X, outward Y, vertical Z) in m
+    glm::vec3      softVelLocal      = glm::vec3(0.0f); // [FIX-114] Soft-tissue local velocity (m/s)
+    glm::vec3      prevParentVelW    = glm::vec3(0.0f); // [FIX-114] Previous world attachment velocity for inertial acceleration
     bool           physInitialized   = false;
 };
 
@@ -1111,6 +1115,13 @@ struct SkeletonRootComponent {
     bool              enableBonePhysics     = true;  // [FIX-44] Enables 120Hz VRM SpringBone/XPBD solver
     bool              previewPhysicsInEdit  = false; // [FIX-44] Run hair/cloth/skirt physics live in Edit Mode
     bool              useDualQuatSkinning   = false; // [FIX-93] GPU Dual Quaternion Skinning (volume-preserving twist!)
+    bool              enableChestSoftTissue = true;  // [FIX-114] Anisotropic 3-axis bust/chest soft-tissue spring-damper
+    bool              enableThighSoftTissue = true;  // [FIX-114] Thigh/hip/glute soft-tissue + footstep vertical recoil
+    float             softTissueSoftness    = 1.00f; // [FIX-114] 0.25..2.0 (inversely scales anisotropic spring stiffness)
+    float             softTissueDamping     = 1.00f; // [FIX-114] 0.40..2.0 (scales critical damping ratio zeta)
+    float             softTissueMaxTravelMm = 16.0f; // [FIX-114] 4..28 mm ellipsoidal max vertical travel (chest; thigh 0.625x)
+    float             prevPelvisVelZ        = 0.0f;  // [FIX-114] Footstep vertical landing deceleration detector
+    bool              hasPrevPelvisVelZ     = false; // [FIX-114]
     glm::vec3         prevRootWorldPos      = glm::vec3(0.0f); // [FIX-44] Root translational inertia reference
     bool              hasPrevRootPos        = false; // [FIX-44]
     float             physAccumSec          = 0.0f;  // [FIX-44] Fixed-step 120Hz accumulator

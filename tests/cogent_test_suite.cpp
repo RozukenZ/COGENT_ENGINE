@@ -2430,6 +2430,110 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U61: Anisotropic 3-Axis Chest/Bust (SoftBody) & Thigh/Hip (SoftThigh) Spring-Damper, Ellipsoidal Clamp & Footstep Recoil (Fix-114)
+    RunTest("UNIT", "U61", "SoftTissue_ChestAndThigh_AnisotropicEllipsoid_FootstepRecoil", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+
+        const int chestIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+        const int lLegIdx  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperLeg);
+        const int rLegIdx  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperLeg);
+        if (chestIdx < 0 || lLegIdx < 0 || rLegIdx < 0) { detail = "Missing core chest/leg bones"; return false; }
+
+        auto addSoftBone = [&](const char* nm, int parentIdx, const glm::vec3& offset) {
+            SkeletonBoneRuntime sb{};
+            sb.name = nm;
+            sb.parentBoneIndex = parentIdx;
+            sb.role = BodyPartRole::Torso;
+            sb.localRestPos = glm::vec3(ch.skeleton.bones[static_cast<size_t>(parentIdx)].bindWorldMatrix[3]) + offset;
+            sb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), sb.localRestPos);
+            sb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -sb.localRestPos);
+            sb.basePoseLocalMatrix = sb.bindWorldMatrix;
+            sb.currentLocalMatrix  = sb.bindWorldMatrix;
+            ch.skeleton.bones.push_back(sb);
+        };
+        addSoftBone("Breast_L",     chestIdx, glm::vec3(-0.08f,  0.10f, -0.02f));
+        addSoftBone("Breast_R",     chestIdx, glm::vec3( 0.08f,  0.10f, -0.02f));
+        addSoftBone("Thigh_Soft_L", lLegIdx,  glm::vec3(-0.03f,  0.04f, -0.14f));
+        addSoftBone("Thigh_Soft_R", rLegIdx,  glm::vec3( 0.03f,  0.04f, -0.14f));
+        SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        int chestTagCnt = 0, thighTagCnt = 0;
+        for (const auto& b : ch.skeleton.bones) {
+            if (b.physicsTag == BonePhysicsTag::SoftBody)  ++chestTagCnt;
+            if (b.physicsTag == BonePhysicsTag::SoftThigh) ++thighTagCnt;
+        }
+        const bool tagOk = (chestTagCnt == 2) && (thighTagCnt == 2);
+
+        // 1. Stationary Idle (60 frames) -> < 0.5 mm (zero jitter!)
+        float idleChestMm = 0.0f, idleThighMm = 0.0f;
+        for (int f = 0; f < 60; ++f) {
+            SoftTissueStats st{};
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, static_cast<float>(f) / 60.0f, nullptr, nullptr, &st);
+            idleChestMm = std::max(idleChestMm, st.maxChestDispMm);
+            idleThighMm = std::max(idleThighMm, st.maxThighDispMm);
+        }
+        const bool idleOk = (idleChestMm < 0.5f) && (idleThighMm < 0.5f);
+
+        // 2. -4.0 m/s Vertical Descent (10 frames) + Sudden Floor Landing -> natural Chest [4..16.5mm] & Thigh [2..10.5mm] recoil!
+        float zPos = 1.0f;
+        float landChestPeak = 0.0f, landThighPeak = 0.0f;
+        for (int f = 0; f < 10; ++f) {
+            zPos -= 4.0f * (1.0f / 60.0f);
+            ch.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, zPos));
+            SoftTissueStats st{};
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, 1.0f + static_cast<float>(f) / 60.0f, nullptr, nullptr, &st);
+        }
+        // Arrest downward velocity on impact and observe bounce + settling over 36 frames (0.60 s)
+        float chestSettle = 99.0f, thighSettle = 99.0f;
+        for (int f = 0; f < 36; ++f) {
+            SoftTissueStats st{};
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, 1.2f + static_cast<float>(f) / 60.0f, nullptr, nullptr, &st);
+            landChestPeak = std::max(landChestPeak, st.maxChestDispMm);
+            landThighPeak = std::max(landThighPeak, st.maxThighDispMm);
+            chestSettle   = st.maxChestDispMm;
+            thighSettle   = st.maxThighDispMm;
+        }
+        const bool bounceOk = (landChestPeak >= 4.0f && landChestPeak <= 16.5f) &&
+                              (landThighPeak >= 2.0f && landThighPeak <= 10.5f);
+        const bool settleOk = (chestSettle < 1.5f) && (thighSettle < 1.0f);
+
+        // 3. Sudden Forward Sprint Launch (+30 m/s^2 along +Y) pushing chest inward (-Y toward ribs) -> MUST stay >= -3.1 mm!
+        float minInwardMm = 0.0f;
+        float yPos = 0.0f, yVel = 0.0f;
+        for (int f = 0; f < 18; ++f) {
+            yVel += 30.0f * (1.0f / 60.0f);
+            yPos += yVel  * (1.0f / 60.0f);
+            ch.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, yPos, zPos));
+            SoftTissueStats st{};
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, 2.0f + static_cast<float>(f) / 60.0f, nullptr, nullptr, &st);
+            minInwardMm = std::min(minInwardMm, st.minChestInwardMm);
+        }
+        const bool ribGuardOk = (minInwardMm >= -3.1f);
+
+        // Check zero NaN across all GPU skin matrices
+        bool finiteOk = true;
+        for (const auto& m : ch.skeleton.skinMatrices) {
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r)
+                    if (!std::isfinite(m[c][r])) finiteOk = false;
+        }
+
+        const bool ok = tagOk && idleOk && bounceOk && settleOk && ribGuardOk && finiteOk;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "Tags(C=%d,T=%d)=%d, Idle(%.2f/%.2fmm)=%d, Land(C=%.1fmm,T=%.1fmm)=%d, Settle(%.2f/%.2f)=%d, InwardY=%.2fmm(>=-3.1)=%d",
+            chestTagCnt, thighTagCnt, tagOk ? 1 : 0, idleChestMm, idleThighMm, idleOk ? 1 : 0,
+            landChestPeak, landThighPeak, bounceOk ? 1 : 0, chestSettle, thighSettle, settleOk ? 1 : 0,
+            minInwardMm, ribGuardOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -5274,6 +5378,187 @@ void RunFeatureSuite() {
             hasReal ? "RealRappa" : "Portable",
             idleAvg, idleP95, idleAvgSnap, idleCalmOk ? 1 : 0,
             runAvg, runPeak, (idleAvg > 0.01f ? runAvg / idleAvg : 99.0f), runFluidOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F52: Real FBX Rappa Chest (breast_L/R, breastM_L/R) & Thigh (HipPart1_L/R) Soft-Tissue Physics in Idle vs Fast Run + Zero Rib Clip (Fix-114)
+    RunTest("FEATURE", "F52", "RealFBX_Rappa_ChestAndThigh_SoftTissue_FastRun_ZeroRibClip", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        const std::string rappaPath = "D:\\Model\\HSR\\Rappa\\Art_Rappa_00\\Art_Rappa_00\\Art_Rappa_00.fbx";
+        const std::string idlePath  = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx";
+        const std::string runPath   = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Fast Run.fbx";
+        const bool hasReal = fs::exists(rappaPath) && fs::exists(idlePath) && fs::exists(runPath);
+
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        AnimationController animCtrl;
+        int clipIdle = -1, clipRun = -1;
+
+        if (hasReal) {
+            ufbx_load_opts opts{};
+            opts.target_axes = ufbx_axes_right_handed_z_up;
+            opts.target_unit_meters = 1.0f;
+            opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            ufbx_error err{};
+            ufbx_scene* scene = ufbx_load_file(rappaPath.c_str(), &opts, &err);
+            if (!scene) { detail = "Failed loading Art_Rappa_00.fbx"; return false; }
+            auto toMat4 = [](const ufbx_matrix& m) -> glm::mat4 {
+                glm::mat4 r(1.0f);
+                r[0] = glm::vec4((float)m.m00, (float)m.m10, (float)m.m20, 0.0f);
+                r[1] = glm::vec4((float)m.m01, (float)m.m11, (float)m.m21, 0.0f);
+                r[2] = glm::vec4((float)m.m02, (float)m.m12, (float)m.m22, 0.0f);
+                r[3] = glm::vec4((float)m.m03, (float)m.m13, (float)m.m23, 1.0f);
+                return r;
+            };
+            std::unordered_map<const ufbx_node*, int> nodeToIdx;
+            std::vector<const ufbx_node*> boneNodes;
+            for (size_t i = 0; i < scene->nodes.count; ++i) {
+                const ufbx_node* nd = scene->nodes.data[i];
+                if (!nd || nd->is_root) continue;
+                bool isBone = (nd->bone != nullptr);
+                if (!isBone) {
+                    for (size_t s = 0; s < scene->skin_clusters.count && !isBone; ++s)
+                        if (scene->skin_clusters.data[s]->bone_node == nd) isBone = true;
+                }
+                if (isBone) { nodeToIdx[nd] = static_cast<int>(boneNodes.size()); boneNodes.push_back(nd); }
+            }
+            float minZ = 1e6f, maxZ = -1e6f;
+            ch.skeleton.bones.resize(boneNodes.size());
+            for (size_t i = 0; i < boneNodes.size(); ++i) {
+                const ufbx_node* nd = boneNodes[i];
+                auto& b = ch.skeleton.bones[i];
+                b.name = nd->name.data ? std::string(nd->name.data, nd->name.length) : ("Bone_" + std::to_string(i));
+                b.parentBoneIndex = -1;
+                for (const ufbx_node* p = nd->parent; p; p = p->parent) {
+                    auto it = nodeToIdx.find(p);
+                    if (it != nodeToIdx.end()) { b.parentBoneIndex = it->second; break; }
+                }
+                glm::mat4 gw = toMat4(nd->node_to_world);
+                b.bindWorldMatrix     = gw;
+                b.inverseBindMatrix   = glm::inverse(gw);
+                b.basePoseLocalMatrix = gw;
+                b.currentLocalMatrix  = gw;
+                b.localRestPos        = glm::vec3(gw[3]);
+                minZ = std::min(minZ, gw[3].z);
+                maxZ = std::max(maxZ, gw[3].z);
+            }
+            ch.skeleton.heightMeters = std::max(0.5f, maxZ - minZ);
+            ufbx_free_scene(scene);
+            SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+            SkeletonSystem::ResetToBindPose(ch);
+
+            auto br = animCtrl.importClipsFromFiles({ idlePath, runPath }, false);
+            if (br.importedCount < 2) { detail = "Failed importing Idle/Fast Run FBX"; return false; }
+            clipIdle = br.firstAddedIdx;
+            clipRun  = br.firstAddedIdx + 1;
+        } else {
+            SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+            const int chestIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+            const int lLegIdx  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperLeg);
+            const int rLegIdx  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperLeg);
+            auto addB = [&](const char* nm, int pIdx, const glm::vec3& off) {
+                SkeletonBoneRuntime sb{}; sb.name = nm; sb.parentBoneIndex = pIdx;
+                sb.localRestPos = glm::vec3(ch.skeleton.bones[static_cast<size_t>(pIdx)].bindWorldMatrix[3]) + off;
+                sb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), sb.localRestPos);
+                sb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -sb.localRestPos);
+                sb.basePoseLocalMatrix = sb.bindWorldMatrix; sb.currentLocalMatrix = sb.bindWorldMatrix;
+                ch.skeleton.bones.push_back(sb);
+            };
+            addB("breast_L",   chestIdx, glm::vec3(-0.08f, 0.10f, -0.02f));
+            addB("breast_R",   chestIdx, glm::vec3( 0.08f, 0.10f, -0.02f));
+            addB("HipPart1_L", lLegIdx,  glm::vec3(-0.03f, 0.04f, -0.14f));
+            addB("HipPart1_R", rLegIdx,  glm::vec3( 0.03f, 0.04f, -0.14f));
+            SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+            SkeletonSystem::ResetToBindPose(ch);
+
+            const int hipsIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Hips);
+            auto makeVertClip = [&](const char* nm, float bobAmp) {
+                AnimationClip c{}; c.name = nm; c.duration = 0.8f; c.fps = 30.0f;
+                for (int k = 0; k <= 12; ++k) {
+                    float t = static_cast<float>(k) / 12.0f * 0.8f;
+                    SkeletonSystem::ResetToBindPose(ch);
+                    if (hipsIdx >= 0) {
+                        const float dz = std::abs(std::sin(t * 3.1415926f * 3.0f)) * bobAmp;
+                        for (auto& b : ch.skeleton.bones) {
+                            b.currentLocalMatrix[3].z += dz;
+                            b.basePoseLocalMatrix[3].z += dz;
+                        }
+                    }
+                    c.insertBonePoseKeyframe(ch, t);
+                }
+                animCtrl.getClips().push_back(std::move(c));
+                return static_cast<int>(animCtrl.getClips().size()) - 1;
+            };
+            clipIdle = makeVertClip("PortIdle", 0.004f);
+            clipRun  = makeVertClip("PortRun",  0.11f);
+            SkeletonSystem::ResetToBindPose(ch);
+        }
+
+        int chestCnt = 0, thighCnt = 0;
+        for (const auto& b : ch.skeleton.bones) {
+            if (b.physicsTag == BonePhysicsTag::SoftBody)  ++chestCnt;
+            if (b.physicsTag == BonePhysicsTag::SoftThigh) ++thighCnt;
+        }
+        const bool detectedOk = (chestCnt >= 2) && (thighCnt >= 2);
+
+        // 1. Idle clip (60 frames) -> calm breathing (< 4.5 mm chest, < 3.5 mm thigh)
+        SkeletonSystem::ResetBonePhysicsState(ch);
+        float idleChestPeak = 0.0f, idleThighPeak = 0.0f;
+        const auto& cIdle = animCtrl.getClips()[static_cast<size_t>(clipIdle)];
+        for (int f = 0; f < 60; ++f) {
+            float t = std::fmod(static_cast<float>(f) / 60.0f, std::max(0.2f, cIdle.duration));
+            SkeletonSystem::EvaluateBoneClip(ch, cIdle, t, true, 1.0f, nullptr);
+            SoftTissueStats st{};
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, t, nullptr, nullptr, &st);
+            if (f >= 10) {
+                idleChestPeak = std::max(idleChestPeak, st.maxChestDispMm);
+                idleThighPeak = std::max(idleThighPeak, st.maxThighDispMm);
+            }
+        }
+
+        // 2. Fast Run clip (90 frames with natural running footstep cadence) -> organic chest & thigh motion + 0 rib clip + 0 NaN!
+        SkeletonSystem::ResetBonePhysicsState(ch);
+        float runChestPeak = 0.0f, runThighPeak = 0.0f, minInwardMm = 0.0f;
+        int nanCount = 0;
+        const auto& cRun = animCtrl.getClips()[static_cast<size_t>(clipRun)];
+        for (int f = 0; f < 90; ++f) {
+            float t = std::fmod(static_cast<float>(f) / 60.0f, std::max(0.2f, cRun.duration));
+            SkeletonSystem::EvaluateBoneClip(ch, cRun, t, true, 1.0f, nullptr);
+            // Simulate natural running vertical gait bounce (3.2 steps/sec, 7 cm vertical stride)
+            const float strideZ = 0.07f * std::abs(std::sin(t * 3.1415926f * 3.2f));
+            ch.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, strideZ));
+            SoftTissueStats st{};
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, t, nullptr, nullptr, &st);
+            if (f >= 10) {
+                runChestPeak = std::max(runChestPeak, st.maxChestDispMm);
+                runThighPeak = std::max(runThighPeak, st.maxThighDispMm);
+                minInwardMm  = std::min(minInwardMm,  st.minChestInwardMm);
+            }
+            for (const auto& m : ch.skeleton.skinMatrices)
+                for (int c = 0; c < 4; ++c)
+                    for (int r = 0; r < 4; ++r)
+                        if (!std::isfinite(m[c][r])) ++nanCount;
+        }
+
+        const bool idleOk = (idleChestPeak < 5.0f) && (idleThighPeak < 4.0f);
+        const bool runOk  = (runChestPeak >= 1.5f && runChestPeak <= 16.5f) &&
+                            (runThighPeak >= 0.8f && runThighPeak <= 10.5f) &&
+                            (runChestPeak > idleChestPeak) && (runThighPeak > idleThighPeak);
+        const bool ribOk  = (minInwardMm >= -3.1f) && (nanCount == 0);
+        const bool ok     = detectedOk && idleOk && runOk && ribOk;
+
+        char buf[240];
+        snprintf(buf, sizeof(buf), "%s(C=%d,T=%d) Idle(%.2f/%.2fmm)=%d, Run(C=%.1fmm,T=%.1fmm)=%d, InY=%.2fmm(>=-3.1)=%d, NaN=%d",
+            hasReal ? "RealRappa" : "Portable", chestCnt, thighCnt,
+            idleChestPeak, idleThighPeak, idleOk ? 1 : 0,
+            runChestPeak, runThighPeak, runOk ? 1 : 0,
+            minInwardMm, ribOk ? 1 : 0, nanCount);
         detail = buf;
         return ok;
     });

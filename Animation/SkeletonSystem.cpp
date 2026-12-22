@@ -73,13 +73,14 @@ const char* SkeletonSystem::SurfaceKindName(FootSurfaceKind k) {
 
 const char* SkeletonSystem::BonePhysicsTagName(BonePhysicsTag tag) {
     switch (tag) {
-        case BonePhysicsTag::Hair:     return "Hair";
-        case BonePhysicsTag::Cloth:    return "Cloth";
-        case BonePhysicsTag::Skirt:    return "Skirt";
-        case BonePhysicsTag::Ribbon:   return "Ribbon";
-        case BonePhysicsTag::SoftBody: return "SoftBody";
-        case BonePhysicsTag::Collider: return "Collider";
-        default:                       return "None";
+        case BonePhysicsTag::Hair:      return "Hair";
+        case BonePhysicsTag::Cloth:     return "Cloth";
+        case BonePhysicsTag::Skirt:     return "Skirt";
+        case BonePhysicsTag::Ribbon:    return "Ribbon";
+        case BonePhysicsTag::SoftBody:  return "SoftBody";
+        case BonePhysicsTag::Collider:  return "Collider";
+        case BonePhysicsTag::SoftThigh: return "SoftThigh";
+        default:                        return "None";
     }
 }
 
@@ -3066,10 +3067,18 @@ void SkeletonSystem::ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysic
         case BonePhysicsTag::SoftBody:
             bone.hasSpringBone     = true;
             bone.physStiffness     = 0.68f;
-            bone.physDamping       = 0.26f;
-            bone.physWindDrag      = 0.30f;
-            bone.physGravityWeight = 0.22f;
+            bone.physDamping       = 0.65f;
+            bone.physWindDrag      = 0.08f;
+            bone.physGravityWeight = 0.25f;
             bone.physColliderRad   = 0.042f;
+            break;
+        case BonePhysicsTag::SoftThigh:
+            bone.hasSpringBone     = true;
+            bone.physStiffness     = 0.85f;
+            bone.physDamping       = 0.80f;
+            bone.physWindDrag      = 0.04f;
+            bone.physGravityWeight = 0.15f;
+            bone.physColliderRad   = 0.055f;
             break;
         case BonePhysicsTag::Collider:
             bone.hasSpringBone     = false;
@@ -3136,11 +3145,35 @@ int SkeletonSystem::AutoTagPhysicsBones(SkeletonRootComponent& skel) {
     auto isDynTag = [](BonePhysicsTag t) {
         return (t == BonePhysicsTag::Hair || t == BonePhysicsTag::Cloth ||
                 t == BonePhysicsTag::Skirt || t == BonePhysicsTag::Ribbon ||
-                t == BonePhysicsTag::SoftBody);
+                t == BonePhysicsTag::SoftBody || t == BonePhysicsTag::SoftThigh);
     };
 
+    // Precompute whether each bone has any core anatomy descendant so we NEVER tag a structural leg/arm bone as SoftThigh!
+    std::vector<std::vector<int>> childrenList(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        int p = skel.bones[static_cast<size_t>(i)].parentBoneIndex;
+        if (p >= 0 && p < n && p != i) childrenList[static_cast<size_t>(p)].push_back(i);
+    }
+    std::vector<int> coreDescMemo(static_cast<size_t>(n), -1);
+    std::vector<uint8_t> visitMemo(static_cast<size_t>(n), 0);
+    std::function<bool(int)> hasCoreDesc = [&](int u) -> bool {
+        if (u < 0 || u >= n) return false;
+        if (coreDescMemo[static_cast<size_t>(u)] >= 0) return coreDescMemo[static_cast<size_t>(u)] != 0;
+        if (visitMemo[static_cast<size_t>(u)]) return false;
+        visitMemo[static_cast<size_t>(u)] = 1;
+        bool found = false;
+        for (int c : childrenList[static_cast<size_t>(u)]) {
+            if (isCoreAnatomy[static_cast<size_t>(c)] || hasCoreDesc(c)) { found = true; break; }
+        }
+        visitMemo[static_cast<size_t>(u)] = 0;
+        coreDescMemo[static_cast<size_t>(u)] = found ? 1 : 0;
+        return found;
+    };
+    const int lUpLegIdx = skel.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperLeg);
+    const int rUpLegIdx = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperLeg);
+
     int tagged = 0;
-    // Pass 1: Dynamic Hair / Skirt / Scarf-Ribbon / Cloth / SoftBody keyword classification
+    // Pass 1: Dynamic Hair / Skirt / Scarf-Ribbon / Cloth / SoftBody (Chest) / SoftThigh (Thigh & Hip) keyword classification
     for (int i = 0; i < n; ++i) {
         auto& b = skel.bones[static_cast<size_t>(i)];
         if (isCoreAnatomy[static_cast<size_t>(i)]) continue;
@@ -3175,8 +3208,25 @@ int SkeletonSystem::AutoTagPhysicsBones(SkeletonRootComponent& skel) {
                    nm.find("hood") != std::string::npos || nm.find("flap") != std::string::npos) {
             ApplyPhysicsTagPreset(b, BonePhysicsTag::Cloth);
             ++tagged;
+        } else if (!hasCoreDesc(i) && (
+                   nm.find("thigh_soft") != std::string::npos || nm.find("thigh_jiggle") != std::string::npos ||
+                   nm.find("thighsoft") != std::string::npos  || nm.find("thigh_dyn") != std::string::npos ||
+                   nm.find("thigh_phy") != std::string::npos  || nm.find("hip_soft") != std::string::npos ||
+                   nm.find("hipsoft") != std::string::npos    || nm.find("hip_jiggle") != std::string::npos ||
+                   nm.find("glute") != std::string::npos      || nm.find("butt") != std::string::npos ||
+                   nm.find("momo") != std::string::npos       || nm.find("oshiri") != std::string::npos ||
+                   nm.find("femur_soft") != std::string::npos || nm.find("pelvis_soft") != std::string::npos ||
+                   nm.find("leg_soft") != std::string::npos ||
+                   ((b.parentBoneIndex == lUpLegIdx || b.parentBoneIndex == rUpLegIdx) &&
+                    (nm.find("hippart") != std::string::npos || nm.find("thighpart") != std::string::npos ||
+                     nm.find("thightwist") != std::string::npos || nm.find("uplegtwist") != std::string::npos)))) {
+            ApplyPhysicsTagPreset(b, BonePhysicsTag::SoftThigh);
+            ++tagged;
         } else if (nm.find("breast") != std::string::npos || nm.find("bust") != std::string::npos ||
-                   nm.find("jiggle") != std::string::npos || nm.find("softbody") != std::string::npos) {
+                   nm.find("boob") != std::string::npos   || nm.find("oppai") != std::string::npos ||
+                   nm.find("mune") != std::string::npos   || nm.find("chest_soft") != std::string::npos ||
+                   nm.find("pec_soft") != std::string::npos || nm.find("jiggle") != std::string::npos ||
+                   nm.find("softbody") != std::string::npos) {
             ApplyPhysicsTagPreset(b, BonePhysicsTag::SoftBody);
             ++tagged;
         }
@@ -3270,18 +3320,28 @@ void SkeletonSystem::ResetBonePhysicsState(GameObject& actor) {
         b.currentLocalMatrix = b.basePoseLocalMatrix;
         b.worldPos           = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
         b.prevHeadWorld      = b.worldPos;
+        b.softOffsetLocal    = glm::vec3(0.0f);
+        b.softVelLocal       = glm::vec3(0.0f);
+        b.prevParentVelW     = glm::vec3(0.0f);
     }
-    skel.physAccumSec = 0.0f;
+    skel.physAccumSec      = 0.0f;
+    skel.prevPelvisVelZ    = 0.0f;
+    skel.hasPrevPelvisVelZ = false;
 }
 
 namespace {
+
+inline bool IsSoftTissueTag(BonePhysicsTag tag) {
+    return (tag == BonePhysicsTag::SoftBody || tag == BonePhysicsTag::SoftThigh);
+}
 
 inline bool IsDynamicPhysicsTag(BonePhysicsTag tag) {
     return (tag == BonePhysicsTag::Hair ||
             tag == BonePhysicsTag::Cloth ||
             tag == BonePhysicsTag::Skirt ||
             tag == BonePhysicsTag::Ribbon ||
-            tag == BonePhysicsTag::SoftBody);
+            tag == BonePhysicsTag::SoftBody ||
+            tag == BonePhysicsTag::SoftThigh);
 }
 
 inline bool IsSheetClothTag(BonePhysicsTag tag) {
@@ -3364,10 +3424,12 @@ int SkeletonSystem::StepSpringBoneXPBD(
     const Cogent::Physics::WindSystem* windSystem,
     float simTime,
     float* outMaxDeflectDeg,
-    float* outMaxPenetrationM
+    float* outMaxPenetrationM,
+    SoftTissueStats* outSoftStats
 ) {
-    if (outMaxDeflectDeg)  *outMaxDeflectDeg  = 0.0f;
+    if (outMaxDeflectDeg)   *outMaxDeflectDeg   = 0.0f;
     if (outMaxPenetrationM) *outMaxPenetrationM = 0.0f;
+    if (outSoftStats)       *outSoftStats       = SoftTissueStats{};
     auto& skel = actor.skeleton;
     if (!skel.enabled || skel.bones.empty()) return 0;
 
@@ -3618,6 +3680,101 @@ int SkeletonSystem::StepSpringBoneXPBD(
         }
     }
 
+    // [FIX-114] Rig-Independent Anatomical Basis (bindUpM, bindRightM, bindFwdM),
+    // Per-Soft-Bone Inertial Attachment Acceleration & Footstep Vertical Landing Recoil Detector!
+    const glm::vec3 bindUpM(0.0f, 0.0f, 1.0f);
+    glm::vec3 bindRightM(1.0f, 0.0f, 0.0f);
+    {
+        int lRef = skel.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperArm);
+        int rRef = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperArm);
+        if (lRef < 0 || rRef < 0) {
+            lRef = skel.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperLeg);
+            rRef = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperLeg);
+        }
+        if (lRef >= 0 && rRef >= 0 && lRef < static_cast<int>(nBones) && rRef < static_cast<int>(nBones)) {
+            glm::vec3 lr = glm::vec3(skel.bones[static_cast<size_t>(rRef)].bindWorldMatrix[3])
+                         - glm::vec3(skel.bones[static_cast<size_t>(lRef)].bindWorldMatrix[3]);
+            lr.z = 0.0f;
+            if (glm::length(lr) > 1e-4f) bindRightM = glm::normalize(lr);
+        }
+    }
+    glm::vec3 bindFwdM = glm::cross(bindUpM, bindRightM);
+    if (glm::length(bindFwdM) < 1e-4f) bindFwdM = glm::vec3(0.0f, 1.0f, 0.0f);
+    else bindFwdM = glm::normalize(bindFwdM);
+    // Auto-orient +bindFwdM strictly OUTWARD away from ribcage using actual SoftBody (chest/bust) bind positions!
+    {
+        int torsoRef = skel.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+        if (torsoRef < 0) torsoRef = skel.humanoidAvatar.getBone(HumanoidBoneSlot::Spine);
+        float fwdDotSum = 0.0f;
+        int   chestSamples = 0;
+        for (size_t bi = 0; bi < nBones; ++bi) {
+            if (skel.bones[bi].physicsTag != BonePhysicsTag::SoftBody) continue;
+            int refIdx = (torsoRef >= 0 && torsoRef < static_cast<int>(nBones)) ? torsoRef : skel.bones[bi].parentBoneIndex;
+            if (refIdx < 0 || refIdx >= static_cast<int>(nBones)) continue;
+            glm::vec3 d = glm::vec3(skel.bones[bi].bindWorldMatrix[3]) - glm::vec3(skel.bones[static_cast<size_t>(refIdx)].bindWorldMatrix[3]);
+            d.z = 0.0f;
+            if (glm::length(d) > 0.005f) {
+                fwdDotSum += glm::dot(d, bindFwdM);
+                ++chestSamples;
+            }
+        }
+        if (chestSamples > 0 && fwdDotSum < 0.0f) {
+            bindFwdM = -bindFwdM;
+            bindRightM = glm::normalize(glm::cross(bindFwdM, bindUpM));
+        }
+    }
+
+    // Detect pelvis/root vertical landing deceleration shock (footstep impact -> natural downward muscle recoil!)
+    float footstepShockAccelZ = 0.0f;
+    {
+        const int hipsIdx = skel.humanoidAvatar.getBone(HumanoidBoneSlot::Hips);
+        float currPelvisVelZ = rootVel.z;
+        if (hipsIdx >= 0 && hipsIdx < static_cast<int>(nBones)) {
+            currPelvisVelZ += (frameCurrHeadW[static_cast<size_t>(hipsIdx)].z - framePrevHeadW[static_cast<size_t>(hipsIdx)].z) / velDenomDt;
+        }
+        if (skel.hasPrevPelvisVelZ && std::isfinite(currPelvisVelZ)) {
+            if (skel.prevPelvisVelZ < -0.25f && currPelvisVelZ > skel.prevPelvisVelZ + 0.12f) {
+                footstepShockAccelZ = std::clamp((currPelvisVelZ - skel.prevPelvisVelZ) / velDenomDt, 0.0f, 36.0f);
+            }
+        }
+        skel.prevPelvisVelZ    = std::isfinite(currPelvisVelZ) ? currPelvisVelZ : 0.0f;
+        skel.hasPrevPelvisVelZ = true;
+    }
+
+    std::vector<glm::vec3> softCurrVelW(nBones, glm::vec3(0.0f));
+    std::vector<glm::vec3> softParentAccelW(nBones, glm::vec3(0.0f));
+    std::vector<uint8_t>   softActive(nBones, 0);
+    for (int bi : topoOrder) {
+        auto& b = skel.bones[static_cast<size_t>(bi)];
+        if (!IsSoftTissueTag(b.physicsTag)) continue;
+        glm::vec3 attachVelW = rootVel + (frameCurrHeadW[static_cast<size_t>(bi)] - framePrevHeadW[static_cast<size_t>(bi)]) / velDenomDt;
+        const float vLen = glm::length(attachVelW);
+        if (!std::isfinite(vLen)) attachVelW = glm::vec3(0.0f);
+        else if (vLen > 12.0f) attachVelW *= (12.0f / vLen);
+        softCurrVelW[static_cast<size_t>(bi)] = attachVelW;
+
+        if (!b.physInitialized || !IsFiniteVec3(b.softOffsetLocal) || !IsFiniteVec3(b.softVelLocal)) {
+            b.softOffsetLocal = glm::vec3(0.0f);
+            b.softVelLocal    = glm::vec3(0.0f);
+            b.prevHeadWorld   = frameCurrHeadW[static_cast<size_t>(bi)];
+            b.prevParentVelW  = attachVelW;
+            b.physInitialized = true;
+            softParentAccelW[static_cast<size_t>(bi)] = glm::vec3(0.0f);
+        } else {
+            glm::vec3 rawA = (attachVelW - b.prevParentVelW) / velDenomDt;
+            const float aLen = glm::length(rawA);
+            if (!std::isfinite(aLen)) rawA = glm::vec3(0.0f);
+            else if (aLen > 38.0f) rawA *= (38.0f / aLen);
+            // Quiet deadzone for completely stationary idle (<0.12 m/s^2 & <0.06 m/s -> 0 micro-jitter!)
+            if (aLen < 0.12f && glm::length(attachVelW) < 0.06f && footstepShockAccelZ < 0.10f) {
+                rawA = glm::vec3(0.0f);
+            }
+            softParentAccelW[static_cast<size_t>(bi)] = rawA;
+        }
+    }
+    SoftTissueStats softStats{};
+    softStats.lastFootstepShock = footstepShockAccelZ;
+
     // Per-substep scratch arrays for coupled lateral sheet projection
     std::vector<glm::vec3> stepHeadW(nBones, glm::vec3(0.0f));
     std::vector<glm::vec3> stepRestTipW(nBones, glm::vec3(0.0f));
@@ -3808,6 +3965,152 @@ int SkeletonSystem::StepSpringBoneXPBD(
 
             if (!IsDynamicPhysicsTag(bone.physicsTag)) {
                 solvedModelLocal[static_cast<size_t>(bi)] = restMat;
+                continue;
+            }
+
+            // [FIX-114] Dedicated Anisotropic 3-Axis Local Spring-Damper + Smooth Asymmetric Ellipsoidal Clamp
+            // for Bust/Chest (SoftBody) & Thighs/Hips (SoftThigh) + Footstep Vertical Landing Recoil!
+            if (IsSoftTissueTag(bone.physicsTag)) {
+                softActive[static_cast<size_t>(bi)] = 1;
+                const bool isChest = (bone.physicsTag == BonePhysicsTag::SoftBody);
+                const bool isSoftEnabled = isChest ? skel.enableChestSoftTissue : skel.enableThighSoftTissue;
+                const glm::vec3 headM = glm::vec3(restMat[3]);
+                if (!isSoftEnabled) {
+                    bone.softOffsetLocal *= 0.85f;
+                    bone.softVelLocal    *= 0.70f;
+                    solvedModelLocal[static_cast<size_t>(bi)] = restMat;
+                    continue;
+                }
+
+                // Build orthonormal character-aligned anatomical basis (eX=lateral, eY=outward, eZ=up) in World Space
+                glm::mat3 hostRotW(1.0f);
+                {
+                    glm::mat4 hostMatW = actor.model;
+                    if (p >= 0 && p < static_cast<int>(nBones)) {
+                        hostMatW = actor.model * solvedModelLocal[static_cast<size_t>(p)];
+                    }
+                    glm::vec3 c0(hostMatW[0]), c1(hostMatW[1]), c2(hostMatW[2]);
+                    float l0 = glm::length(c0), l1 = glm::length(c1), l2 = glm::length(c2);
+                    if (l0 > 1e-5f && l1 > 1e-5f && l2 > 1e-5f) {
+                        hostRotW = glm::mat3(c0 / l0, c1 / l1, c2 / l2);
+                    }
+                }
+                glm::vec3 eZ = hostRotW * bindUpM;
+                eZ = (glm::length(eZ) > 1e-4f) ? glm::normalize(eZ) : glm::vec3(0.0f, 0.0f, 1.0f);
+                glm::vec3 outModel = bindFwdM;
+                if (!isChest && p >= 0 && p < static_cast<int>(nBones)) {
+                    glm::vec3 offM = glm::vec3(bone.bindWorldMatrix[3]) - glm::vec3(skel.bones[static_cast<size_t>(p)].bindWorldMatrix[3]);
+                    offM.z = 0.0f;
+                    if (glm::length(offM) > 0.01f) outModel = glm::normalize(offM);
+                }
+                glm::vec3 eY = hostRotW * outModel;
+                eY -= eZ * glm::dot(eY, eZ);
+                if (glm::length(eY) < 1e-4f) {
+                    glm::vec3 fb = hostRotW * bindFwdM;
+                    fb -= eZ * glm::dot(fb, eZ);
+                    eY = (glm::length(fb) > 1e-4f) ? glm::normalize(fb) : glm::vec3(0.0f, 1.0f, 0.0f);
+                } else {
+                    eY = glm::normalize(eY);
+                }
+                glm::vec3 eX = glm::normalize(glm::cross(eY, eZ));
+                eY = glm::normalize(glm::cross(eZ, eX));
+
+                // Project frame-smooth inertial acceleration into anatomical basis + footstep landing shock
+                const glm::vec3 aW = softParentAccelW[static_cast<size_t>(bi)];
+                glm::vec3 aLoc(glm::dot(aW, eX), glm::dot(aW, eY), glm::dot(aW, eZ));
+                if (!isChest && footstepShockAccelZ > 0.10f) {
+                    // Reinforce vertical landing deceleration cleanly without double-counting
+                    aLoc.z = std::max(aLoc.z, footstepShockAccelZ * 0.90f);
+                } else if (isChest && footstepShockAccelZ > 0.10f) {
+                    aLoc.z = std::max(aLoc.z, footstepShockAccelZ * 0.55f);
+                }
+
+                // Anisotropic 3-axis stiffness, critical damping & ellipsoidal envelope (Müller 2005 / UE5 AnimDynamics)
+                const float depthScale = (chainDepth[static_cast<size_t>(bi)] > 0) ? 0.45f : 1.0f;
+                const float softScale  = std::clamp(skel.softTissueSoftness, 0.25f, 2.0f);
+                const float dampScale  = std::clamp(skel.softTissueDamping,  0.40f, 2.0f);
+                const float maxTravelZ = std::clamp(skel.softTissueMaxTravelMm, 4.0f, 28.0f) * 0.001f * depthScale;
+
+                float rX, rYout, rYin, rZ;
+                float kX, kY, kZ, zX, zY, zZ;
+                if (isChest) {
+                    rZ    = maxTravelZ;                                 // Default 16 mm vertical
+                    rX    = 0.625f * maxTravelZ;                        // Default 10 mm lateral
+                    rYout = 0.750f * maxTravelZ;                        // Default 12 mm outward forward
+                    rYin  = std::min(0.0030f, 0.1875f * maxTravelZ);    // Hard <= 3 mm inward (0% ribcage penetration!)
+                    kZ    = 90.0f  / softScale;
+                    kX    = 130.0f / softScale;
+                    kY    = (bone.softOffsetLocal.y < 0.0f) ? (450.0f / softScale) : (115.0f / softScale);
+                    zZ    = std::clamp(0.65f * dampScale, 0.35f, 1.45f);
+                    zX    = std::clamp(0.74f * dampScale, 0.40f, 1.45f);
+                    zY    = (bone.softOffsetLocal.y < 0.0f) ? 1.18f : std::clamp(0.72f * dampScale, 0.40f, 1.45f);
+                } else {
+                    const float thighZ = 0.625f * maxTravelZ;           // Default 10 mm firmer muscle recoil
+                    rZ    = thighZ;
+                    rX    = 0.720f * thighZ;                            // Default 7.2 mm lateral
+                    rYout = 0.800f * thighZ;                            // Default 8.0 mm outward
+                    rYin  = std::min(0.0025f, 0.250f * thighZ);         // Hard <= 2.5 mm inward toward femur
+                    kZ    = 155.0f / softScale;
+                    kX    = 185.0f / softScale;
+                    kY    = (bone.softOffsetLocal.y < 0.0f) ? (520.0f / softScale) : (175.0f / softScale);
+                    zZ    = std::clamp(0.80f * dampScale, 0.45f, 1.50f);
+                    zX    = std::clamp(0.84f * dampScale, 0.45f, 1.50f);
+                    zY    = (bone.softOffsetLocal.y < 0.0f) ? 1.20f : std::clamp(0.82f * dampScale, 0.45f, 1.50f);
+                }
+
+                // Exact exponentially-damped semi-implicit integration per axis (unconditionally stable at 120 Hz!)
+                auto stepSoftAxis = [&](float& d, float& v, float k, float zeta, float aP) {
+                    const float gamma   = 2.0f * zeta * std::sqrt(std::max(1.0f, k));
+                    const float expDamp = std::exp(-gamma * kFixedDt);
+                    v = (v + (-k * d - aP) * kFixedDt) * expDamp;
+                    d += v * kFixedDt;
+                };
+                glm::vec3 d = bone.softOffsetLocal;
+                glm::vec3 v = bone.softVelLocal;
+                stepSoftAxis(d.x, v.x, kX, zX, aLoc.x);
+                stepSoftAxis(d.y, v.y, kY, zY, aLoc.y);
+                stepSoftAxis(d.z, v.z, kZ, zZ, aLoc.z);
+
+                // Smooth Asymmetric Ellipsoidal Clamp: d <- d * tanh(e)/e (strictly inside [rX, rYin/rYout, rZ]!)
+                const float rY = (d.y < 0.0f) ? rYin : rYout;
+                const glm::vec3 normE(d.x / std::max(1e-5f, rX),
+                                      d.y / std::max(1e-5f, rY),
+                                      d.z / std::max(1e-5f, rZ));
+                const float eMag = glm::length(normE);
+                if (std::isfinite(eMag) && eMag > 1e-5f) {
+                    const float s = std::tanh(eMag) / eMag;
+                    d *= s;
+                    if (eMag > 0.85f) {
+                        const glm::vec3 grad = glm::normalize(glm::vec3(normE.x / rX, normE.y / rY, normE.z / rZ));
+                        const float vOut = glm::dot(v, grad);
+                        if (vOut > 0.0f) v -= grad * (vOut * 0.80f);
+                    }
+                }
+                if (!IsFiniteVec3(d) || !IsFiniteVec3(v)) {
+                    d = glm::vec3(0.0f);
+                    v = glm::vec3(0.0f);
+                }
+                bone.softOffsetLocal = d;
+                bone.softVelLocal    = v;
+
+                // Apply organic translation + subtle volume-preserving rotational follow-through in model space
+                const glm::vec3 dispW = eX * d.x + eY * d.y + eZ * d.z;
+                const glm::vec3 dispM = glm::mat3(invActorModel) * dispW;
+                const float refLen = std::max(0.065f, glm::length(localTipVec[static_cast<size_t>(bi)]));
+                const float pitchRad = std::clamp(-d.z / refLen * (isChest ? 0.85f : 0.45f), -0.22f, 0.22f);
+                const float yawRad   = std::clamp( d.x / refLen * (isChest ? 0.65f : 0.35f), -0.18f, 0.18f);
+                glm::vec3 eXM = glm::mat3(invActorModel) * eX;
+                glm::vec3 eZM = glm::mat3(invActorModel) * eZ;
+                eXM = (glm::length(eXM) > 1e-5f) ? glm::normalize(eXM) : glm::vec3(1.0f, 0.0f, 0.0f);
+                eZM = (glm::length(eZM) > 1e-5f) ? glm::normalize(eZM) : glm::vec3(0.0f, 0.0f, 1.0f);
+                const glm::quat qSoft = glm::normalize(glm::angleAxis(yawRad, eZM) * glm::angleAxis(pitchRad, eXM));
+                const glm::mat4 softM = glm::translate(glm::mat4(1.0f), headM + dispM)
+                                      * glm::mat4_cast(qSoft)
+                                      * glm::translate(glm::mat4(1.0f), -headM);
+                solvedModelLocal[static_cast<size_t>(bi)] = softM * restMat;
+                const glm::vec3 solvedTipW = glm::vec3(actor.model * (solvedModelLocal[static_cast<size_t>(bi)] * glm::vec4(localTipVec[static_cast<size_t>(bi)], 1.0f)));
+                bone.prevTipWorld = solvedTipW;
+                bone.currTipWorld = solvedTipW;
                 continue;
             }
 
@@ -4084,8 +4387,21 @@ int SkeletonSystem::StepSpringBoneXPBD(
 
     // Commit frame-level previous head positions cleanly (once per frame — zero substep sawtooth!)
     for (int bi : topoOrder) {
+        auto& b = skel.bones[static_cast<size_t>(bi)];
         if (stepDynActive[static_cast<size_t>(bi)]) {
-            skel.bones[static_cast<size_t>(bi)].prevHeadWorld = frameCurrHeadW[static_cast<size_t>(bi)];
+            b.prevHeadWorld = frameCurrHeadW[static_cast<size_t>(bi)];
+        } else if (softActive[static_cast<size_t>(bi)]) {
+            b.prevHeadWorld  = frameCurrHeadW[static_cast<size_t>(bi)];
+            b.prevParentVelW = softCurrVelW[static_cast<size_t>(bi)];
+            const float dispMm = glm::length(b.softOffsetLocal) * 1000.0f;
+            if (b.physicsTag == BonePhysicsTag::SoftBody) {
+                ++softStats.chestBonesSolved;
+                softStats.maxChestDispMm   = std::max(softStats.maxChestDispMm, dispMm);
+                softStats.minChestInwardMm = std::min(softStats.minChestInwardMm, b.softOffsetLocal.y * 1000.0f);
+            } else if (b.physicsTag == BonePhysicsTag::SoftThigh) {
+                ++softStats.thighBonesSolved;
+                softStats.maxThighDispMm = std::max(softStats.maxThighDispMm, dispMm);
+            }
         }
     }
 
@@ -4146,8 +4462,9 @@ int SkeletonSystem::StepSpringBoneXPBD(
         }
     }
 
-    if (outMaxDeflectDeg)  *outMaxDeflectDeg  = maxDeflDeg;
+    if (outMaxDeflectDeg)   *outMaxDeflectDeg   = maxDeflDeg;
     if (outMaxPenetrationM) *outMaxPenetrationM = maxResidPenM;
+    if (outSoftStats)       *outSoftStats       = softStats;
     return dynamicCount;
 }
 

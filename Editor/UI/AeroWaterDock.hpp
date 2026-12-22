@@ -105,6 +105,8 @@ private:
     float     m_animTime             = 0.0f;
     bool      m_liveBonePhysics      = true;
     float     m_lastBoneDeflectDeg   = 0.0f;
+    float     m_lastChestDispMm      = 0.0f;   // [FIX-114] Live Chest soft-tissue displacement (mm)
+    float     m_lastThighDispMm      = 0.0f;   // [FIX-114] Live Thigh soft-tissue displacement (mm)
     GameObject m_isolatedPhysicsActor{};       // Persistent copy so 120 Hz XPBD hair/cloth velocity carries across frames!
     int       m_isolatedActorId      = -1;
     std::vector<glm::mat4> m_previewSkinMatrices;

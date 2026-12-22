@@ -35,6 +35,16 @@ struct FootstepEvent {
     std::string     wavPath;
 };
 
+// [FIX-114] Real-time telemetry for Anisotropic 3-Axis Bust/Chest & Thigh/Hip Soft-Tissue Physics
+struct SoftTissueStats {
+    int   chestBonesSolved  = 0;
+    int   thighBonesSolved  = 0;
+    float maxChestDispMm    = 0.0f;
+    float maxThighDispMm    = 0.0f;
+    float minChestInwardMm  = 0.0f; // Always >= -3.0 mm (0% ribcage penetration!)
+    float lastFootstepShock = 0.0f;
+};
+
 struct SkeletonTelemetry {
     uint32_t activeRigs         = 0;
     uint32_t totalBones         = 0;
@@ -65,8 +75,8 @@ public:
     static const char* BonePhysicsTagName(BonePhysicsTag tag); // [FIX-44]
     static std::string FootstepWavForSurface(FootSurfaceKind k);
 
-    // [FIX-44 / FIX-112] Per-Bone Physics Tagging, 14+ Full-Body Capsule Auto-Colliders &
-    // 120 Hz Cosserat Hair + Coupled Aerodynamic XPBD Cloth Solver (Zero-Penetration Segment-vs-Capsule!)
+    // [FIX-44 / FIX-112 / FIX-114] Per-Bone Physics Tagging, 14+ Full-Body Capsule Auto-Colliders,
+    // 120 Hz Critically-Damped Cosserat Hair + Coupled XPBD Cloth & Anisotropic 3-Axis Chest/Thigh Soft-Tissue Solver!
     static void ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysicsTag tag);
     static int  ApplyPhysicsTagToChain(SkeletonRootComponent& skel, int rootBoneIdx, BonePhysicsTag tag);
     static int  AutoTagPhysicsBones(SkeletonRootComponent& skel);
@@ -77,7 +87,8 @@ public:
         const Cogent::Physics::WindSystem* windSystem,
         float simTime,
         float* outMaxDeflectDeg = nullptr,
-        float* outMaxPenetrationM = nullptr
+        float* outMaxPenetrationM = nullptr,
+        SoftTissueStats* outSoftStats = nullptr
     );
 
     // Synthesizes 4 crisp studio procedural footstep WAV files in AudioAssets/ if missing

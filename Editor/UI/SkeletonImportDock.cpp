@@ -43,8 +43,9 @@ ImVec4 PhysicsTagColor(BonePhysicsTag tag, const ImVec4& fallback) {
         case BonePhysicsTag::Cloth:    return C::Hex(0xE879F9); // Magenta
         case BonePhysicsTag::Skirt:    return C::Hex(0xEC4899); // Pink-Magenta
         case BonePhysicsTag::Ribbon:   return C::Hex(0xFACC15); // Bright Gold
-        case BonePhysicsTag::SoftBody: return C::Hex(0xFB923C); // Coral Orange
-        case BonePhysicsTag::Collider: return C::Hex(0x22C55E); // Emerald Green
+        case BonePhysicsTag::SoftBody:  return C::Hex(0xFB923C); // Coral Orange (Chest/Bust)
+        case BonePhysicsTag::Collider:  return C::Hex(0x22C55E); // Emerald Green
+        case BonePhysicsTag::SoftThigh: return C::Hex(0xF43F5E); // Rose Pink (Thigh/Hip)
         default:                       return fallback;
     }
 }
@@ -282,7 +283,12 @@ void SkeletonImportDock::TickDirectPreview(
             Cogent::Animation::SkeletonSystem::ResetBonePhysicsState(m_studioPreviewActor);
         } else {
             // Sync user-edited physics parameters/tags from scene actor while preserving live Verlet state!
-            m_studioPreviewActor.skeleton.enableBonePhysics = srcActor.skeleton.enableBonePhysics;
+            m_studioPreviewActor.skeleton.enableBonePhysics     = srcActor.skeleton.enableBonePhysics;
+            m_studioPreviewActor.skeleton.enableChestSoftTissue = srcActor.skeleton.enableChestSoftTissue;
+            m_studioPreviewActor.skeleton.enableThighSoftTissue = srcActor.skeleton.enableThighSoftTissue;
+            m_studioPreviewActor.skeleton.softTissueSoftness    = srcActor.skeleton.softTissueSoftness;
+            m_studioPreviewActor.skeleton.softTissueDamping     = srcActor.skeleton.softTissueDamping;
+            m_studioPreviewActor.skeleton.softTissueMaxTravelMm = srcActor.skeleton.softTissueMaxTravelMm;
             for (size_t bi = 0; bi < srcActor.skeleton.bones.size(); ++bi) {
                 const auto& sb = srcActor.skeleton.bones[bi];
                 auto& db       = m_studioPreviewActor.skeleton.bones[bi];
@@ -1489,6 +1495,22 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                         ImGui::SetTooltip("Preview 120 Hz Hair/Cloth/Skirt physics live in Edit Mode");
                     }
 
+                    // [FIX-114] Realistic Chest/Bust & Thigh/Hip Soft-Tissue Global Rig Controls
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    if (UI::BeginPropertyTable("##SkelSoftTissueTbl")) {
+                        UI::PropertyRow("Chest Soft-Tissue");
+                        UI::ToggleSwitch("##SKChestST", &skel.enableChestSoftTissue);
+                        UI::PropertyRow("Thigh Soft-Tissue");
+                        UI::ToggleSwitch("##SKThighST", &skel.enableThighSoftTissue);
+                        UI::PropertyRow("Softness");
+                        UI::GoldSliderFloat("SKSTSoft", &skel.softTissueSoftness, 0.25f, 2.00f, "%.2fx");
+                        UI::PropertyRow("ST Damping");
+                        UI::GoldSliderFloat("SKSTDamp", &skel.softTissueDamping, 0.40f, 2.00f, "%.2fx");
+                        UI::PropertyRow("Max Travel");
+                        UI::GoldSliderFloat("SKSTTrav", &skel.softTissueMaxTravelMm, 4.0f, 28.0f, "%.1f mm");
+                        UI::EndPropertyTable();
+                    }
+
                     if (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(skel.bones.size())) {
                         auto& sb = skel.bones[static_cast<size_t>(m_selectedBoneIdx)];
                         ImGui::Dummy(ImVec2(0.0f, 3.0f));
@@ -1496,15 +1518,16 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                             "Bone: %s [%s]", sb.name.c_str(),
                             Cogent::Animation::SkeletonSystem::BonePhysicsTagName(sb.physicsTag));
 
-                        const char* tagLabels[7] = {
+                        const char* tagLabels[8] = {
                             "None (Rigid)", "Hair (Cyan)", "Cloth (Magenta)",
-                            "Skirt (Magenta)", "Ribbon (Gold)", "SoftBody (Orange)", "Collider (Green)"
+                            "Skirt (Magenta)", "Ribbon (Gold)", "SoftBody (Chest/Orange)",
+                            "Collider (Green)", "SoftThigh (Thigh/Rose)"
                         };
-                        int tagIdx = std::clamp(static_cast<int>(sb.physicsTag), 0, 6);
+                        int tagIdx = std::clamp(static_cast<int>(sb.physicsTag), 0, 7);
                         if (UI::BeginPropertyTable("##BonePhysTagTbl")) {
                             UI::PropertyRow("Physics Tag");
                             ImGui::SetNextItemWidth(-FLT_MIN);
-                            if (ImGui::Combo("##BPPhysTag", &tagIdx, tagLabels, 7)) {
+                            if (ImGui::Combo("##BPPhysTag", &tagIdx, tagLabels, 8)) {
                                 Cogent::Animation::SkeletonSystem::ApplyPhysicsTagPreset(
                                     sb, static_cast<BonePhysicsTag>(tagIdx));
                             }

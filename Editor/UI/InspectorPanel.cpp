@@ -616,11 +616,11 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             if (Cogent::UI::ComponentCardBegin("CompFix45Bone", Icons::Pin, bTitle, nullptr, nullptr, true)) {
                 ImGui::TextColored(C::TextMuted, "World: (%.2f, %.2f, %.2f)", sb.worldPos.x, sb.worldPos.y, sb.worldPos.z);
                 if (Cogent::UI::BeginPropertyTable("##Fix45BoneTbl")) {
-                    const char* tagLabels[7] = { "None", "Hair", "Cloth", "Skirt", "Ribbon", "SoftBody", "Collider" };
-                    int tIdx = std::clamp(static_cast<int>(sb.physicsTag), 0, 6);
+                    const char* tagLabels[8] = { "None", "Hair", "Cloth", "Skirt", "Ribbon", "SoftBody", "Collider", "SoftThigh" };
+                    int tIdx = std::clamp(static_cast<int>(sb.physicsTag), 0, 7);
                     Cogent::UI::PropertyRow("Physics Tag");
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::Combo("##InspBTag", &tIdx, tagLabels, 7)) {
+                    if (ImGui::Combo("##InspBTag", &tIdx, tagLabels, 8)) {
                         Cogent::Animation::SkeletonSystem::ApplyPhysicsTagPreset(sb, static_cast<BonePhysicsTag>(tIdx));
                         sceneDirty = true;
                     }

@@ -239,6 +239,17 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                 Cogent::Animation::SkeletonSystem::AutoTagPhysicsBones(m_isolatedPhysicsActor.skeleton);
             }
             Cogent::Animation::SkeletonSystem::ResetToBindPose(m_isolatedPhysicsActor);
+        } else {
+            // [FIX-114] Keep soft-tissue toggles/sliders & bone tags synced live without resetting 120 Hz velocity!
+            m_isolatedPhysicsActor.skeleton.enableBonePhysics     = selObj->skeleton.enableBonePhysics;
+            m_isolatedPhysicsActor.skeleton.enableChestSoftTissue = selObj->skeleton.enableChestSoftTissue;
+            m_isolatedPhysicsActor.skeleton.enableThighSoftTissue = selObj->skeleton.enableThighSoftTissue;
+            m_isolatedPhysicsActor.skeleton.softTissueSoftness    = selObj->skeleton.softTissueSoftness;
+            m_isolatedPhysicsActor.skeleton.softTissueDamping     = selObj->skeleton.softTissueDamping;
+            m_isolatedPhysicsActor.skeleton.softTissueMaxTravelMm = selObj->skeleton.softTissueMaxTravelMm;
+            for (size_t bi = 0; bi < selObj->skeleton.bones.size(); ++bi) {
+                m_isolatedPhysicsActor.skeleton.bones[bi].physicsTag = selObj->skeleton.bones[bi].physicsTag;
+            }
         }
 
         bool evaluatedClip = false;
@@ -259,6 +270,17 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
         }
         if (!evaluatedClip) {
             Cogent::Animation::SkeletonSystem::ResetToBindPose(m_isolatedPhysicsActor);
+        } else {
+            // [FIX-114] Keep soft-tissue toggles/sliders & bone tags synced live without resetting 120 Hz velocity!
+            m_isolatedPhysicsActor.skeleton.enableBonePhysics     = selObj->skeleton.enableBonePhysics;
+            m_isolatedPhysicsActor.skeleton.enableChestSoftTissue = selObj->skeleton.enableChestSoftTissue;
+            m_isolatedPhysicsActor.skeleton.enableThighSoftTissue = selObj->skeleton.enableThighSoftTissue;
+            m_isolatedPhysicsActor.skeleton.softTissueSoftness    = selObj->skeleton.softTissueSoftness;
+            m_isolatedPhysicsActor.skeleton.softTissueDamping     = selObj->skeleton.softTissueDamping;
+            m_isolatedPhysicsActor.skeleton.softTissueMaxTravelMm = selObj->skeleton.softTissueMaxTravelMm;
+            for (size_t bi = 0; bi < selObj->skeleton.bones.size(); ++bi) {
+                m_isolatedPhysicsActor.skeleton.bones[bi].physicsTag = selObj->skeleton.bones[bi].physicsTag;
+            }
         }
 
         if (m_liveBonePhysics && m_simRunning) {
@@ -273,10 +295,15 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
             } else {
                 labWind.GetConfig().azimuthDeg = wCfg.azimuthDeg - m_modelTurntableYawDeg;
             }
+            Cogent::Animation::SoftTissueStats stStats{};
             Cogent::Animation::SkeletonSystem::StepSpringBoneXPBD(
-                m_isolatedPhysicsActor, clampedDt, &labWind, m_simTime, &m_lastBoneDeflectDeg);
+                m_isolatedPhysicsActor, clampedDt, &labWind, m_simTime, &m_lastBoneDeflectDeg, nullptr, &stStats);
+            m_lastChestDispMm = stStats.maxChestDispMm;
+            m_lastThighDispMm = stStats.maxThighDispMm;
         } else {
             m_lastBoneDeflectDeg = 0.0f;
+            m_lastChestDispMm    = 0.0f;
+            m_lastThighDispMm    = 0.0f;
         }
         m_previewSkinMatrices = m_isolatedPhysicsActor.skeleton.skinMatrices;
         m_hasPreviewPose = !m_previewSkinMatrices.empty();
@@ -927,13 +954,34 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                         }
                     }
                     if (m_liveBonePhysics) {
-                        int colCnt = 0, dynCnt = 0;
+                        int colCnt = 0, dynCnt = 0, chestCnt = 0, thighCnt = 0;
                         for (const auto& b : m_isolatedPhysicsActor.skeleton.bones) {
                             if (b.physicsTag == BonePhysicsTag::Collider) ++colCnt;
+                            else if (b.physicsTag == BonePhysicsTag::SoftBody) { ++chestCnt; ++dynCnt; }
+                            else if (b.physicsTag == BonePhysicsTag::SoftThigh) { ++thighCnt; ++dynCnt; }
                             else if (b.physicsTag != BonePhysicsTag::None) ++dynCnt;
                         }
                         ImGui::TextColored(C::InfoCyan, "120Hz Hair/Cloth: %.1f deg | %d Dyn | %d Body Caps",
                             m_lastBoneDeflectDeg, dynCnt, colCnt);
+                        if (chestCnt > 0 || thighCnt > 0) {
+                            ImGui::TextColored(C::GoldHover, "Soft-Tissue: Chest(%d) %.1fmm | Thigh(%d) %.1fmm",
+                                chestCnt, m_lastChestDispMm, thighCnt, m_lastThighDispMm);
+                        }
+                    }
+                    // [FIX-114] Realistic Chest & Thigh Soft-Tissue Controls directly inside Physics Lab!
+                    ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                    if (UI::BeginPropertyTable("##AWSoftTissueTbl")) {
+                        UI::PropertyRow("Chest Soft-Tissue");
+                        UI::ToggleSwitch("##AWChestST", &selObj->skeleton.enableChestSoftTissue);
+                        UI::PropertyRow("Thigh Soft-Tissue");
+                        UI::ToggleSwitch("##AWThighST", &selObj->skeleton.enableThighSoftTissue);
+                        UI::PropertyRow("Softness");
+                        UI::GoldSliderFloat("AWSTSoft", &selObj->skeleton.softTissueSoftness, 0.25f, 2.00f, "%.2fx");
+                        UI::PropertyRow("Damping");
+                        UI::GoldSliderFloat("AWSTDamp", &selObj->skeleton.softTissueDamping, 0.40f, 2.00f, "%.2fx");
+                        UI::PropertyRow("Max Travel");
+                        UI::GoldSliderFloat("AWSTTrav", &selObj->skeleton.softTissueMaxTravelMm, 4.0f, 28.0f, "%.1f mm");
+                        UI::EndPropertyTable();
                     }
                 }
             }

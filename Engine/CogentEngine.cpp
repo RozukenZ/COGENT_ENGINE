@@ -4937,6 +4937,70 @@ void CogentEngine::initResources() {
                 idlePk, runPk, settleD);
             LOG_INFO(std::string(f113Buf));
         }
+
+        // [FIX-114] Realistic Chest/Bust (SoftBody) & Thigh/Hip (SoftThigh) Anisotropic 3-Axis Spring-Damper + Footstep Recoil
+        {
+            using namespace Cogent::Animation;
+            GameObject stRig{};
+            stRig.model = glm::mat4(1.0f);
+            stRig.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(stRig.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(stRig.skeleton);
+            const int cIdx = stRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+            const int lIdx = stRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperLeg);
+            const int rIdx = stRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperLeg);
+            auto addS = [&](const char* nm, int pIdx, const glm::vec3& off) {
+                SkeletonBoneRuntime b{};
+                b.name = nm;
+                b.parentBoneIndex = pIdx;
+                b.localRestPos = glm::vec3(stRig.skeleton.bones[static_cast<size_t>(pIdx)].bindWorldMatrix[3]) + off;
+                b.bindWorldMatrix = glm::translate(glm::mat4(1.0f), b.localRestPos);
+                b.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -b.localRestPos);
+                b.basePoseLocalMatrix = b.bindWorldMatrix;
+                b.currentLocalMatrix  = b.bindWorldMatrix;
+                stRig.skeleton.bones.push_back(b);
+            };
+            if (cIdx >= 0 && lIdx >= 0 && rIdx >= 0) {
+                addS("Breast_L",     cIdx, glm::vec3(-0.08f, 0.10f, -0.02f));
+                addS("Breast_R",     cIdx, glm::vec3( 0.08f, 0.10f, -0.02f));
+                addS("Thigh_Soft_L", lIdx, glm::vec3(-0.03f, 0.04f, -0.14f));
+                addS("Thigh_Soft_R", rIdx, glm::vec3( 0.03f, 0.04f, -0.14f));
+            }
+            SkeletonSystem::AutoTagPhysicsBones(stRig.skeleton);
+            SkeletonSystem::ResetToBindPose(stRig);
+
+            float idleMm = 0.0f;
+            for (int f = 0; f < 30; ++f) {
+                SoftTissueStats st{};
+                SkeletonSystem::StepSpringBoneXPBD(stRig, 1.0f / 60.0f, nullptr, static_cast<float>(f) / 60.0f, nullptr, nullptr, &st);
+                idleMm = std::max(idleMm, std::max(st.maxChestDispMm, st.maxThighDispMm));
+            }
+            float zP = 1.0f;
+            for (int f = 0; f < 10; ++f) {
+                zP -= 4.0f * (1.0f / 60.0f);
+                stRig.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, zP));
+                SkeletonSystem::StepSpringBoneXPBD(stRig, 1.0f / 60.0f, nullptr, 0.5f + static_cast<float>(f) / 60.0f);
+            }
+            float chestPk = 0.0f, thighPk = 0.0f, minInY = 0.0f, settleC = 99.0f;
+            for (int f = 0; f < 36; ++f) {
+                SoftTissueStats st{};
+                SkeletonSystem::StepSpringBoneXPBD(stRig, 1.0f / 60.0f, nullptr, 0.7f + static_cast<float>(f) / 60.0f, nullptr, nullptr, &st);
+                chestPk = std::max(chestPk, st.maxChestDispMm);
+                thighPk = std::max(thighPk, st.maxThighDispMm);
+                minInY  = std::min(minInY,  st.minChestInwardMm);
+                settleC = st.maxChestDispMm;
+            }
+            const bool f114Pass = (idleMm < 0.5f) &&
+                                  (chestPk >= 4.0f && chestPk <= 16.5f) &&
+                                  (thighPk >= 2.0f && thighPk <= 10.5f) &&
+                                  (minInY >= -3.1f) && (settleC < 1.5f);
+            char f114Buf[260];
+            snprintf(f114Buf, sizeof(f114Buf),
+                "[TEST-UI] FIX-114 SOFT-TISSUE-CHEST-THIGH %s: Idle=%.2fmm(<0.5) | Chest=%.1fmm(4..16.5) | Thigh=%.1fmm(2..10.5) | InY=%.2fmm(>=-3.1) | Settle=%.2fmm",
+                f114Pass ? "PASS" : "FAIL",
+                idleMm, chestPk, thighPk, minInY, settleC);
+            LOG_INFO(std::string(f114Buf));
+        }
     }
 }
 
