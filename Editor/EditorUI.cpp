@@ -1841,8 +1841,10 @@ void EditorUI::RenderFolderBrowserModal() {
                 PushToast("Scene Loaded", sceneFilePath, 0);
             }
         }
-        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) { Undo(gameObjects, selectedIndex); PushToast("Undo Applied", "", 0); }
-        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) { Redo(gameObjects, selectedIndex); PushToast("Redo Applied", "", 0); }
+        if (!editModelScene.IsVisibleLastFrame()) {
+            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) { Undo(gameObjects, selectedIndex); PushToast("Undo Applied", "", 0); }
+            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) { Redo(gameObjects, selectedIndex); PushToast("Redo Applied", "", 0); }
+        }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             copiedActorId = gameObjects[selectedIndex].id;
             PushToast("Copied Actor", gameObjects[selectedIndex].name, 0);
@@ -2431,13 +2433,15 @@ void EditorUI::RenderFolderBrowserModal() {
                 PushToast("Scene Loaded", sceneFilePath, 0);
             }
         }
-        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {
-            Undo(gameObjects, selectedIndex);
-            PushToast("Undo Applied", "", 0);
-        }
-        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) {
-            Redo(gameObjects, selectedIndex);
-            PushToast("Redo Applied", "", 0);
+        if (!editModelScene.IsVisibleLastFrame()) {
+            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {
+                Undo(gameObjects, selectedIndex);
+                PushToast("Undo Applied", "", 0);
+            }
+            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) {
+                Redo(gameObjects, selectedIndex);
+                PushToast("Redo Applied", "", 0);
+            }
         }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size())) {
             copiedActorId = gameObjects[selectedIndex].id;

@@ -120,6 +120,7 @@ EditModelActions EditModelScene::RenderImGui(
         m_pinnedBones.clear();
         m_lastTouchedChain.clear();
         m_previewSkinMatrices.clear();
+        m_history.clear();
         if (selObj && sceneMeshes && selObj->meshID >= 0 && selObj->meshID < static_cast<int>(sceneMeshes->size())) {
             const auto& m = (*sceneMeshes)[static_cast<size_t>(selObj->meshID)];
             const glm::vec3 ext = m.getLocalAabbMax() - m.getLocalAabbMin();
@@ -129,6 +130,46 @@ EditModelActions EditModelScene::RenderImGui(
             m_camDistance = std::clamp(r * 1.55f, 0.75f, 8.0f);
             m_camYawDeg   = 0.0f;
             m_camPitchDeg = 10.0f;
+        }
+    }
+
+    // [FIX-115] History helpers for Edit Model Studio Undo/Redo
+    auto recordUndo = [&](const std::string& label) {
+        if (!selObj) return;
+        m_history.pushBeforeMutation(EditModelHistoryStack::Capture(
+            label, *selObj, animController,
+            m_selectedBoneIdx, m_selectedClipIdx, m_previewTime, m_hasPreviewPose, m_pinnedBones));
+    };
+    auto triggerUndo = [&]() {
+        if (!selObj) return;
+        std::string lbl;
+        if (m_history.undo(*selObj, animController,
+                           m_selectedBoneIdx, m_selectedClipIdx, m_previewTime, m_hasPreviewPose,
+                           m_previewSkinMatrices, m_pinnedBones, &lbl)) {
+            m_previewPlaying = false;
+            actions.modifiedScene = true;
+            if (onToast) onToast("Undo (Edit Model)", lbl, 0);
+        }
+    };
+    auto triggerRedo = [&]() {
+        if (!selObj) return;
+        std::string lbl;
+        if (m_history.redo(*selObj, animController,
+                           m_selectedBoneIdx, m_selectedClipIdx, m_previewTime, m_hasPreviewPose,
+                           m_previewSkinMatrices, m_pinnedBones, &lbl)) {
+            m_previewPlaying = false;
+            actions.modifiedScene = true;
+            if (onToast) onToast("Redo (Edit Model)", lbl, 0);
+        }
+    };
+
+    // [FIX-115] Global Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z shortcut routing while Edit Model is active!
+    if (selObj && !ImGui::GetIO().WantTextInput && ImGui::GetIO().KeyCtrl && !m_draggingBone) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+            if (ImGui::GetIO().KeyShift) triggerRedo();
+            else triggerUndo();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
+            triggerRedo();
         }
     }
 
@@ -333,6 +374,11 @@ EditModelActions EditModelScene::RenderImGui(
                 m_previewPlaying  = false;
                 m_dragPlaneOrigin = glm::vec3(selObj->skeleton.bones[static_cast<size_t>(m_selectedBoneIdx)].currentLocalMatrix[3])
                                   + glm::vec3(0.0f, 0.0f, zOff);
+                const std::string dragLbl = std::string(m_autoIkEnabled ? "Auto-IK " : "FK Rotate ") +
+                    selObj->skeleton.bones[static_cast<size_t>(m_selectedBoneIdx)].name;
+                m_history.beginDrag(EditModelHistoryStack::Capture(
+                    dragLbl, *selObj, animController,
+                    m_selectedBoneIdx, m_selectedClipIdx, m_previewTime, m_hasPreviewPose, m_pinnedBones));
             }
 
             if (m_draggingBone && canPoseBones && m_selectedBoneIdx >= 0 &&
@@ -365,11 +411,14 @@ EditModelActions EditModelScene::RenderImGui(
                         selObj->skeleton.skinMatrices = poseActor.skeleton.skinMatrices;
                         m_previewSkinMatrices         = poseActor.skeleton.skinMatrices;
                         m_hasPreviewPose              = true;
+                        m_history.markDragMutated();
                     }
                 } else {
-                    // Drag finished -> Auto-Key if enabled!
+                    // Drag finished -> Coalesce entire multi-frame drag into 1 Undo entry (+ Auto-Key if enabled)!
                     m_draggingBone = false;
-                    if (m_autoKeyEnabled && animController) {
+                    const bool committed = m_history.commitDrag();
+                    if (committed) actions.modifiedScene = true;
+                    if (committed && m_autoKeyEnabled && animController) {
                         auto& clips = animController->getClips();
                         if (m_selectedClipIdx >= 0 && m_selectedClipIdx < static_cast<int>(clips.size())) {
                             clips[static_cast<size_t>(m_selectedClipIdx)].insertBonePoseKeyframe(
@@ -400,12 +449,14 @@ EditModelActions EditModelScene::RenderImGui(
                 if (ImGui::IsKeyPressed(ImGuiKey_I) && animController) {
                     auto& clips = animController->getClips();
                     if (m_selectedClipIdx >= 0 && m_selectedClipIdx < static_cast<int>(clips.size())) {
+                        recordUndo("Insert Keyframe");
                         int kCnt = clips[static_cast<size_t>(m_selectedClipIdx)].insertBonePoseKeyframe(*selObj, m_previewTime, m_lastTouchedChain);
                         actions.modifiedScene = true;
                         if (onToast) onToast("Keyframe Inserted (I)", std::to_string(kCnt) + " bone(s) keyed at " + std::to_string(m_previewTime).substr(0, 4) + "s", 0);
                     }
                 }
                 if (ImGui::IsKeyPressed(ImGuiKey_P) && m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(selObj->skeleton.bones.size())) {
+                    recordUndo("Pin/Unpin " + selObj->skeleton.bones[static_cast<size_t>(m_selectedBoneIdx)].name);
                     auto it = std::find_if(m_pinnedBones.begin(), m_pinnedBones.end(), [&](const auto& pin) { return pin.boneIndex == m_selectedBoneIdx; });
                     if (it != m_pinnedBones.end()) {
                         m_pinnedBones.erase(it);
@@ -436,8 +487,25 @@ EditModelActions EditModelScene::RenderImGui(
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor();
 
-            // Top-right Pose/Auto-IK, Shade & Grid toolbar
-            ImGui::SetCursorScreenPos(ImVec2(vpMax.x - 286.0f, vpMin.y + 10.0f));
+            // Top-right [FIX-115] Undo/Redo + Pose/Auto-IK, Shade & Grid toolbar
+            const float tbX = std::max(vpMin.x + 276.0f, vpMax.x - 392.0f);
+            ImGui::SetCursorScreenPos(ImVec2(tbX, vpMin.y + 10.0f));
+            ImGui::BeginDisabled(!m_history.canUndo());
+            if (UI::OutlineButton("Undo", ImVec2(48.0f, 24.0f), m_history.canUndo())) triggerUndo();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                if (m_history.canUndo()) ImGui::SetTooltip("Undo: %s (Ctrl+Z) [%zu/%zu]", m_history.nextUndoLabel().c_str(), m_history.undoCount(), EditModelHistoryStack::kMaxHistoryDepth);
+                else ImGui::SetTooltip("Nothing to Undo (Ctrl+Z)");
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::BeginDisabled(!m_history.canRedo());
+            if (UI::OutlineButton("Redo", ImVec2(48.0f, 24.0f), m_history.canRedo())) triggerRedo();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                if (m_history.canRedo()) ImGui::SetTooltip("Redo: %s (Ctrl+Y / Ctrl+Shift+Z) [%zu]", m_history.nextRedoLabel().c_str(), m_history.redoCount());
+                else ImGui::SetTooltip("Nothing to Redo (Ctrl+Y)");
+            }
+            ImGui::SameLine(0.0f, 6.0f);
             if (UI::OutlineButton(m_poseModeEnabled ? "Pose:ON" : "Pose:OFF", ImVec2(68.0f, 24.0f), m_poseModeEnabled)) {
                 m_poseModeEnabled = !m_poseModeEnabled;
             }
@@ -445,7 +513,7 @@ EditModelActions EditModelScene::RenderImGui(
             const char* shadeLbl = (m_shadeMode == 0) ? "Clay" : ((m_shadeMode == 1) ? "Lit" : "Tex");
             if (UI::OutlineButton(m_showGrid ? "Grid:ON" : "Grid", ImVec2(58.0f, 24.0f), m_showGrid)) m_showGrid = !m_showGrid;
             ImGui::SameLine(0.0f, 4.0f);
-            if (UI::OutlineButton(shadeLbl, ImVec2(46.0f, 24.0f), m_shadeMode == 2)) m_shadeMode = (m_shadeMode + 1) % 3;
+            if (UI::OutlineButton(shadeLbl, ImVec2(44.0f, 24.0f), m_shadeMode == 2)) m_shadeMode = (m_shadeMode + 1) % 3;
             ImGui::SameLine(0.0f, 4.0f);
             if (UI::SecondaryButton("Reset Cam", ImVec2(72.0f, 24.0f))) {
                 m_camYawDeg = 0.0f; m_camPitchDeg = 10.0f; m_lastActorId = -1;
@@ -481,6 +549,7 @@ EditModelActions EditModelScene::RenderImGui(
                 }
                 ImGui::SameLine(0.0f, 6.0f);
                 if (UI::PrimaryButton("Key Pose (I)", ImVec2(86.0f, 22.0f))) {
+                    recordUndo("Insert Keyframe");
                     auto& c = clips[static_cast<size_t>(m_selectedClipIdx)];
                     int kCnt = c.insertBonePoseKeyframe(*selObj, m_previewTime);
                     actions.modifiedScene = true;
@@ -488,6 +557,7 @@ EditModelActions EditModelScene::RenderImGui(
                 }
                 ImGui::SameLine(0.0f, 4.0f);
                 if (UI::SecondaryButton("Del Key", ImVec2(58.0f, 22.0f))) {
+                    recordUndo("Delete Keyframe");
                     clips[static_cast<size_t>(m_selectedClipIdx)].removeBoneKeyframeAt(m_previewTime);
                     actions.modifiedScene = true;
                 }
@@ -590,6 +660,7 @@ EditModelActions EditModelScene::RenderImGui(
                 const bool validBone = (m_selectedBoneIdx >= 0 && m_selectedBoneIdx < static_cast<int>(skel.bones.size()));
                 ImGui::BeginDisabled(!validBone);
                 if (UI::OutlineButton("Pin / Unpin Bone (P)", ImVec2(halfW, 22.0f), !m_pinnedBones.empty())) {
+                    recordUndo("Pin/Unpin " + skel.bones[static_cast<size_t>(m_selectedBoneIdx)].name);
                     auto it = std::find_if(m_pinnedBones.begin(), m_pinnedBones.end(), [&](const auto& pin) { return pin.boneIndex == m_selectedBoneIdx; });
                     if (it != m_pinnedBones.end()) {
                         m_pinnedBones.erase(it);
@@ -604,10 +675,14 @@ EditModelActions EditModelScene::RenderImGui(
                 ImGui::EndDisabled();
                 ImGui::SameLine(0.0f, 6.0f);
                 if (UI::SecondaryButton(("Clear Pins (" + std::to_string(m_pinnedBones.size()) + ")").c_str(), ImVec2(halfW, 22.0f))) {
-                    m_pinnedBones.clear();
+                    if (!m_pinnedBones.empty()) {
+                        recordUndo("Clear Pins");
+                        m_pinnedBones.clear();
+                    }
                 }
 
                 if (UI::SecondaryButton("Mirror Pose L <-> R", ImVec2(halfW, 22.0f))) {
+                    recordUndo("Mirror Pose L<->R");
                     GameObject poseActor = *selObj;
                     poseActor.model = glm::mat4(1.0f);
                     int pairs = Cogent::Animation::IKSolver::MirrorSkeletonPoseLR(poseActor);
@@ -619,6 +694,7 @@ EditModelActions EditModelScene::RenderImGui(
                 }
                 ImGui::SameLine(0.0f, 6.0f);
                 if (UI::SecondaryButton("Reset T-Pose", ImVec2(halfW, 22.0f))) {
+                    recordUndo("Reset T-Pose");
                     m_previewPlaying = false;
                     m_hasPreviewPose = false;
                     m_previewSkinMatrices.clear();
@@ -720,6 +796,7 @@ EditModelActions EditModelScene::RenderImGui(
                 {
                     const float thirdW = std::max(54.0f, (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f);
                     if (UI::SecondaryButton("Duplicate", ImVec2(thirdW, 21.0f))) {
+                        recordUndo("Duplicate Action");
                         auto dup = clips[static_cast<size_t>(m_selectedClipIdx)];
                         dup.name += "_Copy";
                         clips.push_back(std::move(dup));
@@ -735,6 +812,7 @@ EditModelActions EditModelScene::RenderImGui(
                     ImGui::SameLine(0.0f, 4.0f);
                     ImGui::BeginDisabled(clips.size() <= 1);
                     if (UI::SecondaryButton("Delete", ImVec2(thirdW, 21.0f))) {
+                        recordUndo("Delete Action");
                         clips.erase(clips.begin() + m_selectedClipIdx);
                         m_selectedClipIdx = std::clamp(m_selectedClipIdx, 0, static_cast<int>(clips.size()) - 1);
                         animController->setActiveClipIndex(m_selectedClipIdx);
@@ -760,6 +838,7 @@ EditModelActions EditModelScene::RenderImGui(
                     UI::EndPropertyTable();
                 }
                 if (UI::OutlineButton("+ Create & Select New Action", ImVec2(-FLT_MIN, 23.0f), true)) {
+                    recordUndo("Create Action");
                     std::string baseName = (m_newClipName[0] != '\0') ? std::string(m_newClipName) : "NewAction";
                     std::string uniqueName = baseName;
                     for (int suffix = 2; suffix < 999; ++suffix) {
@@ -806,6 +885,7 @@ EditModelActions EditModelScene::RenderImGui(
                     if (removedCnt > 0) {
                         ImGui::SameLine(0.0f, 8.0f);
                         if (UI::OutlineButton("Restore All", ImVec2(84.0f, 20.0f), true)) {
+                            recordUndo("Restore All Parts");
                             actions.pushUndo = true;
                             selObj->subMeshRemoved.assign(subs.size(), 0u);
                             selObj->subMeshVisible.assign(subs.size(), 1u);
@@ -835,6 +915,7 @@ EditModelActions EditModelScene::RenderImGui(
                         ImGui::PushID(static_cast<int>(si) + 7000);
                         ImGui::BeginDisabled(isRem);
                         if (ImGui::SmallButton(isVis ? UI::Icons::Eye : "-")) {
+                            recordUndo("Toggle Part " + pName);
                             selObj->setSubMeshVisible(si, subs.size(), !isVis);
                             actions.modifiedScene = true;
                         }
@@ -855,6 +936,7 @@ EditModelActions EditModelScene::RenderImGui(
                         ImGui::SetCursorPos(ImVec2(cursorStart.x + nameW + 4.0f, cursorStart.y - 1.0f));
                         if (isRem) {
                             if (UI::OutlineButton("Restore", ImVec2(60.0f, 20.0f), true)) {
+                                recordUndo("Restore Part " + pName);
                                 actions.pushUndo = true;
                                 selObj->setSubMeshRemoved(si, subs.size(), false);
                                 selObj->setSubMeshVisible(si, subs.size(), true);
@@ -862,11 +944,13 @@ EditModelActions EditModelScene::RenderImGui(
                             }
                         } else {
                             if (UI::OutlineButton("Detach", ImVec2(56.0f, 20.0f), true)) {
+                                recordUndo("Detach Part " + pName);
                                 actions.detachActorIdx   = selectedObjectIndex;
                                 actions.detachSubMeshIdx = static_cast<int>(si);
                             }
                             ImGui::SameLine(0.0f, 4.0f);
                             if (UI::SecondaryButton("Delete", ImVec2(54.0f, 20.0f))) {
+                                recordUndo("Delete Part " + pName);
                                 actions.pushUndo = true;
                                 selObj->setSubMeshRemoved(si, subs.size(), true);
                                 actions.modifiedScene = true;

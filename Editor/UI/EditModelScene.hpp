@@ -14,6 +14,7 @@
 #include "../../Renderer/ModelPreviewPass.hpp"
 #include "../../Animation/AnimationClip.hpp"
 #include "../../Animation/IKSolver.hpp"
+#include "EditModelHistory.hpp"
 
 namespace Cogent::Editor::UI {
 
@@ -59,6 +60,10 @@ public:
         m_visibleThisFrame = false;
     }
 
+    // [FIX-115] Public access to Edit Model Undo/Redo history stack (for tests & external menu hooks)
+    EditModelHistoryStack& GetHistory() { return m_history; }
+    const EditModelHistoryStack& GetHistory() const { return m_history; }
+
 private:
     bool m_visibleThisFrame = false;
     bool m_visibleLastFrame = false;
@@ -95,6 +100,9 @@ private:
     float m_previewTime       = 0.0f;
     std::vector<glm::mat4> m_previewSkinMatrices;
     bool  m_hasPreviewPose    = false;
+
+    // [FIX-115] 64-Level Undo/Redo History Stack with Smart Drag Coalescing
+    EditModelHistoryStack m_history;
 };
 
 } // namespace Cogent::Editor::UI

@@ -90,6 +90,7 @@
 #include "../Core/Platform/PlatformServices.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Editor/UI/ViewportInputState.hpp"
+#include "../Editor/UI/EditModelHistory.hpp"
 #include "../Editor/UI/PopupLayoutGuard.hpp"
 #include "../Core/EngineSettings.hpp"
 #include "../Vendor/ufbx/ufbx.h"
@@ -2531,6 +2532,74 @@ void RunUnitSuite() {
             chestTagCnt, thighTagCnt, tagOk ? 1 : 0, idleChestMm, idleThighMm, idleOk ? 1 : 0,
             landChestPeak, landThighPeak, bounceOk ? 1 : 0, chestSettle, thighSettle, settleOk ? 1 : 0,
             minInwardMm, ribGuardOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // U62: Edit Model Undo/Redo 64-Level Ring Cap, Smart 120-Frame Drag Coalescing & Branching Redo Clear (Fix-115)
+    RunTest("UNIT", "U62", "EditModelHistory_64Cap_DragCoalescing_BranchClear", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        using namespace Cogent::Editor::UI;
+
+        GameObject ch{};
+        ch.id = 42;
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        AnimationController animCtrl;
+        AnimationClip baseClip{};
+        baseClip.name = "ActA"; baseClip.duration = 2.0f; baseClip.fps = 30.0f;
+        animCtrl.getClips().push_back(baseClip);
+
+        EditModelHistoryStack hist;
+        int selBone = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+        int selClip = 0;
+        float prevTime = 0.0f;
+        bool hasPrevPose = false;
+        std::vector<glm::mat4> prevSkin;
+        std::vector<PinnedBoneTarget> pins;
+
+        const glm::mat4 origHandMat = ch.skeleton.bones[static_cast<size_t>(selBone)].currentLocalMatrix;
+
+        // 1. Smart Drag Coalescing: 120 continuous Auto-IK frames MUST collapse into EXACTLY 1 Undo entry!
+        hist.beginDrag(EditModelHistoryStack::Capture("Auto-IK R_Hand", ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, pins));
+        for (int f = 1; f <= 120; ++f) {
+            const float u = static_cast<float>(f) / 120.0f;
+            glm::vec3 tgt = glm::vec3(origHandMat[3]) + glm::vec3(0.0f, 0.20f * u, 0.25f * u);
+            IKSolver::SolveAutoIKForBone(ch, selBone, tgt, 3, 1.0f, 75.0f);
+            hasPrevPose = true;
+            hist.markDragMutated();
+        }
+        const bool coalCommitted = hist.commitDrag();
+        const bool coalesce1Ok   = coalCommitted && (hist.undoCount() == 1) && (hist.nextUndoLabel() == "Auto-IK R_Hand");
+
+        // Undo that 120-frame drag -> exact matrix restoration (< 1e-6)!
+        std::string lbl;
+        const bool u1 = hist.undo(ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, prevSkin, pins, &lbl);
+        float maxMatErr = 0.0f;
+        const glm::mat4 restoredMat = ch.skeleton.bones[static_cast<size_t>(selBone)].currentLocalMatrix;
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+                maxMatErr = std::max(maxMatErr, std::abs(restoredMat[c][r] - origHandMat[c][r]));
+        const bool exactRestoreOk = u1 && (maxMatErr < 1e-6f) && (hist.redoCount() == 1) && (lbl == "Auto-IK R_Hand");
+
+        // 2. Branching new edit MUST clear Redo stack!
+        hist.pushBeforeMutation(EditModelHistoryStack::Capture("Branch Edit", ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, pins));
+        const bool branchClearsRedo = (hist.redoCount() == 0) && (hist.undoCount() == 1);
+
+        // 3. 64-Level Ring Buffer Cap: pushing 80 edits MUST stay strictly capped at 64 without overflow!
+        for (int i = 0; i < 80; ++i) {
+            hist.pushBeforeMutation(EditModelHistoryStack::Capture("Step_" + std::to_string(i), ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, pins));
+        }
+        const bool cap64Ok = (hist.undoCount() == EditModelHistoryStack::kMaxHistoryDepth) && (hist.nextUndoLabel() == "Step_79");
+
+        const bool ok = coalesce1Ok && exactRestoreOk && branchClearsRedo && cap64Ok;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Coalesce120->1=%d, UndoErr=%.1e(<1e-6)=%d, BranchClrRedo=%d, Cap64=%zu(%d)",
+            coalesce1Ok ? 1 : 0, maxMatErr, exactRestoreOk ? 1 : 0, branchClearsRedo ? 1 : 0, hist.undoCount(), cap64Ok ? 1 : 0);
         detail = buf;
         return ok;
     });
@@ -5559,6 +5628,120 @@ void RunFeatureSuite() {
             idleChestPeak, idleThighPeak, idleOk ? 1 : 0,
             runChestPeak, runThighPeak, runOk ? 1 : 0,
             minInwardMm, ribOk ? 1 : 0, nanCount);
+        detail = buf;
+        return ok;
+    });
+
+    // F53: Full 10-Step Mixed Edit Model Authoring Workflow -> 10x Undo (Exact <1e-6) -> 10x Redo (Exact Final State) (Fix-115)
+    RunTest("FEATURE", "F53", "EditModel_10MixedOps_10xUndo_10xRedo_ExactPoseKeysSubMesh", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        using namespace Cogent::Editor::UI;
+
+        GameObject ch{};
+        ch.id = 77;
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+        ch.subMeshVisible.assign(4, 1u);
+        ch.subMeshRemoved.assign(4, 0u);
+
+        AnimationController animCtrl;
+        animCtrl.getClips().clear();
+        AnimationClip act{};
+        act.name = "HeroAction"; act.duration = 2.0f; act.fps = 30.0f;
+        animCtrl.getClips().push_back(act);
+
+        EditModelHistoryStack hist;
+        int rHand = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+        int lFoot = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftFoot);
+        int selBone = rHand;
+        int selClip = 0;
+        float prevTime = 0.0f;
+        bool hasPrevPose = false;
+        std::vector<glm::mat4> prevSkin;
+        std::vector<PinnedBoneTarget> pins;
+
+        std::vector<glm::mat4> initMats(ch.skeleton.bones.size());
+        for (size_t i = 0; i < ch.skeleton.bones.size(); ++i) initMats[i] = ch.skeleton.bones[i].currentLocalMatrix;
+
+        auto pushOp = [&](const std::string& lbl) {
+            hist.pushBeforeMutation(EditModelHistoryStack::Capture(lbl, ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, pins));
+        };
+
+        // 1. Insert bind keyframe at t=0.0s
+        pushOp("Key 0.0s");
+        animCtrl.getClips()[0].insertBonePoseKeyframe(ch, 0.0f);
+        // 2. Pin Left Foot
+        pushOp("Pin L_Foot");
+        pins.push_back({ lFoot, glm::vec3(ch.skeleton.bones[static_cast<size_t>(lFoot)].currentLocalMatrix[3]), 3 });
+        // 3. Auto-IK drag Right Hand up
+        pushOp("Auto-IK Up");
+        {
+            glm::vec3 p = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3]);
+            IKSolver::SolveAutoIKForBone(ch, rHand, p + glm::vec3(0.0f, 0.15f, 0.25f), 3, 1.0f, 75.0f, nullptr, &pins);
+            hasPrevPose = true;
+        }
+        // 4. Insert keyframe at t=0.5s
+        pushOp("Key 0.5s");
+        prevTime = 0.5f;
+        animCtrl.getClips()[0].insertBonePoseKeyframe(ch, 0.5f);
+        // 5. Mirror Pose L <-> R
+        pushOp("Mirror L<->R");
+        IKSolver::MirrorSkeletonPoseLR(ch);
+        // 6. Insert keyframe at t=1.0s
+        pushOp("Key 1.0s");
+        prevTime = 1.0f;
+        animCtrl.getClips()[0].insertBonePoseKeyframe(ch, 1.0f);
+        // 7. Delete SubMesh part #2
+        pushOp("Delete Part 2");
+        ch.setSubMeshRemoved(2, 4, true);
+        // 8. Delete keyframe at t=0.5s
+        pushOp("Del Key 0.5s");
+        animCtrl.getClips()[0].removeBoneKeyframeAt(0.5f);
+        // 9. Duplicate Action Clip
+        pushOp("Duplicate Action");
+        {
+            auto dup = animCtrl.getClips()[0];
+            dup.name = "HeroAction_Copy";
+            animCtrl.getClips().push_back(std::move(dup));
+            selClip = 1;
+        }
+        // 10. Reset T-Pose
+        pushOp("Reset T-Pose");
+        SkeletonSystem::ResetToBindPose(ch);
+        pins.clear();
+
+        const size_t finalClipCount = animCtrl.getClips().size();
+        const size_t finalKeyCount0 = animCtrl.getClips()[0].collectBoneKeyframeTimes().size();
+        const bool   finalPart2Rem  = ch.isSubMeshRemoved(2);
+        const bool   count10Ok      = (hist.undoCount() == 10) && (finalClipCount == 2) && (finalKeyCount0 == 2) && finalPart2Rem;
+
+        int undosDone = 0;
+        while (hist.undo(ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, prevSkin, pins)) ++undosDone;
+        float maxUndoPoseErr = 0.0f;
+        for (size_t i = 0; i < ch.skeleton.bones.size(); ++i)
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r)
+                    maxUndoPoseErr = std::max(maxUndoPoseErr, std::abs(ch.skeleton.bones[i].currentLocalMatrix[c][r] - initMats[i][c][r]));
+        const bool undoAllOk = (undosDone == 10) && (maxUndoPoseErr < 1e-6f) &&
+                               (animCtrl.getClips().size() == 1) &&
+                               (animCtrl.getClips()[0].collectBoneKeyframeTimes().empty()) &&
+                               pins.empty() && !ch.isSubMeshRemoved(2);
+
+        int redosDone = 0;
+        while (hist.redo(ch, &animCtrl, selBone, selClip, prevTime, hasPrevPose, prevSkin, pins)) ++redosDone;
+        const bool redoAllOk = (redosDone == 10) &&
+                               (animCtrl.getClips().size() == finalClipCount) &&
+                               (animCtrl.getClips()[0].collectBoneKeyframeTimes().size() == finalKeyCount0) &&
+                               (ch.isSubMeshRemoved(2) == finalPart2Rem);
+
+        const bool ok = count10Ok && undoAllOk && redoAllOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Ops10=%d, Undo10(Err=%.1e<1e-6,Keys=0,Part2=Vis)=%d, Redo10(Clips=%zu,Keys=%zu,Part2=Rem)=%d",
+            count10Ok ? 1 : 0, maxUndoPoseErr, undoAllOk ? 1 : 0,
+            animCtrl.getClips().size(), animCtrl.getClips()[0].collectBoneKeyframeTimes().size(), redoAllOk ? 1 : 0);
         detail = buf;
         return ok;
     });

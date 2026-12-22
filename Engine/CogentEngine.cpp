@@ -5001,6 +5001,57 @@ void CogentEngine::initResources() {
                 idleMm, chestPk, thighPk, minInY, settleC);
             LOG_INFO(std::string(f114Buf));
         }
+
+        // [FIX-115] Edit Model Animation Studio 64-Level Undo/Redo + Smart 120-Frame Drag Coalescing
+        {
+            using namespace Cogent::Animation;
+            using namespace Cogent::Editor::UI;
+            GameObject emObj{};
+            emObj.id = 915;
+            emObj.model = glm::mat4(1.0f);
+            emObj.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(emObj.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(emObj.skeleton);
+            SkeletonSystem::ResetToBindPose(emObj);
+            AnimationController emCtrl;
+            AnimationClip c0{}; c0.name = "UndoTestAct"; c0.duration = 2.0f; c0.fps = 30.0f;
+            emCtrl.getClips().push_back(c0);
+
+            EditModelHistoryStack hist;
+            int rH = emObj.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+            int sB = rH, sC = 0; float pT = 0.0f; bool hP = false;
+            std::vector<glm::mat4> pSk;
+            std::vector<PinnedBoneTarget> pins;
+            const glm::mat4 m0 = emObj.skeleton.bones[static_cast<size_t>(rH)].currentLocalMatrix;
+
+            hist.beginDrag(EditModelHistoryStack::Capture("Auto-IK R_Hand", emObj, &emCtrl, sB, sC, pT, hP, pins));
+            for (int f = 1; f <= 30; ++f) {
+                glm::vec3 tgt = glm::vec3(m0[3]) + glm::vec3(0.0f, 0.12f * (f / 30.0f), 0.20f * (f / 30.0f));
+                IKSolver::SolveAutoIKForBone(emObj, rH, tgt, 3, 1.0f, 75.0f);
+                hP = true;
+                hist.markDragMutated();
+            }
+            const bool coalOk = hist.commitDrag() && (hist.undoCount() == 1);
+            hist.pushBeforeMutation(EditModelHistoryStack::Capture("Insert Key", emObj, &emCtrl, sB, sC, pT, hP, pins));
+            emCtrl.getClips()[0].insertBonePoseKeyframe(emObj, 0.5f);
+            const bool key1 = (emCtrl.getClips()[0].collectBoneKeyframeTimes().size() == 1);
+
+            const bool u1 = hist.undo(emObj, &emCtrl, sB, sC, pT, hP, pSk, pins);
+            const bool u2 = hist.undo(emObj, &emCtrl, sB, sC, pT, hP, pSk, pins);
+            float uErr = 0.0f;
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r)
+                    uErr = std::max(uErr, std::abs(emObj.skeleton.bones[static_cast<size_t>(rH)].currentLocalMatrix[c][r] - m0[c][r]));
+            const bool r1 = hist.redo(emObj, &emCtrl, sB, sC, pT, hP, pSk, pins);
+            const bool r2 = hist.redo(emObj, &emCtrl, sB, sC, pT, hP, pSk, pins);
+            const bool f115Pass = coalOk && key1 && u1 && u2 && (uErr < 1e-6f) && r1 && r2 &&
+                                  (emCtrl.getClips()[0].collectBoneKeyframeTimes().size() == 1);
+            char f115Buf[240];
+            snprintf(f115Buf, sizeof(f115Buf),
+                "[TEST-UI] FIX-115 EDIT-MODEL-UNDO-REDO %s: Coalesce=%d | Undo2(Err=%.1e<1e-6)=%d | Redo2(Keys=1)=%d",
+                f115Pass ? "PASS" : "FAIL", coalOk ? 1 : 0, uErr, (u1 && u2 && uErr < 1e-6f) ? 1 : 0, (r1 && r2) ? 1 : 0);
+            LOG_INFO(std::string(f115Buf));
+        }
     }
 }
 
