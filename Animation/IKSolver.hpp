@@ -49,6 +49,28 @@ struct AutoIKResult {
     float            targetError    = 0.0f;
     float            maxLengthError = 0.0f;
     int              pinsMaintained = 0;
+    // [FIX-116] Anti-Twist & Reach-Overflow Cascade Telemetry
+    float            reachRatio     = 0.0f;
+    float            clavicleRotDeg = 0.0f;
+    float            spineLeanDeg   = 0.0f;
+    float            hipsShiftM     = 0.0f;
+    bool             cascadeEngaged = false;
+};
+
+// [FIX-116] Swing-Twist Quaternion Decomposition & Anatomical Joint ROM Limit Spec
+struct SwingTwistResult {
+    glm::quat swing       = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::quat twist       = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    float     swingDeg    = 0.0f;
+    float     twistDeg    = 0.0f; // Signed twist angle around axis (deg)
+};
+
+struct AnatomicalJointROM {
+    bool  isHinge       = false; // True for Elbow & Knee (1-axis flexion 0..maxFlex, 0 hyper-extension!)
+    float maxFlexDeg    = 145.0f;
+    float maxLateralDeg = 5.0f;
+    float maxSwingDeg   = 85.0f;
+    float maxTwistDeg   = 45.0f;
 };
 
 class IKSolver {
@@ -139,18 +161,63 @@ public:
         GameObject&                          actor,
         int                                  tipBoneIdx,
         const glm::vec3&                     targetWorld,
-        int                                  chainLength     = 3,
-        float                                weight          = 1.0f,
-        float                                coneLimitDeg    = 75.0f,
-        const glm::vec3*                     customPoleWorld = nullptr,
-        const std::vector<PinnedBoneTarget>* pinnedBones     = nullptr
+        int                                  chainLength            = 3,
+        float                                weight                 = 1.0f,
+        float                                coneLimitDeg           = 75.0f,
+        const glm::vec3*                     customPoleWorld        = nullptr,
+        const std::vector<PinnedBoneTarget>* pinnedBones            = nullptr,
+        bool                                 enableAnatomicalLimits = true,
+        bool                                 enableReachCascade     = true
     );
 
-    // FK local bone rotation helper (propagates cleanly to descendants + refreshes skin palette)
+    // [FIX-116] Baerlocher & Boulic Swing-Twist Decomposition + Anatomical Joint ROM Clamp (Anti-Twist / Anti-Hyperextension!)
+    static SwingTwistResult DecomposeSwingTwist(
+        const glm::quat& q,
+        const glm::vec3& twistAxisUnit
+    );
+
+    static AnatomicalJointROM GetBoneAnatomicalROM(
+        const SkeletonRootComponent& skel,
+        int                          boneIdx
+    );
+
+    // Clamps bone's current local rotation relative to bind pose into anatomical ROM (propagates cleanly to descendants).
+    // Returns true if the rotation was clamped; optionally reports post-clamp twist (deg) & hyper-extension (deg, 0 = safe).
+    static bool ClampBoneAnatomicalROM(
+        GameObject& actor,
+        int         boneIdx,
+        float*      outPostTwistDeg    = nullptr,
+        float*      outPostHyperExtDeg = nullptr
+    );
+
+    // Inspect current bone twist (deg) and hinge hyper-extension (deg, >0 only if bent backwards) relative to bind pose.
+    static void MeasureBoneJointAngles(
+        const SkeletonRootComponent& skel,
+        int                          boneIdx,
+        float&                       outSwingDeg,
+        float&                       outAbsTwistDeg,
+        float&                       outHyperExtDeg
+    );
+
+    // [FIX-116] Full-Body Natural Reach-Overflow Cascade IK (Arm -> Clavicle -> UpperChest/Chest/Spine -> Hips + Pinned Feet!)
+    static AutoIKResult SolveFullBodyReachCascade(
+        GameObject&                          actor,
+        int                                  tipBoneIdx,
+        const glm::vec3&                     targetWorld,
+        int                                  baseChainLength        = 3,
+        float                                weight                 = 1.0f,
+        float                                coneLimitDeg           = 75.0f,
+        const glm::vec3*                     customPoleWorld        = nullptr,
+        const std::vector<PinnedBoneTarget>* pinnedBones            = nullptr,
+        bool                                 enableAnatomicalLimits = true
+    );
+
+    // FK local bone rotation helper (propagates cleanly to descendants + optional Anatomical ROM Clamp + refreshes skin palette)
     static bool ApplyFKBoneRotation(
         GameObject&      actor,
         int              boneIdx,
-        const glm::quat& deltaWorldRot
+        const glm::quat& deltaWorldRot,
+        bool             enableAnatomicalLimits = false
     );
 
     // Blender-style X-axis Pose Mirror (L <-> R bone local rotation & position symmetry)

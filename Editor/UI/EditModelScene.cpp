@@ -393,18 +393,19 @@ EditModelActions EditModelScene::RenderImGui(
                             auto ikRes = Cogent::Animation::IKSolver::SolveAutoIKForBone(
                                 poseActor, m_selectedBoneIdx, targetLocal,
                                 m_autoIkChainLen, m_autoIkWeight, m_autoIkConeDeg,
-                                nullptr, m_pinnedBones.empty() ? nullptr : &m_pinnedBones);
+                                nullptr, m_pinnedBones.empty() ? nullptr : &m_pinnedBones,
+                                m_anatomicalLimitsEnabled, m_reachCascadeEnabled);
                             if (ikRes.solved) {
                                 m_lastTouchedChain = ikRes.chainBones;
                             }
                         } else {
-                            // FK Drag Rotation around camera view axis
+                            // FK Drag Rotation around camera view axis (respecting Anti-Twist Anatomical ROM!)
                             ImVec2 md = ImGui::GetIO().MouseDelta;
                             float yawD = glm::radians(md.x * 0.65f);
                             float pitD = glm::radians(md.y * 0.65f);
                             glm::quat dq = glm::angleAxis(yawD, glm::vec3(0.0f, 0.0f, 1.0f)) *
                                            glm::angleAxis(pitD, glm::vec3(1.0f, 0.0f, 0.0f));
-                            Cogent::Animation::IKSolver::ApplyFKBoneRotation(poseActor, m_selectedBoneIdx, dq);
+                            Cogent::Animation::IKSolver::ApplyFKBoneRotation(poseActor, m_selectedBoneIdx, dq, m_anatomicalLimitsEnabled);
                             m_lastTouchedChain = { m_selectedBoneIdx };
                         }
                         selObj->skeleton.bones        = poseActor.skeleton.bones;
@@ -622,6 +623,10 @@ EditModelActions EditModelScene::RenderImGui(
                 if (UI::BeginPropertyTable("##EMAutoIKTbl")) {
                     UI::PropertyRow("Auto-IK Mode");
                     UI::ToggleSwitch("##EMAutoIKOn", &m_autoIkEnabled);
+                    UI::PropertyRow("Anatomical Limits");
+                    UI::ToggleSwitch("##EMAnatLim", &m_anatomicalLimitsEnabled);
+                    UI::PropertyRow("Reach Cascade");
+                    UI::ToggleSwitch("##EMReachCasc", &m_reachCascadeEnabled);
                     UI::PropertyRow("Chain Length");
                     UI::GoldSliderInt("EMIKLen", &m_autoIkChainLen, 2, 8, "%d bones");
                     UI::PropertyRow("IK Weight");

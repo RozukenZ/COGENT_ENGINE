@@ -5052,6 +5052,53 @@ void CogentEngine::initResources() {
                 f115Pass ? "PASS" : "FAIL", coalOk ? 1 : 0, uErr, (u1 && u2 && uErr < 1e-6f) ? 1 : 0, (r1 && r2) ? 1 : 0);
             LOG_INFO(std::string(f115Buf));
         }
+
+        // [FIX-116] Anti-Twist Anatomical Joint Limits (Swing-Twist) & Full-Body Natural Reach-Overflow Cascade IK
+        {
+            using namespace Cogent::Animation;
+            GameObject ikRig{};
+            ikRig.model = glm::mat4(1.0f);
+            ikRig.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(ikRig.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(ikRig.skeleton);
+            SkeletonSystem::ResetToBindPose(ikRig);
+
+            const auto& av = ikRig.skeleton.humanoidAvatar;
+            const int rH = av.getBone(HumanoidBoneSlot::RightHand);
+            const int rE = av.getBone(HumanoidBoneSlot::RightLowerArm);
+            const int lF = av.getBone(HumanoidBoneSlot::LeftFoot);
+            const int rF = av.getBone(HumanoidBoneSlot::RightFoot);
+
+            // 1. Forced 170-deg twist + -45-deg backward elbow bend -> MUST clamp within ROM!
+            const glm::vec3 eAx = glm::normalize(
+                glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rH)].bindWorldMatrix[3]) -
+                glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rE)].bindWorldMatrix[3]));
+            IKSolver::ApplyFKBoneRotation(ikRig, rE,
+                glm::angleAxis(glm::radians(-45.0f), glm::vec3(0.0f, 0.0f, 1.0f)) *
+                glm::angleAxis(glm::radians(170.0f), eAx), true);
+            float eSw = 0.0f, eTw = 0.0f, eHy = 0.0f;
+            IKSolver::MeasureBoneJointAngles(ikRig.skeleton, rE, eSw, eTw, eHy);
+
+            // 2. Over-reach hand +0.65m with both feet pinned -> Clavicle + Spine cascade + pinned feet planted!
+            SkeletonSystem::ResetToBindPose(ikRig);
+            const glm::vec3 lFp = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(lF)].currentLocalMatrix[3]);
+            const glm::vec3 rFp = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rF)].currentLocalMatrix[3]);
+            std::vector<PinnedBoneTarget> fPins = { { lF, lFp, 3 }, { rF, rFp, 3 } };
+            const glm::vec3 h0 = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rH)].currentLocalMatrix[3]);
+            AutoIKResult cRes = IKSolver::SolveFullBodyReachCascade(
+                ikRig, rH, h0 + glm::vec3(0.45f, 0.55f, 0.12f), 3, 1.0f, 75.0f, nullptr, &fPins, true);
+            const float lfE = glm::length(glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(lF)].currentLocalMatrix[3]) - lFp);
+            const float rfE = glm::length(glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rF)].currentLocalMatrix[3]) - rFp);
+
+            const bool f116Pass = (eTw <= 10.0f) && (eHy <= 0.2f) && cRes.solved && cRes.cascadeEngaged &&
+                                  (cRes.clavicleRotDeg > 6.0f) && (cRes.spineLeanDeg > 8.0f) &&
+                                  (lfE < 0.01f) && (rfE < 0.01f);
+            char f116Buf[260];
+            snprintf(f116Buf, sizeof(f116Buf),
+                "[TEST-UI] FIX-116 ANTI-TWIST-CASCADE-IK %s: Elbow(tw=%.1f<=10,hyp=%.1f) | Clav=%.1fdeg(>6) | Spine=%.1fdeg(>8) | FeetErr=%.4fm(<0.01)",
+                f116Pass ? "PASS" : "FAIL", eTw, eHy, cRes.clavicleRotDeg, cRes.spineLeanDeg, std::max(lfE, rfE));
+            LOG_INFO(std::string(f116Buf));
+        }
     }
 }
 

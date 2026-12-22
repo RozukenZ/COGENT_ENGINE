@@ -77,10 +77,12 @@ private:
     bool      m_showGrid      = true;
     int       m_lastActorId   = -1;
 
-    // [FIX-111] Interactive 3D Pose & Universal Auto-IK Authoring State
-    bool      m_poseModeEnabled  = true;
-    bool      m_autoIkEnabled    = true;
-    bool      m_autoKeyEnabled   = false;
+    // [FIX-111 / FIX-116] Interactive 3D Pose, Universal Auto-IK, Anti-Twist ROM & Reach-Overflow Cascade
+    bool      m_poseModeEnabled         = true;
+    bool      m_autoIkEnabled           = true;
+    bool      m_anatomicalLimitsEnabled = true;  // [FIX-116] Swing-Twist Anti-Twist & Anti-Hyperextension joint limits
+    bool      m_reachCascadeEnabled     = true;  // [FIX-116] Clavicle -> Spine -> Hips automatic reach-overflow cascade
+    bool      m_autoKeyEnabled          = false;
     int       m_autoIkChainLen   = 3;
     float     m_autoIkWeight     = 1.0f;
     float     m_autoIkConeDeg    = 75.0f;

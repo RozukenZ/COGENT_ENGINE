@@ -2603,6 +2603,56 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U63: Swing-Twist Decomposition Exactness, Anti-Twist 180-deg Elbow/Wrist Clamp & Anti-Hyperextension (Fix-116)
+    RunTest("UNIT", "U63", "SwingTwist_ExactDecomp_AntiTwistElbowWrist_ZeroHyperExt", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        // 1. Exact reconstruction: qSwing * qTwist == q across combined swing + twist!
+        const glm::vec3 uAxis = glm::normalize(glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::quat qTrueSwing = glm::angleAxis(glm::radians(55.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::quat qTrueTwist = glm::angleAxis(glm::radians(40.0f), uAxis);
+        const glm::quat qCombined  = glm::normalize(qTrueSwing * qTrueTwist);
+        const SwingTwistResult st  = IKSolver::DecomposeSwingTwist(qCombined, uAxis);
+        const glm::quat qRecon     = glm::normalize(st.swing * st.twist);
+        const float reconDot       = std::abs(glm::dot(qRecon, qCombined));
+        const bool decompOk        = (reconDot > 0.99999f) && (std::abs(st.twistDeg - 40.0f) < 0.2f) && (std::abs(st.swingDeg - 55.0f) < 0.2f);
+
+        // 2. Forced 180-deg FK twist + -45-deg backward hyper-extension on Elbow -> MUST clamp twist <= 10 deg & hyperExt == 0 deg!
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        const int rElbow = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightLowerArm);
+        const int rHand  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+        if (rElbow < 0 || rHand < 0) { detail = "Missing Elbow/Hand bone"; return false; }
+
+        const glm::vec3 elbowAxisM = glm::normalize(
+            glm::vec3(ch.skeleton.bones[static_cast<size_t>(rHand)].bindWorldMatrix[3]) -
+            glm::vec3(ch.skeleton.bones[static_cast<size_t>(rElbow)].bindWorldMatrix[3]));
+        const glm::quat qBadElbow = glm::angleAxis(glm::radians(-45.0f), glm::vec3(0.0f, 0.0f, 1.0f)) *
+                                    glm::angleAxis(glm::radians(170.0f), elbowAxisM);
+        IKSolver::ApplyFKBoneRotation(ch, rElbow, qBadElbow, true);
+        float eSwing = 0.0f, eTwist = 0.0f, eHyper = 0.0f;
+        IKSolver::MeasureBoneJointAngles(ch.skeleton, rElbow, eSwing, eTwist, eHyper);
+        const bool elbowOk = (eTwist <= 10.0f) && (eHyper <= 0.2f);
+
+        // 3. Forced 180-deg FK twist on Wrist -> MUST clamp within +-46 deg!
+        SkeletonSystem::ResetToBindPose(ch);
+        IKSolver::ApplyFKBoneRotation(ch, rHand, glm::angleAxis(glm::radians(175.0f), elbowAxisM), true);
+        float wSwing = 0.0f, wTwist = 0.0f, wHyper = 0.0f;
+        IKSolver::MeasureBoneJointAngles(ch.skeleton, rHand, wSwing, wTwist, wHyper);
+        const bool wristOk = (wTwist <= 46.0f);
+
+        const bool ok = decompOk && elbowOk && wristOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Decomp(dot=%.5f,tw=%.1f,sw=%.1f)=%d, Elbow(tw=%.1f<=10,hyp=%.2f==0)=%d, Wrist(tw=%.1f<=46)=%d",
+            reconDot, st.twistDeg, st.swingDeg, decompOk ? 1 : 0, eTwist, eHyper, elbowOk ? 1 : 0, wTwist, wristOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -5742,6 +5792,55 @@ void RunFeatureSuite() {
         snprintf(buf, sizeof(buf), "Ops10=%d, Undo10(Err=%.1e<1e-6,Keys=0,Part2=Vis)=%d, Redo10(Clips=%zu,Keys=%zu,Part2=Rem)=%d",
             count10Ok ? 1 : 0, maxUndoPoseErr, undoAllOk ? 1 : 0,
             animCtrl.getClips().size(), animCtrl.getClips()[0].collectBoneKeyframeTimes().size(), redoAllOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F54: Full-Body Natural Reach-Overflow Cascade IK (+0.65m Over-Reach Hand -> Clavicle + Spine + Hips + Pinned Feet!) (Fix-116)
+    RunTest("FEATURE", "F54", "FullBodyReachCascade_OverReach65cm_ClavicleSpineHips_PinnedFeet", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        const auto& av = ch.skeleton.humanoidAvatar;
+        const int rHand  = av.getBone(HumanoidBoneSlot::RightHand);
+        const int rElbow = av.getBone(HumanoidBoneSlot::RightLowerArm);
+        const int lFoot  = av.getBone(HumanoidBoneSlot::LeftFoot);
+        const int rFoot  = av.getBone(HumanoidBoneSlot::RightFoot);
+        if (rHand < 0 || rElbow < 0 || lFoot < 0 || rFoot < 0) { detail = "Missing humanoid limb bones"; return false; }
+
+        const glm::vec3 lFootInit = glm::vec3(ch.skeleton.bones[static_cast<size_t>(lFoot)].currentLocalMatrix[3]);
+        const glm::vec3 rFootInit = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rFoot)].currentLocalMatrix[3]);
+        std::vector<PinnedBoneTarget> footPins = {
+            { lFoot, lFootInit, 3 },
+            { rFoot, rFootInit, 3 }
+        };
+
+        // Drag Right Hand +0.65m forward & sideways past normal arm reach!
+        const glm::vec3 handInit = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3]);
+        const glm::vec3 overTarget = handInit + glm::vec3(0.45f, 0.55f, 0.12f);
+
+        AutoIKResult res = IKSolver::SolveFullBodyReachCascade(
+            ch, rHand, overTarget, 3, 1.0f, 75.0f, nullptr, &footPins, true);
+
+        float eSwing = 0.0f, eTwist = 0.0f, eHyper = 0.0f;
+        IKSolver::MeasureBoneJointAngles(ch.skeleton, rElbow, eSwing, eTwist, eHyper);
+
+        const float lfErr = glm::length(glm::vec3(ch.skeleton.bones[static_cast<size_t>(lFoot)].currentLocalMatrix[3]) - lFootInit);
+        const float rfErr = glm::length(glm::vec3(ch.skeleton.bones[static_cast<size_t>(rFoot)].currentLocalMatrix[3]) - rFootInit);
+
+        const bool cascOk  = res.solved && res.cascadeEngaged && (res.clavicleRotDeg > 6.0f) && (res.spineLeanDeg > 8.0f);
+        const bool romOk   = (eTwist <= 10.0f) && (eHyper <= 0.2f) && (res.maxLengthError < 1e-4f);
+        const bool feetOk  = (lfErr < 0.01f) && (rfErr < 0.01f) && (res.pinsMaintained == 2);
+        const bool ok      = cascOk && romOk && feetOk;
+
+        char buf[240];
+        snprintf(buf, sizeof(buf), "Clav=%.1fdeg(>6), Spine=%.1fdeg(>8), Hips=%.2fm, Elbow(tw=%.1f,hyp=%.1f), LenErr=%.1e, FeetErr=(%.4f,%.4f)",
+            res.clavicleRotDeg, res.spineLeanDeg, res.hipsShiftM, eTwist, eHyper, res.maxLengthError, lfErr, rfErr);
         detail = buf;
         return ok;
     });

@@ -77,6 +77,111 @@ glm::mat4 RotationAroundPivot(const glm::vec3& pivot, const glm::quat& rot) {
          * glm::translate(glm::mat4(1.0f), -pivot);
 }
 
+glm::quat ExtractMatrixQuat(const glm::mat4& m) {
+    glm::vec3 c0(m[0]), c1(m[1]), c2(m[2]);
+    float l0 = glm::length(c0), l1 = glm::length(c1), l2 = glm::length(c2);
+    if (l0 < 1e-6f || l1 < 1e-6f || l2 < 1e-6f) return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::mat3 r(c0 / l0, c1 / l1, c2 / l2);
+    if (glm::determinant(r) < 0.0f) r[0] = -r[0];
+    return glm::normalize(glm::quat_cast(r));
+}
+
+float QuatAngleDeg(const glm::quat& qIn) {
+    glm::quat q = glm::normalize(qIn);
+    float w = std::clamp(std::abs(q.w), 0.0f, 1.0f);
+    return glm::degrees(2.0f * std::acos(w));
+}
+
+// Compute bone's longitudinal axis uL (in bone bind-local space) and anatomical flexion hinge axis hL (for Elbow/Knee)
+struct BoneAnatAxes {
+    glm::vec3 uL{ 0.0f, 0.0f, 1.0f };    // Bone longitudinal axis in bone bind-local space
+    glm::vec3 hL{ 1.0f, 0.0f, 0.0f };    // Anatomical flexion hinge axis in bone bind-local space
+    glm::vec3 fL{ 0.0f, 1.0f, 0.0f };    // Anatomical positive flexion direction (hL x uL) in bone bind-local space
+    bool      isElbowOrKnee = false;
+};
+
+BoneAnatAxes ComputeBoneAnatAxes(const SkeletonRootComponent& skel, int boneIdx, bool& outIsKnee) {
+    BoneAnatAxes ax{};
+    outIsKnee = false;
+    const int n = static_cast<int>(skel.bones.size());
+    if (boneIdx < 0 || boneIdx >= n) return ax;
+
+    const auto& b = skel.bones[static_cast<size_t>(boneIdx)];
+    const glm::vec3 bPosM = glm::vec3(b.bindWorldMatrix[3]);
+
+    // Find primary structural child to define exact bone longitudinal vector in model bind space
+    glm::vec3 uM(0.0f, 0.0f, -1.0f);
+    bool foundChild = false;
+    int bestChild = -1;
+    float bestChildLen = 0.0f;
+    for (int ci = 0; ci < n; ++ci) {
+        if (skel.bones[static_cast<size_t>(ci)].parentBoneIndex != boneIdx) continue;
+        float d = glm::length(glm::vec3(skel.bones[static_cast<size_t>(ci)].bindWorldMatrix[3]) - bPosM);
+        if (d > 0.01f && d > bestChildLen) {
+            bestChildLen = d;
+            bestChild = ci;
+        }
+    }
+    if (bestChild >= 0) {
+        uM = glm::normalize(glm::vec3(skel.bones[static_cast<size_t>(bestChild)].bindWorldMatrix[3]) - bPosM);
+        foundChild = true;
+    } else if (b.parentBoneIndex >= 0 && b.parentBoneIndex < n) {
+        glm::vec3 d = bPosM - glm::vec3(skel.bones[static_cast<size_t>(b.parentBoneIndex)].bindWorldMatrix[3]);
+        if (glm::length(d) > 1e-4f) uM = glm::normalize(d);
+    }
+    (void)foundChild;
+
+    // Character anatomical forward in model bind space (+Y in COGENT Z-up; verify from right->left shoulder cross up)
+    glm::vec3 fwdM(0.0f, 1.0f, 0.0f);
+    {
+        const int lArm = skel.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperArm);
+        const int rArm = skel.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperArm);
+        if (lArm >= 0 && rArm >= 0 && lArm < n && rArm < n) {
+            glm::vec3 lr = glm::vec3(skel.bones[static_cast<size_t>(rArm)].bindWorldMatrix[3])
+                         - glm::vec3(skel.bones[static_cast<size_t>(lArm)].bindWorldMatrix[3]);
+            lr.z = 0.0f;
+            if (glm::length(lr) > 1e-4f) {
+                glm::vec3 f = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), glm::normalize(lr));
+                if (glm::length(f) > 1e-4f) fwdM = glm::normalize(f);
+            }
+        }
+    }
+
+    // Identify whether this bone is Elbow (flexes forward toward +fwdM) or Knee (flexes backward toward -fwdM)
+    const auto& av = skel.humanoidAvatar;
+    bool isElbow = (boneIdx == av.getBone(HumanoidBoneSlot::LeftLowerArm) ||
+                    boneIdx == av.getBone(HumanoidBoneSlot::RightLowerArm));
+    bool isKnee  = (boneIdx == av.getBone(HumanoidBoneSlot::LeftLowerLeg) ||
+                    boneIdx == av.getBone(HumanoidBoneSlot::RightLowerLeg));
+    if (!isElbow && !isKnee) {
+        std::string lo = b.name;
+        for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lo.find("elbow") != std::string::npos || lo.find("forearm") != std::string::npos || lo.find("lowerarm") != std::string::npos) isElbow = true;
+        else if (lo.find("knee") != std::string::npos || lo.find("calf") != std::string::npos || lo.find("shin") != std::string::npos || lo.find("lowerleg") != std::string::npos) isKnee = true;
+    }
+    outIsKnee = isKnee;
+    ax.isElbowOrKnee = isElbow || isKnee;
+
+    glm::vec3 flexGoalM = isKnee ? -fwdM : fwdM;
+    glm::vec3 flexProjM = flexGoalM - uM * glm::dot(flexGoalM, uM);
+    if (glm::length(flexProjM) < 1e-4f) flexProjM = AnyPerpendicular(uM);
+    else flexProjM = glm::normalize(flexProjM);
+    glm::vec3 hingeM = glm::normalize(glm::cross(uM, flexProjM));
+    glm::vec3 flexM  = glm::normalize(glm::cross(hingeM, uM)); // Exactly aligns with +flexProjM!
+
+    // Transform model-space orthonormal axes into bone bind-local space via invBindRotation
+    const glm::quat invBindQ = glm::inverse(ExtractMatrixQuat(b.bindWorldMatrix));
+    ax.uL = glm::normalize(invBindQ * uM);
+    ax.hL = glm::normalize(invBindQ * hingeM);
+    ax.fL = glm::normalize(invBindQ * flexM);
+    return ax;
+}
+
+float Smoothstep01(float e0, float e1, float x) {
+    float t = std::clamp((x - e0) / std::max(1e-5f, e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 } // anonymous namespace
 
 // ============================================================================
@@ -554,6 +659,25 @@ glm::vec3 IKSolver::ComputeAutoPoleHintWorld(
     const glm::vec3 mW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(chain[1])].currentLocalMatrix[3]), 1.0f));
     const glm::vec3 tW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(chain.back())].currentLocalMatrix[3]), 1.0f));
 
+    glm::vec3 charFwd = glm::vec3(actor.model * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    if (glm::length(charFwd) < 1e-4f) charFwd = glm::vec3(0.0f, 1.0f, 0.0f);
+    else charFwd = glm::normalize(charFwd);
+
+    const int midIdx = chain[1];
+    const auto& av = skel.humanoidAvatar;
+    std::string midLo = skel.bones[static_cast<size_t>(midIdx)].name;
+    for (char& ch : midLo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool isLeg = (midIdx == av.getBone(HumanoidBoneSlot::LeftLowerLeg) ||
+                        midIdx == av.getBone(HumanoidBoneSlot::RightLowerLeg) ||
+                        midLo.find("knee") != std::string::npos || midLo.find("leg") != std::string::npos ||
+                        midLo.find("calf") != std::string::npos || midLo.find("shin") != std::string::npos);
+    const bool isArm = (midIdx == av.getBone(HumanoidBoneSlot::LeftLowerArm) ||
+                        midIdx == av.getBone(HumanoidBoneSlot::RightLowerArm) ||
+                        midLo.find("elbow") != std::string::npos || midLo.find("forearm") != std::string::npos ||
+                        midLo.find("lowerarm") != std::string::npos);
+
+    // [FIX-116] Anatomical pole-direction guard: knees ALWAYS bend forward (+charFwd, never backward like an ostrich!)
+    // and elbows prefer natural backward pole (-charFwd) when straight/ambiguous!
     const glm::vec3 rt = tW - rW;
     const float rtLen = glm::length(rt);
     if (rtLen > 1e-4f) {
@@ -561,18 +685,19 @@ glm::vec3 IKSolver::ComputeAutoPoleHintWorld(
         const glm::vec3 proj = rW + dir * glm::dot(mW - rW, dir);
         const glm::vec3 bend = mW - proj;
         if (glm::length(bend) > 0.025f) {
-            return mW + glm::normalize(bend) * 0.65f;
+            const glm::vec3 bendN = glm::normalize(bend);
+            if (isLeg) {
+                if (glm::dot(bendN, charFwd) > 0.20f) return mW + bendN * 0.65f;
+                return mW + charFwd * 0.65f;
+            }
+            if (isArm) {
+                if (glm::dot(bendN, -charFwd) > -0.15f) return mW + bendN * 0.65f;
+                return mW - charFwd * 0.65f;
+            }
+            return mW + bendN * 0.65f;
         }
     }
 
-    glm::vec3 charFwd = glm::vec3(actor.model * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
-    if (glm::length(charFwd) < 1e-4f) charFwd = glm::vec3(0.0f, 1.0f, 0.0f);
-    else charFwd = glm::normalize(charFwd);
-
-    std::string midLo = skel.bones[static_cast<size_t>(chain[1])].name;
-    for (char& ch : midLo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    const bool isLeg = (midLo.find("knee") != std::string::npos || midLo.find("leg") != std::string::npos ||
-                        midLo.find("calf") != std::string::npos || midLo.find("shin") != std::string::npos);
     return mW + charFwd * (isLeg ? 0.65f : -0.65f);
 }
 
@@ -584,8 +709,16 @@ AutoIKResult IKSolver::SolveAutoIKForBone(
     float                                weight,
     float                                coneLimitDeg,
     const glm::vec3*                     customPoleWorld,
-    const std::vector<PinnedBoneTarget>* pinnedBones
+    const std::vector<PinnedBoneTarget>* pinnedBones,
+    bool                                 enableAnatomicalLimits,
+    bool                                 enableReachCascade
 ) {
+    if (enableReachCascade) {
+        return SolveFullBodyReachCascade(
+            actor, tipBoneIdx, targetWorld, chainLength, weight, coneLimitDeg,
+            customPoleWorld, pinnedBones, enableAnatomicalLimits);
+    }
+
     AutoIKResult res{};
     auto& skel = actor.skeleton;
     const int n = static_cast<int>(skel.bones.size());
@@ -626,6 +759,10 @@ AutoIKResult IKSolver::SolveAutoIKForBone(
             res.solved = ApplyFABRIKToSkeleton(actor, res.chainBones, targetWorld, weight, coneLimitDeg);
         }
 
+        if (res.solved && enableAnatomicalLimits) {
+            for (int bi : res.chainBones) ClampBoneAnatomicalROM(actor, bi);
+        }
+
         for (size_t i = 0; i + 1 < res.chainBones.size(); ++i) {
             const glm::vec3 a = glm::vec3(skel.bones[static_cast<size_t>(res.chainBones[i])].currentLocalMatrix[3]);
             const glm::vec3 b = glm::vec3(skel.bones[static_cast<size_t>(res.chainBones[i + 1])].currentLocalMatrix[3]);
@@ -640,10 +777,16 @@ AutoIKResult IKSolver::SolveAutoIKForBone(
             if (pChain.size() == 3) {
                 glm::vec3 pole = ComputeAutoPoleHintWorld(actor, pChain);
                 if (ApplyTwoBoneIKToSkeleton(actor, pChain[0], pChain[1], pChain[2], pin.worldPos, pole, 1.0f)) {
+                    if (enableAnatomicalLimits) {
+                        for (int pbi : pChain) ClampBoneAnatomicalROM(actor, pbi);
+                    }
                     ++res.pinsMaintained;
                 }
             } else if (pChain.size() >= 2) {
                 if (ApplyFABRIKToSkeleton(actor, pChain, pin.worldPos, 1.0f, coneLimitDeg)) {
+                    if (enableAnatomicalLimits) {
+                        for (int pbi : pChain) ClampBoneAnatomicalROM(actor, pbi);
+                    }
                     ++res.pinsMaintained;
                 }
             }
@@ -660,16 +803,506 @@ AutoIKResult IKSolver::SolveAutoIKForBone(
     return res;
 }
 
+// ============================================================================
+// [FIX-116] BAERLOCHER & BOULIC SWING-TWIST DECOMPOSITION & ANATOMICAL JOINT ROM
+// ============================================================================
+SwingTwistResult IKSolver::DecomposeSwingTwist(
+    const glm::quat& qIn,
+    const glm::vec3& twistAxisUnit
+) {
+    SwingTwistResult res{};
+    glm::quat q = glm::normalize(qIn);
+    if (q.w < 0.0f) q = -q; // Canonical hemisphere
+
+    const float axLen = glm::length(twistAxisUnit);
+    const glm::vec3 u = (axLen > 1e-6f) ? (twistAxisUnit / axLen) : glm::vec3(0.0f, 0.0f, 1.0f);
+
+    const glm::vec3 v(q.x, q.y, q.z);
+    const float proj = glm::dot(v, u);
+    const glm::vec3 p = u * proj;
+
+    const float tNormSq = q.w * q.w + glm::dot(p, p);
+    if (tNormSq < 1e-10f) {
+        // Pure 180-deg swing perpendicular to twist axis
+        res.twist    = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        res.swing    = q;
+        res.twistDeg = 0.0f;
+        res.swingDeg = QuatAngleDeg(q);
+        return res;
+    }
+
+    const float invNorm = 1.0f / std::sqrt(tNormSq);
+    res.twist = glm::quat(q.w * invNorm, p.x * invNorm, p.y * invNorm, p.z * invNorm);
+    if (res.twist.w < 0.0f) res.twist = -res.twist;
+    res.swing = glm::normalize(q * glm::conjugate(res.twist));
+    if (res.swing.w < 0.0f) res.swing = -res.swing;
+
+    const float halfTwistRad = std::atan2(glm::dot(glm::vec3(res.twist.x, res.twist.y, res.twist.z), u), res.twist.w);
+    res.twistDeg = glm::degrees(2.0f * halfTwistRad);
+    res.swingDeg = QuatAngleDeg(res.swing);
+    return res;
+}
+
+AnatomicalJointROM IKSolver::GetBoneAnatomicalROM(
+    const SkeletonRootComponent& skel,
+    int                          boneIdx
+) {
+    AnatomicalJointROM rom{};
+    const int n = static_cast<int>(skel.bones.size());
+    if (boneIdx < 0 || boneIdx >= n) return rom;
+
+    const auto& av = skel.humanoidAvatar;
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftLowerArm) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightLowerArm)) {
+        rom.isHinge = true; rom.maxFlexDeg = 145.0f; rom.maxLateralDeg = 5.0f; rom.maxSwingDeg = 145.0f; rom.maxTwistDeg = 8.0f;
+        return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftLowerLeg) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightLowerLeg)) {
+        rom.isHinge = true; rom.maxFlexDeg = 145.0f; rom.maxLateralDeg = 5.0f; rom.maxSwingDeg = 145.0f; rom.maxTwistDeg = 8.0f;
+        return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftHand) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightHand)) {
+        rom.maxSwingDeg = 65.0f; rom.maxTwistDeg = 45.0f; return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftFoot) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightFoot)) {
+        rom.maxSwingDeg = 50.0f; rom.maxTwistDeg = 25.0f; return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftShoulder) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightShoulder)) {
+        rom.maxSwingDeg = 28.0f; rom.maxTwistDeg = 18.0f; return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftUpperArm) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightUpperArm)) {
+        rom.maxSwingDeg = 135.0f; rom.maxTwistDeg = 75.0f; return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::LeftUpperLeg) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::RightUpperLeg)) {
+        rom.maxSwingDeg = 120.0f; rom.maxTwistDeg = 45.0f; return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::Spine) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::Chest) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::UpperChest)) {
+        rom.maxSwingDeg = 38.0f; rom.maxTwistDeg = 32.0f; return rom;
+    }
+    if (boneIdx == av.getBone(HumanoidBoneSlot::Neck) ||
+        boneIdx == av.getBone(HumanoidBoneSlot::Head)) {
+        rom.maxSwingDeg = 55.0f; rom.maxTwistDeg = 65.0f; return rom;
+    }
+
+    // Fallback keyword match for unmapped rigs
+    std::string lo = skel.bones[static_cast<size_t>(boneIdx)].name;
+    for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (lo.find("elbow") != std::string::npos || lo.find("forearm") != std::string::npos ||
+        lo.find("knee")  != std::string::npos || lo.find("calf")    != std::string::npos ||
+        lo.find("shin")  != std::string::npos) {
+        rom.isHinge = true; rom.maxFlexDeg = 145.0f; rom.maxLateralDeg = 5.0f; rom.maxSwingDeg = 145.0f; rom.maxTwistDeg = 8.0f;
+        return rom;
+    }
+    if (lo.find("wrist") != std::string::npos || lo.find("hand") != std::string::npos) {
+        rom.maxSwingDeg = 65.0f; rom.maxTwistDeg = 45.0f; return rom;
+    }
+    return rom;
+}
+
+void IKSolver::MeasureBoneJointAngles(
+    const SkeletonRootComponent& skel,
+    int                          boneIdx,
+    float&                       outSwingDeg,
+    float&                       outAbsTwistDeg,
+    float&                       outHyperExtDeg
+) {
+    outSwingDeg    = 0.0f;
+    outAbsTwistDeg = 0.0f;
+    outHyperExtDeg = 0.0f;
+    const int n = static_cast<int>(skel.bones.size());
+    if (boneIdx < 0 || boneIdx >= n) return;
+    const int p = skel.bones[static_cast<size_t>(boneIdx)].parentBoneIndex;
+    if (p < 0 || p >= n) return;
+
+    const glm::quat qBindRel = glm::normalize(glm::inverse(ExtractMatrixQuat(skel.bones[static_cast<size_t>(p)].bindWorldMatrix))
+                                            * ExtractMatrixQuat(skel.bones[static_cast<size_t>(boneIdx)].bindWorldMatrix));
+    const glm::quat qCurRel  = glm::normalize(glm::inverse(ExtractMatrixQuat(skel.bones[static_cast<size_t>(p)].currentLocalMatrix))
+                                            * ExtractMatrixQuat(skel.bones[static_cast<size_t>(boneIdx)].currentLocalMatrix));
+    glm::quat qDelta = glm::normalize(glm::inverse(qBindRel) * qCurRel);
+    if (qDelta.w < 0.0f) qDelta = -qDelta;
+
+    bool isKnee = false;
+    const BoneAnatAxes ax = ComputeBoneAnatAxes(skel, boneIdx, isKnee);
+    const SwingTwistResult st = DecomposeSwingTwist(qDelta, ax.uL);
+    outSwingDeg    = st.swingDeg;
+    outAbsTwistDeg = std::abs(st.twistDeg);
+
+    const AnatomicalJointROM rom = GetBoneAnatomicalROM(skel, boneIdx);
+    if (rom.isHinge) {
+        const glm::vec3 uMoved = glm::normalize(st.swing * ax.uL);
+        const float flexRad = std::atan2(glm::dot(uMoved, ax.fL), glm::dot(uMoved, ax.uL));
+        if (flexRad < 0.0f) outHyperExtDeg = glm::degrees(-flexRad);
+    }
+}
+
+bool IKSolver::ClampBoneAnatomicalROM(
+    GameObject& actor,
+    int         boneIdx,
+    float*      outPostTwistDeg,
+    float*      outPostHyperExtDeg
+) {
+    if (outPostTwistDeg)    *outPostTwistDeg    = 0.0f;
+    if (outPostHyperExtDeg) *outPostHyperExtDeg = 0.0f;
+    auto& skel = actor.skeleton;
+    const int n = static_cast<int>(skel.bones.size());
+    if (!skel.enabled || boneIdx < 0 || boneIdx >= n) return false;
+    const int p = skel.bones[static_cast<size_t>(boneIdx)].parentBoneIndex;
+    if (p < 0 || p >= n) return false; // Root/Hips free in world space
+
+    if (!skel.humanoidAvatar.configured) {
+        SkeletonSystem::AutoMapHumanoidAvatar(skel);
+    }
+    const AnatomicalJointROM rom = GetBoneAnatomicalROM(skel, boneIdx);
+
+    const glm::quat rPBind = ExtractMatrixQuat(skel.bones[static_cast<size_t>(p)].bindWorldMatrix);
+    const glm::quat rIBind = ExtractMatrixQuat(skel.bones[static_cast<size_t>(boneIdx)].bindWorldMatrix);
+    const glm::quat rPCur  = ExtractMatrixQuat(skel.bones[static_cast<size_t>(p)].currentLocalMatrix);
+    const glm::quat rICur  = ExtractMatrixQuat(skel.bones[static_cast<size_t>(boneIdx)].currentLocalMatrix);
+
+    const glm::quat qBindRel = glm::normalize(glm::inverse(rPBind) * rIBind);
+    const glm::quat qCurRel  = glm::normalize(glm::inverse(rPCur)  * rICur);
+    glm::quat qDelta = glm::normalize(glm::inverse(qBindRel) * qCurRel);
+    if (qDelta.w < 0.0f) qDelta = -qDelta;
+
+    bool isKnee = false;
+    const BoneAnatAxes ax = ComputeBoneAnatAxes(skel, boneIdx, isKnee);
+    const SwingTwistResult st = DecomposeSwingTwist(qDelta, ax.uL);
+
+    bool clamped = false;
+    // 1. Clamp Twist strictly within [-maxTwistDeg, +maxTwistDeg]
+    const float clampedTwistDeg = std::clamp(st.twistDeg, -rom.maxTwistDeg, rom.maxTwistDeg);
+    if (std::abs(clampedTwistDeg - st.twistDeg) > 0.05f) clamped = true;
+    const glm::quat qTwistClamped = glm::angleAxis(glm::radians(clampedTwistDeg), ax.uL);
+
+    // 2. Clamp Swing: Hinge (1-axis flexion 0..maxFlexDeg, ZERO hyper-extension!) vs Ball-and-Socket Cone
+    glm::quat qSwingClamped = st.swing;
+    float postHyperExt = 0.0f;
+    if (rom.isHinge) {
+        const glm::vec3 uMoved = glm::normalize(st.swing * ax.uL);
+        const float rawFlexRad = std::atan2(glm::dot(uMoved, ax.fL), glm::dot(uMoved, ax.uL));
+        const float rawLatRad  = std::asin(std::clamp(glm::dot(uMoved, ax.hL), -1.0f, 1.0f));
+        const float maxFlexRad = glm::radians(rom.maxFlexDeg);
+        const float maxLatRad  = glm::radians(rom.maxLateralDeg);
+        const float cFlexRad   = std::clamp(rawFlexRad, 0.0f, maxFlexRad);
+        const float cLatRad    = std::clamp(rawLatRad, -maxLatRad, maxLatRad);
+        if (std::abs(cFlexRad - rawFlexRad) > 1e-3f || std::abs(cLatRad - rawLatRad) > 1e-3f) {
+            clamped = true;
+            const glm::vec3 uClamped = glm::normalize(
+                std::cos(cLatRad) * (std::cos(cFlexRad) * ax.uL + std::sin(cFlexRad) * ax.fL) +
+                std::sin(cLatRad) * ax.hL);
+            qSwingClamped = SafeRotationBetween(ax.uL, uClamped);
+        }
+        postHyperExt = (cFlexRad < 0.0f) ? glm::degrees(-cFlexRad) : 0.0f;
+    } else if (st.swingDeg > rom.maxSwingDeg + 0.05f) {
+        clamped = true;
+        const glm::vec3 sv(st.swing.x, st.swing.y, st.swing.z);
+        const float svLen = glm::length(sv);
+        if (svLen > 1e-6f) {
+            qSwingClamped = glm::angleAxis(glm::radians(rom.maxSwingDeg), sv / svLen);
+        } else {
+            qSwingClamped = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+    }
+
+    if (clamped) {
+        const glm::quat qClampedDelta = glm::normalize(qSwingClamped * qTwistClamped);
+        const glm::quat rINew = glm::normalize(rPCur * qBindRel * qClampedDelta);
+        const glm::quat qFixM = glm::normalize(rINew * glm::inverse(rICur));
+        const glm::vec3 pivotL = glm::vec3(skel.bones[static_cast<size_t>(boneIdx)].currentLocalMatrix[3]);
+        ApplyDeltaTransformToSubtree(skel, boneIdx, RotationAroundPivot(pivotL, qFixM));
+    }
+
+    if (outPostTwistDeg)    *outPostTwistDeg    = std::abs(clampedTwistDeg);
+    if (outPostHyperExtDeg) *outPostHyperExtDeg = postHyperExt;
+    return clamped;
+}
+
+// ============================================================================
+// [FIX-116] FULL-BODY NATURAL REACH-OVERFLOW CASCADE IK
+// Dragging a hand past limb comfort reach (rho > 0.85) naturally engages:
+//   Clavicle/Shoulder -> UpperChest/Chest/Spine -> Hips (while keeping Pinned Feet planted!)
+// ============================================================================
+AutoIKResult IKSolver::SolveFullBodyReachCascade(
+    GameObject&                          actor,
+    int                                  tipBoneIdx,
+    const glm::vec3&                     targetWorld,
+    int                                  baseChainLength,
+    float                                weight,
+    float                                coneLimitDeg,
+    const glm::vec3*                     customPoleWorld,
+    const std::vector<PinnedBoneTarget>* pinnedBones,
+    bool                                 enableAnatomicalLimits
+) {
+    AutoIKResult res{};
+    auto& skel = actor.skeleton;
+    const int n = static_cast<int>(skel.bones.size());
+    if (!skel.enabled || tipBoneIdx < 0 || tipBoneIdx >= n || weight <= 0.001f) return res;
+    if (!skel.humanoidAvatar.configured) {
+        SkeletonSystem::AutoMapHumanoidAvatar(skel);
+    }
+
+    const auto& tipBone = skel.bones[static_cast<size_t>(tipBoneIdx)];
+    std::string tipLo = tipBone.name;
+    for (char& ch : tipLo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool isRootTranslate = (tipBone.parentBoneIndex < 0) ||
+                                 (tipLo == "hips" || tipLo == "pelvis" || tipLo == "root_m");
+    if (isRootTranslate) {
+        return SolveAutoIKForBone(actor, tipBoneIdx, targetWorld, baseChainLength, weight,
+                                  coneLimitDeg, customPoleWorld, pinnedBones, enableAnatomicalLimits, false);
+    }
+
+    const auto& av = skel.humanoidAvatar;
+    const bool isLeftHand  = (tipBoneIdx == av.getBone(HumanoidBoneSlot::LeftHand)  || tipBoneIdx == av.getBone(HumanoidBoneSlot::LeftLowerArm));
+    const bool isRightHand = (tipBoneIdx == av.getBone(HumanoidBoneSlot::RightHand) || tipBoneIdx == av.getBone(HumanoidBoneSlot::RightLowerArm));
+    const bool isArmReach  = isLeftHand || isRightHand;
+
+    const glm::mat4 invModel = glm::inverse(actor.model);
+    const glm::vec3 targetLocal = glm::vec3(invModel * glm::vec4(targetWorld, 1.0f));
+    const float w = std::clamp(weight, 0.0f, 1.0f);
+
+    // Primary limb chain (3-bone arm or baseChainLength generic chain)
+    std::vector<int> primaryChain = BuildAutoIKChain(skel, tipBoneIdx, baseChainLength, baseChainLength <= 4);
+    if (primaryChain.size() < 2) return res;
+
+    // Record exact bone segment lengths BEFORE cascade so we can verify zero bone stretching
+    std::vector<float> origPrimaryLens;
+    float limbTotalLen = 0.0f;
+    for (size_t i = 0; i + 1 < primaryChain.size(); ++i) {
+        const glm::vec3 a = glm::vec3(skel.bones[static_cast<size_t>(primaryChain[i])].currentLocalMatrix[3]);
+        const glm::vec3 b = glm::vec3(skel.bones[static_cast<size_t>(primaryChain[i + 1])].currentLocalMatrix[3]);
+        const float segL = glm::length(b - a);
+        origPrimaryLens.push_back(segL);
+        limbTotalLen += segL;
+    }
+
+    const glm::vec3 limbRootPosL = glm::vec3(skel.bones[static_cast<size_t>(primaryChain.front())].currentLocalMatrix[3]);
+    const float distToTarget = glm::length(targetLocal - limbRootPosL);
+    const float reachRatio   = (limbTotalLen > 1e-4f) ? (distToTarget / limbTotalLen) : 0.0f;
+    res.reachRatio = reachRatio;
+
+    std::vector<int> touchedBones;
+    auto markTouched = [&](int bi) {
+        if (bi >= 0 && bi < n && std::find(touchedBones.begin(), touchedBones.end(), bi) == touchedBones.end()) {
+            touchedBones.push_back(bi);
+        }
+    };
+
+    // Helper: rotate ancestor bone smoothly toward targetLocal around its pivot, clamped to maxDeg
+    auto rotateBoneTowardTarget = [&](int bIdx, int refChildIdx, float fraction, float maxStepDeg) -> float {
+        if (bIdx < 0 || bIdx >= n || refChildIdx < 0 || refChildIdx >= n) return 0.0f;
+        const glm::vec3 piv = glm::vec3(skel.bones[static_cast<size_t>(bIdx)].currentLocalMatrix[3]);
+        const glm::vec3 refP = glm::vec3(skel.bones[static_cast<size_t>(refChildIdx)].currentLocalMatrix[3]);
+        const glm::vec3 curDir = refP - piv;
+        const glm::vec3 dstDir = targetLocal - piv;
+        if (glm::length(curDir) < 1e-4f || glm::length(dstDir) < 1e-4f) return 0.0f;
+        glm::quat fullQ = SafeRotationBetween(curDir, dstDir);
+        const float fullDeg = QuatAngleDeg(fullQ);
+        const float applyDeg = std::min(fullDeg * std::clamp(fraction, 0.0f, 1.0f), maxStepDeg) * w;
+        if (applyDeg < 0.05f || fullDeg < 1e-4f) return 0.0f;
+        const glm::quat stepQ = glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), fullQ, applyDeg / fullDeg);
+        ApplyDeltaTransformToSubtree(skel, bIdx, RotationAroundPivot(piv, stepQ));
+        markTouched(bIdx);
+        return applyDeg;
+    };
+
+    // Zone 2 & Zone 3 Reach-Overflow Cascade when dragging past normal limb reach (rho > 1.00)!
+    if (isArmReach && reachRatio > 1.00f) {
+        res.cascadeEngaged = true;
+        const float tClav  = Smoothstep01(1.00f, 1.32f, reachRatio);
+        const float tTorso = Smoothstep01(1.02f, 1.48f, reachRatio);
+        const float tHips  = Smoothstep01(1.12f, 1.75f, reachRatio);
+
+        const int clavIdx   = av.getBone(isLeftHand ? HumanoidBoneSlot::LeftShoulder : HumanoidBoneSlot::RightShoulder);
+        const int upArmIdx  = av.getBone(isLeftHand ? HumanoidBoneSlot::LeftUpperArm : HumanoidBoneSlot::RightUpperArm);
+        const int spineIdx  = av.getBone(HumanoidBoneSlot::Spine);
+        const int chestIdx  = av.getBone(HumanoidBoneSlot::Chest);
+        const int uChestIdx = av.getBone(HumanoidBoneSlot::UpperChest);
+        const int hipsIdx   = av.getBone(HumanoidBoneSlot::Hips);
+
+        // 1. Hips / Pelvis gentle shift & crouch-dip for extreme over-reach (rho > 1.10), keeping pinned feet 100% reachable!
+        if (hipsIdx >= 0 && tHips > 0.001f) {
+            const glm::vec3 shoulderNow = glm::vec3(skel.bones[static_cast<size_t>(upArmIdx >= 0 ? upArmIdx : primaryChain.front())].currentLocalMatrix[3]);
+            const glm::vec3 overVec = targetLocal - shoulderNow;
+            const float overDist = glm::length(overVec);
+            if (overDist > limbTotalLen) {
+                const glm::vec3 excess = (overVec / overDist) * (overDist - limbTotalLen);
+                glm::vec3 hipShift(excess.x * 0.42f * tHips * w, excess.y * 0.42f * tHips * w,
+                                   std::clamp(excess.z * 0.22f * tHips * w, -0.14f, 0.02f));
+                const float shiftLen = glm::length(hipShift);
+                if (shiftLen > 0.24f) hipShift *= (0.24f / shiftLen);
+
+                // Biomechanical crouch-dip compensation: when feet are pinned on the floor and hips lean horizontally,
+                // lower hips slightly so every pinned leg remains strictly within its total bone length!
+                if (pinnedBones && !pinnedBones->empty()) {
+                    const glm::vec3 horizShift(hipShift.x, hipShift.y, 0.0f);
+                    const float hDist = glm::length(horizShift);
+                    if (hDist > 0.01f) {
+                        float minNeededDrop = 0.0f;
+                        for (const auto& pin : *pinnedBones) {
+                            auto pChain = BuildAutoIKChain(skel, pin.boneIndex, std::clamp(pin.chainLength, 2, 6), true);
+                            if (pChain.size() == 3) {
+                                const glm::vec3 lRoot = glm::vec3(skel.bones[static_cast<size_t>(pChain[0])].currentLocalMatrix[3]);
+                                const glm::vec3 lMid  = glm::vec3(skel.bones[static_cast<size_t>(pChain[1])].currentLocalMatrix[3]);
+                                const glm::vec3 lTip  = glm::vec3(skel.bones[static_cast<size_t>(pChain[2])].currentLocalMatrix[3]);
+                                const float legLen = glm::length(lMid - lRoot) + glm::length(lTip - lMid);
+                                const glm::vec3 pinL = glm::vec3(invModel * glm::vec4(pin.worldPos, 1.0f));
+                                const glm::vec3 shiftedRoot = lRoot + hipShift;
+                                const float dx = shiftedRoot.x - pinL.x;
+                                const float dy = shiftedRoot.y - pinL.y;
+                                const float xy2 = dx * dx + dy * dy;
+                                const float safeReach = std::max(0.10f, legLen - 0.015f);
+                                if (xy2 < safeReach * safeReach) {
+                                    const float maxZ = std::sqrt(safeReach * safeReach - xy2);
+                                    const float curDz = shiftedRoot.z - pinL.z;
+                                    if (curDz > maxZ) minNeededDrop = std::max(minNeededDrop, curDz - maxZ);
+                                }
+                            }
+                        }
+                        if (minNeededDrop > 0.0f) {
+                            hipShift.z -= std::min(minNeededDrop, 0.22f);
+                        }
+                    }
+                }
+
+                if (glm::length(hipShift) > 1e-4f) {
+                    ApplyDeltaTransformToSubtree(skel, hipsIdx, glm::translate(glm::mat4(1.0f), hipShift));
+                    res.hipsShiftM = glm::length(hipShift);
+                    markTouched(hipsIdx);
+                }
+            }
+        }
+
+        // 2. Torso Cascade: Spine (30%) -> Chest (40%) -> UpperChest (30%) twist & lean naturally toward target!
+        std::vector<int> torsoBones;
+        if (spineIdx  >= 0) torsoBones.push_back(spineIdx);
+        if (chestIdx  >= 0 && chestIdx  != spineIdx) torsoBones.push_back(chestIdx);
+        if (uChestIdx >= 0 && uChestIdx != chestIdx && uChestIdx != spineIdx) torsoBones.push_back(uChestIdx);
+
+        float totalSpineDeg = 0.0f;
+        const int shoulderRef = (upArmIdx >= 0) ? upArmIdx : primaryChain.front();
+        if (!torsoBones.empty() && tTorso > 0.001f) {
+            const float perBoneMax = 24.0f / std::max(1.0f, static_cast<float>(torsoBones.size()) * 0.72f);
+            for (int tb : torsoBones) {
+                // Use current vector from torso bone to hand tip so both torso yaw-twist & forward lean align naturally!
+                float deg = rotateBoneTowardTarget(tb, tipBoneIdx, 0.34f * tTorso, std::min(18.0f, perBoneMax) * tTorso);
+                if (enableAnatomicalLimits) ClampBoneAnatomicalROM(actor, tb);
+                totalSpineDeg += deg;
+            }
+            // Also blend subtle lean toward the reaching shoulder axis if torso yaw alone was small
+            if (totalSpineDeg < 10.0f * tTorso) {
+                float extra = rotateBoneTowardTarget(torsoBones.back(), shoulderRef, 0.30f * tTorso, 14.0f * tTorso);
+                if (enableAnatomicalLimits) ClampBoneAnatomicalROM(actor, torsoBones.back());
+                totalSpineDeg += extra;
+            }
+        }
+        res.spineLeanDeg = totalSpineDeg;
+
+        // 3. Clavicle / Shoulder Protraction & Elevation (up to 22 deg!)
+        if (clavIdx >= 0 && upArmIdx >= 0 && clavIdx != upArmIdx && tClav > 0.001f) {
+            const float clavDeg = rotateBoneTowardTarget(clavIdx, upArmIdx, 0.55f * tClav, 22.0f * tClav);
+            if (enableAnatomicalLimits) ClampBoneAnatomicalROM(actor, clavIdx);
+            res.clavicleRotDeg = clavDeg;
+        }
+    } else if (!isArmReach && reachRatio > 1.02f) {
+        // Generic over-reach cascade for Head / Foot / arbitrary chains: extend chain up to +3 ancestors!
+        auto extChain = BuildAutoIKChain(skel, tipBoneIdx, std::min(10, baseChainLength + 3), false);
+        if (extChain.size() > primaryChain.size()) {
+            primaryChain = extChain;
+            origPrimaryLens.clear();
+            for (size_t i = 0; i + 1 < primaryChain.size(); ++i) {
+                const glm::vec3 a = glm::vec3(skel.bones[static_cast<size_t>(primaryChain[i])].currentLocalMatrix[3]);
+                const glm::vec3 b = glm::vec3(skel.bones[static_cast<size_t>(primaryChain[i + 1])].currentLocalMatrix[3]);
+                origPrimaryLens.push_back(glm::length(b - a));
+            }
+            res.cascadeEngaged = true;
+        }
+    }
+
+    // 4. Solve Primary Limb Chain from its newly cascaded shoulder/root to targetWorld!
+    if (primaryChain.size() == 3) {
+        const glm::vec3 pole = customPoleWorld ? *customPoleWorld : ComputeAutoPoleHintWorld(actor, primaryChain);
+        res.solved = ApplyTwoBoneIKToSkeleton(
+            actor, primaryChain[0], primaryChain[1], primaryChain[2],
+            targetWorld, pole, w);
+    } else {
+        res.solved = ApplyFABRIKToSkeleton(actor, primaryChain, targetWorld, w, coneLimitDeg);
+    }
+
+    for (int bi : primaryChain) markTouched(bi);
+
+    // 5. Enforce Anti-Twist & Anti-Hyperextension Anatomical ROM on limb joints!
+    if (res.solved && enableAnatomicalLimits) {
+        for (int bi : primaryChain) {
+            ClampBoneAnatomicalROM(actor, bi);
+        }
+    }
+
+    // Measure exact segment length preservation across primary limb
+    for (size_t i = 0; i + 1 < primaryChain.size() && i < origPrimaryLens.size(); ++i) {
+        const glm::vec3 a = glm::vec3(skel.bones[static_cast<size_t>(primaryChain[i])].currentLocalMatrix[3]);
+        const glm::vec3 b = glm::vec3(skel.bones[static_cast<size_t>(primaryChain[i + 1])].currentLocalMatrix[3]);
+        res.maxLengthError = std::max(res.maxLengthError, std::abs(glm::length(b - a) - origPrimaryLens[i]));
+    }
+
+    // 6. Maintain ALL Pinned Bones (e.g. both feet remain firmly planted on floor while torso/hips lean!)
+    if (res.solved && pinnedBones && !pinnedBones->empty()) {
+        for (const auto& pin : *pinnedBones) {
+            if (pin.boneIndex < 0 || pin.boneIndex >= n || pin.boneIndex == tipBoneIdx) continue;
+            auto pChain = BuildAutoIKChain(skel, pin.boneIndex, std::clamp(pin.chainLength, 2, 6), true);
+            if (pChain.size() == 3) {
+                glm::vec3 pole = ComputeAutoPoleHintWorld(actor, pChain);
+                if (ApplyTwoBoneIKToSkeleton(actor, pChain[0], pChain[1], pChain[2], pin.worldPos, pole, 1.0f)) {
+                    if (enableAnatomicalLimits) {
+                        for (int pbi : pChain) ClampBoneAnatomicalROM(actor, pbi);
+                    }
+                    for (int pbi : pChain) markTouched(pbi);
+                    ++res.pinsMaintained;
+                }
+            } else if (pChain.size() >= 2) {
+                if (ApplyFABRIKToSkeleton(actor, pChain, pin.worldPos, 1.0f, coneLimitDeg)) {
+                    if (enableAnatomicalLimits) {
+                        for (int pbi : pChain) ClampBoneAnatomicalROM(actor, pbi);
+                    }
+                    for (int pbi : pChain) markTouched(pbi);
+                    ++res.pinsMaintained;
+                }
+            }
+        }
+    }
+
+    res.chainBones = std::move(touchedBones);
+    if (res.solved) {
+        for (auto& b : skel.bones) b.basePoseLocalMatrix = b.currentLocalMatrix;
+        skel.hasActivePoseOverride = true;
+        RefreshSkinPalette(actor);
+        const glm::vec3 finalTipW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(tipBoneIdx)].currentLocalMatrix[3]), 1.0f));
+        res.targetError = glm::length(finalTipW - targetWorld);
+    }
+    return res;
+}
+
 bool IKSolver::ApplyFKBoneRotation(
     GameObject&      actor,
     int              boneIdx,
-    const glm::quat& deltaWorldRot
+    const glm::quat& deltaWorldRot,
+    bool             enableAnatomicalLimits
 ) {
     auto& skel = actor.skeleton;
     const int n = static_cast<int>(skel.bones.size());
     if (!skel.enabled || boneIdx < 0 || boneIdx >= n) return false;
     const glm::vec3 pivotL = glm::vec3(skel.bones[static_cast<size_t>(boneIdx)].currentLocalMatrix[3]);
     ApplyDeltaTransformToSubtree(skel, boneIdx, RotationAroundPivot(pivotL, glm::normalize(deltaWorldRot)));
+    if (enableAnatomicalLimits) {
+        ClampBoneAnatomicalROM(actor, boneIdx);
+    }
     for (auto& b : skel.bones) b.basePoseLocalMatrix = b.currentLocalMatrix;
     skel.hasActivePoseOverride = true;
     RefreshSkinPalette(actor);
