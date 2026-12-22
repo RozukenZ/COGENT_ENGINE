@@ -2817,6 +2817,56 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U66: Relaxed & Subtle Secondary Physics Feel Presets (Off==0 < Relaxed < Natural < Dynamic Monotonicity) (Fix-119)
+    RunTest("UNIT", "U66", "RelaxedPhysicsPresets_DefaultRelaxed_Monotonic4Tiers_OffZero", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        GameObject base{};
+        base.model = glm::mat4(1.0f);
+        base.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(base.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(base.skeleton);
+        SkeletonSystem::AutoTagPhysicsBones(base.skeleton);
+        SkeletonSystem::ResetToBindPose(base);
+
+        // 1. Default preset MUST be Relaxed (0.55 intensity, subtle travel <= 11mm)!
+        const bool defaultOk = (base.skeleton.physicsFeelPreset == PhysicsFeelPreset::Relaxed) &&
+                               (std::abs(base.skeleton.physicsIntensity - 0.55f) < 1e-4f) &&
+                               (base.skeleton.softTissueMaxTravelMm <= 11.0f);
+
+        Cogent::Physics::WindSystem breeze{};
+        breeze.GetConfig().enabled = true;
+        breeze.GetConfig().baseSpeed = 5.5f;
+
+        auto evalPreset = [&](PhysicsFeelPreset preset) -> float {
+            GameObject g = base;
+            SkeletonSystem::ApplyPhysicsFeelPreset(g.skeleton, preset);
+            SkeletonSystem::ResetBonePhysicsState(g);
+            float peak = 0.0f;
+            for (int f = 0; f < 60; ++f) {
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(g, 1.0f / 60.0f, &breeze, f / 60.0f, &d);
+                peak = std::max(peak, d);
+            }
+            return peak;
+        };
+
+        const float dOff = evalPreset(PhysicsFeelPreset::Off);
+        const float dRel = evalPreset(PhysicsFeelPreset::Relaxed);
+        const float dNat = evalPreset(PhysicsFeelPreset::Natural);
+        const float dDyn = evalPreset(PhysicsFeelPreset::Dynamic);
+
+        const bool offZeroOk  = (dOff == 0.0f);
+        const bool monoOk     = (dOff < dRel) && (dRel < dNat) && (dNat < dDyn);
+        const bool relaxedOk  = (dRel >= 3.0f) && (dRel <= 20.0f);
+        const bool ok = defaultOk && offZeroOk && monoOk && relaxedOk;
+
+        char buf[240];
+        snprintf(buf, sizeof(buf), "DefRel=%d, Off=%.2f(==0), Relaxed=%.2f(3..20), Natural=%.2f, Dynamic=%.2f, Mono=%d",
+            defaultOk ? 1 : 0, dOff, dRel, dNat, dDyn, monoOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -6299,6 +6349,157 @@ void RunFeatureSuite() {
         char buf[240];
         snprintf(buf, sizeof(buf), "Micro(I=%.1f,S=%.1f)=%d, Std(I=%.1f,S=%.1f)=%d, 100x(I=%.1f,S=%.1f)=%d, RealHoyoIdle=%.1fdeg(<=30)=%d",
             micI, micS, okMic ? 1 : 0, stdI, stdS, okStd ? 1 : 0, cI, cS, ok100 ? 1 : 0, realIdleDefl, realOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F57: Relaxed Default Preset Pose Fidelity & Subtle Soft-Tissue Across Real/Portable Locomotion (Off vs Relaxed vs Dynamic) (Fix-119)
+    RunTest("FEATURE", "F57", "RelaxedPhysics_PoseFidelity_SubtleSoftTissue_OffVsRelaxedVsDynamic", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        const std::string rappaPath = "D:\\Model\\HSR\\Rappa\\Art_Rappa_00\\Art_Rappa_00\\Art_Rappa_00.fbx";
+        const std::string idlePath  = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx";
+        const std::string runPath   = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Fast Run.fbx";
+        const bool hasReal = fs::exists(rappaPath) && fs::exists(idlePath) && fs::exists(runPath);
+
+        GameObject base{};
+        base.model = glm::mat4(1.0f);
+        base.skeleton.enabled = true;
+        AnimationController ac;
+        int clipIdle = -1, clipRun = -1;
+
+        if (hasReal) {
+            ufbx_load_opts uo{};
+            uo.target_axes = ufbx_axes_right_handed_z_up;
+            uo.target_unit_meters = 1.0f;
+            uo.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            uo.ignore_geometry = true; uo.ignore_embedded = true;
+            ufbx_error ue{};
+            ufbx_scene* sc = ufbx_load_file(rappaPath.c_str(), &uo, &ue);
+            if (!sc) { detail = "Failed loading Art_Rappa_00.fbx"; return false; }
+            std::vector<const ufbx_node*> bn;
+            std::unordered_map<const ufbx_node*, int> bm;
+            for (size_t ni = 0; ni < sc->nodes.count; ++ni) {
+                const ufbx_node* nd = sc->nodes.data[ni];
+                if (!nd || nd->is_root) continue;
+                bool isB = (nd->bone != nullptr);
+                if (!isB) {
+                    for (size_t s = 0; s < sc->skin_clusters.count && !isB; ++s)
+                        if (sc->skin_clusters.data[s]->bone_node == nd) isB = true;
+                }
+                if (isB) { bm[nd] = static_cast<int>(bn.size()); bn.push_back(nd); }
+            }
+            std::vector<Model::ImportedBone> imp;
+            for (const ufbx_node* nd : bn) {
+                Model::ImportedBone b{};
+                b.name = nd->name.length ? std::string(nd->name.data, nd->name.length) : "Bone";
+                const auto& m = nd->node_to_world;
+                glm::mat4 gw(1.0f);
+                gw[0] = glm::vec4((float)m.m00, (float)m.m10, (float)m.m20, 0.0f);
+                gw[1] = glm::vec4((float)m.m01, (float)m.m11, (float)m.m21, 0.0f);
+                gw[2] = glm::vec4((float)m.m02, (float)m.m12, (float)m.m22, 0.0f);
+                gw[3] = glm::vec4((float)m.m03, (float)m.m13, (float)m.m23, 1.0f);
+                b.bindWorldMatrix = gw;
+                b.inverseBindMatrix = (std::abs(glm::determinant(glm::mat3(gw))) > 1e-7f) ? glm::inverse(gw) : glm::mat4(1.0f);
+                b.localRestPos = glm::vec3(gw[3]);
+                const ufbx_node* p = nd->parent;
+                while (p) { auto it = bm.find(p); if (it != bm.end()) { b.parentIndex = it->second; break; } p = p->parent; }
+                imp.push_back(std::move(b));
+            }
+            ufbx_free_scene(sc);
+            SkeletonSystem::BuildFromImportedBones(base.skeleton, imp);
+            SkeletonSystem::AutoMapHumanoidAvatar(base.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(base.skeleton);
+            SkeletonSystem::ResetToBindPose(base);
+            auto br = ac.importClipsFromFiles({ idlePath, runPath }, false);
+            if (br.importedCount < 2) { detail = "Failed loading Idle/Run clips"; return false; }
+            clipIdle = br.firstAddedIdx;
+            clipRun  = br.firstAddedIdx + 1;
+        } else {
+            SkeletonSystem::BuildBoneHierarchy(base.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(base.skeleton);
+            const int chestIdx = base.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+            const int lLegIdx  = base.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperLeg);
+            auto addS = [&](const char* nm, int p, glm::vec3 off) {
+                SkeletonBoneRuntime sb{}; sb.name = nm; sb.parentBoneIndex = p;
+                sb.localRestPos = glm::vec3(base.skeleton.bones[static_cast<size_t>(p)].bindWorldMatrix[3]) + off;
+                sb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), sb.localRestPos);
+                sb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -sb.localRestPos);
+                sb.basePoseLocalMatrix = sb.bindWorldMatrix; sb.currentLocalMatrix = sb.bindWorldMatrix;
+                base.skeleton.bones.push_back(sb);
+            };
+            addS("breast_L", chestIdx, glm::vec3(-0.08f, 0.10f, -0.02f));
+            addS("HipPart1_L", lLegIdx, glm::vec3(-0.03f, 0.04f, -0.14f));
+            SkeletonSystem::AutoTagPhysicsBones(base.skeleton);
+            SkeletonSystem::ResetToBindPose(base);
+            auto mk = [&](const char* nm, float amp) {
+                AnimationClip c{}; c.name = nm; c.duration = 0.8f; c.fps = 30.0f;
+                const int headIdx = base.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
+                for (int k = 0; k <= 8; ++k) {
+                    float t = static_cast<float>(k) / 8.0f * 0.8f;
+                    SkeletonSystem::ResetToBindPose(base);
+                    float s = std::sin(t * 6.2831853f * 2.0f) * amp;
+                    if (chestIdx >= 0) IKSolver::ApplyFKBoneRotation(base, chestIdx, glm::angleAxis(s, glm::vec3(0, 0, 1)));
+                    if (headIdx >= 0)  IKSolver::ApplyFKBoneRotation(base, headIdx,  glm::angleAxis(s * 0.7f, glm::vec3(1, 0, 0)));
+                    c.insertBonePoseKeyframe(base, t);
+                }
+                ac.getClips().push_back(std::move(c));
+                return static_cast<int>(ac.getClips().size()) - 1;
+            };
+            clipIdle = mk("SynIdle", 0.03f);
+            clipRun  = mk("SynRun",  0.48f);
+            SkeletonSystem::ResetToBindPose(base);
+        }
+
+        auto measurePreset = [&](PhysicsFeelPreset preset, int clipIdx, float& outAvgDeg, float& outChestMm, float& outThighMm) {
+            GameObject g = base;
+            SkeletonSystem::ApplyPhysicsFeelPreset(g.skeleton, preset);
+            SkeletonSystem::ResetBonePhysicsState(g);
+            const auto& cl = ac.getClips()[static_cast<size_t>(clipIdx)];
+            const float dur = std::max(0.2f, cl.duration);
+            double sumDeg = 0.0; size_t cnt = 0;
+            outChestMm = 0.0f; outThighMm = 0.0f;
+            for (int f = 0; f < 60; ++f) {
+                float t = std::fmod(f / 60.0f, dur);
+                SkeletonSystem::EvaluateBoneClip(g, cl, t, true, 1.0f);
+                SoftTissueStats ss{};
+                SkeletonSystem::StepSpringBoneXPBD(g, 1.0f / 60.0f, nullptr, t, nullptr, nullptr, &ss);
+                if (f >= 15) {
+                    outChestMm = std::max(outChestMm, ss.maxChestDispMm);
+                    outThighMm = std::max(outThighMm, ss.maxThighDispMm);
+                    for (const auto& b : g.skeleton.bones) {
+                        if (b.physicsTag != BonePhysicsTag::Hair && b.physicsTag != BonePhysicsTag::Cloth &&
+                            b.physicsTag != BonePhysicsTag::Skirt && b.physicsTag != BonePhysicsTag::Ribbon) continue;
+                        glm::vec3 d0(b.basePoseLocalMatrix[2]), d1(b.currentLocalMatrix[2]);
+                        if (glm::length(d0) > 1e-4f && glm::length(d1) > 1e-4f) {
+                            sumDeg += glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(d0), glm::normalize(d1)), -1.0f, 1.0f)));
+                            ++cnt;
+                        }
+                    }
+                }
+            }
+            outAvgDeg = cnt ? static_cast<float>(sumDeg / static_cast<double>(cnt)) : 0.0f;
+        };
+
+        float offDeg = 0, offC = 0, offT = 0;
+        float relIdleDeg = 0, relIdleC = 0, relIdleT = 0;
+        float relRunDeg = 0, relRunC = 0, relRunT = 0;
+        float dynRunDeg = 0, dynRunC = 0, dynRunT = 0;
+
+        measurePreset(PhysicsFeelPreset::Off,     clipRun,  offDeg,     offC,     offT);
+        measurePreset(PhysicsFeelPreset::Relaxed, clipIdle, relIdleDeg, relIdleC, relIdleT);
+        measurePreset(PhysicsFeelPreset::Relaxed, clipRun,  relRunDeg,  relRunC,  relRunT);
+        measurePreset(PhysicsFeelPreset::Dynamic, clipRun,  dynRunDeg,  dynRunC,  dynRunT);
+
+        const bool offOk     = (offDeg < 0.01f) && (offC == 0.0f) && (offT == 0.0f);
+        const bool relCalmOk = (relIdleDeg <= 5.0f) && (relRunDeg >= 3.0f && relRunDeg <= 22.0f) &&
+                               (relRunDeg < dynRunDeg) && (relRunC <= 8.5f) && (relRunT <= 5.5f);
+        const bool ok = offOk && relCalmOk;
+
+        char buf[240];
+        snprintf(buf, sizeof(buf), "%s Off=%.2fdeg | RelIdle=%.2f(<=5) | RelRun=%.1f<Dyn=%.1f | Soft(C=%.1f<=8.5,T=%.1f<=5.5)",
+            hasReal ? "RealRappa" : "Portable", offDeg, relIdleDeg, relRunDeg, dynRunDeg, relRunC, relRunT);
         detail = buf;
         return ok;
     });

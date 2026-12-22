@@ -5218,6 +5218,49 @@ void CogentEngine::initResources() {
                 f118Pass ? "PASS" : "FAIL", anchorOk ? 1 : 0, microPeak);
             LOG_INFO(std::string(f118Buf));
         }
+
+        // [FIX-119] Relaxed & Subtle Secondary Physics Tuning + Master Intensity & 4 Feel Presets
+        {
+            using namespace Cogent::Animation;
+            GameObject base{};
+            base.model = glm::mat4(1.0f);
+            base.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(base.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(base.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(base.skeleton);
+            SkeletonSystem::ResetToBindPose(base);
+
+            const bool defRel = (base.skeleton.physicsFeelPreset == PhysicsFeelPreset::Relaxed) &&
+                                (std::abs(base.skeleton.physicsIntensity - 0.55f) < 1e-4f);
+            Cogent::Physics::WindSystem breeze{};
+            breeze.GetConfig().enabled = true;
+            breeze.GetConfig().baseSpeed = 5.5f;
+
+            auto evalP = [&](PhysicsFeelPreset pr) -> float {
+                GameObject g = base;
+                SkeletonSystem::ApplyPhysicsFeelPreset(g.skeleton, pr);
+                SkeletonSystem::ResetBonePhysicsState(g);
+                float pk = 0.0f;
+                for (int f = 0; f < 45; ++f) {
+                    float d = 0.0f;
+                    SkeletonSystem::StepSpringBoneXPBD(g, 1.0f / 60.0f, &breeze, f / 60.0f, &d);
+                    pk = std::max(pk, d);
+                }
+                return pk;
+            };
+            const float pOff = evalP(PhysicsFeelPreset::Off);
+            const float pRel = evalP(PhysicsFeelPreset::Relaxed);
+            const float pNat = evalP(PhysicsFeelPreset::Natural);
+            const float pDyn = evalP(PhysicsFeelPreset::Dynamic);
+
+            const bool f119Pass = defRel && (pOff == 0.0f) && (pRel > 2.5f && pRel <= 20.0f) &&
+                                  (pRel < pNat) && (pNat < pDyn);
+            char f119Buf[256];
+            snprintf(f119Buf, sizeof(f119Buf),
+                "[TEST-UI] FIX-119 RELAXED-PHYSICS-PRESETS %s: DefRel=%d | Off=%.2f | Rel=%.2f < Nat=%.2f < Dyn=%.2f",
+                f119Pass ? "PASS" : "FAIL", defRel ? 1 : 0, pOff, pRel, pNat, pDyn);
+            LOG_INFO(std::string(f119Buf));
+        }
     }
 }
 

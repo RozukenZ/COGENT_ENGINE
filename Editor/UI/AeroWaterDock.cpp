@@ -242,6 +242,8 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
         } else {
             // [FIX-114] Keep soft-tissue toggles/sliders & bone tags synced live without resetting 120 Hz velocity!
             m_isolatedPhysicsActor.skeleton.enableBonePhysics     = selObj->skeleton.enableBonePhysics;
+            m_isolatedPhysicsActor.skeleton.physicsFeelPreset     = selObj->skeleton.physicsFeelPreset;
+            m_isolatedPhysicsActor.skeleton.physicsIntensity      = selObj->skeleton.physicsIntensity;
             m_isolatedPhysicsActor.skeleton.enableChestSoftTissue = selObj->skeleton.enableChestSoftTissue;
             m_isolatedPhysicsActor.skeleton.enableThighSoftTissue = selObj->skeleton.enableThighSoftTissue;
             m_isolatedPhysicsActor.skeleton.softTissueSoftness    = selObj->skeleton.softTissueSoftness;
@@ -273,6 +275,8 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
         } else {
             // [FIX-114] Keep soft-tissue toggles/sliders & bone tags synced live without resetting 120 Hz velocity!
             m_isolatedPhysicsActor.skeleton.enableBonePhysics     = selObj->skeleton.enableBonePhysics;
+            m_isolatedPhysicsActor.skeleton.physicsFeelPreset     = selObj->skeleton.physicsFeelPreset;
+            m_isolatedPhysicsActor.skeleton.physicsIntensity      = selObj->skeleton.physicsIntensity;
             m_isolatedPhysicsActor.skeleton.enableChestSoftTissue = selObj->skeleton.enableChestSoftTissue;
             m_isolatedPhysicsActor.skeleton.enableThighSoftTissue = selObj->skeleton.enableThighSoftTissue;
             m_isolatedPhysicsActor.skeleton.softTissueSoftness    = selObj->skeleton.softTissueSoftness;
@@ -968,9 +972,25 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                                 chestCnt, m_lastChestDispMm, thighCnt, m_lastThighDispMm);
                         }
                     }
-                    // [FIX-114] Realistic Chest & Thigh Soft-Tissue Controls directly inside Physics Lab!
+                    // [FIX-114 / FIX-119] Relaxed Physics Presets + Chest & Thigh Soft-Tissue Controls inside Physics Lab!
                     ImGui::Dummy(ImVec2(0.0f, 3.0f));
                     if (UI::BeginPropertyTable("##AWSoftTissueTbl")) {
+                        const char* feelLabels[4] = { "Off (Pure Anim)", "Relaxed (Default)", "Natural", "Dynamic" };
+                        int feelIdx = std::clamp(static_cast<int>(selObj->skeleton.physicsFeelPreset), 0, 3);
+                        UI::PropertyRow("Physics Feel");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##AWFeelPreset", &feelIdx, feelLabels, 4)) {
+                            Cogent::Animation::SkeletonSystem::ApplyPhysicsFeelPreset(
+                                selObj->skeleton, static_cast<PhysicsFeelPreset>(feelIdx));
+                        }
+                        UI::PropertyRow("Intensity");
+                        float pct = selObj->skeleton.physicsIntensity * 100.0f;
+                        if (UI::GoldSliderFloat("AWPhysInt", &pct, 0.0f, 100.0f, "%.0f%%")) {
+                            selObj->skeleton.physicsIntensity = std::clamp(pct * 0.01f, 0.0f, 1.0f);
+                            selObj->skeleton.enableBonePhysics = (selObj->skeleton.physicsIntensity > 0.005f);
+                            if (!selObj->skeleton.enableBonePhysics) selObj->skeleton.physicsFeelPreset = PhysicsFeelPreset::Off;
+                            else if (selObj->skeleton.physicsFeelPreset == PhysicsFeelPreset::Off) selObj->skeleton.physicsFeelPreset = PhysicsFeelPreset::Relaxed;
+                        }
                         UI::PropertyRow("Chest Soft-Tissue");
                         UI::ToggleSwitch("##AWChestST", &selObj->skeleton.enableChestSoftTissue);
                         UI::PropertyRow("Thigh Soft-Tissue");

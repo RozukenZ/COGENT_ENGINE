@@ -3055,9 +3055,50 @@ int SkeletonSystem::AttachRigFromMesh(GameObject& actor, const std::vector<Model
 }
 
 // ============================================================================
-// [FIX-44 / FIX-112] PER-BONE PHYSICS TAGGING, 14+ FULL-BODY CAPSULE COLLIDERS
-// & 120 Hz COSSERAT HAIR + COUPLED AERODYNAMIC XPBD CLOTH SOLVER
+// [FIX-44 / FIX-112 / FIX-119] PER-BONE PHYSICS TAGGING, FEEL PRESETS,
+// 14+ FULL-BODY CAPSULE COLLIDERS & 120 Hz COSSERAT HAIR + COUPLED XPBD CLOTH
 // ============================================================================
+const char* SkeletonSystem::PhysicsFeelPresetName(PhysicsFeelPreset preset) {
+    switch (preset) {
+        case PhysicsFeelPreset::Off:     return "Off (Pure Anim)";
+        case PhysicsFeelPreset::Relaxed: return "Relaxed (Default)";
+        case PhysicsFeelPreset::Natural: return "Natural";
+        case PhysicsFeelPreset::Dynamic: return "Dynamic";
+        default:                         return "Relaxed (Default)";
+    }
+}
+
+void SkeletonSystem::ApplyPhysicsFeelPreset(SkeletonRootComponent& skel, PhysicsFeelPreset preset) {
+    skel.physicsFeelPreset = preset;
+    switch (preset) {
+        case PhysicsFeelPreset::Off:
+            skel.enableBonePhysics = false;
+            skel.physicsIntensity  = 0.00f;
+            break;
+        case PhysicsFeelPreset::Relaxed:
+            skel.enableBonePhysics     = true;
+            skel.physicsIntensity      = 0.55f;
+            skel.softTissueSoftness    = 0.90f;
+            skel.softTissueDamping     = 1.12f;
+            skel.softTissueMaxTravelMm = 10.5f;
+            break;
+        case PhysicsFeelPreset::Natural:
+            skel.enableBonePhysics     = true;
+            skel.physicsIntensity      = 0.78f;
+            skel.softTissueSoftness    = 1.05f;
+            skel.softTissueDamping     = 0.98f;
+            skel.softTissueMaxTravelMm = 14.0f;
+            break;
+        case PhysicsFeelPreset::Dynamic:
+            skel.enableBonePhysics     = true;
+            skel.physicsIntensity      = 1.00f;
+            skel.softTissueSoftness    = 1.25f;
+            skel.softTissueDamping     = 0.84f;
+            skel.softTissueMaxTravelMm = 18.0f;
+            break;
+    }
+}
+
 void SkeletonSystem::ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysicsTag tag) {
     bone.physicsTag      = tag;
     bone.physInitialized = false;
@@ -3516,6 +3557,34 @@ int SkeletonSystem::StepSpringBoneXPBD(
         if (IsDynamicPhysicsTag(b.physicsTag)) ++dynamicCount;
     }
     if (dynamicCount == 0) return 0;
+
+    // [FIX-119] Master Secondary Physics Intensity & Feel Preset Gate:
+    // If preset == Off or physicsIntensity == 0, cleanly preserve pure authored/imported animation (0.0 deg / 0.0 mm)!
+    const float wInt = (!skel.enableBonePhysics || skel.physicsFeelPreset == PhysicsFeelPreset::Off)
+        ? 0.0f
+        : std::clamp(skel.physicsIntensity, 0.0f, 1.0f);
+    if (wInt <= 1e-4f) {
+        const size_t nSkinOff = std::min<size_t>(nBones, MAX_SKIN_BONES_PER_ACTOR);
+        if (skel.skinMatrices.size() != nSkinOff) skel.skinMatrices.assign(nSkinOff, glm::mat4(1.0f));
+        for (size_t bi = 0; bi < nBones; ++bi) {
+            auto& b = skel.bones[bi];
+            b.currentLocalMatrix = b.basePoseLocalMatrix;
+            b.worldPos           = glm::vec3(actor.model * glm::vec4(glm::vec3(b.currentLocalMatrix[3]), 1.0f));
+            b.softOffsetLocal    = glm::vec3(0.0f);
+            b.softVelLocal       = glm::vec3(0.0f);
+            b.physInitialized    = false;
+            if (bi < nSkinOff) skel.skinMatrices[bi] = b.currentLocalMatrix * b.inverseBindMatrix;
+        }
+        return 0;
+    }
+    const float coneScale    = 0.46f + 0.54f * wInt;
+    const float forceScale   = 0.54f + 0.46f * wInt;
+    const float dampBoost    = (1.0f - wInt) * 0.20f;
+    const float softIntScale = 0.50f + 0.50f * wInt;
+    const float softAccScale = 0.55f + 0.45f * wInt;
+    const float poseBlendW   = 0.66f + 0.34f * wInt;
+    const float idleCapDeg   = glm::mix(18.0f, 28.0f, wInt);
+    const float actCapDeg    = glm::mix(44.0f, 74.0f, wInt);
 
     // 1. Clamp raw dt aggressively so lag spikes / breakpoints NEVER cause NaN or Verlet explosions!
     const float clampedDt = std::clamp(std::isfinite(deltaTime) ? deltaTime : 0.0f, 0.0f, 0.05f);
@@ -4200,13 +4269,14 @@ int SkeletonSystem::StepSpringBoneXPBD(
                 } else if (isChest && footstepShockAccelZ > 0.10f) {
                     aLoc.z = std::max(aLoc.z, footstepShockAccelZ * 0.55f);
                 }
+                aLoc *= softAccScale;
 
                 // Anisotropic 3-axis stiffness, critical damping & ellipsoidal envelope (Müller 2005 / UE5 AnimDynamics)
-                // [FIX-118] Scale soft-tissue travel envelope proportionally by sRig so 0.01x rigs never stretch 100%!
+                // [FIX-118 / FIX-119] Scale soft-tissue travel proportionally by sRig * softIntScale (Relaxed default!)
                 const float depthScale = (chainDepth[static_cast<size_t>(bi)] > 0) ? 0.45f : 1.0f;
                 const float softScale  = std::clamp(skel.softTissueSoftness, 0.25f, 2.0f);
                 const float dampScale  = std::clamp(skel.softTissueDamping,  0.40f, 2.0f);
-                const float maxTravelZ = std::clamp(skel.softTissueMaxTravelMm, 4.0f, 28.0f) * 0.001f * sRig * depthScale;
+                const float maxTravelZ = std::clamp(skel.softTissueMaxTravelMm, 4.0f, 28.0f) * 0.001f * sRig * depthScale * softIntScale;
 
                 float rX, rYout, rYin, rZ;
                 float kX, kY, kZ, zX, zY, zZ;
@@ -4360,8 +4430,8 @@ int SkeletonSystem::StepSpringBoneXPBD(
             const float zetaMove = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 0.72f
                                  : (bone.physicsTag == BonePhysicsTag::Hair ? 0.84f : 0.80f);
             const float zetaBase = glm::mix(zetaCalm, zetaMove, excite);
-            // User physDamping slider nudges zeta smoothly around critical damping
-            const float zeta = std::clamp(zetaBase * (0.75f + 0.95f * std::clamp(bone.physDamping, 0.02f, 0.95f)), 0.55f, 1.45f);
+            // User physDamping slider nudges zeta smoothly around critical damping (+ Fix-119 Relaxed damping boost)
+            const float zeta = std::clamp(zetaBase * (0.75f + 0.95f * std::clamp(bone.physDamping, 0.02f, 0.95f)) + dampBoost, 0.55f, 1.55f);
             const float omega0 = std::sqrt(kEff);
             const float dampGamma  = 2.0f * zeta * omega0;
             const float dampFactor = std::exp(-dampGamma * kFixedDt);
@@ -4433,7 +4503,7 @@ int SkeletonSystem::StepSpringBoneXPBD(
                                   : (bone.physicsTag == BonePhysicsTag::Hair ? 0.75f : 0.90f);
             const glm::vec3 fTrail = -effParentVel * (trailGain * excite * std::clamp(dragParam, 0.2f, 2.2f));
 
-            const glm::vec3 totalAccel = fStiff + fGrav + fAero + fTrail;
+            const glm::vec3 totalAccel = fStiff + (fGrav + fAero + fTrail) * forceScale;
             glm::vec3 nextTipW = bone.currTipWorld + verletVel + totalAccel * (kFixedDt * kFixedDt);
 
             auto projectExactLength = [&](glm::vec3& tip) {
@@ -4466,11 +4536,12 @@ int SkeletonSystem::StepSpringBoneXPBD(
             }
             const float windBonus = std::min(16.0f, wSpd * 1.8f);
             const float depthBonus = std::min(12.0f, depthF * 3.0f);
-            const float maxConeDeg = (bone.physicsTag == BonePhysicsTag::Ribbon)   ? (26.0f + depthBonus + windBonus)
+            const float rawMaxCone = (bone.physicsTag == BonePhysicsTag::Ribbon)   ? (26.0f + depthBonus + windBonus)
                                    : (bone.physicsTag == BonePhysicsTag::SoftBody) ? 18.0f
                                    : (bone.physicsTag == BonePhysicsTag::Cloth || bone.physicsTag == BonePhysicsTag::Skirt)
                                      ? (22.0f + depthBonus + windBonus)
                                      : (18.0f + depthBonus + windBonus * 0.75f); // Hair
+            const float maxConeDeg = rawMaxCone * coneScale;
             {
                 glm::vec3 curDirW = glm::normalize(nextTipW - headW);
                 const float cosAng = std::clamp(glm::dot(restDirW, curDirW), -1.0f, 1.0f);
@@ -4496,12 +4567,21 @@ int SkeletonSystem::StepSpringBoneXPBD(
             const glm::vec3 preColTipW = nextTipW;
             resolveCapsulesSmooth(nextTipW, headW, boneLenW, restDirW, bi, tipRad, muSlide, bone.currTipWorld, true);
 
-            // [FIX-118] Post-Collision Hard Angular Safety Guard:
-            // On calm Idle (excite ~ 0, no wind) cap <= 28 deg; during active locomotion/wind cap smoothly <= 74 deg
-            // so NO body-capsule pinch or floor bounce can ever invert a strand 90..179 deg into a monster spike!
+            // [FIX-118 / FIX-119] Post-Collision Hard Angular Safety Guard + Collision-Safe Pose-Fidelity SLERP:
+            // Keeps animation dominant & relaxed on free-flying strands while strictly preserving < 1 mm zero-clipping!
             const float motionAct = std::max(excite, smoothstep01(0.5f, 6.0f, wSpd));
-            const float hardPostCapDeg = glm::mix(28.0f, 74.0f, motionAct);
+            const float hardPostCapDeg = glm::mix(idleCapDeg, actCapDeg, motionAct);
             clampPostCollisionAngle(nextTipW, headW, boneLenW, restDirW, bi, tipRad, hardPostCapDeg);
+
+            if (poseBlendW < 0.999f && glm::length(nextTipW - preColTipW) < 0.0004f * sRig) {
+                const glm::vec3 curDir = glm::normalize(nextTipW - headW);
+                const glm::quat qFull  = SafeFromToQuat(restDirW, curDir);
+                const glm::quat qBlend = glm::normalize(glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), qFull, poseBlendW));
+                const glm::vec3 blendTipW = headW + glm::normalize(qBlend * restDirW) * boneLenW;
+                if (blendTipW.z >= floorZ + tipRad && measureBodyCapsulePen(bi, headW, blendTipW, tipRad) <= 0.0004f * sRig) {
+                    nextTipW = blendTipW;
+                }
+            }
 
             const glm::vec3 colDelta = nextTipW - preColTipW;
 
@@ -4558,7 +4638,7 @@ int SkeletonSystem::StepSpringBoneXPBD(
                         ? smoothstep01(0.5f, 6.0f, glm::length(windSystem->sampleWindVelocity(b.currTipWorld, stepTime)))
                         : 0.0f;
                     clampPostCollisionAngle(b.currTipWorld, hW, lenW, stepRestDirW[static_cast<size_t>(idx)],
-                                            idx, tRad, glm::mix(28.0f, 74.0f, std::max(idxExcite, idxWind)));
+                                            idx, tRad, glm::mix(idleCapDeg, actCapDeg, std::max(idxExcite, idxWind)));
                     b.prevTipWorld += (b.currTipWorld - preS) * 0.78f;
 
                     const glm::vec3 hM = glm::vec3(stepRestMat[static_cast<size_t>(idx)][3]);

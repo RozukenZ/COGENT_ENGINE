@@ -1097,6 +1097,14 @@ struct IKConstraintConfig {
     glm::vec3 fabrikTarget      = glm::vec3(0.0f, 1.0f, 1.5f);
 };
 
+// [FIX-119] Relaxed & Subtle Secondary Physics Feel Presets (Default = Relaxed!)
+enum class PhysicsFeelPreset : int {
+    Off     = 0, // 0%   — Pure authored/imported animation only
+    Relaxed = 1, // 55%  — Subtle, gentle & animation-faithful (Default!)
+    Natural = 2, // 78%  — Balanced anime/AAA secondary motion
+    Dynamic = 3  // 100% — Full expressive flow for storm/cutscenes
+};
+
 struct SkeletonRootComponent {
     bool              enabled          = false;
     RigArchetype      archetype        = RigArchetype::Humanoid;
@@ -1115,11 +1123,13 @@ struct SkeletonRootComponent {
     bool              enableBonePhysics     = true;  // [FIX-44] Enables 120Hz VRM SpringBone/XPBD solver
     bool              previewPhysicsInEdit  = false; // [FIX-44] Run hair/cloth/skirt physics live in Edit Mode
     bool              useDualQuatSkinning   = false; // [FIX-93] GPU Dual Quaternion Skinning (volume-preserving twist!)
+    PhysicsFeelPreset physicsFeelPreset     = PhysicsFeelPreset::Relaxed; // [FIX-119] Default: subtle & animation-faithful!
+    float             physicsIntensity      = 0.55f; // [FIX-119] 0.0..1.0 Master secondary physics intensity multiplier
     bool              enableChestSoftTissue = true;  // [FIX-114] Anisotropic 3-axis bust/chest soft-tissue spring-damper
     bool              enableThighSoftTissue = true;  // [FIX-114] Thigh/hip/glute soft-tissue + footstep vertical recoil
-    float             softTissueSoftness    = 1.00f; // [FIX-114] 0.25..2.0 (inversely scales anisotropic spring stiffness)
-    float             softTissueDamping     = 1.00f; // [FIX-114] 0.40..2.0 (scales critical damping ratio zeta)
-    float             softTissueMaxTravelMm = 16.0f; // [FIX-114] 4..28 mm ellipsoidal max vertical travel (chest; thigh 0.625x)
+    float             softTissueSoftness    = 0.90f; // [FIX-114 / FIX-119] 0.25..2.0 (inversely scales anisotropic spring stiffness)
+    float             softTissueDamping     = 1.12f; // [FIX-114 / FIX-119] 0.40..2.0 (scales critical damping ratio zeta)
+    float             softTissueMaxTravelMm = 10.5f; // [FIX-114 / FIX-119] 4..28 mm ellipsoidal max vertical travel (relaxed default!)
     float             prevPelvisVelZ        = 0.0f;  // [FIX-114] Footstep vertical landing deceleration detector
     bool              hasPrevPelvisVelZ     = false; // [FIX-114]
     glm::vec3         prevRootWorldPos      = glm::vec3(0.0f); // [FIX-44] Root translational inertia reference

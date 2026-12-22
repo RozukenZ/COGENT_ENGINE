@@ -284,6 +284,8 @@ void SkeletonImportDock::TickDirectPreview(
         } else {
             // Sync user-edited physics parameters/tags from scene actor while preserving live Verlet state!
             m_studioPreviewActor.skeleton.enableBonePhysics     = srcActor.skeleton.enableBonePhysics;
+            m_studioPreviewActor.skeleton.physicsFeelPreset     = srcActor.skeleton.physicsFeelPreset;
+            m_studioPreviewActor.skeleton.physicsIntensity      = srcActor.skeleton.physicsIntensity;
             m_studioPreviewActor.skeleton.enableChestSoftTissue = srcActor.skeleton.enableChestSoftTissue;
             m_studioPreviewActor.skeleton.enableThighSoftTissue = srcActor.skeleton.enableThighSoftTissue;
             m_studioPreviewActor.skeleton.softTissueSoftness    = srcActor.skeleton.softTissueSoftness;
@@ -1495,9 +1497,25 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                         ImGui::SetTooltip("Preview 120 Hz Hair/Cloth/Skirt physics live in Edit Mode");
                     }
 
-                    // [FIX-114] Realistic Chest/Bust & Thigh/Hip Soft-Tissue Global Rig Controls
+                    // [FIX-119] Relaxed / Natural / Dynamic / Off Feel Presets + Master Intensity Slider
                     ImGui::Dummy(ImVec2(0.0f, 3.0f));
                     if (UI::BeginPropertyTable("##SkelSoftTissueTbl")) {
+                        const char* feelLabels[4] = { "Off (Pure Anim)", "Relaxed (Default)", "Natural", "Dynamic" };
+                        int feelIdx = std::clamp(static_cast<int>(skel.physicsFeelPreset), 0, 3);
+                        UI::PropertyRow("Physics Feel");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::Combo("##SKFeelPreset", &feelIdx, feelLabels, 4)) {
+                            Cogent::Animation::SkeletonSystem::ApplyPhysicsFeelPreset(
+                                skel, static_cast<PhysicsFeelPreset>(feelIdx));
+                        }
+                        UI::PropertyRow("Intensity");
+                        float pct = skel.physicsIntensity * 100.0f;
+                        if (UI::GoldSliderFloat("SKPhysInt", &pct, 0.0f, 100.0f, "%.0f%%")) {
+                            skel.physicsIntensity = std::clamp(pct * 0.01f, 0.0f, 1.0f);
+                            skel.enableBonePhysics = (skel.physicsIntensity > 0.005f);
+                            if (!skel.enableBonePhysics) skel.physicsFeelPreset = PhysicsFeelPreset::Off;
+                            else if (skel.physicsFeelPreset == PhysicsFeelPreset::Off) skel.physicsFeelPreset = PhysicsFeelPreset::Relaxed;
+                        }
                         UI::PropertyRow("Chest Soft-Tissue");
                         UI::ToggleSwitch("##SKChestST", &skel.enableChestSoftTissue);
                         UI::PropertyRow("Thigh Soft-Tissue");

@@ -73,6 +73,8 @@ public:
     static const char* AnimStateName(SkeletonAnimState s);
     static const char* SurfaceKindName(FootSurfaceKind k);
     static const char* BonePhysicsTagName(BonePhysicsTag tag); // [FIX-44]
+    static const char* PhysicsFeelPresetName(PhysicsFeelPreset preset); // [FIX-119]
+    static void        ApplyPhysicsFeelPreset(SkeletonRootComponent& skel, PhysicsFeelPreset preset); // [FIX-119]
     static std::string FootstepWavForSurface(FootSurfaceKind k);
 
     // [FIX-44 / FIX-112 / FIX-114] Per-Bone Physics Tagging, 14+ Full-Body Capsule Auto-Colliders,

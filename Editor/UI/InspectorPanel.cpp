@@ -1250,6 +1250,24 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                         if (ImGui::Combo("##SkAn", &anv, anims, 4)) { curObj.skeleton.animState = static_cast<SkeletonAnimState>(anv); sceneDirty = true; }
                         Cogent::UI::PropertyRow("Dual Quat Skinning");
                         if (Cogent::UI::ToggleSwitch("##SkDQS", &curObj.skeleton.useDualQuatSkinning)) sceneDirty = true;
+                        // [FIX-119] Relaxed / Subtle Secondary Physics Feel Preset & Intensity right inside Inspector!
+                        const char* feelLabels[4] = { "Off (Pure Anim)", "Relaxed (Default)", "Natural", "Dynamic" };
+                        int feelIdx = std::clamp(static_cast<int>(curObj.skeleton.physicsFeelPreset), 0, 3);
+                        Cogent::UI::PropertyRow("Physics Feel");
+                        if (ImGui::Combo("##SkFeel", &feelIdx, feelLabels, 4)) {
+                            Cogent::Animation::SkeletonSystem::ApplyPhysicsFeelPreset(
+                                curObj.skeleton, static_cast<PhysicsFeelPreset>(feelIdx));
+                            sceneDirty = true;
+                        }
+                        Cogent::UI::PropertyRow("Phys Intensity");
+                        float pct = curObj.skeleton.physicsIntensity * 100.0f;
+                        if (Cogent::UI::GoldSliderFloat("##SkPInt", &pct, 0.0f, 100.0f, "%.0f%%")) {
+                            curObj.skeleton.physicsIntensity = std::clamp(pct * 0.01f, 0.0f, 1.0f);
+                            curObj.skeleton.enableBonePhysics = (curObj.skeleton.physicsIntensity > 0.005f);
+                            if (!curObj.skeleton.enableBonePhysics) curObj.skeleton.physicsFeelPreset = PhysicsFeelPreset::Off;
+                            else if (curObj.skeleton.physicsFeelPreset == PhysicsFeelPreset::Off) curObj.skeleton.physicsFeelPreset = PhysicsFeelPreset::Relaxed;
+                            sceneDirty = true;
+                        }
                     }
                     if (curObj.footContact.enabled) {
                         Cogent::UI::PropertyRow("FootContact");
