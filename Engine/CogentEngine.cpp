@@ -5099,6 +5099,69 @@ void CogentEngine::initResources() {
                 f116Pass ? "PASS" : "FAIL", eTw, eHy, cRes.clavicleRotDeg, cRes.spineLeanDeg, std::max(lfE, rfE));
             LOG_INFO(std::string(f116Buf));
         }
+
+        // [FIX-117] Scale-Invariant Root/Hips Retargeting (100x Blender/Genshin Scale & 0.01x Micro-Rig Guard)
+        {
+            using namespace Cogent::Animation;
+            auto makeTestRig = [](float hM, float nScale) -> GameObject {
+                GameObject g{};
+                g.model = glm::mat4(1.0f);
+                g.skeleton.enabled = true;
+                std::vector<Model::ImportedBone> imp(5);
+                auto setB = [&](int i, int p, const char* nm, float zf) {
+                    imp[static_cast<size_t>(i)].name = nm;
+                    imp[static_cast<size_t>(i)].parentIndex = p;
+                    glm::vec3 pos(0.0f, 0.0f, hM * zf);
+                    imp[static_cast<size_t>(i)].localRestPos = pos;
+                    imp[static_cast<size_t>(i)].bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos) * glm::scale(glm::mat4(1.0f), glm::vec3(nScale));
+                    imp[static_cast<size_t>(i)].inverseBindMatrix = glm::inverse(imp[static_cast<size_t>(i)].bindWorldMatrix);
+                };
+                setB(0, -1, "Bip001",        0.60f);
+                setB(1,  0, "Bip001 Pelvis", 0.60f);
+                setB(2,  1, "Bip001 Spine",  0.72f);
+                setB(3,  2, "Bip001 Head",   1.00f);
+                setB(4,  1, "Bip001 L Foot", 0.00f);
+                SkeletonSystem::BuildFromImportedBones(g.skeleton, imp);
+                SkeletonSystem::AutoMapHumanoidAvatar(g.skeleton);
+                SkeletonSystem::ResetToBindPose(g);
+                return g;
+            };
+            AnimationClip c{};
+            c.name = "MixamoDrop"; c.duration = 1.0f; c.fps = 30.0f; c.sourceSkeletonHeight = 2.0f;
+            BoneKeyTrack tr{};
+            tr.boneName = "mixamorig:Hips";
+            tr.bindLocalPos = glm::vec3(0.0f, 0.0f, 1.14f);
+            tr.bindWorldPos = tr.bindLocalPos;
+            tr.bindLocalRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            tr.bindWorldRot = tr.bindLocalRot;
+            tr.bindLocalScale = glm::vec3(1.0f);
+            tr.bindParentWorldScale = glm::vec3(1.0f);
+            tr.hasBindPose = true;
+            tr.posKeys = { { 0.0f, tr.bindLocalPos }, { 0.5f, tr.bindLocalPos + glm::vec3(0.0f, 0.0f, -0.10f) } };
+            tr.rotKeys = { { 0.0f, tr.bindLocalRot }, { 0.5f, tr.bindLocalRot } };
+            c.boneTracks.push_back(std::move(tr));
+
+            GameObject r100 = makeTestRig(1.64f, 100.0f);
+            SkeletonSystem::EvaluateBoneClip(r100, c, 0.5f, true, 1.0f);
+            const float d100 = r100.skeleton.bones[1].currentLocalMatrix[3].z - r100.skeleton.bones[1].bindWorldMatrix[3].z;
+            const float e100 = -0.10f * (1.64f / 2.0f);
+
+            GameObject rMic = makeTestRig(0.0168f, 1.0f);
+            SkeletonSystem::EvaluateBoneClip(rMic, c, 0.5f, true, 1.0f);
+            const float dMic = rMic.skeleton.bones[1].currentLocalMatrix[3].z - rMic.skeleton.bones[1].bindWorldMatrix[3].z;
+            const float eMic = -0.10f * (0.0168f / 2.0f);
+
+            const bool f117Pass = (std::abs(d100 - e100) < 1e-4f) &&
+                                  (std::abs(rMic.skeleton.heightMeters - 0.0168f) < 1e-4f) &&
+                                  (std::abs(dMic - eMic) < 1e-4f) &&
+                                  (r100.skeleton.bones[3].currentLocalMatrix[3].z > 1.45f) &&
+                                  (rMic.skeleton.bones[3].currentLocalMatrix[3].z > 0.014f);
+            char f117Buf[256];
+            snprintf(f117Buf, sizeof(f117Buf),
+                "[TEST-UI] FIX-117 SCALE-INVARIANT-RETARGET %s: 100xScale(dZ=%.4f==%.4f) | Micro0.0168m(H=%.4f,dZ=%.5f==%.5f)",
+                f117Pass ? "PASS" : "FAIL", d100, e100, rMic.skeleton.heightMeters, dMic, eMic);
+            LOG_INFO(std::string(f117Buf));
+        }
     }
 }
 

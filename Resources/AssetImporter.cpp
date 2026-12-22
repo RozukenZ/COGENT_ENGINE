@@ -1656,6 +1656,40 @@ ImportResult AssetImporter::ImportMesh(
         GenerateMissingNormals(vertices, indices);
     }
 
+    // [FIX-117] Stray Unskinned-Vertex Auto-Binding Guard for Rigged Meshes:
+    // If an imported rigged FBX/glTF has a mix of skinned vertices and stray zero-weight vertices
+    // (e.g. head accessories/horns in HoyoToon FBX), bind stray vertices to their nearest bind-pose bone
+    // so they move cohesively with the character instead of floating frozen above the floor grid!
+    if (!importedBones.empty() && !vertices.empty()) {
+        size_t skinnedCnt = 0, unskinnedCnt = 0;
+        for (const auto& v : vertices) {
+            const float ws = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+            if (ws > 1e-4f && v.boneIndices.x >= 0) ++skinnedCnt;
+            else ++unskinnedCnt;
+        }
+        if (skinnedCnt > 0 && unskinnedCnt > 0) {
+            const size_t maxBindBone = std::min<size_t>(importedBones.size(), MAX_SKIN_BONES_PER_ACTOR);
+            for (auto& v : vertices) {
+                const float ws = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+                if (ws > 1e-4f && v.boneIndices.x >= 0) continue;
+                int bestBi = 0;
+                float bestD2 = 1e30f;
+                for (size_t bi = 0; bi < maxBindBone; ++bi) {
+                    const glm::vec3 d = v.pos - importedBones[bi].localRestPos;
+                    const float d2 = glm::dot(d, d);
+                    if (d2 < bestD2) {
+                        bestD2 = d2;
+                        bestBi = static_cast<int>(bi);
+                    }
+                }
+                v.boneIndices = glm::ivec4(bestBi, -1, -1, -1);
+                v.boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+            }
+            LOG_INFO("AssetImporter [FIX-117]: Auto-bound " + std::to_string(unskinnedCnt) +
+                     " stray unskinned vertices on '" + res.assetName + "' to nearest bind-pose bones.");
+        }
+    }
+
     // [FIX-47] Write fast .cmesh v4 binary cache (includes full importedBones + SubMesh alphaMode/doubleSided)
     if (!res.loadedFromCache && !usedEmbeddedTextures) {
         // [OLD CODE] SaveCMeshCache(filepath, importScale, vertices, indices, subMeshes, baseColor, metallic, roughness, albedoTexDiskPath);

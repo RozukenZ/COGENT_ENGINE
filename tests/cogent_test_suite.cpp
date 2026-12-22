@@ -2653,6 +2653,95 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U64: Scale-Invariant Root/Hips Retargeting (100x Blender/Genshin Scale & 0.01x Micro-Rig Guard) (Fix-117)
+    RunTest("UNIT", "U64", "ScaleInvariantRetarget_100xScaleRig_001xMicroRig_ProportionalClamp", [](std::string& detail) {
+        using namespace Cogent::Animation;
+
+        // Helper: build a 6-bone vertical humanoid chain with arbitrary world height & arbitrary parent matrix scale!
+        auto buildScaledRig = [](float heightM, float nodeScale) -> GameObject {
+            GameObject obj{};
+            obj.model = glm::mat4(1.0f);
+            obj.skeleton.enabled = true;
+            std::vector<Model::ImportedBone> imp(6);
+            auto setB = [&](int idx, int par, const char* nm, float zFrac) {
+                imp[static_cast<size_t>(idx)].name = nm;
+                imp[static_cast<size_t>(idx)].parentIndex = par;
+                glm::vec3 p(0.0f, 0.0f, heightM * zFrac);
+                imp[static_cast<size_t>(idx)].localRestPos = p;
+                imp[static_cast<size_t>(idx)].bindWorldMatrix =
+                    glm::translate(glm::mat4(1.0f), p) * glm::scale(glm::mat4(1.0f), glm::vec3(nodeScale));
+                imp[static_cast<size_t>(idx)].inverseBindMatrix = glm::inverse(imp[static_cast<size_t>(idx)].bindWorldMatrix);
+            };
+            setB(0, -1, "Bip001",        0.60f);
+            setB(1,  0, "Bip001 Pelvis", 0.60f);
+            setB(2,  1, "Bip001 Spine",  0.70f);
+            setB(3,  2, "Bip001 Head",   1.00f);
+            setB(4,  1, "Bip001 L Foot", 0.00f);
+            setB(5,  1, "Bip001 R Foot", 0.00f);
+            SkeletonSystem::BuildFromImportedBones(obj.skeleton, imp);
+            SkeletonSystem::AutoMapHumanoidAvatar(obj.skeleton);
+            SkeletonSystem::ResetToBindPose(obj);
+            return obj;
+        };
+
+        // Build Mixamo-like clip (sourceHeight = 2.0m) with Hips drop = -0.10m at t=0.5s
+        auto makeHipDropClip = [](float dropZ) -> AnimationClip {
+            AnimationClip c{};
+            c.name = "HipDropTest";
+            c.duration = 1.0f;
+            c.fps = 30.0f;
+            c.sourceSkeletonHeight = 2.0f;
+            BoneKeyTrack tr{};
+            tr.boneName = "mixamorig:Hips";
+            tr.bindLocalPos = glm::vec3(0.0f, 0.0f, 1.14f);
+            tr.bindWorldPos = tr.bindLocalPos;
+            tr.bindLocalRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            tr.bindWorldRot = tr.bindLocalRot;
+            tr.bindLocalScale = glm::vec3(1.0f);
+            tr.bindParentWorldScale = glm::vec3(1.0f);
+            tr.hasBindPose = true;
+            tr.posKeys.push_back({ 0.0f, tr.bindLocalPos });
+            tr.posKeys.push_back({ 0.5f, tr.bindLocalPos + glm::vec3(0.0f, 0.0f, dropZ) });
+            tr.rotKeys.push_back({ 0.0f, tr.bindLocalRot });
+            tr.rotKeys.push_back({ 0.5f, tr.bindLocalRot });
+            c.boneTracks.push_back(std::move(tr));
+            return c;
+        };
+
+        // 1. 100x Blender/Genshin rig (Anastasya bug: previously plunged -10.0m underground!)
+        GameObject rig100x = buildScaledRig(1.64f, 100.0f);
+        AnimationClip clip10cm = makeHipDropClip(-0.10f);
+        SkeletonSystem::EvaluateBoneClip(rig100x, clip10cm, 0.5f, true, 1.0f);
+        const float expectedDrop100x = -0.10f * (1.64f / 2.0f);
+        const float actualDrop100x   = rig100x.skeleton.bones[1].currentLocalMatrix[3].z - rig100x.skeleton.bones[1].bindWorldMatrix[3].z;
+        const float headZ100x        = rig100x.skeleton.bones[3].currentLocalMatrix[3].z;
+        const bool ok100x = (std::abs(actualDrop100x - expectedDrop100x) < 1e-4f) && (headZ100x > 1.45f);
+
+        // 2. 0.01x Micro-scale rig (Rappa HoyoToon 1.68cm bug: previously used heightMeters=1.80m -> 107x plunge!)
+        GameObject rigMicro = buildScaledRig(0.0168f, 1.0f);
+        const bool microHeightOk = (std::abs(rigMicro.skeleton.heightMeters - 0.0168f) < 1e-4f);
+        SkeletonSystem::EvaluateBoneClip(rigMicro, clip10cm, 0.5f, true, 1.0f);
+        const float expectedDropMicro = -0.10f * (0.0168f / 2.0f);
+        const float actualDropMicro   = rigMicro.skeleton.bones[1].currentLocalMatrix[3].z - rigMicro.skeleton.bones[1].bindWorldMatrix[3].z;
+        const float headZMicro        = rigMicro.skeleton.bones[3].currentLocalMatrix[3].z;
+        const bool okMicro = microHeightOk && (std::abs(actualDropMicro - expectedDropMicro) < 1e-4f) && (headZMicro > 0.014f);
+
+        // 3. Corrupt -50m drop clip on 0.0168m rig MUST be proportionally clamped <= 0.45 * 0.0168m = 0.00756m!
+        AnimationClip clipCorrupt = makeHipDropClip(-50.0f);
+        SkeletonSystem::EvaluateBoneClip(rigMicro, clipCorrupt, 0.5f, true, 1.0f);
+        const float corruptDrop = std::abs(rigMicro.skeleton.bones[1].currentLocalMatrix[3].z - rigMicro.skeleton.bones[1].bindWorldMatrix[3].z);
+        const bool okClamp = std::isfinite(corruptDrop) && (corruptDrop <= 0.0168f * 0.46f);
+
+        const bool ok = ok100x && okMicro && okClamp;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "100xRig(dZ=%.4fm==%.4fm,HeadZ=%.2fm)=%d, Micro0.0168m(H=%.4f,dZ=%.5f==%.5f)=%d, CorruptClamp(%.5f<=%.5f)=%d",
+            actualDrop100x, expectedDrop100x, headZ100x, ok100x ? 1 : 0,
+            rigMicro.skeleton.heightMeters, actualDropMicro, expectedDropMicro, okMicro ? 1 : 0,
+            corruptDrop, 0.0168f * 0.45f, okClamp ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -5841,6 +5930,168 @@ void RunFeatureSuite() {
         char buf[240];
         snprintf(buf, sizeof(buf), "Clav=%.1fdeg(>6), Spine=%.1fdeg(>8), Hips=%.2fm, Elbow(tw=%.1f,hyp=%.1f), LenErr=%.1e, FeetErr=(%.4f,%.4f)",
             res.clavicleRotDeg, res.spineLeanDeg, res.hipsShiftM, eTwist, eHyper, res.maxLengthError, lfErr, rfErr);
+        detail = buf;
+        return ok;
+    });
+
+    // F55: Scale-Invariant Multi-Rig Animation Retargeting End-to-End (100x Anastasya + 0.01x HoyoToon + Synthetic Zero-Plunge) (Fix-117)
+    RunTest("FEATURE", "F55", "ScaleInvariantRetarget_MultiScale_ZeroFloorPlunge_ZeroSpire", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        auto makeScaledHumanoid = [](float scalePos, float nodeScale) -> GameObject {
+            GameObject base{};
+            base.model = glm::mat4(1.0f);
+            base.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(base.skeleton);
+            std::vector<Model::ImportedBone> imp;
+            imp.reserve(base.skeleton.bones.size());
+            for (const auto& b : base.skeleton.bones) {
+                Model::ImportedBone nb{};
+                nb.name = b.name;
+                nb.parentIndex = b.parentBoneIndex;
+                glm::vec3 p = glm::vec3(b.bindWorldMatrix[3]) * scalePos;
+                nb.localRestPos = p;
+                glm::mat4 rotM = b.bindWorldMatrix;
+                rotM[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                nb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), p) * rotM * glm::scale(glm::mat4(1.0f), glm::vec3(nodeScale));
+                nb.inverseBindMatrix = glm::inverse(nb.bindWorldMatrix);
+                imp.push_back(std::move(nb));
+            }
+            GameObject out{};
+            out.model = glm::mat4(1.0f);
+            out.skeleton.enabled = true;
+            SkeletonSystem::BuildFromImportedBones(out.skeleton, imp);
+            SkeletonSystem::AutoMapHumanoidAvatar(out.skeleton);
+            SkeletonSystem::ResetToBindPose(out);
+            return out;
+        };
+
+        // Multi-frame bounce clip (-0.18m crouch to +0.25m jump on a 2.0m source skeleton)
+        AnimationClip runClip{};
+        runClip.name = "RunBounce"; runClip.duration = 1.0f; runClip.fps = 30.0f; runClip.sourceSkeletonHeight = 2.0f;
+        {
+            BoneKeyTrack h{};
+            h.boneName = "mixamorig:Hips";
+            h.bindLocalPos = glm::vec3(0.0f, 0.0f, 1.14f);
+            h.bindWorldPos = h.bindLocalPos;
+            h.bindLocalRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            h.bindWorldRot = h.bindLocalRot;
+            h.bindLocalScale = glm::vec3(1.0f);
+            h.bindParentWorldScale = glm::vec3(1.0f);
+            h.hasBindPose = true;
+            h.posKeys = {
+                { 0.0f, h.bindLocalPos },
+                { 0.35f, h.bindLocalPos + glm::vec3(0.0f, -1.5f, -0.18f) },
+                { 0.75f, h.bindLocalPos + glm::vec3(0.0f, -3.0f, +0.25f) },
+                { 1.0f, h.bindLocalPos }
+            };
+            h.rotKeys = {
+                { 0.0f, h.bindLocalRot },
+                { 0.5f, glm::angleAxis(glm::radians(12.0f), glm::vec3(1.0f, 0.0f, 0.0f)) },
+                { 1.0f, h.bindLocalRot }
+            };
+            runClip.boneTracks.push_back(std::move(h));
+        }
+
+        auto verifyRig = [&](GameObject& rig, float& outStretchRatio, float& outMinZNorm) -> bool {
+            const float H = std::max(1e-4f, rig.skeleton.heightMeters);
+            outStretchRatio = 1.0f;
+            outMinZNorm = 10.0f;
+            for (int f = 0; f < 30; ++f) {
+                const float t = static_cast<float>(f) / 30.0f;
+                SkeletonSystem::EvaluateBoneClip(rig, runClip, t, true, 1.0f);
+                float mn = 1e20f, mx = -1e20f;
+                for (const auto& b : rig.skeleton.bones) {
+                    const float z = b.currentLocalMatrix[3].z;
+                    if (!std::isfinite(z)) return false;
+                    mn = std::min(mn, z);
+                    mx = std::max(mx, z);
+                }
+                outStretchRatio = std::max(outStretchRatio, (mx - mn) / H);
+                outMinZNorm     = std::min(outMinZNorm, mn / H);
+            }
+            return (outStretchRatio <= 1.25f) && (outMinZNorm >= -0.25f);
+        };
+
+        GameObject rig100   = makeScaledHumanoid(1.0f,   100.0f);
+        GameObject rigMicro = makeScaledHumanoid(0.01f,    1.0f);
+        GameObject rigStd   = makeScaledHumanoid(1.0f,     1.0f);
+
+        float st100 = 0.0f, mz100 = 0.0f, stMic = 0.0f, mzMic = 0.0f, stStd = 0.0f, mzStd = 0.0f;
+        const bool ok100 = verifyRig(rig100,   st100, mz100);
+        const bool okMic = verifyRig(rigMicro, stMic, mzMic);
+        const bool okStd = verifyRig(rigStd,   stStd, mzStd);
+
+        // Optional real-asset validation if user's local Anastasya + SlowRun FBX are present on disk
+        bool realAssetOk = true;
+        std::string realNote = "SynthOnly";
+        const std::string anaPath  = "D:\\Model\\Genshin\\Anastasya Feodorovna Snezhnaya _ _The Tsaritsa_\\NPC_Avatar_Lady_Bow_Anastasya.fbx";
+        const std::string slowPath = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Slow Run.fbx";
+        if (fs::exists(anaPath) && fs::exists(slowPath)) {
+            ufbx_load_opts uo{};
+            uo.target_axes = ufbx_axes_right_handed_z_up;
+            uo.target_unit_meters = 1.0f;
+            uo.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            uo.ignore_geometry = true;
+            uo.ignore_embedded = true;
+            ufbx_error ue{};
+            ufbx_scene* sc = ufbx_load_file(anaPath.c_str(), &uo, &ue);
+            AnimationController ac;
+            int cid = ac.importClipFromFile(slowPath);
+            if (sc && cid >= 0) {
+                std::vector<const ufbx_node*> bn;
+                std::unordered_map<const ufbx_node*, int> bm;
+                for (size_t ni = 0; ni < sc->nodes.count; ++ni) {
+                    const ufbx_node* nd = sc->nodes.data[ni];
+                    if (nd && (nd->bone || nd->name.length > 0) && !nd->is_root && !nd->mesh) {
+                        bm[nd] = static_cast<int>(bn.size());
+                        bn.push_back(nd);
+                    }
+                }
+                std::vector<Model::ImportedBone> imp;
+                imp.reserve(bn.size());
+                for (const ufbx_node* nd : bn) {
+                    Model::ImportedBone b{};
+                    b.name = nd->name.length ? std::string(nd->name.data, nd->name.length) : "Bone";
+                    const auto& m = nd->node_to_world;
+                    glm::mat4 gw(1.0f);
+                    gw[0] = glm::vec4((float)m.m00, (float)m.m10, (float)m.m20, 0.0f);
+                    gw[1] = glm::vec4((float)m.m01, (float)m.m11, (float)m.m21, 0.0f);
+                    gw[2] = glm::vec4((float)m.m02, (float)m.m12, (float)m.m22, 0.0f);
+                    gw[3] = glm::vec4((float)m.m03, (float)m.m13, (float)m.m23, 1.0f);
+                    b.bindWorldMatrix   = gw;
+                    b.inverseBindMatrix = (std::abs(glm::determinant(glm::mat3(gw))) > 1e-7f) ? glm::inverse(gw) : glm::mat4(1.0f);
+                    b.localRestPos      = glm::vec3(gw[3]);
+                    const ufbx_node* p = nd->parent;
+                    while (p) { auto it = bm.find(p); if (it != bm.end()) { b.parentIndex = it->second; break; } p = p->parent; }
+                    imp.push_back(std::move(b));
+                }
+                ufbx_free_scene(sc);
+                GameObject ana{}; ana.model = glm::mat4(1.0f); ana.skeleton.enabled = true;
+                SkeletonSystem::BuildFromImportedBones(ana.skeleton, imp);
+                SkeletonSystem::AutoMapHumanoidAvatar(ana.skeleton);
+                SkeletonSystem::ResetToBindPose(ana);
+                SkeletonSystem::EvaluateBoneClip(ana, ac.getClips()[static_cast<size_t>(cid)], 0.25f, true, 1.0f);
+                float anaMinZ = 1e20f, anaMaxZ = -1e20f;
+                for (const auto& b : ana.skeleton.bones) {
+                    anaMinZ = std::min(anaMinZ, b.currentLocalMatrix[3].z);
+                    anaMaxZ = std::max(anaMaxZ, b.currentLocalMatrix[3].z);
+                }
+                realAssetOk = (anaMinZ >= -0.35f) && (anaMaxZ <= 2.30f);
+                char rb[96];
+                snprintf(rb, sizeof(rb), "RealAnastasya[%.2f,%.2f]", anaMinZ, anaMaxZ);
+                realNote = rb;
+            } else if (sc) {
+                ufbx_free_scene(sc);
+            }
+        }
+
+        const bool ok = ok100 && okMic && okStd && realAssetOk;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "100x(st=%.2f,minZ=%.2f)=%d, Micro(st=%.2f,minZ=%.2f)=%d, Std(st=%.2f)=%d, %s=%d",
+            st100, mz100, ok100 ? 1 : 0, stMic, mzMic, okMic ? 1 : 0, stStd, okStd ? 1 : 0,
+            realNote.c_str(), realAssetOk ? 1 : 0);
         detail = buf;
         return ok;
     });

@@ -352,11 +352,15 @@ bool SkeletonSystem::BuildFromImportedBones(
 
     float minZ = 1e20f, maxZ = -1e20f;
     for (const auto& nb : nativeBones) {
+        if (!std::isfinite(nb.localRestPos.z)) continue;
         minZ = std::min(minZ, nb.localRestPos.z);
         maxZ = std::max(maxZ, nb.localRestPos.z);
     }
-    if (maxZ > minZ + 0.15f) {
-        skel.heightMeters = std::clamp(maxZ - minZ, 0.4f, 4.5f);
+    // [FIX-117] Scale-Invariant Stature Detection: support micro-scaled (0.01x HoyoToon ~1.6cm),
+    // standard (1.6m), and giant/cm-authored (160m) FBX rigs without falling back to a wrong 1.80m!
+    const float rawSpanZ = maxZ - minZ;
+    if (std::isfinite(rawSpanZ) && rawSpanZ > 1e-3f) {
+        skel.heightMeters = std::clamp(rawSpanZ, 0.002f, 500.0f);
     }
 
     for (size_t i = 0; i < nativeBones.size(); ++i) {
@@ -2355,9 +2359,22 @@ int SkeletonSystem::EvaluateBoneClip(
     }
     if (matchedCount == 0) return 0;
 
-    // Height scaling ratio for cross-rig Pelvis vertical bounce / translation
-    const float heightRatio = (clip.sourceSkeletonHeight > 0.25f)
-        ? std::clamp(skel.heightMeters / clip.sourceSkeletonHeight, 0.35f, 3.0f)
+    // [FIX-117] Scale-Invariant Height Scaling Ratio for cross-rig Pelvis vertical bounce / translation
+    // Uses the skeleton's true bind-pose Z span (supports 0.01x micro-rigs ~1.6cm & 100x cm-rigs without floor plunge!)
+    float skelBindMinZ = 1e20f, skelBindMaxZ = -1e20f;
+    for (const auto& sb : skel.bones) {
+        const float bz = sb.bindWorldMatrix[3].z;
+        if (std::isfinite(bz)) {
+            skelBindMinZ = std::min(skelBindMinZ, bz);
+            skelBindMaxZ = std::max(skelBindMaxZ, bz);
+        }
+    }
+    const float rawSkelSpanZ = skelBindMaxZ - skelBindMinZ;
+    const float trueSkelHeight = (std::isfinite(rawSkelSpanZ) && rawSkelSpanZ > 1e-3f)
+        ? std::clamp(rawSkelSpanZ, 0.002f, 500.0f)
+        : std::clamp(skel.heightMeters, 0.002f, 500.0f);
+    const float heightRatio = (clip.sourceSkeletonHeight > 1e-3f)
+        ? std::clamp(trueSkelHeight / clip.sourceSkeletonHeight, 0.001f, 250.0f)
         : 1.0f;
 
     // =========================================================================
@@ -2641,26 +2658,43 @@ int SkeletonSystem::EvaluateBoneClip(
                     glm::vec3 deltaLocal = tr.hasBindPose ? (animPos - tr.bindLocalPos) : glm::vec3(0.0f);
                     // [FIX-47] Apply ancestor parent world scale (e.g. 0.01 cm->m on Armature wrapper) BEFORE rotating into character space!
                     glm::vec3 scaledDeltaLocal = deltaLocal * tr.bindParentWorldScale;
-                    // Convert delta into character model space so Root Motion XY lock is always true world horizontal!
-                    glm::quat parentBindWorldQ = (p >= 0 && p < static_cast<int>(nBones))
-                        ? ExtractBindWorldQuat(skel.bones[p].bindWorldMatrix)
-                        : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
                     glm::quat srcParentWorldQ = tr.bindWorldRot * glm::inverse(tr.bindLocalRot);
                     glm::vec3 deltaWorld = (srcParentWorldQ * scaledDeltaLocal) * (boneExact[bi] ? 1.0f : heightRatio);
                     if (!boneExact[bi]) {
                         deltaWorld = qFacingAlign * deltaWorld;
                     }
-                    // [FIX-47] Guard against NaN or corrupt cm-scale FBX launching hips into orbit!
-                    const float maxHipDelta = std::max(1.5f, skel.heightMeters * 1.25f);
+                    // [FIX-47 / FIX-117] Scale-proportional anatomical Hips safety clamp (prevents 1.5m drop on 1.6cm micro-rigs!)
+                    const float maxHipDropZ = std::max(1e-3f, trueSkelHeight * 0.45f);
+                    const float maxHipRiseZ = std::max(1e-3f, trueSkelHeight * 0.85f);
+                    const float maxHipXY    = std::max(1e-3f, trueSkelHeight * 8.0f);
                     if (!std::isfinite(deltaWorld.x) || !std::isfinite(deltaWorld.y) || !std::isfinite(deltaWorld.z)) {
                         deltaWorld = glm::vec3(0.0f);
                     }
                     if (lockRootMotion) {
                         deltaWorld.x = 0.0f;
                         deltaWorld.y = 0.0f; // Keep vertical Z bounce while locking horizontal walk drift!
-                        deltaWorld.z = std::clamp(deltaWorld.z, -maxHipDelta, maxHipDelta);
+                        deltaWorld.z = std::clamp(deltaWorld.z, -maxHipDropZ, maxHipRiseZ);
+                    } else {
+                        deltaWorld.x = std::clamp(deltaWorld.x, -maxHipXY, maxHipXY);
+                        deltaWorld.y = std::clamp(deltaWorld.y, -maxHipXY, maxHipXY);
+                        deltaWorld.z = std::clamp(deltaWorld.z, -maxHipDropZ, maxHipRiseZ);
                     }
-                    glm::vec3 targetDeltaLocal = glm::inverse(parentBindWorldQ) * deltaWorld;
+                    // [FIX-117] Transform model-space deltaWorld into parent's TRUE local space via full 3x3 inverse
+                    // (both rotation AND linear scale!), fixing 100x Blender/Genshin/3dsMax parent-scale underground plunge!
+                    glm::vec3 targetDeltaLocal = deltaWorld;
+                    if (p >= 0 && p < static_cast<int>(nBones)) {
+                        const glm::mat3 parentLin3(skel.bones[static_cast<size_t>(p)].bindWorldMatrix);
+                        const float detP = glm::determinant(parentLin3);
+                        if (std::isfinite(detP) && std::abs(detP) > 1e-9f) {
+                            targetDeltaLocal = glm::inverse(parentLin3) * deltaWorld;
+                        } else {
+                            const glm::quat parentBindWorldQ = ExtractBindWorldQuat(skel.bones[static_cast<size_t>(p)].bindWorldMatrix);
+                            targetDeltaLocal = glm::inverse(parentBindWorldQ) * deltaWorld;
+                        }
+                    }
+                    if (!std::isfinite(targetDeltaLocal.x) || !std::isfinite(targetDeltaLocal.y) || !std::isfinite(targetDeltaLocal.z)) {
+                        targetDeltaLocal = glm::vec3(0.0f);
+                    }
                     finalPos = bindPos + targetDeltaLocal;
                 }
                 /* [OLD CODE - Fix-42: allowed non-root exact-name bones to overwrite bindPos with animPos, stretching limbs when FBX scales differed!]
