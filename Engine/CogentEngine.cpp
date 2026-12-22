@@ -793,9 +793,12 @@ void CogentEngine::initResources() {
         editorUI.modelPreviewTexture = modelPreviewPass->getImGuiTexture();
     }
 
-    // [FIX-101] Initialize Multi-Camera Real-Time PiP Render Target (384x216 offscreen, 0ms when minimized/no VCams!)
+    // [FIX-101 / FIX-109] Initialize Multi-Camera Real-Time Shaded PiP Render Target (384x216 offscreen, 0ms when minimized!)
     cameraPipPass = std::make_unique<Cogent::Renderer::ModelPreviewPass>();
     if (cameraPipPass->init(graphicsDevice, textureDescriptorLayout, 384, 216)) {
+        if (shadowPass && shadowPass->getShadowImageView() != VK_NULL_HANDLE && shadowPass->getSampler() != VK_NULL_HANDLE) {
+            cameraPipPass->attachSceneShadowMap(graphicsDevice.getDevice(), shadowPass->getShadowImageView(), shadowPass->getSampler());
+        }
         editorUI.cameraPipTexture = cameraPipPass->getImGuiTexture();
     }
 
@@ -4678,6 +4681,53 @@ void CogentEngine::initResources() {
                 addOk ? "OK" : "ERR", renOk ? "OK" : "ERR", colOk ? "OK" : "ERR",
                 (soloOnOk && soloOffOk) ? "OK" : "ERR", lockOk ? "OK" : "ERR", delOk ? "OK" : "ERR");
             LOG_INFO(std::string(f108Buf));
+        }
+        // [TEST-UI] FIX-109: True Real-Time Shaded Live PiP Camera (ShadowMap + CameraBrain Look Parity + Active Shader Style)
+        {
+            const bool shadowAttached = (cameraPipPass && cameraPipPass->isInitialized() && cameraPipPass->hasSceneShadowMap());
+            auto savedState = editorUI.cameraPipState;
+            auto savedPlay  = editorUI.isPlaying;
+            editorUI.isPlaying = false;
+
+            std::vector<GameObject> pipSceneObjs = gameObjects;
+            GameObject target{};
+            target.id = 9201; target.name = "PipTarget"; target.visible = true;
+            target.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 3.0f, 1.0f));
+            GameObject vcam{};
+            vcam.id = 9202; vcam.name = "PipFollowCam"; vcam.visible = true;
+            vcam.virtualCamera.enabled = true;
+            vcam.virtualCamera.followActorId = 9201;
+            vcam.virtualCamera.lookAtActorId = 9201;
+            vcam.virtualCamera.followOffset  = glm::vec3(0.0f, -4.5f, 1.5f);
+            vcam.virtualCamera.focalLengthMm = 35.0f;
+            vcam.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+            pipSceneObjs.push_back(target);
+            pipSceneObjs.push_back(vcam);
+
+            editorUI.cameraPipState.expand();
+            editorUI.cameraPipState.selectedCamActorId = 9202;
+            const auto pipReq = editorUI.BuildCameraPipRequest(pipSceneObjs);
+            const auto lookPose = Cogent::Core::CameraBrain::EvaluateSingleVCamPose(vcam, pipSceneObjs, nullptr, nullptr, 0.0f);
+            const float posDiff = glm::length(pipReq.cameraPos - lookPose.position);
+
+            // Verify zero-cost when minimized
+            editorUI.cameraPipState.minimize();
+            const auto minReq = editorUI.BuildCameraPipRequest(pipSceneObjs);
+
+            editorUI.cameraPipState = savedState;
+            editorUI.isPlaying = savedPlay;
+
+            const bool poseParityOk = pipReq.active && (posDiff < 1e-5f);
+            const bool minZeroOk    = !minReq.active;
+            const bool f109Pass     = shadowAttached && poseParityOk && minZeroOk;
+            char f109Buf[260];
+            snprintf(f109Buf, sizeof(f109Buf),
+                "[TEST-UI] FIX-109 PIP-SHADER-PARITY %s: ShadowMapBound=%s | LookPoseDiff=%.1e(<1e-5) | MinZeroCost=%s",
+                f109Pass ? "PASS" : "FAIL",
+                shadowAttached ? "OK" : "ERR",
+                posDiff,
+                minZeroOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f109Buf));
         }
     }
 }
@@ -13484,15 +13534,44 @@ void CogentEngine::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t i
                     meshes, assetRegistry, textureDescriptorSets[currentFrame]);
             }
         }
-        // [FIX-101] Multi-Camera Live Vulkan PiP Render Pass (0 draw calls when minimized or no Virtual Cameras!)
+        // [FIX-101 / FIX-109] Multi-Camera Live Scene-Parity Shaded PiP Pass (Real Lights, CSM Shadows, Sky, Skinning & Active Shader!)
         if (cameraPipPass && cameraPipPass->isInitialized()) {
             auto pipReq = editorUI.BuildCameraPipRequest(gameObjects);
             if (pipReq.active) {
+                Cogent::Renderer::PipSceneRenderParams pipScene{};
+                pipScene.sunDirection        = glm::normalize(glm::vec3(0.45f, 0.35f, -0.82f));
+                pipScene.sunColor            = glm::vec3(0.0f);
+                pipScene.sunIntensity        = 0.0f;
+                for (const auto& lObj : gameObjects) {
+                    if (!lObj.isLight || !lObj.visible || lObj.worldStreamedOut) continue;
+                    if (!editorUI.settings.IsLayerVisible(lObj.layer)) continue;
+                    if (lObj.lightType == 0) {
+                        pipScene.sunDirection = lObj.getLightDirection();
+                        pipScene.sunColor     = lObj.lightColor;
+                        pipScene.sunIntensity = lObj.lightIntensity;
+                        break;
+                    }
+                }
+                pipScene.ambientStrength     = editorUI.settings.ambientIntensity;
+                pipScene.skyZenith           = glm::vec3(editorUI.settings.skyZenith[0],  editorUI.settings.skyZenith[1],  editorUI.settings.skyZenith[2]);
+                pipScene.skyHorizon          = glm::vec3(editorUI.settings.skyHorizon[0], editorUI.settings.skyHorizon[1], editorUI.settings.skyHorizon[2]);
+                pipScene.groundColor         = glm::vec3(editorUI.settings.skyGround[0],  editorUI.settings.skyGround[1],  editorUI.settings.skyGround[2]);
+                pipScene.fogColor            = glm::vec3(editorUI.settings.fogColor[0],   editorUI.settings.fogColor[1],   editorUI.settings.fogColor[2]);
+                pipScene.fogDensity          = editorUI.settings.fogDensity;
+                pipScene.fogStart            = editorUI.settings.fogStart;
+                pipScene.fogEnabled          = editorUI.settings.enableFog;
+                pipScene.exposure            = editorUI.settings.exposure;
+                pipScene.viewportShadingMode = editorUI.settings.viewportShadingMode;
+                pipScene.viewportCullingMask = editorUI.settings.viewportCullingMask;
+                pipScene.shadowsEnabled      = editorUI.settings.enableShadows;
+                pipScene.shaderStyle         = editorUI.settings.shaderStyle;
+                pipScene.shadowUbo           = shadowPass ? &shadowPass->getCachedShadowUBO() : nullptr;
+
                 cameraPipPass->recordScene(
                     commandBuffer, currentFrame,
                     pipReq.cameraPos, pipReq.viewMatrix, pipReq.projMatrix,
                     gameObjects, meshes, assetRegistry, textureDescriptorSets[currentFrame],
-                    editorUI.settings.showInfiniteGrid);
+                    editorUI.settings.showInfiniteGrid, &pipScene);
             }
         }
     }

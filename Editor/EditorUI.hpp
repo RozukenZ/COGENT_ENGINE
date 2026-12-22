@@ -244,31 +244,26 @@ public:
 
         const int camIdx = vcamIndices[static_cast<size_t>(pick)];
         const auto& camObj = gameObjects[static_cast<size_t>(camIdx)];
-        const auto& vc = camObj.virtualCamera;
 
-        glm::vec3 pos = glm::vec3(camObj.model[3]);
-        glm::vec3 fwd = glm::vec3(camObj.model[1]);
+        // [FIX-109] Share exact CameraBrain::EvaluateSingleVCamPose math so Live PiP matches pressing "Look" (<1e-5)!
+        const auto pose = Cogent::Core::CameraBrain::EvaluateSingleVCamPose(camObj, gameObjects, nullptr, nullptr, 0.0f);
+        const float yawR   = glm::radians(pose.yawDeg);
+        const float pitchR = glm::radians(pose.pitchDeg);
+        glm::vec3 fwd(
+            std::cos(pitchR) * std::cos(yawR),
+            std::cos(pitchR) * std::sin(yawR),
+            std::sin(pitchR));
         if (glm::length(fwd) < 1e-4f) fwd = glm::vec3(0.0f, 1.0f, 0.0f);
         else fwd = glm::normalize(fwd);
-
-        if (vc.lookAtActorId >= 0) {
-            for (const auto& t : gameObjects) {
-                if (t.id == vc.lookAtActorId) {
-                    glm::vec3 d = (glm::vec3(t.model[3]) + vc.lookAtOffset) - pos;
-                    if (glm::length(d) > 1e-4f) fwd = glm::normalize(d);
-                    break;
-                }
-            }
-        }
 
         glm::vec3 up(0.0f, 0.0f, 1.0f);
         if (std::abs(glm::dot(fwd, up)) > 0.98f) up = glm::vec3(0.0f, 1.0f, 0.0f);
 
         req.active     = true;
         req.camIndex   = camIdx;
-        req.cameraPos  = pos;
-        req.viewMatrix = glm::lookAt(pos, pos + fwd, up);
-        req.projMatrix = glm::perspective(glm::radians(std::clamp(vc.computeVerticalFovDeg(), 15.0f, 120.0f)), 16.0f / 9.0f, 0.1f, 150.0f);
+        req.cameraPos  = pose.position;
+        req.viewMatrix = glm::lookAt(pose.position, pose.position + fwd, up);
+        req.projMatrix = glm::perspective(glm::radians(std::clamp(pose.fovDeg, 15.0f, 120.0f)), 16.0f / 9.0f, 0.1f, 150.0f);
         req.projMatrix[1][1] *= -1.0f;
         return req;
     }

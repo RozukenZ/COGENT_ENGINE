@@ -78,6 +78,7 @@ public:
     VkImageView getLocalShadowImageView() const { return localShadowImageView; }
     int getActiveLocalLayerCount() const { return activeLocalLayerCount; }
     VkBuffer getShadowUBO(uint32_t frameIndex = 0) const { return shadowUboBuffers[frameIndex % MAX_FRAMES]; }
+    const ShadowUBO& getCachedShadowUBO() const { return cachedShadowUbo; }
     VkDescriptorSetLayout getDescriptorSetLayout() const { return descriptorSetLayout; }
 
 private:

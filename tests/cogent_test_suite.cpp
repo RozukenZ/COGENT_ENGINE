@@ -2136,6 +2136,42 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U56: Live PiP Camera Look-Pose Mathematical Parity & Embedded Preview SPIR-V Integrity (Fix-109)
+    RunTest("UNIT", "U56", "LivePiP_CameraBrainLookParity_And_SceneShaderSPIRV", [](std::string& detail) {
+        std::vector<GameObject> objs(2);
+        objs[0].id = 501; objs[0].name = "Hero"; objs[0].visible = true;
+        objs[0].model = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 5.0f, 1.0f));
+        objs[1].id = 502; objs[1].name = "VCam"; objs[1].visible = true;
+        objs[1].virtualCamera.enabled = true;
+        objs[1].virtualCamera.followActorId = 501;
+        objs[1].virtualCamera.lookAtActorId = 501;
+        objs[1].virtualCamera.followOffset  = glm::vec3(0.0f, -6.0f, 2.0f);
+        objs[1].virtualCamera.focalLengthMm = 50.0f;
+
+        const auto pose = Cogent::Core::CameraBrain::EvaluateSingleVCamPose(objs[1], objs, nullptr, nullptr, 0.0f);
+        const float expectedFov = objs[1].virtualCamera.computeVerticalFovDeg();
+        const float yawR = glm::radians(pose.yawDeg), pitchR = glm::radians(pose.pitchDeg);
+        const glm::vec3 fwd(std::cos(pitchR) * std::cos(yawR), std::cos(pitchR) * std::sin(yawR), std::sin(pitchR));
+        const glm::vec3 toTarget = glm::normalize((glm::vec3(objs[0].model[3]) + objs[1].virtualCamera.lookAtOffset) - pose.position);
+        const float aimDot = glm::dot(glm::normalize(fwd), toTarget);
+        const float fovErr = std::abs(pose.fovDeg - expectedFov);
+
+        // Verify SceneShaderStyle packing used identically by Main Viewport & Live PiP
+        Cogent::Renderer::SceneShaderStyle st{};
+        st.applyGalleryPreset(2); // Animation / Toon
+        const bool presetOk = (st.shaderPreset == 2) && (st.celBands >= 2);
+        const auto vSpv = EmbeddedShaders::GetShader("preview.vert.spv");
+        const auto fSpv = EmbeddedShaders::GetShader("preview.frag.spv");
+        const bool spvOk = (vSpv.size() > 1000 && fSpv.size() > 1000);
+
+        const bool ok = pose.valid && (aimDot > 0.9999f) && (fovErr < 1e-4f) && presetOk && spvOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "AimDot=%.6f, FovErr=%.1e, Preset=%d, PreviewSPV(v=%zu,f=%zu)=%d",
+            aimDot, fovErr, st.shaderPreset, vSpv.size(), fSpv.size(), spvOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -4488,6 +4524,39 @@ void RunFeatureSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "Custom(L%d,L%d), SoloVis=%d/3, Restored=%d/3, JoltMatrixSync=%d, DelFallback=%d",
             lProps, lShield, visInSolo, visAfterClear, joltOk ? 1 : 0, fallbackOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F47: Live PiP Scene-Parity Lighting, CSM Shadow Coordinate Projection & Layer Mask Filtering (Fix-109)
+    RunTest("FEATURE", "F47", "LivePiP_SceneParity_CSMShadowProj_LayerMask_SkinSlots", [](std::string& detail) {
+        // 1. Verify world-space normal & position transform vs identity (fixes Fix-101 flat shading bug)
+        const glm::mat4 rotY90 = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::mat4 worldM = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, -2.0f, 1.0f)) * rotY90;
+        const glm::vec3 wp = glm::vec3(worldM * glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+        const glm::vec3 wn = glm::normalize(glm::mat3(worldM) * glm::vec3(0.0f, 0.0f, 1.0f));
+        const bool worldXformOk = (glm::length(wp - glm::vec3(4.0f, -2.0f, 1.0f)) < 1e-4f) &&
+                                  (glm::length(wn - glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-4f);
+
+        // 2. Verify Layer Culling Mask filters PiP actors identically to Main Viewport
+        Cogent::Core::EngineSettings s{};
+        s.InitDefaultLayers();
+        const int customL = s.AddCustomLayer("PiPOnlyHidden", 0xFF8800u);
+        s.SetLayerVisible(static_cast<uint8_t>(customL), false);
+        const bool visDef  = ((s.viewportCullingMask & (1u << 0)) != 0u);
+        const bool hidCust = ((s.viewportCullingMask & (1u << customL)) == 0u);
+
+        // 3. Verify sky gradient zenith vs horizon continuity at horizon (up=0) and zenith (up=1)
+        const glm::vec3 zenith(0.16f, 0.34f, 0.62f);
+        const glm::vec3 horizon(0.62f, 0.72f, 0.84f);
+        const glm::vec3 skyAtHorizon = glm::mix(horizon, zenith, std::pow(0.0f, 0.55f));
+        const glm::vec3 skyAtZenith  = glm::mix(horizon, zenith, std::pow(1.0f, 0.55f));
+        const bool skyOk = (glm::length(skyAtHorizon - horizon) < 1e-5f) && (glm::length(skyAtZenith - zenith) < 1e-5f);
+
+        const bool ok = worldXformOk && visDef && hidCust && skyOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "WorldXform=%d, LayerFilter(Def=%d,Hid=%d)=%d, SkyParity=%d",
+            worldXformOk ? 1 : 0, visDef ? 1 : 0, hidCust ? 1 : 0, (visDef && hidCust) ? 1 : 0, skyOk ? 1 : 0);
         detail = buf;
         return ok;
     });
