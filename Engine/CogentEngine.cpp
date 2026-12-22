@@ -4646,6 +4646,39 @@ void CogentEngine::initResources() {
                 flipOk ? "OK" : "ERR");
             LOG_INFO(std::string(f107Buf));
         }
+        // [TEST-UI] FIX-108: Custom User-Defined Layer Manager (Add/Color/Rename/Solo/Lock/Delete)
+        {
+            auto savedSettings = editorUI.settings;
+            const int baseCnt = editorUI.settings.GetActiveLayerCount();
+            const int lCust   = editorUI.settings.AddCustomLayer("CI_CustomLayer", 0x00E5FFu);
+            const bool addOk  = (lCust >= 8) && (editorUI.settings.GetActiveLayerCount() == baseCnt + 1) &&
+                                (editorUI.settings.AddCustomLayer("ci_customlayer") == -1);
+            const bool renOk  = addOk && editorUI.settings.RenameLayer(static_cast<uint8_t>(lCust), "CI_CustomRenamed") &&
+                                !editorUI.settings.RenameLayer(0, "InvalidBase");
+            const bool colOk  = addOk && (editorUI.settings.GetLayerColor(static_cast<uint8_t>(lCust)) == 0x00E5FFu);
+
+            const uint32_t preMask = editorUI.settings.viewportCullingMask;
+            if (addOk) editorUI.settings.ToggleSoloLayer(static_cast<uint8_t>(lCust));
+            const bool soloOnOk = addOk && editorUI.settings.IsLayerVisible(static_cast<uint8_t>(lCust)) && !editorUI.settings.IsLayerVisible(0);
+            if (addOk) editorUI.settings.ToggleSoloLayer(static_cast<uint8_t>(lCust));
+            const bool soloOffOk = (editorUI.settings.viewportCullingMask == preMask);
+
+            if (addOk) editorUI.settings.SetLayerLocked(static_cast<uint8_t>(lCust), true);
+            const bool lockOk = addOk && editorUI.settings.IsLayerLocked(static_cast<uint8_t>(lCust));
+            const bool delOk  = addOk && editorUI.settings.RemoveCustomLayer(static_cast<uint8_t>(lCust)) &&
+                                !editorUI.settings.IsLayerDefined(static_cast<uint8_t>(lCust));
+
+            editorUI.settings = savedSettings;
+            const bool f108Pass = addOk && renOk && colOk && soloOnOk && soloOffOk && lockOk && delOk;
+            char f108Buf[260];
+            snprintf(f108Buf, sizeof(f108Buf),
+                "[TEST-UI] FIX-108 CUSTOM-LAYERS %s: Slot=L%d | AddDup=%s | Rename=%s | Color=%s | SoloRestore=%s | Lock=%s | Del=%s",
+                f108Pass ? "PASS" : "FAIL",
+                lCust,
+                addOk ? "OK" : "ERR", renOk ? "OK" : "ERR", colOk ? "OK" : "ERR",
+                (soloOnOk && soloOffOk) ? "OK" : "ERR", lockOk ? "OK" : "ERR", delOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f108Buf));
+        }
     }
 }
 

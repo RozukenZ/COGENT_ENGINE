@@ -252,7 +252,7 @@ struct EngineSettings {
     // [FIX-22] Unity-Style Global Project Tag Registry (Built-in + User Custom Tags)
     std::vector<std::string> customTags;
 
-    // [FIX-23] 32-Bit Engine Layer System (Rendering Culling Mask, Physics Collision Matrix, Raycast Filter)
+    // [FIX-23 / FIX-108] 32-Bit Custom Engine Layer System (Rendering Culling Mask, Lock Mask, Solo, Color Badges, Physics Collision Matrix)
     static constexpr int MAX_LAYERS = 32;
     static constexpr uint8_t LAYER_DEFAULT        = 0;
     static constexpr uint8_t LAYER_TRANSPARENT_FX = 1;
@@ -263,12 +263,39 @@ struct EngineSettings {
     static constexpr uint8_t LAYER_PLAYER         = 6;
     static constexpr uint8_t LAYER_ENEMY          = 7;
     std::array<std::string, 32> layerNames{};
+    std::array<uint32_t, 32>    layerColors{};          // Packed 0xRRGGBB per-layer badge color
     std::array<uint32_t, 32>    layerCollisionMatrix{};
     uint32_t                    viewportCullingMask = 0xFFFFFFFFu;
+    uint32_t                    layerLockMask       = 0u;
+    int                         soloLayerIndex      = -1;
+    uint32_t                    preSoloCullingMask  = 0xFFFFFFFFu;
+
+    static uint32_t DefaultColorForLayer(int i) {
+        static constexpr uint32_t kPalette[16] = {
+            0x9AA4B2u, // 0 Default (Slate)
+            0x56CCF2u, // 1 TransparentFX (Sky Cyan)
+            0x7F8C8Du, // 2 Ignore Raycast (Cool Grey)
+            0x8D6E63u, // 3 Ground (Earth)
+            0x2D9CDBu, // 4 Water (Ocean Blue)
+            0xBB6BD9u, // 5 UI (Violet)
+            0x27AE60u, // 6 Player (Emerald)
+            0xEB5757u, // 7 Enemy (Crimson)
+            0xF2C94Cu, // 8 Custom Gold
+            0xF2994Au, // 9 Custom Amber
+            0x6FCF97u, // 10 Custom Mint
+            0x00BCD4u, // 11 Custom Teal
+            0xE040FBu, // 12 Custom Magenta
+            0xFF6B81u, // 13 Custom Coral
+            0x70A1FFu, // 14 Custom Periwinkle
+            0xA3CB38u  // 15 Custom Lime
+        };
+        return kPalette[static_cast<size_t>(i & 15)];
+    }
 
     void InitDefaultLayers() {
         for (int i = 0; i < MAX_LAYERS; ++i) {
             layerNames[i].clear();
+            layerColors[i] = DefaultColorForLayer(i);
             layerCollisionMatrix[i] = 0xFFFFFFFFu;
         }
         layerNames[0] = "Default";
@@ -280,6 +307,9 @@ struct EngineSettings {
         layerNames[6] = "Player";
         layerNames[7] = "Enemy";
         viewportCullingMask = 0xFFFFFFFFu;
+        layerLockMask       = 0u;
+        soloLayerIndex      = -1;
+        preSoloCullingMask  = 0xFFFFFFFFu;
     }
 
     std::string GetLayerName(uint8_t idx) const {
@@ -293,8 +323,118 @@ struct EngineSettings {
         return std::to_string(i) + ": " + GetLayerName(i);
     }
 
+    bool IsLayerDefined(uint8_t idx) const {
+        const uint8_t i = static_cast<uint8_t>(idx & 31u);
+        return (i < 8) || !layerNames[i].empty();
+    }
+
+    int GetActiveLayerCount() const {
+        int cnt = 0;
+        for (int i = 0; i < MAX_LAYERS; ++i) {
+            if (IsLayerDefined(static_cast<uint8_t>(i))) ++cnt;
+        }
+        return cnt;
+    }
+
+    int FindLayerByName(const std::string& rawName) const {
+        const std::string target = LowerTag(TrimTag(rawName));
+        if (target.empty()) return -1;
+        for (int i = 0; i < MAX_LAYERS; ++i) {
+            if (!layerNames[i].empty() && LowerTag(layerNames[i]) == target) return i;
+        }
+        return -1;
+    }
+
+    int AddCustomLayer(const std::string& rawName, uint32_t rgbHex = 0u, std::string* outClean = nullptr) {
+        const std::string clean = TrimTag(rawName);
+        if (clean.empty()) return -1;
+        if (FindLayerByName(clean) >= 0) return -1; // Case-insensitive duplicate guard
+        for (int i = 8; i < MAX_LAYERS; ++i) {
+            if (layerNames[i].empty()) {
+                layerNames[i]           = clean;
+                layerColors[i]          = (rgbHex != 0u) ? (rgbHex & 0xFFFFFFu) : DefaultColorForLayer(i);
+                layerCollisionMatrix[i] = 0xFFFFFFFFu;
+                for (int r = 0; r < MAX_LAYERS; ++r) layerCollisionMatrix[r] |= (1u << i);
+                viewportCullingMask    |= (1u << i);
+                layerLockMask          &= ~(1u << i);
+                if (outClean) *outClean = clean;
+                return i;
+            }
+        }
+        return -1; // All 24 custom layer slots (8..31) are occupied
+    }
+
+    bool RenameLayer(uint8_t idx, const std::string& rawName) {
+        const uint8_t i = static_cast<uint8_t>(idx & 31u);
+        if (i == LAYER_DEFAULT) return false; // Preserve Layer 0 "Default" as safe fallback
+        const std::string clean = TrimTag(rawName);
+        if (clean.empty()) return false;
+        const int existing = FindLayerByName(clean);
+        if (existing >= 0 && existing != static_cast<int>(i)) return false;
+        layerNames[i] = clean;
+        return true;
+    }
+
+    bool RemoveCustomLayer(uint8_t idx) {
+        const uint8_t i = static_cast<uint8_t>(idx & 31u);
+        if (i < 8 || layerNames[i].empty()) return false;
+        if (soloLayerIndex == static_cast<int>(i)) ClearSoloLayer();
+        layerNames[i].clear();
+        layerColors[i]          = DefaultColorForLayer(i);
+        layerCollisionMatrix[i] = 0xFFFFFFFFu;
+        for (int r = 0; r < MAX_LAYERS; ++r) layerCollisionMatrix[r] |= (1u << i);
+        viewportCullingMask    |= (1u << i);
+        layerLockMask          &= ~(1u << i);
+        return true;
+    }
+
+    uint32_t GetLayerColor(uint8_t idx) const {
+        const uint8_t i = static_cast<uint8_t>(idx & 31u);
+        const uint32_t c = layerColors[i] & 0xFFFFFFu;
+        return (c != 0u) ? c : DefaultColorForLayer(i);
+    }
+
+    void SetLayerColor(uint8_t idx, uint32_t rgbHex) {
+        layerColors[static_cast<size_t>(idx & 31u)] = (rgbHex & 0xFFFFFFu);
+    }
+
     bool IsLayerVisible(uint8_t idx) const {
         return (viewportCullingMask & (1u << (idx & 31u))) != 0u;
+    }
+
+    void SetLayerVisible(uint8_t idx, bool visible) {
+        const uint32_t bit = (1u << (idx & 31u));
+        soloLayerIndex = -1;
+        if (visible) viewportCullingMask |= bit;
+        else         viewportCullingMask &= ~bit;
+    }
+
+    bool IsLayerLocked(uint8_t idx) const {
+        return (layerLockMask & (1u << (idx & 31u))) != 0u;
+    }
+
+    void SetLayerLocked(uint8_t idx, bool locked) {
+        const uint32_t bit = (1u << (idx & 31u));
+        if (locked) layerLockMask |= bit;
+        else        layerLockMask &= ~bit;
+    }
+
+    void ToggleSoloLayer(uint8_t idx) {
+        const int i = static_cast<int>(idx & 31u);
+        if (soloLayerIndex == i) {
+            ClearSoloLayer();
+        } else {
+            if (soloLayerIndex < 0) preSoloCullingMask = viewportCullingMask;
+            soloLayerIndex      = i;
+            viewportCullingMask = (1u << i);
+        }
+    }
+
+    void ClearSoloLayer() {
+        if (soloLayerIndex >= 0) {
+            viewportCullingMask = preSoloCullingMask;
+            soloLayerIndex      = -1;
+        }
     }
 
     bool LayersCollide(uint8_t a, uint8_t b) const {
@@ -468,9 +608,16 @@ struct EngineSettings {
         }
         out << "\n";
         out << "viewportCullingMask=" << viewportCullingMask << "\n";
-        for (int i = 8; i < MAX_LAYERS; ++i) {
+        out << "layerLockMask=" << layerLockMask << "\n";
+        for (int i = 1; i < MAX_LAYERS; ++i) {
             if (!layerNames[i].empty()) {
                 out << "layerName_" << i << "=" << TrimTag(layerNames[i]) << "\n";
+            }
+        }
+        for (int i = 0; i < MAX_LAYERS; ++i) {
+            const uint32_t c = GetLayerColor(static_cast<uint8_t>(i));
+            if (c != DefaultColorForLayer(i)) {
+                out << "layerColor_" << i << "=" << c << "\n";
             }
         }
         for (int i = 0; i < MAX_LAYERS; ++i) {
@@ -557,9 +704,19 @@ struct EngineSettings {
                 else if (k == "viewportCullingMask") {
                     viewportCullingMask = static_cast<uint32_t>(std::stoul(v));
                 }
+                else if (k == "layerLockMask") {
+                    layerLockMask = static_cast<uint32_t>(std::stoul(v));
+                }
                 else if (k.rfind("layerName_", 0) == 0) {
                     int idx = std::stoi(k.substr(10));
-                    if (idx >= 8 && idx < MAX_LAYERS) layerNames[idx] = TrimTag(v);
+                    if (idx >= 1 && idx < MAX_LAYERS) {
+                        std::string tr = TrimTag(v);
+                        if (!tr.empty() || idx >= 8) layerNames[idx] = tr;
+                    }
+                }
+                else if (k.rfind("layerColor_", 0) == 0) {
+                    int idx = std::stoi(k.substr(11));
+                    if (idx >= 0 && idx < MAX_LAYERS) layerColors[idx] = (static_cast<uint32_t>(std::stoul(v)) & 0xFFFFFFu);
                 }
                 else if (k.rfind("layerMatrix_", 0) == 0) {
                     int idx = std::stoi(k.substr(12));

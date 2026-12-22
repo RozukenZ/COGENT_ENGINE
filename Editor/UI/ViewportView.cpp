@@ -328,36 +328,173 @@ void EditorUI::RenderViewportPanel(
             ImGui::SameLine();
             qTog("AI", &settings.showAIDebugOverlay, "Toggle AI Paths & Vision FOV");
             ImGui::SameLine();
-            const bool layerFiltered = (settings.viewportCullingMask != 0xFFFFFFFFu);
-            if (layerFiltered ? Cogent::UI::OutlineButton("Layers", ImVec2(54.0f, 22.0f), true)
-                              : Cogent::UI::SecondaryButton("Layers", ImVec2(54.0f, 22.0f))) {
+            const bool layerFiltered = (settings.viewportCullingMask != 0xFFFFFFFFu || settings.layerLockMask != 0u || settings.soloLayerIndex >= 0);
+            if (layerFiltered ? Cogent::UI::OutlineButton("Layers", ImVec2(58.0f, 22.0f), true)
+                              : Cogent::UI::SecondaryButton("Layers", ImVec2(58.0f, 22.0f))) {
                 ImGui::OpenPopup("##VPLayersPop");
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Viewport 32-Bit Layer Culling Mask");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Custom Layer Manager (%d active) — Show/Hide, Solo, Lock, Color & Create Layers", settings.GetActiveLayerCount());
             ImGui::SameLine();
             if (Cogent::UI::SecondaryButton(Icons::Camera, ImVec2(36.0f, 22.0f))) {
                 ImGui::OpenPopup("##VPCamPop");
             }
             ImGui::PopStyleVar();
 
-            if (ImGui::BeginPopup("##VPLayersPop")) {
-                ImGui::TextColored(C::GoldPrimary, "Viewport Layer Mask");
+            {
+                ImVec2 vpW = ImGui::GetMainViewport()->WorkSize;
+                const float lPopW = 348.0f;
+                const float lPopH = std::clamp(vpW.y * 0.58f, 340.0f, 440.0f);
+                ImGui::SetNextWindowSize(ImVec2(lPopW, lPopH), ImGuiCond_Always);
+                ImGui::SetNextWindowSizeConstraints(ImVec2(332.0f, 320.0f), ImVec2(420.0f, std::max(360.0f, vpW.y * 0.78f)));
+            }
+            if (ImGui::BeginPopup("##VPLayersPop", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                ImGui::TextColored(C::GoldPrimary, "Custom Layer Manager (%d / %d)", settings.GetActiveLayerCount(), Cogent::Core::EngineSettings::MAX_LAYERS);
                 ImGui::Separator();
-                if (Cogent::UI::SecondaryButton("Everything", ImVec2(92.0f, 22.0f))) {
+
+                // Quick Bulk Controls
+                if (Cogent::UI::SecondaryButton("All", ImVec2(46.0f, 22.0f))) {
+                    settings.ClearSoloLayer();
                     settings.viewportCullingMask = 0xFFFFFFFFu;
                 }
-                ImGui::SameLine(0.0f, 6.0f);
-                if (Cogent::UI::SecondaryButton("Nothing", ImVec2(92.0f, 22.0f))) {
+                ImGui::SameLine(0.0f, 4.0f);
+                if (Cogent::UI::SecondaryButton("None", ImVec2(52.0f, 22.0f))) {
+                    settings.ClearSoloLayer();
                     settings.viewportCullingMask = 0u;
                 }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (Cogent::UI::SecondaryButton("Unlock", ImVec2(58.0f, 22.0f))) {
+                    settings.layerLockMask = 0u;
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (Cogent::UI::SecondaryButton("Collision Matrix...", ImVec2(-FLT_MIN, 22.0f))) {
+                    showSettings = true;
+                    selectedSettingsTab = 4;
+                    ImGui::CloseCurrentPopup();
+                }
+
+                // [FIX-108] Inline "+ Add Custom Layer" Creator directly in Viewport Layers Popover!
+                ImGui::Dummy(ImVec2(0.0f, 3.0f));
+                static char vpNewLayerBuf[48] = "";
+                static float vpNewLayerCol[3] = { 0.95f, 0.79f, 0.30f };
+                ImGui::ColorEdit3("##VPNewLayCol", vpNewLayerCol, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(std::max(110.0f, ImGui::GetContentRegionAvail().x - 66.0f));
+                bool enterAdd = ImGui::InputTextWithHint("##VPNewLayName", "New custom layer...", vpNewLayerBuf, sizeof(vpNewLayerBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine(0.0f, 4.0f);
+                std::string candClean = Cogent::Core::EngineSettings::TrimTag(vpNewLayerBuf);
+                const bool canAdd = !candClean.empty() && (settings.FindLayerByName(candClean) < 0);
+                ImGui::BeginDisabled(!canAdd);
+                bool clickAdd = Cogent::UI::PrimaryButton("+ Add", ImVec2(58.0f, 22.0f));
+                ImGui::EndDisabled();
+                if ((clickAdd || (enterAdd && canAdd)) && canAdd) {
+                    const uint32_t r8 = static_cast<uint32_t>(std::clamp(vpNewLayerCol[0] * 255.0f, 0.0f, 255.0f));
+                    const uint32_t g8 = static_cast<uint32_t>(std::clamp(vpNewLayerCol[1] * 255.0f, 0.0f, 255.0f));
+                    const uint32_t b8 = static_cast<uint32_t>(std::clamp(vpNewLayerCol[2] * 255.0f, 0.0f, 255.0f));
+                    const uint32_t packed = (r8 << 16) | (g8 << 8) | b8;
+                    std::string createdName;
+                    const int newSlot = settings.AddCustomLayer(candClean, packed, &createdName);
+                    if (newSlot >= 0) {
+                        vpNewLayerBuf[0] = '\0';
+                        settings.Save("engine_settings.cfg");
+                        PushToast("Custom Layer Added", "L" + std::to_string(newSlot) + ": " + createdName, 0);
+                    }
+                }
                 ImGui::Separator();
+
+                // Scrollable Custom & Built-in Layers List (fixed explicit height — zero shrink!)
+                const float vpLayListH = std::max(180.0f, ImGui::GetWindowHeight() - 128.0f);
+                ImGui::BeginChild("##VPLayerScrollList", ImVec2(0.0f, vpLayListH), false);
+                int layerToDelete = -1;
                 for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
-                    if (li >= 8 && settings.layerNames[li].empty()) continue;
-                    bool vis = settings.IsLayerVisible(static_cast<uint8_t>(li));
-                    std::string lbl = settings.GetLayerDisplayName(static_cast<uint8_t>(li));
-                    if (ImGui::Checkbox(lbl.c_str(), &vis)) {
-                        if (vis) settings.viewportCullingMask |=  (1u << li);
-                        else     settings.viewportCullingMask &= ~(1u << li);
+                    const uint8_t uli = static_cast<uint8_t>(li);
+                    if (!settings.IsLayerDefined(uli)) continue;
+
+                    ImGui::PushID(li);
+                    const uint32_t hex = settings.GetLayerColor(uli);
+                    float lc[3] = {
+                        static_cast<float>((hex >> 16) & 0xFFu) / 255.0f,
+                        static_cast<float>((hex >>  8) & 0xFFu) / 255.0f,
+                        static_cast<float>((hex      ) & 0xFFu) / 255.0f
+                    };
+                    if (ImGui::ColorEdit3("##LC", lc, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+                        const uint32_t nr = static_cast<uint32_t>(std::clamp(lc[0] * 255.0f, 0.0f, 255.0f));
+                        const uint32_t ng = static_cast<uint32_t>(std::clamp(lc[1] * 255.0f, 0.0f, 255.0f));
+                        const uint32_t nb = static_cast<uint32_t>(std::clamp(lc[2] * 255.0f, 0.0f, 255.0f));
+                        settings.SetLayerColor(uli, (nr << 16) | (ng << 8) | nb);
+                        settings.Save("engine_settings.cfg");
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+
+                    bool vis = settings.IsLayerVisible(uli);
+                    if (ImGui::Checkbox("##Vis", &vis)) {
+                        settings.SetLayerVisible(uli, vis);
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+
+                    const std::string disp = settings.GetLayerDisplayName(uli);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(disp.c_str());
+
+                    // Right-aligned quick action buttons: [S] Solo | [L] Lock | [Set] Assign | [x] Delete (8..31)
+                    const float rightBtnsW = (li >= 8) ? 104.0f : 82.0f;
+                    const float rx = ImGui::GetWindowContentRegionMax().x - rightBtnsW;
+                    if (rx > ImGui::GetCursorPosX()) ImGui::SameLine(rx);
+                    else ImGui::SameLine(0.0f, 4.0f);
+
+                    const bool isSolo = (settings.soloLayerIndex == li);
+                    if (isSolo) ImGui::PushStyleColor(ImGuiCol_Button, C::GoldPrimary);
+                    if (ImGui::SmallButton("S")) settings.ToggleSoloLayer(uli);
+                    if (isSolo) ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo Layer (isolate visibility)");
+
+                    ImGui::SameLine(0.0f, 2.0f);
+                    const bool isLck = settings.IsLayerLocked(uli);
+                    if (isLck) ImGui::PushStyleColor(ImGuiCol_Button, C::Danger);
+                    if (ImGui::SmallButton("L")) {
+                        settings.SetLayerLocked(uli, !isLck);
+                        settings.Save("engine_settings.cfg");
+                    }
+                    if (isLck) ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lock Layer (prevent gizmo edits)");
+
+                    ImGui::SameLine(0.0f, 2.0f);
+                    const bool hasSel = (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()));
+                    ImGui::BeginDisabled(!hasSel);
+                    if (ImGui::SmallButton("Set")) {
+                        if (!selectedIndices.empty()) {
+                            for (int si : selectedIndices) {
+                                if (si >= 0 && si < static_cast<int>(gameObjects.size())) gameObjects[static_cast<size_t>(si)].layer = uli;
+                            }
+                        } else if (hasSel) {
+                            gameObjects[static_cast<size_t>(selectedIndex)].layer = uli;
+                        }
+                        sceneDirty = true;
+                        PushToast("Layer Assigned", disp, 0);
+                    }
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Assign selected actor(s) to this layer");
+
+                    if (li >= 8) {
+                        ImGui::SameLine(0.0f, 2.0f);
+                        ImGui::PushStyleColor(ImGuiCol_Text, C::Danger);
+                        if (ImGui::SmallButton("x")) layerToDelete = li;
+                        ImGui::PopStyleColor();
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete custom layer (moves actors to 0: Default)");
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+
+                if (layerToDelete >= 8) {
+                    const uint8_t delIdx = static_cast<uint8_t>(layerToDelete);
+                    const std::string delName = settings.GetLayerName(delIdx);
+                    if (settings.RemoveCustomLayer(delIdx)) {
+                        for (auto& o : gameObjects) {
+                            if (o.layer == delIdx) o.layer = Cogent::Core::EngineSettings::LAYER_DEFAULT;
+                        }
+                        settings.Save("engine_settings.cfg");
+                        sceneDirty = true;
+                        PushToast("Custom Layer Removed", delName + " -> actors moved to Default", 2);
                     }
                 }
                 ImGui::EndPopup();
@@ -420,7 +557,9 @@ void EditorUI::RenderViewportPanel(
 
     const bool selectedIsUIWidget = (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
                                      gameObjects[selectedIndex].hasUIWidget);
-    if (showCursor && !remoteLockedSelected && !selectedIsUIWidget && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+    const bool selectedLayerLocked = (selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) &&
+                                      settings.IsLayerLocked(gameObjects[selectedIndex].layer));
+    if (showCursor && !remoteLockedSelected && !selectedIsUIWidget && !selectedLayerLocked && selectedIndex >= 0 && selectedIndex < static_cast<int>(gameObjects.size()) && imgSize.x > 1.0f && imgSize.y > 1.0f) {
         ImGuizmo::SetOrthographic(camera.isOrthographic);
         ImGuizmo::SetDrawlist();
         ImGuizmo::Enable(true);

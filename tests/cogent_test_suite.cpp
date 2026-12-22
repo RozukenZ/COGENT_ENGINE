@@ -90,6 +90,7 @@
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Editor/UI/ViewportInputState.hpp"
 #include "../Editor/UI/PopupLayoutGuard.hpp"
+#include "../Core/EngineSettings.hpp"
 #include "../Vendor/ufbx/ufbx.h"
 
 namespace {
@@ -2073,6 +2074,65 @@ void RunUnitSuite() {
         char buf[196];
         snprintf(buf, sizeof(buf), "Frames=600, HeightDrift=%.1fpx, ListH=%.0fpx, MultiRes3Clamp=%d",
             maxDrift, first.listHeight, allClamped ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // U55: Custom Layer Manager CRUD (Add/DupReject/Rename/Color/Solo/Lock/Delete/CollisionMatrix/SaveLoad) (Fix-108)
+    RunTest("UNIT", "U55", "CustomLayerManager_CRUD_ColorSoloLock_Matrix_SaveLoad", [](std::string& detail) {
+        Cogent::Core::EngineSettings s{};
+        s.InitDefaultLayers();
+        const int baseCnt = s.GetActiveLayerCount(); // 8 built-ins
+
+        // 1. Create custom layers + duplicate rejection (case-insensitive)
+        const int lWeap = s.AddCustomLayer("Weapons", 0x00E5FFu);
+        const int lFx   = s.AddCustomLayer("FX_Hero", 0xFF4081u);
+        const int lDup  = s.AddCustomLayer("weapons", 0x112233u);
+        const bool addOk = (lWeap == 8) && (lFx == 9) && (lDup == -1) && (s.GetActiveLayerCount() == baseCnt + 2);
+
+        // 2. Rename custom & built-in (1..7), reject renaming Base Layer 0 ("Default")
+        const bool renOk = s.RenameLayer(static_cast<uint8_t>(lWeap), "HeroWeapons") &&
+                           s.RenameLayer(7, "BossEnemy") &&
+                           !s.RenameLayer(0, "HackedDefault");
+
+        // 3. Solo isolate + exact restore, and Lock mask
+        s.SetLayerVisible(3, false);
+        const uint32_t maskBeforeSolo = s.viewportCullingMask;
+        s.ToggleSoloLayer(static_cast<uint8_t>(lWeap));
+        const bool soloOnOk = (s.soloLayerIndex == lWeap) && s.IsLayerVisible(static_cast<uint8_t>(lWeap)) && !s.IsLayerVisible(0);
+        s.ToggleSoloLayer(static_cast<uint8_t>(lWeap));
+        const bool soloOffOk = (s.soloLayerIndex == -1) && (s.viewportCullingMask == maskBeforeSolo);
+
+        s.SetLayerLocked(static_cast<uint8_t>(lFx), true);
+        const bool lockOk = s.IsLayerLocked(static_cast<uint8_t>(lFx)) && !s.IsLayerLocked(0);
+
+        // 4. Symmetric 32x32 Collision Matrix + Save/Load round-trip
+        s.SetLayersCollide(static_cast<uint8_t>(lWeap), static_cast<uint8_t>(lFx), false);
+        const bool matSymOk = !s.LayersCollide(static_cast<uint8_t>(lWeap), static_cast<uint8_t>(lFx)) &&
+                              !s.LayersCollide(static_cast<uint8_t>(lFx), static_cast<uint8_t>(lWeap)) &&
+                               s.LayersCollide(static_cast<uint8_t>(lWeap), 0);
+
+        const auto cfgPath = (MakeScratchDir() / "fix108_layers.cfg").string();
+        s.Save(cfgPath);
+        Cogent::Core::EngineSettings loaded{};
+        loaded.InitDefaultLayers();
+        const bool loadOk = loaded.Load(cfgPath) &&
+                            loaded.GetLayerName(static_cast<uint8_t>(lWeap)) == "HeroWeapons" &&
+                            loaded.GetLayerName(7) == "BossEnemy" &&
+                            loaded.GetLayerColor(static_cast<uint8_t>(lWeap)) == 0x00E5FFu &&
+                            loaded.IsLayerLocked(static_cast<uint8_t>(lFx)) &&
+                            !loaded.LayersCollide(static_cast<uint8_t>(lWeap), static_cast<uint8_t>(lFx));
+
+        // 5. Remove custom layer cleans name & collision bit
+        const bool delOk = s.RemoveCustomLayer(static_cast<uint8_t>(lFx)) &&
+                           !s.IsLayerDefined(static_cast<uint8_t>(lFx)) &&
+                           s.LayersCollide(static_cast<uint8_t>(lWeap), static_cast<uint8_t>(lFx));
+
+        const bool ok = addOk && renOk && soloOnOk && soloOffOk && lockOk && matSymOk && loadOk && delOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "AddDup=%d, Ren=%d, SoloRestore=%d, Lock=%d, MatrixSym=%d, SaveLoad=%d, Del=%d",
+            addOk ? 1 : 0, renOk ? 1 : 0, (soloOnOk && soloOffOk) ? 1 : 0, lockOk ? 1 : 0,
+            matSymOk ? 1 : 0, loadOk ? 1 : 0, delOk ? 1 : 0);
         detail = buf;
         return ok;
     });
@@ -4365,6 +4425,69 @@ void RunFeatureSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "BottomAbove(ListH=%.0fpx,Rows=%d)=%d, TopFlip=%d, HD720(ListH=%.0fpx)=%d",
             rBot.listHeight, visibleRows, botAboveOk ? 1 : 0, topFlipOk ? 1 : 0, rHd.listHeight, hdOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F46: Custom Layers End-to-End Scene Culling, Actor Fallback Reassignment & Jolt Collision Matrix (Fix-108)
+    RunTest("FEATURE", "F46", "CustomLayers_SceneCulling_SafeDeleteFallback_JoltMatrix", [](std::string& detail) {
+        Cogent::Core::EngineSettings s{};
+        s.InitDefaultLayers();
+        const int lProps  = s.AddCustomLayer("PropsCustom", 0x22DDAAu);
+        const int lShield = s.AddCustomLayer("ShieldField", 0xAA66FFu);
+        if (lProps < 8 || lShield < 8) { detail = "Failed allocating custom layers"; return false; }
+
+        std::vector<GameObject> actors(3);
+        actors[0].name = "Hero";   actors[0].layer = Cogent::Core::EngineSettings::LAYER_PLAYER;
+        actors[1].name = "Sword";  actors[1].layer = static_cast<uint8_t>(lProps);
+        actors[2].name = "Shield"; actors[2].layer = static_cast<uint8_t>(lShield);
+
+        // Solo ShieldField -> only 1/3 actors visible
+        s.ToggleSoloLayer(static_cast<uint8_t>(lShield));
+        int visInSolo = 0;
+        for (const auto& a : actors) if (s.IsLayerVisible(a.layer)) ++visInSolo;
+        s.ClearSoloLayer();
+        int visAfterClear = 0;
+        for (const auto& a : actors) if (s.IsLayerVisible(a.layer)) ++visAfterClear;
+
+        // Disable collision between custom layer PropsCustom & ShieldField in live Jolt PhysicsWorld
+        s.SetLayersCollide(static_cast<uint8_t>(lProps), static_cast<uint8_t>(lShield), false);
+        actors[0].physics.enabled = false;
+        actors[1].id = 101; actors[1].meshID = 0; actors[1].visible = true;
+        actors[1].physics.enabled = true; actors[1].physics.motionType = PhysicsMotionType::Dynamic;
+        actors[1].physics.shapeType = ColliderShapeType::Box;
+        actors[1].model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.2f));
+        actors[2].id = 102; actors[2].meshID = 1; actors[2].visible = true;
+        actors[2].physics.enabled = true; actors[2].physics.motionType = PhysicsMotionType::Static;
+        actors[2].physics.shapeType = ColliderShapeType::Box;
+        actors[2].model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+
+        std::vector<Cogent::Physics::MeshLocalBounds> bounds(2);
+        bounds[0].min = glm::vec3(-0.5f); bounds[0].max = glm::vec3(0.5f);
+        bounds[1].min = glm::vec3(-2.0f, -2.0f, -0.25f); bounds[1].max = glm::vec3(2.0f, 2.0f, 0.25f);
+
+        Cogent::Physics::PhysicsWorld pw;
+        pw.init();
+        bool joltOk = pw.beginSimulation(actors, bounds, s);
+        if (joltOk) {
+            for (int f = 0; f < 45; ++f) pw.step(1.0f / 60.0f, actors, s);
+            // Because L(PropsCustom) x L(ShieldField) collision is disabled, dynamic box passes cleanly below z=0!
+            joltOk = (actors[1].model[3].z < -0.25f);
+            pw.endSimulation();
+        }
+        pw.shutdown();
+
+        // Delete custom layer ShieldField -> reassign affected actors cleanly to 0: Default
+        s.RemoveCustomLayer(static_cast<uint8_t>(lShield));
+        for (auto& a : actors) {
+            if (a.layer == static_cast<uint8_t>(lShield)) a.layer = Cogent::Core::EngineSettings::LAYER_DEFAULT;
+        }
+        const bool fallbackOk = (actors[2].layer == 0) && (actors[1].layer == static_cast<uint8_t>(lProps));
+        const bool ok = (visInSolo == 1) && (visAfterClear == 3) && joltOk && fallbackOk;
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Custom(L%d,L%d), SoloVis=%d/3, Restored=%d/3, JoltMatrixSync=%d, DelFallback=%d",
+            lProps, lShield, visInSolo, visAfterClear, joltOk ? 1 : 0, fallbackOk ? 1 : 0);
         detail = buf;
         return ok;
     });

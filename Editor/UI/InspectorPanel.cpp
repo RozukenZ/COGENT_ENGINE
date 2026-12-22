@@ -260,27 +260,46 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             }
             ImGui::PopStyleColor(2);
 
-            // [FIX-23] Unity-Style 32-Bit Engine Layer Selector (+ Edit Layers... Popup)
+            // [FIX-23 / FIX-108] Custom 32-Bit Engine Layer Selector (+ Color Badge & Full Custom Layer Manager Popup)
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(C::TextMuted, "Layer");
             ImGui::SameLine(0.0f, 8.0f);
+            {
+                const uint32_t curHex = settings.GetLayerColor(curObj.layer);
+                ImVec4 curCol(
+                    static_cast<float>((curHex >> 16) & 0xFFu) / 255.0f,
+                    static_cast<float>((curHex >>  8) & 0xFFu) / 255.0f,
+                    static_cast<float>((curHex      ) & 0xFFu) / 255.0f, 1.0f);
+                ImGui::ColorButton("##CurLayerBadge", curCol, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, ImVec2(14.0f, 18.0f));
+                ImGui::SameLine(0.0f, 5.0f);
+            }
             bool openLayerManagerPopup = false;
             std::string curLayerLabel = settings.GetLayerDisplayName(curObj.layer);
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::BeginCombo("##ActorLayerCombo", curLayerLabel.c_str())) {
                 for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
-                    if (li >= 8 && settings.layerNames[li].empty()) continue;
-                    std::string lbl = settings.GetLayerDisplayName(static_cast<uint8_t>(li));
-                    bool sel = (curObj.layer == static_cast<uint8_t>(li));
+                    const uint8_t uli = static_cast<uint8_t>(li);
+                    if (!settings.IsLayerDefined(uli)) continue;
+                    std::string lbl = settings.GetLayerDisplayName(uli);
+                    bool sel = (curObj.layer == uli);
+                    const uint32_t hx = settings.GetLayerColor(uli);
+                    ImVec4 col4(
+                        static_cast<float>((hx >> 16) & 0xFFu) / 255.0f,
+                        static_cast<float>((hx >>  8) & 0xFFu) / 255.0f,
+                        static_cast<float>((hx      ) & 0xFFu) / 255.0f, 1.0f);
+                    ImGui::PushID(li);
+                    ImGui::ColorButton("##CmbDot", col4, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, ImVec2(10.0f, 14.0f));
+                    ImGui::SameLine(0.0f, 6.0f);
                     if (ImGui::Selectable(lbl.c_str(), sel)) {
-                        curObj.layer = static_cast<uint8_t>(li);
+                        curObj.layer = uli;
                         sceneDirty = true;
                     }
                     if (sel) ImGui::SetItemDefaultFocus();
+                    ImGui::PopID();
                 }
                 ImGui::Separator();
                 ImGui::PushStyleColor(ImGuiCol_Text, C::GoldPrimary);
-                if (ImGui::Selectable("+ Add / Edit Layers...")) {
+                if (ImGui::Selectable("+ Add / Manage Custom Layers...")) {
                     openLayerManagerPopup = true;
                 }
                 ImGui::PopStyleColor();
@@ -292,54 +311,134 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
 
             {
                 ImGuiViewport* lvp = ImGui::GetMainViewport();
-                const float lmW = 344.0f;
-                const float lmH = std::clamp(lvp->WorkSize.y * 0.56f, 320.0f, 410.0f);
-                ImGui::SetNextWindowSize(ImVec2(lmW, lmH), ImGuiCond_Appearing);
-                ImGui::SetNextWindowSizeConstraints(ImVec2(lmW, 300.0f), ImVec2(420.0f, std::max(340.0f, lvp->WorkSize.y * 0.78f)));
+                const float lmW = 390.0f;
+                const float lmH = std::clamp(lvp->WorkSize.y * 0.62f, 360.0f, 470.0f);
+                ImGui::SetNextWindowSize(ImVec2(lmW, lmH), ImGuiCond_Always);
+                ImGui::SetNextWindowSizeConstraints(ImVec2(360.0f, 340.0f), ImVec2(460.0f, std::max(380.0f, lvp->WorkSize.y * 0.80f)));
             }
             ImGui::PushStyleColor(ImGuiCol_PopupBg, C::SurfaceL2);
             ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
             if (ImGui::BeginPopup("##CogentLayerManagerPopup", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
                 if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
-                ImGui::TextColored(C::GoldPrimary, "Layer Manager (32-Bit Layers)");
+                ImGui::TextColored(C::GoldPrimary, "Custom Layer Manager (%d / 32)", settings.GetActiveLayerCount());
                 if (Theme::GetFonts().semibold) ImGui::PopFont();
-                ImGui::TextColored(C::TextMuted, "Layers 0-7 are built-in. Define User Layers 8-31 below.");
+                ImGui::TextColored(C::TextMuted, "Create, rename (L1-31), color-code, solo, lock & assign layers.");
                 ImGui::Separator();
 
-                ImGui::BeginChild("##UserLayerScroll", ImVec2(0.0f, 270.0f), false);
+                // Quick "+ Add & Assign" row
+                static char insNewLayerBuf[48] = "";
+                static float insNewLayerCol[3] = { 0.34f, 0.80f, 0.95f };
+                ImGui::ColorEdit3("##InsNewLayCol", insNewLayerCol, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 108.0f));
+                bool entAdd = ImGui::InputTextWithHint("##InsNewLayIn", "e.g. Weapons, FX_Hero...", insNewLayerBuf, sizeof(insNewLayerBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine(0.0f, 4.0f);
+                const std::string cand = Cogent::Core::EngineSettings::TrimTag(insNewLayerBuf);
+                const bool validNew = !cand.empty() && (settings.FindLayerByName(cand) < 0);
+                ImGui::BeginDisabled(!validNew);
+                bool btnAdd = Cogent::UI::PrimaryButton("Add & Use", ImVec2(98.0f, 22.0f));
+                ImGui::EndDisabled();
+                if ((btnAdd || (entAdd && validNew)) && validNew) {
+                    const uint32_t r8 = static_cast<uint32_t>(std::clamp(insNewLayerCol[0] * 255.0f, 0.0f, 255.0f));
+                    const uint32_t g8 = static_cast<uint32_t>(std::clamp(insNewLayerCol[1] * 255.0f, 0.0f, 255.0f));
+                    const uint32_t b8 = static_cast<uint32_t>(std::clamp(insNewLayerCol[2] * 255.0f, 0.0f, 255.0f));
+                    std::string addedNm;
+                    const int slot = settings.AddCustomLayer(cand, (r8 << 16) | (g8 << 8) | b8, &addedNm);
+                    if (slot >= 0) {
+                        curObj.layer = static_cast<uint8_t>(slot);
+                        sceneDirty = true;
+                        settings.Save("engine_settings.cfg");
+                        insNewLayerBuf[0] = '\0';
+                        PushToast("Custom Layer Assigned", "L" + std::to_string(slot) + ": " + addedNm + " -> " + curObj.name, 0);
+                    }
+                }
+                ImGui::Separator();
+
+                const float lmListH = std::max(200.0f, ImGui::GetWindowHeight() - 152.0f);
+                ImGui::BeginChild("##UserLayerScroll", ImVec2(0.0f, lmListH), false);
+                int insDeleteIdx = -1;
                 for (int li = 0; li < Cogent::Core::EngineSettings::MAX_LAYERS; ++li) {
+                    const uint8_t uli = static_cast<uint8_t>(li);
                     ImGui::PushID(li);
                     ImGui::AlignTextToFramePadding();
                     ImGui::TextColored(li < 8 ? C::TextMuted : C::GoldHover, "L%02d", li);
-                    ImGui::SameLine(34.0f);
-                    if (li < 8) {
-                        ImGui::TextColored(C::TextSecondary, "%s (Built-in)", settings.layerNames[li].c_str());
+                    ImGui::SameLine(30.0f);
+
+                    const uint32_t hex = settings.GetLayerColor(uli);
+                    float lc[3] = {
+                        static_cast<float>((hex >> 16) & 0xFFu) / 255.0f,
+                        static_cast<float>((hex >>  8) & 0xFFu) / 255.0f,
+                        static_cast<float>((hex      ) & 0xFFu) / 255.0f
+                    };
+                    if (ImGui::ColorEdit3("##LCol", lc, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+                        const uint32_t nr = static_cast<uint32_t>(std::clamp(lc[0] * 255.0f, 0.0f, 255.0f));
+                        const uint32_t ng = static_cast<uint32_t>(std::clamp(lc[1] * 255.0f, 0.0f, 255.0f));
+                        const uint32_t nb = static_cast<uint32_t>(std::clamp(lc[2] * 255.0f, 0.0f, 255.0f));
+                        settings.SetLayerColor(uli, (nr << 16) | (ng << 8) | nb);
+                        settings.Save("engine_settings.cfg");
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+
+                    if (li == 0) {
+                        ImGui::TextColored(C::TextSecondary, "%s (Base)", settings.layerNames[0].c_str());
                     } else {
                         char lbuf[48] = {};
                         snprintf(lbuf, sizeof(lbuf), "%s", settings.layerNames[li].c_str());
-                        ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 62.0f));
-                        if (ImGui::InputTextWithHint("##LayerNameIn", "Empty user layer...", lbuf, sizeof(lbuf))) {
-                            settings.layerNames[li] = Cogent::Core::EngineSettings::TrimTag(lbuf);
-                            settings.Save("engine_settings.cfg");
+                        const float rightW = (li >= 8) ? 74.0f : 48.0f;
+                        ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - rightW));
+                        if (ImGui::InputTextWithHint("##LayerNameIn", li < 8 ? "Layer name..." : "Empty custom slot...", lbuf, sizeof(lbuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                            std::string trimmed = Cogent::Core::EngineSettings::TrimTag(lbuf);
+                            if (trimmed.empty() && li >= 8) {
+                                insDeleteIdx = li;
+                            } else if (settings.RenameLayer(uli, trimmed)) {
+                                settings.Save("engine_settings.cfg");
+                            }
                         }
                         ImGui::SameLine(0.0f, 4.0f);
-                        bool hasName = !settings.layerNames[li].empty();
+                        const bool hasName = !settings.layerNames[li].empty();
                         ImGui::BeginDisabled(!hasName);
                         if (ImGui::SmallButton("Use")) {
-                            curObj.layer = static_cast<uint8_t>(li);
+                            curObj.layer = uli;
                             sceneDirty = true;
                             ImGui::CloseCurrentPopup();
                         }
                         ImGui::EndDisabled();
+                        if (li >= 8 && hasName) {
+                            ImGui::SameLine(0.0f, 2.0f);
+                            ImGui::PushStyleColor(ImGuiCol_Text, C::Danger);
+                            if (ImGui::SmallButton("x")) insDeleteIdx = li;
+                            ImGui::PopStyleColor();
+                        }
                     }
                     ImGui::PopID();
                 }
                 ImGui::EndChild();
+
+                if (insDeleteIdx >= 8) {
+                    const uint8_t dIdx = static_cast<uint8_t>(insDeleteIdx);
+                    if (settings.RemoveCustomLayer(dIdx)) {
+                        for (auto& o : gameObjects) {
+                            if (o.layer == dIdx) o.layer = Cogent::Core::EngineSettings::LAYER_DEFAULT;
+                        }
+                        settings.Save("engine_settings.cfg");
+                        sceneDirty = true;
+                    }
+                }
+
                 ImGui::Separator();
-                if (Cogent::UI::SecondaryButton("Physics Collision Matrix...", ImVec2(190.0f, 24.0f))) {
+                if (Cogent::UI::SecondaryButton("Collision Matrix...", ImVec2(150.0f, 24.0f))) {
                     showSettings = true;
                     selectedSettingsTab = 4;
                     ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Cogent::UI::SecondaryButton("Reset Defaults", ImVec2(110.0f, 24.0f))) {
+                    settings.InitDefaultLayers();
+                    for (auto& o : gameObjects) {
+                        if (o.layer >= 8) o.layer = Cogent::Core::EngineSettings::LAYER_DEFAULT;
+                    }
+                    settings.Save("engine_settings.cfg");
+                    sceneDirty = true;
                 }
                 ImGui::SameLine(0.0f, 6.0f);
                 if (Cogent::UI::SecondaryButton("Close", ImVec2(-FLT_MIN, 24.0f))) {
