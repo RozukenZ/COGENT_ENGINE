@@ -5162,6 +5162,62 @@ void CogentEngine::initResources() {
                 f117Pass ? "PASS" : "FAIL", d100, e100, rMic.skeleton.heightMeters, dMic, eMic);
             LOG_INFO(std::string(f117Buf));
         }
+
+        // [FIX-118] Scale-Aware Zero-Explosion SpringBone Solver & Anchor-Safe Auto-Tagging
+        {
+            using namespace Cogent::Animation;
+            GameObject base{};
+            base.model = glm::mat4(1.0f);
+            base.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(base.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(base.skeleton);
+            const int rArm = base.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperArm);
+            const glm::vec3 rArmP = (rArm >= 0) ? glm::vec3(base.skeleton.bones[static_cast<size_t>(rArm)].bindWorldMatrix[3]) : glm::vec3(0.0f);
+            auto addB = [&](const char* nm, int par, glm::vec3 pos) -> int {
+                SkeletonBoneRuntime sb{}; sb.name = nm; sb.parentBoneIndex = par; sb.localRestPos = pos;
+                sb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos);
+                sb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -pos);
+                sb.basePoseLocalMatrix = sb.bindWorldMatrix; sb.currentLocalMatrix = sb.bindWorldMatrix;
+                base.skeleton.bones.push_back(sb);
+                return static_cast<int>(base.skeleton.bones.size()) - 1;
+            };
+            const int hub = addB("Bone_ShawlA01_R", rArm, rArmP);
+            const int c1  = addB("Bone_AmiceA01_R", hub,  rArmP + glm::vec3(-0.04f, -0.05f, -0.08f));
+            addB("Bone_AmiceB01_R", hub, rArmP + glm::vec3(-0.07f, 0.02f, -0.09f));
+            SkeletonSystem::AutoTagPhysicsBones(base.skeleton);
+            const bool anchorOk = (base.skeleton.bones[static_cast<size_t>(hub)].physicsTag == BonePhysicsTag::None) &&
+                                  (base.skeleton.bones[static_cast<size_t>(c1)].physicsTag == BonePhysicsTag::Ribbon);
+
+            // Micro-scale 0.01x rig (1.7cm) 30 frames Idle -> zero floor-ceiling launch (defl <= 28 deg!)
+            GameObject micro{};
+            micro.model = glm::mat4(1.0f);
+            micro.skeleton.enabled = true;
+            std::vector<Model::ImportedBone> imp;
+            for (const auto& b : base.skeleton.bones) {
+                Model::ImportedBone nb{}; nb.name = b.name; nb.parentIndex = b.parentBoneIndex;
+                nb.localRestPos = glm::vec3(b.bindWorldMatrix[3]) * 0.01f;
+                nb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), nb.localRestPos);
+                nb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -nb.localRestPos);
+                imp.push_back(std::move(nb));
+            }
+            SkeletonSystem::BuildFromImportedBones(micro.skeleton, imp);
+            SkeletonSystem::AutoMapHumanoidAvatar(micro.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(micro.skeleton);
+            SkeletonSystem::ResetToBindPose(micro);
+            SkeletonSystem::ResetBonePhysicsState(micro);
+            float microPeak = 0.0f;
+            for (int f = 0; f < 30; ++f) {
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(micro, 1.0f / 60.0f, nullptr, f / 60.0f, &d);
+                microPeak = std::max(microPeak, d);
+            }
+            const bool f118Pass = anchorOk && std::isfinite(microPeak) && (microPeak <= 28.0f);
+            char f118Buf[256];
+            snprintf(f118Buf, sizeof(f118Buf),
+                "[TEST-UI] FIX-118 SCALE-SAFE-SPRINGBONE %s: AnchorSafe(Hub=None,Child=Rib)=%d | Micro0.01xIdle=%.2fdeg(<=28)",
+                f118Pass ? "PASS" : "FAIL", anchorOk ? 1 : 0, microPeak);
+            LOG_INFO(std::string(f118Buf));
+        }
     }
 }
 

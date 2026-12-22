@@ -2742,6 +2742,81 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U65: Scale-Aware Zero-Explosion SpringBone (0.01x Micro-Rig FloorZ & Collider Scaling, Post-Collision Cap & Anchor-Safe AutoTag) (Fix-118)
+    RunTest("UNIT", "U65", "ScaleSafeSpringBone_MicroRigFloor_PostColAngleCap_AnchorSafeTag", [](std::string& detail) {
+        using namespace Cogent::Animation;
+
+        // 1. Anchor-Safe AutoTag: Shawl hub coincident with UpperArm stays None (anchored), while free child Amice gets Ribbon!
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        const int rArmIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperArm);
+        if (rArmIdx < 0) { detail = "Missing RightUpperArm"; return false; }
+        const glm::vec3 rArmPos = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rArmIdx)].bindWorldMatrix[3]);
+
+        auto addBone = [&](const char* nm, int parentIdx, const glm::vec3& pos) -> int {
+            SkeletonBoneRuntime sb{};
+            sb.name = nm; sb.parentBoneIndex = parentIdx; sb.localRestPos = pos;
+            sb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), pos);
+            sb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -pos);
+            sb.basePoseLocalMatrix = sb.bindWorldMatrix; sb.currentLocalMatrix = sb.bindWorldMatrix;
+            ch.skeleton.bones.push_back(sb);
+            return static_cast<int>(ch.skeleton.bones.size()) - 1;
+        };
+        const int hubIdx   = addBone("Bone_ShawlA01_R", rArmIdx, rArmPos);                         // Coincident hub!
+        const int child1   = addBone("Bone_AmiceA01_R", hubIdx,  rArmPos + glm::vec3(-0.04f, -0.05f, -0.08f));
+        const int child2   = addBone("Bone_AmiceA02_R", child1,  rArmPos + glm::vec3(-0.06f, -0.07f, -0.18f));
+        const int sibling1 = addBone("Bone_AmiceB01_R", hubIdx,  rArmPos + glm::vec3(-0.07f,  0.02f, -0.09f));
+        SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+        const bool anchorSafeOk = (ch.skeleton.bones[static_cast<size_t>(hubIdx)].physicsTag == BonePhysicsTag::None) &&
+                                  (ch.skeleton.bones[static_cast<size_t>(child1)].physicsTag == BonePhysicsTag::Ribbon) &&
+                                  (ch.skeleton.bones[static_cast<size_t>(child2)].physicsTag == BonePhysicsTag::Ribbon) &&
+                                  (ch.skeleton.bones[static_cast<size_t>(sibling1)].physicsTag == BonePhysicsTag::Ribbon);
+
+        // 2. 0.01x Micro-Scale Rig (1.7cm tall, like Rappa HoyoToon):
+        //    Previously floorZ = +0.015m landed at forehead height and colliders were 0.10m (6x body height) -> 175 deg explosion!
+        GameObject micro{};
+        micro.model = glm::mat4(1.0f);
+        micro.skeleton.enabled = true;
+        std::vector<Model::ImportedBone> mImp;
+        for (const auto& b : ch.skeleton.bones) {
+            Model::ImportedBone nb{};
+            nb.name = b.name; nb.parentIndex = b.parentBoneIndex;
+            nb.localRestPos = glm::vec3(b.bindWorldMatrix[3]) * 0.01f;
+            nb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), nb.localRestPos);
+            nb.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -nb.localRestPos);
+            mImp.push_back(std::move(nb));
+        }
+        SkeletonSystem::BuildFromImportedBones(micro.skeleton, mImp);
+        SkeletonSystem::AutoMapHumanoidAvatar(micro.skeleton);
+        SkeletonSystem::AutoTagPhysicsBones(micro.skeleton);
+        SkeletonSystem::ResetToBindPose(micro);
+        SkeletonSystem::ResetBonePhysicsState(micro);
+
+        // Verify collider radius scaled proportionally (< 2mm on 1.7cm rig, NOT 100mm!)
+        const int headIdx = micro.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
+        const float microHeadRad = (headIdx >= 0) ? micro.skeleton.bones[static_cast<size_t>(headIdx)].physColliderRad : 99.0f;
+        const bool radScaledOk = (microHeadRad > 0.0002f) && (microHeadRad < 0.003f);
+
+        // Step 60 frames of calm Idle -> maxDefl MUST stay <= 28 deg (NOT 175 deg!) & 0 NaN!
+        float microMaxDefl = 0.0f;
+        for (int f = 0; f < 60; ++f) {
+            float d = 0.0f;
+            SkeletonSystem::StepSpringBoneXPBD(micro, 1.0f / 60.0f, nullptr, f / 60.0f, &d);
+            microMaxDefl = std::max(microMaxDefl, d);
+        }
+        const bool microCalmOk = std::isfinite(microMaxDefl) && (microMaxDefl <= 28.0f);
+
+        const bool ok = anchorSafeOk && radScaledOk && microCalmOk;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "AnchorSafe(Hub=None,Kids=Rib)=%d, MicroRad=%.4fm(<0.003)=%d, MicroIdleDefl=%.2fdeg(<=28)=%d",
+            anchorSafeOk ? 1 : 0, microHeadRad, radScaledOk ? 1 : 0, microMaxDefl, microCalmOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -6092,6 +6167,138 @@ void RunFeatureSuite() {
         snprintf(buf, sizeof(buf), "100x(st=%.2f,minZ=%.2f)=%d, Micro(st=%.2f,minZ=%.2f)=%d, Std(st=%.2f)=%d, %s=%d",
             st100, mz100, ok100 ? 1 : 0, stMic, mzMic, okMic ? 1 : 0, stStd, okStd ? 1 : 0,
             realNote.c_str(), realAssetOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F56: Scale-Aware Zero-Explosion Physics Across 0.01x Micro-Rig, 1.0x Standard & 100x Blender/Genshin Rigs (Fix-118)
+    RunTest("FEATURE", "F56", "ScaleSafeSpringBone_3Scales_PostCollisionCap_Zero179Flip", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        auto makeRigScale = [](float posScale, float nodeScale) -> GameObject {
+            GameObject base{};
+            base.model = glm::mat4(1.0f);
+            base.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(base.skeleton);
+            std::vector<Model::ImportedBone> imp;
+            imp.reserve(base.skeleton.bones.size());
+            for (const auto& b : base.skeleton.bones) {
+                Model::ImportedBone nb{};
+                nb.name = b.name; nb.parentIndex = b.parentBoneIndex;
+                glm::vec3 p = glm::vec3(b.bindWorldMatrix[3]) * posScale;
+                nb.localRestPos = p;
+                glm::mat4 rm = b.bindWorldMatrix; rm[3] = glm::vec4(0, 0, 0, 1);
+                nb.bindWorldMatrix = glm::translate(glm::mat4(1.0f), p) * rm * glm::scale(glm::mat4(1.0f), glm::vec3(nodeScale));
+                nb.inverseBindMatrix = glm::inverse(nb.bindWorldMatrix);
+                imp.push_back(std::move(nb));
+            }
+            GameObject out{};
+            out.model = glm::mat4(1.0f);
+            out.skeleton.enabled = true;
+            SkeletonSystem::BuildFromImportedBones(out.skeleton, imp);
+            SkeletonSystem::AutoMapHumanoidAvatar(out.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(out.skeleton);
+            SkeletonSystem::ResetToBindPose(out);
+            return out;
+        };
+
+        // Run 60 frames with a vigorous hip/chest twist & strong wind on 0.01x, 1.0x, and 100x rigs!
+        Cogent::Physics::WindSystem storm{};
+        storm.GetConfig().enabled = true;
+        storm.GetConfig().baseSpeed = 8.0f;
+
+        auto stressRig = [&](GameObject& rig, float& outIdleMax, float& outStormMax) -> bool {
+            SkeletonSystem::ResetBonePhysicsState(rig);
+            outIdleMax = 0.0f; outStormMax = 0.0f;
+            for (int f = 0; f < 60; ++f) {
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(rig, 1.0f / 60.0f, nullptr, f / 60.0f, &d);
+                if (!std::isfinite(d)) return false;
+                outIdleMax = std::max(outIdleMax, d);
+            }
+            for (int f = 0; f < 60; ++f) {
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(rig, 1.0f / 60.0f, &storm, 1.0f + f / 60.0f, &d);
+                if (!std::isfinite(d)) return false;
+                outStormMax = std::max(outStormMax, d);
+            }
+            return (outIdleMax <= 28.0f) && (outStormMax <= 75.0f);
+        };
+
+        GameObject rMic = makeRigScale(0.01f, 1.0f);
+        GameObject rStd = makeRigScale(1.0f,  1.0f);
+        GameObject r100 = makeRigScale(1.0f, 100.0f);
+
+        float micI = 0, micS = 0, stdI = 0, stdS = 0, cI = 0, cS = 0;
+        const bool okMic = stressRig(rMic, micI, micS);
+        const bool okStd = stressRig(rStd, stdI, stdS);
+        const bool ok100 = stressRig(r100, cI,   cS);
+
+        // Optional real-asset check on Rappa_HoyoToon (0.0168m) + Idle.fbx if on local disk
+        bool realOk = true;
+        float realIdleDefl = 0.0f;
+        const std::string hRappa = "D:\\Model\\HSR\\Rappa\\HoyoToon-Assets\\Honkai Star Rail\\Characters\\Rappa\\Default\\Art_Rappa_00.fbx";
+        const std::string idleP  = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx";
+        if (fs::exists(hRappa) && fs::exists(idleP)) {
+            ufbx_load_opts uo{};
+            uo.target_axes = ufbx_axes_right_handed_z_up;
+            uo.target_unit_meters = 1.0f;
+            uo.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            uo.ignore_geometry = true; uo.ignore_embedded = true;
+            ufbx_error ue{};
+            ufbx_scene* sc = ufbx_load_file(hRappa.c_str(), &uo, &ue);
+            AnimationController ac;
+            int cid = ac.importClipFromFile(idleP);
+            if (sc && cid >= 0) {
+                std::vector<const ufbx_node*> bn;
+                std::unordered_map<const ufbx_node*, int> bm;
+                for (size_t ni = 0; ni < sc->nodes.count; ++ni) {
+                    const ufbx_node* nd = sc->nodes.data[ni];
+                    if (nd && (nd->bone || nd->name.length > 0) && !nd->is_root && !nd->mesh) {
+                        bm[nd] = static_cast<int>(bn.size()); bn.push_back(nd);
+                    }
+                }
+                std::vector<Model::ImportedBone> imp;
+                for (const ufbx_node* nd : bn) {
+                    Model::ImportedBone b{};
+                    b.name = nd->name.length ? std::string(nd->name.data, nd->name.length) : "Bone";
+                    const auto& m = nd->node_to_world;
+                    glm::mat4 gw(1.0f);
+                    gw[0] = glm::vec4((float)m.m00, (float)m.m10, (float)m.m20, 0.0f);
+                    gw[1] = glm::vec4((float)m.m01, (float)m.m11, (float)m.m21, 0.0f);
+                    gw[2] = glm::vec4((float)m.m02, (float)m.m12, (float)m.m22, 0.0f);
+                    gw[3] = glm::vec4((float)m.m03, (float)m.m13, (float)m.m23, 1.0f);
+                    b.bindWorldMatrix = gw;
+                    b.inverseBindMatrix = (std::abs(glm::determinant(glm::mat3(gw))) > 1e-7f) ? glm::inverse(gw) : glm::mat4(1.0f);
+                    b.localRestPos = glm::vec3(gw[3]);
+                    const ufbx_node* p = nd->parent;
+                    while (p) { auto it = bm.find(p); if (it != bm.end()) { b.parentIndex = it->second; break; } p = p->parent; }
+                    imp.push_back(std::move(b));
+                }
+                ufbx_free_scene(sc);
+                GameObject hr{}; hr.model = glm::mat4(1.0f); hr.skeleton.enabled = true;
+                SkeletonSystem::BuildFromImportedBones(hr.skeleton, imp);
+                SkeletonSystem::AutoMapHumanoidAvatar(hr.skeleton);
+                SkeletonSystem::AutoTagPhysicsBones(hr.skeleton);
+                SkeletonSystem::ResetToBindPose(hr);
+                SkeletonSystem::ResetBonePhysicsState(hr);
+                for (int f = 0; f < 45; ++f) {
+                    SkeletonSystem::EvaluateBoneClip(hr, ac.getClips()[static_cast<size_t>(cid)], f / 60.0f, true, 1.0f);
+                    float d = 0.0f;
+                    SkeletonSystem::StepSpringBoneXPBD(hr, 1.0f / 60.0f, nullptr, f / 60.0f, &d);
+                    realIdleDefl = std::max(realIdleDefl, d);
+                }
+                realOk = std::isfinite(realIdleDefl) && (realIdleDefl <= 30.0f);
+            } else if (sc) {
+                ufbx_free_scene(sc);
+            }
+        }
+
+        const bool ok = okMic && okStd && ok100 && realOk;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "Micro(I=%.1f,S=%.1f)=%d, Std(I=%.1f,S=%.1f)=%d, 100x(I=%.1f,S=%.1f)=%d, RealHoyoIdle=%.1fdeg(<=30)=%d",
+            micI, micS, okMic ? 1 : 0, stdI, stdS, okStd ? 1 : 0, cI, cS, ok100 ? 1 : 0, realIdleDefl, realOk ? 1 : 0);
         detail = buf;
         return ok;
     });
