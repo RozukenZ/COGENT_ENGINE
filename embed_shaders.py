@@ -10,7 +10,7 @@ def main():
         print(f"Error: {shaders_dir} not found")
         sys.exit(1)
 
-    spv_files = [f for f in os.listdir(shaders_dir) if f.endswith(".spv")]
+    spv_files = sorted(f for f in os.listdir(shaders_dir) if f.endswith(".spv"))
 
     with open(output_hpp, "w") as f_hpp, open(output_cpp, "w") as f_cpp:
         f_hpp.write("#pragma once\n")

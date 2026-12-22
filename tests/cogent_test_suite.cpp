@@ -4324,6 +4324,9 @@ int main(int argc, char** argv) {
     std::printf("================================================================================\n");
 
     if (!reportPath.empty()) {
+        std::error_code dirEc;
+        const auto parentDir = std::filesystem::path(reportPath).parent_path();
+        if (!parentDir.empty()) std::filesystem::create_directories(parentDir, dirEc);
         std::ofstream out(reportPath, std::ios::out | std::ios::trunc);
         if (out.is_open()) {
             out << "# COGENT Engine Automated Unit & Feature Test Report\n\n";

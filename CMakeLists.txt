@@ -45,11 +45,68 @@ set(LUAU_EXTERN_C OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 add_subdirectory(Vendor/luau)
 
-# Setup Path SDK Manual
-set(GLFW_INCLUDE_DIR "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include")
-set(GLFW_LIBRARY_DIR "D:/SDK/GLFW/glfw-3.4.bin.WIN64/lib-vc2022")
-set(TINYOBJ_INCLUDE_DIR "D:/SDK/tinyobjloader")
-set(GLM_INCLUDE_DIR "D:/SDK/GLM")
+# [CI/CD PORTABLE] Setup SDK Dependencies:
+#   1. Uses local D:/SDK/... automatically if present (0s overhead on local workstation!)
+#   2. Automatically falls back to pinned CMake FetchContent (GLFW 3.4, GLM 1.0.1, tinyobjloader v2.0.0rc13)
+#      on clean GitHub Actions runners or any new developer machine!
+include(FetchContent)
+option(COGENT_FORCE_FETCH_DEPS "Ignore local D:/SDK paths and fetch GLFW/GLM/tinyobjloader via FetchContent" OFF)
+
+set(GLFW_INCLUDE_DIR    "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include"    CACHE PATH "GLFW include dir")
+set(GLFW_LIBRARY_DIR    "D:/SDK/GLFW/glfw-3.4.bin.WIN64/lib-vc2022" CACHE PATH "GLFW library dir")
+set(TINYOBJ_INCLUDE_DIR "D:/SDK/tinyobjloader"                      CACHE PATH "tinyobjloader include dir")
+set(GLM_INCLUDE_DIR     "D:/SDK/GLM"                                CACHE PATH "GLM include dir")
+
+if(NOT COGENT_FORCE_FETCH_DEPS AND EXISTS "${GLFW_INCLUDE_DIR}/GLFW/glfw3.h" AND EXISTS "${GLFW_LIBRARY_DIR}/glfw3.lib")
+    set(COGENT_GLFW_LIB "${GLFW_LIBRARY_DIR}/glfw3.lib")
+    message(STATUS "COGENT SDK: Using local GLFW at ${GLFW_INCLUDE_DIR}")
+else()
+    message(STATUS "COGENT SDK: Local GLFW not found — fetching GLFW 3.4 via FetchContent")
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
+    set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        glfw
+        GIT_REPOSITORY https://github.com/glfw/glfw.git
+        GIT_TAG        3.4
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(glfw)
+    set(GLFW_INCLUDE_DIR "${glfw_SOURCE_DIR}/include")
+    set(COGENT_GLFW_LIB  glfw)
+endif()
+
+if(NOT COGENT_FORCE_FETCH_DEPS AND EXISTS "${GLM_INCLUDE_DIR}/glm/glm.hpp")
+    message(STATUS "COGENT SDK: Using local GLM at ${GLM_INCLUDE_DIR}")
+else()
+    message(STATUS "COGENT SDK: Local GLM not found — fetching GLM 1.0.1 via FetchContent")
+    set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        glm
+        GIT_REPOSITORY https://github.com/g-truc/glm.git
+        GIT_TAG        1.0.1
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(glm)
+    set(GLM_INCLUDE_DIR "${glm_SOURCE_DIR}")
+endif()
+
+if(NOT COGENT_FORCE_FETCH_DEPS AND EXISTS "${TINYOBJ_INCLUDE_DIR}/tiny_obj_loader.h")
+    message(STATUS "COGENT SDK: Using local tinyobjloader at ${TINYOBJ_INCLUDE_DIR}")
+else()
+    message(STATUS "COGENT SDK: Local tinyobjloader not found — fetching tinyobjloader v2.0.0rc13 via FetchContent")
+    set(TINYOBJLOADER_BUILD_TEST_LOADER OFF CACHE BOOL "" FORCE)
+    set(TINYOBJLOADER_BUILD_OBJ_STICHER OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        tinyobjloader
+        GIT_REPOSITORY https://github.com/tinyobjloader/tinyobjloader.git
+        GIT_TAG        v2.0.0rc13
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(tinyobjloader)
+    set(TINYOBJ_INCLUDE_DIR "${tinyobjloader_SOURCE_DIR}")
+endif()
 
 # 2. DEFINISIKAN SUMBER KODE (Source Files)
 # Kita harus sebutkan path lengkapnya sekarang
@@ -111,16 +168,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/CPakArchive.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Optimization/PlayAutoOptimizer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/BuildCooker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/BuildCooker.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Tools/DeltaPatcher.hpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Platform/PlatformServices.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VulkanUtils.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Camera.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Logger.hpp
@@ -372,7 +423,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # )
 target_link_libraries(${PROJECT_NAME} PRIVATE 
     Vulkan::Vulkan 
-    "${GLFW_LIBRARY_DIR}/glfw3.lib"
+    ${COGENT_GLFW_LIB}
     Jolt
     Luau.Compiler
     Luau.VM
@@ -508,13 +559,13 @@ target_include_directories(COGENT_Runtime PRIVATE
 )
 target_link_libraries(COGENT_Runtime PRIVATE
     Vulkan::Vulkan
-    "${GLFW_LIBRARY_DIR}/glfw3.lib"
+    ${COGENT_GLFW_LIB}
     Jolt
     Luau.VM
 )
 
 add_executable(test_glfw test_glfw.cpp)
-target_link_libraries(test_glfw PRIVATE Vulkan::Vulkan "${GLFW_LIBRARY_DIR}/glfw3.lib")
+target_link_libraries(test_glfw PRIVATE Vulkan::Vulkan ${COGENT_GLFW_LIB})
 target_include_directories(test_glfw PRIVATE "${GLFW_INCLUDE_DIR}")
 
 add_executable(test_cts test_cts.cpp)
@@ -659,7 +710,7 @@ target_include_directories(cogent_test_suite PRIVATE
 )
 target_link_libraries(cogent_test_suite PRIVATE
     Vulkan::Vulkan
-    "${GLFW_LIBRARY_DIR}/glfw3.lib"
+    ${COGENT_GLFW_LIB}
     Jolt
     Threads::Threads
 )

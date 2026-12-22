@@ -1,7 +1,7 @@
 # ============================================================================
-# COGENT Engine — CI/CD Pipeline Blueprint (GitHub Actions Ready)
-# NOTE: Local disk blueprint only — ready to push whenever you choose!
-# Runs on self-hosted Windows GPU runner (Vulkan 1.3) or windows-latest (Unit+Feature).
+# COGENT Engine — CI/CD Pipeline (GitHub Actions Ready — Windows x64)
+# Stage 1-4: Vulkan SDK + Shaders + Build 4 Targets + 97 CTest Suites (windows-latest)
+# Stage 5-6: Live Vulkan 1.3 GPU Integration (opt-in self-hosted vulkan-gpu runner)
 # ============================================================================
 name: COGENT Engine CI/CD Pipeline
 
@@ -14,43 +14,104 @@ on:
 
 jobs:
   shader-and-headless-tests:
-    name: "Stage 1-4: Shaders + Build + Unit & Feature Tests (CTest)"
+    name: "Stage 1-4: Vulkan SDK + Shaders + Build + 97 CTest Suites"
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Verify SPIR-V Shaders & Embed
+      - name: Cache Official LunarG Vulkan SDK
+        id: cache-vulkan
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK\ci
+          key: vulkan-sdk-win-latest-v2
+
+      - name: Install LunarG Vulkan SDK (Official Unattended copy_only)
+        if: steps.cache-vulkan.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          if (Get-Command glslangValidator -ErrorAction SilentlyContinue) {
-            glslangValidator -V Shaders/rt_denoise.comp -o Shaders/rt_denoise.comp.spv
-            glslangValidator -V Shaders/rt_svgf_atrous.comp -o Shaders/rt_svgf_atrous.comp.spv
-            glslangValidator -V Shaders/rt_reflect.comp -o Shaders/rt_reflect.comp.spv
-            glslangValidator -V Shaders/radiance_cascades.comp -o Shaders/radiance_cascades.comp.spv
-            glslangValidator -V Shaders/restir_di.comp -o Shaders/restir_di.comp.spv
-            glslangValidator -V Shaders/pathtrace.comp -o Shaders/pathtrace.comp.spv
-            glslangValidator -V Shaders/sdfgi_cone.comp -o Shaders/sdfgi_cone.comp.spv
-            glslangValidator -V Shaders/lighting.frag -o Shaders/lighting.frag.spv
+          $ErrorActionPreference = "Stop"
+          $installer = "$env:TEMP\vulkan_sdk.exe"
+          Write-Host "Downloading official LunarG Vulkan SDK for Windows x64..."
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe" -OutFile $installer
+          New-Item -ItemType Directory -Force -Path "C:\VulkanSDK\ci" | Out-Null
+          $proc = Start-Process -FilePath $installer -ArgumentList "--root", "C:\VulkanSDK\ci", "--accept-licenses", "--default-answer", "--confirm-command", "install", "copy_only=1" -Wait -PassThru -NoNewWindow
+          Remove-Item $installer -Force -ErrorAction SilentlyContinue
+          if ($proc.ExitCode -ne 0) {
+            throw "Vulkan SDK installer exited with code $($proc.ExitCode)"
+          }
+
+      - name: Export VULKAN_SDK Environment & PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vkRoot = "C:\VulkanSDK\ci"
+          if (-not (Test-Path "$vkRoot\Include\vulkan\vulkan.h")) {
+            throw "Vulkan SDK headers missing at $vkRoot"
+          }
+          "VULKAN_SDK=$vkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "$vkRoot\Bin"        | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$vkRoot\Bin\glslangValidator.exe" --version
+
+      - name: Cache CMake FetchContent Dependencies (GLFW, GLM, tinyobjloader)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: cmake-deps-win-glfw34-glm101-tinyobj200rc13
+
+      - name: Compile All SPIR-V Shaders & Sync EmbeddedShaders.cpp
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $shaderFiles = @(
+            "Shaders/gbuffer.vert",
+            "Shaders/shadow.vert",
+            "Shaders/preview.vert",
+            "Shaders/preview.frag",
+            "Shaders/rt_denoise.comp",
+            "Shaders/rt_svgf_atrous.comp",
+            "Shaders/rt_reflect.comp",
+            "Shaders/radiance_cascades.comp",
+            "Shaders/restir_di.comp",
+            "Shaders/pathtrace.comp",
+            "Shaders/sdfgi_cone.comp",
+            "Shaders/lighting.frag",
+            "Shaders/tonemap.frag",
+            "Shaders/sprite2d.frag",
+            "Shaders/light2d.vert",
+            "Shaders/light2d.frag",
+            "Shaders/msdf_ui.frag",
+            "Shaders/fluid_pbf.comp"
+          )
+          foreach ($sf in $shaderFiles) {
+            if (Test-Path $sf) {
+              & glslangValidator -V $sf -o "$sf.spv"
+              if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed: $sf" }
+            }
           }
           python embed_shaders.py
 
-      - name: Configure CMake (x64)
-        run: cmake -S . -B build -A x64
+      - name: Configure CMake (x64, CMake 4.x Policy Safe)
+        shell: pwsh
+        run: cmake -S . -B build -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 
       - name: Build Engine, Runtime, Relay & Test Suite (Release)
         run: cmake --build build --config Release --target COGENT_Engine COGENT_Runtime CogentRelayServer cogent_test_suite -- /m
 
-      - name: Run Tier 1 Unit Tests (16 Suites via CTest)
+      - name: Run Tier 1 Unit Tests (53 Suites via CTest)
         working-directory: build
         run: ctest -C Release -R "^Cogent_Unit_Tests$" --output-on-failure
 
-      - name: Run Tier 2 Feature Tests (7 Suites via CTest)
+      - name: Run Tier 2 Feature Tests (44 Suites via CTest)
         working-directory: build
         run: ctest -C Release -R "^Cogent_Feature_Tests$" --output-on-failure
 
-      - name: Generate Unit & Feature Scorecard
-        run: build\Release\cogent_test_suite.exe --suite=all --report=logs\ci_unit_feature_report.md
+      - name: Generate Unit & Feature Scorecard (97 Suites)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          & build\Release\cogent_test_suite.exe --suite=all --report=logs\ci_unit_feature_report.md
 
       - name: Upload Test Scorecard Artifact
         uses: actions/upload-artifact@v4
@@ -62,6 +123,9 @@ jobs:
   vulkan-gpu-integration:
     name: "Stage 5-6: Vulkan 1.3 Live Integration (Debug 0-VUID + Release >120 FPS)"
     needs: shader-and-headless-tests
+    # Only run when self-hosted GPU runner is explicitly enabled (vars.ENABLE_GPU_RUNNER == 'true')
+    # or triggered manually via Actions -> Run workflow, so normal pushes never queue/timeout!
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_GPU_RUNNER == 'true'
     runs-on: [ self-hosted, windows, vulkan-gpu ]
     steps:
       - name: Checkout Repository
