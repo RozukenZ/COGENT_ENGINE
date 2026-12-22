@@ -375,6 +375,151 @@ AnimationTrack& AnimationClip::getOrCreateTrack(uint64_t uuid, const std::string
     return tracks.back();
 }
 
+// ============================================================================
+// [FIX-111] BLENDER-STYLE PER-BONE ACTION KEYFRAMING (AUTO-IK / FK -> BONE TRACKS)
+// ============================================================================
+namespace {
+void DecomposeLocalMatrixTRS(const glm::mat4& m, glm::vec3& outT, glm::quat& outR, glm::vec3& outS) {
+    outT = glm::vec3(m[3]);
+    glm::vec3 c0(m[0]), c1(m[1]), c2(m[2]);
+    outS.x = glm::length(c0);
+    outS.y = glm::length(c1);
+    outS.z = glm::length(c2);
+    if (outS.x < 1e-6f) outS.x = 1.0f;
+    if (outS.y < 1e-6f) outS.y = 1.0f;
+    if (outS.z < 1e-6f) outS.z = 1.0f;
+    glm::mat3 rotM(c0 / outS.x, c1 / outS.y, c2 / outS.z);
+    if (glm::determinant(rotM) < 0.0f) {
+        outS.x = -outS.x;
+        rotM[0] = -rotM[0];
+    }
+    outR = glm::normalize(glm::quat_cast(rotM));
+}
+
+void UpsertVec3Key(std::vector<BoneVec3Key>& keys, float t, const glm::vec3& val, float tol = 0.015f) {
+    for (auto& k : keys) {
+        if (std::abs(k.time - t) <= tol) { k.time = t; k.value = val; return; }
+    }
+    keys.push_back({ t, val });
+    std::sort(keys.begin(), keys.end(), [](const BoneVec3Key& a, const BoneVec3Key& b) { return a.time < b.time; });
+}
+
+void UpsertQuatKey(std::vector<BoneQuatKey>& keys, float t, const glm::quat& val, float tol = 0.015f) {
+    glm::quat q = glm::normalize(val);
+    for (auto& k : keys) {
+        if (std::abs(k.time - t) <= tol) { k.time = t; k.value = q; return; }
+    }
+    keys.push_back({ t, q });
+    std::sort(keys.begin(), keys.end(), [](const BoneQuatKey& a, const BoneQuatKey& b) { return a.time < b.time; });
+}
+} // anonymous namespace
+
+int AnimationClip::insertBonePoseKeyframe(const GameObject& actor, float timeSec, const std::vector<int>& boneIndices) {
+    const auto& skel = actor.skeleton;
+    const int n = static_cast<int>(skel.bones.size());
+    if (!skel.enabled || n == 0) return 0;
+
+    const float t = std::clamp(timeSec, 0.0f, std::max(0.05f, duration));
+    if (skel.heightMeters > 0.2f) sourceSkeletonHeight = skel.heightMeters;
+
+    std::vector<int> targets = boneIndices;
+    if (targets.empty()) {
+        targets.reserve(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) targets.push_back(i);
+    }
+
+    int inserted = 0;
+    for (int bi : targets) {
+        if (bi < 0 || bi >= n) continue;
+        const auto& b = skel.bones[static_cast<size_t>(bi)];
+        if (b.name.empty()) continue;
+
+        glm::mat4 curRel  = b.currentLocalMatrix;
+        glm::mat4 bindRel = b.bindWorldMatrix;
+        if (b.parentBoneIndex >= 0 && b.parentBoneIndex < n) {
+            const auto& pb = skel.bones[static_cast<size_t>(b.parentBoneIndex)];
+            curRel  = glm::inverse(pb.currentLocalMatrix) * b.currentLocalMatrix;
+            bindRel = glm::inverse(pb.bindWorldMatrix)    * b.bindWorldMatrix;
+        }
+
+        glm::vec3 curT, curS, bindT, bindS;
+        glm::quat curR, bindR;
+        DecomposeLocalMatrixTRS(curRel,  curT,  curR,  curS);
+        DecomposeLocalMatrixTRS(bindRel, bindT, bindR, bindS);
+
+        BoneKeyTrack* tr = nullptr;
+        for (auto& existing : boneTracks) {
+            if (existing.boneName == b.name) { tr = &existing; break; }
+        }
+        if (!tr) {
+            BoneKeyTrack nt{};
+            nt.boneName       = b.name;
+            nt.bindLocalPos   = bindT;
+            nt.bindLocalRot   = bindR;
+            nt.bindLocalScale = bindS;
+            glm::vec3 bwT, bwS; glm::quat bwR;
+            DecomposeLocalMatrixTRS(b.bindWorldMatrix, bwT, bwR, bwS);
+            nt.bindWorldPos   = bwT;
+            nt.bindWorldRot   = bwR;
+            nt.hasBindPose    = true;
+            boneTracks.push_back(std::move(nt));
+            tr = &boneTracks.back();
+        }
+
+        UpsertVec3Key(tr->posKeys,   t, curT);
+        UpsertQuatKey(tr->rotKeys,   t, curR);
+        UpsertVec3Key(tr->scaleKeys, t, curS);
+        ++inserted;
+    }
+    return inserted;
+}
+
+bool AnimationClip::removeBoneKeyframeAt(float timeSec, float tolerance) {
+    bool removedAny = false;
+    for (auto& bt : boneTracks) {
+        auto remV = [&](std::vector<BoneVec3Key>& ks) {
+            size_t before = ks.size();
+            ks.erase(std::remove_if(ks.begin(), ks.end(), [&](const BoneVec3Key& k) {
+                return std::abs(k.time - timeSec) <= tolerance;
+            }), ks.end());
+            if (ks.size() < before) removedAny = true;
+        };
+        auto remQ = [&](std::vector<BoneQuatKey>& ks) {
+            size_t before = ks.size();
+            ks.erase(std::remove_if(ks.begin(), ks.end(), [&](const BoneQuatKey& k) {
+                return std::abs(k.time - timeSec) <= tolerance;
+            }), ks.end());
+            if (ks.size() < before) removedAny = true;
+        };
+        remV(bt.posKeys);
+        remQ(bt.rotKeys);
+        remV(bt.scaleKeys);
+    }
+    return removedAny;
+}
+
+std::vector<float> AnimationClip::collectBoneKeyframeTimes() const {
+    std::vector<float> times;
+    for (const auto& bt : boneTracks) {
+        for (const auto& k : bt.rotKeys) times.push_back(k.time);
+        for (const auto& k : bt.posKeys) times.push_back(k.time);
+    }
+    std::sort(times.begin(), times.end());
+    std::vector<float> unique;
+    for (float t : times) {
+        if (unique.empty() || std::abs(t - unique.back()) > 0.015f) {
+            unique.push_back(t);
+        }
+    }
+    return unique;
+}
+
+size_t AnimationClip::countTotalBoneKeyframes() const {
+    size_t cnt = 0;
+    for (const auto& bt : boneTracks) cnt += bt.rotKeys.size();
+    return cnt;
+}
+
 bool AnimationClip::saveToFile(const std::string& filepath) const {
     try {
         fs::path p(filepath);

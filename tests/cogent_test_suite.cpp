@@ -2200,6 +2200,61 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U58: Universal Auto-IK (3-Bone Analytical + 5-Bone FABRIK + Full-Body Foot Pinning + X-Mirror Pose) (Fix-111)
+    RunTest("UNIT", "U58", "UniversalAutoIK_ArbitraryChains_FootPinning_PoseMirror", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        const auto& av = ch.skeleton.humanoidAvatar;
+        const int rHand = av.getBone(HumanoidBoneSlot::RightHand);
+        const int lFoot = av.getBone(HumanoidBoneSlot::LeftFoot);
+        const int rFoot = av.getBone(HumanoidBoneSlot::RightFoot);
+        const int hips  = av.getBone(HumanoidBoneSlot::Hips);
+        if (rHand < 0 || lFoot < 0 || rFoot < 0 || hips < 0) { detail = "Missing humanoid slots"; return false; }
+
+        // 1. 3-Bone Auto-IK on RightHand -> reach reachable target smoothly
+        const glm::vec3 handInit = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3]);
+        const glm::vec3 handGoal = handInit + glm::vec3(-0.08f, 0.22f, 0.16f);
+        auto r3 = IKSolver::SolveAutoIKForBone(ch, rHand, handGoal, 3, 1.0f, 75.0f);
+        const bool arm3Ok = r3.solved && (r3.chainBones.size() == 3) && (r3.targetError < 0.005f) && (r3.maxLengthError < 1e-4f);
+
+        // 2. 5-Bone Arbitrary Auto-IK chain (extends past shoulder into spine/chest!)
+        const glm::vec3 handGoal5 = handInit + glm::vec3(-0.14f, 0.30f, 0.24f);
+        auto r5 = IKSolver::SolveAutoIKForBone(ch, rHand, handGoal5, 5, 1.0f, 80.0f);
+        const bool chain5Ok = r5.solved && (r5.chainBones.size() >= 4) && (r5.targetError < 0.02f) && (r5.maxLengthError < 1e-3f);
+
+        // 3. Full-Body Foot Pinning: pin both feet, squat Hips down -0.14m -> both feet remain glued to floor!
+        SkeletonSystem::ResetToBindPose(ch);
+        const glm::vec3 lfPinPos = glm::vec3(ch.skeleton.bones[static_cast<size_t>(lFoot)].currentLocalMatrix[3]);
+        const glm::vec3 rfPinPos = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rFoot)].currentLocalMatrix[3]);
+        std::vector<PinnedBoneTarget> pins = {
+            { lFoot, lfPinPos, 3 },
+            { rFoot, rfPinPos, 3 }
+        };
+        const glm::vec3 hipsInit = glm::vec3(ch.skeleton.bones[static_cast<size_t>(hips)].currentLocalMatrix[3]);
+        auto rSquat = IKSolver::SolveAutoIKForBone(ch, hips, hipsInit + glm::vec3(0.0f, 0.0f, -0.14f), 3, 1.0f, 75.0f, nullptr, &pins);
+        const float lfErr = glm::length(glm::vec3(ch.skeleton.bones[static_cast<size_t>(lFoot)].currentLocalMatrix[3]) - lfPinPos);
+        const float rfErr = glm::length(glm::vec3(ch.skeleton.bones[static_cast<size_t>(rFoot)].currentLocalMatrix[3]) - rfPinPos);
+        const bool pinOk = rSquat.solved && (rSquat.pinsMaintained == 2) && (lfErr < 0.01f) && (rfErr < 0.01f);
+
+        // 4. Mirror Pose L <-> R
+        const int mirrored = IKSolver::MirrorSkeletonPoseLR(ch);
+        const bool mirOk = (mirrored >= 2);
+
+        const bool ok = arm3Ok && chain5Ok && pinOk && mirOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Arm3(err=%.4fm,len=%.1e)=%d, Chain5(n=%zu)=%d, FootPins(lf=%.4f,rf=%.4f)=%d, Mirror=%d",
+            r3.targetError, r3.maxLengthError, arm3Ok ? 1 : 0, r5.chainBones.size(), chain5Ok ? 1 : 0,
+            lfErr, rfErr, pinOk ? 1 : 0, mirrored);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -4634,6 +4689,56 @@ void RunFeatureSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "LibCRUD=%d, DiskReload=%d, Del=%d, Bounces(4/8/3)=%d, RTReflSPV(%zuB)=%d",
             crudCreateOk ? 1 : 0, reloadOk ? 1 : 0, delOk ? 1 : 0, bncPersistOk ? 1 : 0, rtSpv.size(), rtSpvOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F49: Blender-Style Multi-Action Clip Authoring (Auto-IK Pose -> Keyframe Insert -> Switch Distinct Clips -> Playback) (Fix-111)
+    RunTest("FEATURE", "F49", "BlenderActionAuthoring_DistinctMultiClips_AutoIKKeyframes", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        const int rHand = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+        if (rHand < 0) { detail = "Missing RightHand"; return false; }
+        const glm::vec3 restHand = glm::vec3(ch.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3]);
+
+        // Author Action 1: Raise Right Hand UP at t=0.5s via Universal Auto-IK
+        AnimationClip actUp{};
+        actUp.name = "Action_WaveUp"; actUp.duration = 1.0f;
+        actUp.insertBonePoseKeyframe(ch, 0.0f);
+        IKSolver::SolveAutoIKForBone(ch, rHand, restHand + glm::vec3(-0.06f, 0.16f, 0.30f), 3, 1.0f);
+        actUp.insertBonePoseKeyframe(ch, 0.5f);
+
+        // Author Action 2: Lower Right Hand DOWN at t=0.5s via Universal Auto-IK
+        SkeletonSystem::ResetToBindPose(ch);
+        AnimationClip actDown{};
+        actDown.name = "Action_ReachDown"; actDown.duration = 1.0f;
+        actDown.insertBonePoseKeyframe(ch, 0.0f);
+        IKSolver::SolveAutoIKForBone(ch, rHand, restHand + glm::vec3(-0.04f, 0.14f, -0.26f), 3, 1.0f);
+        actDown.insertBonePoseKeyframe(ch, 0.5f);
+
+        // Switch & Evaluate Action 1 vs Action 2 at t=0.5s -> poses must be cleanly distinct!
+        SkeletonSystem::ResetToBindPose(ch);
+        SkeletonSystem::EvaluateBoneClip(ch, actUp, 0.5f, true, 1.0f);
+        const float zUp = ch.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3].z;
+
+        SkeletonSystem::ResetToBindPose(ch);
+        SkeletonSystem::EvaluateBoneClip(ch, actDown, 0.5f, true, 1.0f);
+        const float zDown = ch.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3].z;
+
+        const float zDelta = zUp - zDown;
+        const auto timesUp = actUp.collectBoneKeyframeTimes();
+        const bool remOk   = actDown.removeBoneKeyframeAt(0.5f) && (actDown.collectBoneKeyframeTimes().size() == 1);
+        const bool ok      = (zDelta > 0.25f) && (timesUp.size() == 2) && remOk;
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "WaveUpZ=%.2fm, ReachDownZ=%.2fm, Delta=%.2fm(>0.25)=%d, Keys=%zu, RemKey=%d",
+            zUp, zDown, zDelta, (zDelta > 0.25f) ? 1 : 0, timesUp.size(), remOk ? 1 : 0);
         detail = buf;
         return ok;
     });

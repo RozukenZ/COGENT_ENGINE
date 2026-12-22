@@ -36,6 +36,21 @@ struct FABRIKResult {
     std::vector<glm::vec3> positions;
 };
 
+// [FIX-111] Universal Auto-IK Bone Pin (locks feet/hands in world space during Full-Body posing!)
+struct PinnedBoneTarget {
+    int       boneIndex   = -1;
+    glm::vec3 worldPos    = glm::vec3(0.0f);
+    int       chainLength = 3;
+};
+
+struct AutoIKResult {
+    bool             solved         = false;
+    std::vector<int> chainBones;
+    float            targetError    = 0.0f;
+    float            maxLengthError = 0.0f;
+    int              pinsMaintained = 0;
+};
+
 class IKSolver {
 public:
     // 1. Two-Bone Analytical IK (Law of Cosines + Pole Vector — exact segment length preservation, 0 NaN)
@@ -106,6 +121,40 @@ public:
 
     // Helper: Refresh worldPos, worldDir & GPU skinMatrices after IK edits
     static void RefreshSkinPalette(GameObject& actor);
+
+    // [FIX-111] Universal Auto-IK for EVERY existing bone (Blender Auto-IK + Aristidou & Lasenby FABRIK + Pole Vector + Full-Body Pinning!)
+    static std::vector<int> BuildAutoIKChain(
+        const SkeletonRootComponent& skel,
+        int                          tipBoneIdx,
+        int                          maxChainLength    = 3,
+        bool                         stopAtRootOrPelvis = true
+    );
+
+    static glm::vec3 ComputeAutoPoleHintWorld(
+        const GameObject&       actor,
+        const std::vector<int>& chain
+    );
+
+    static AutoIKResult SolveAutoIKForBone(
+        GameObject&                          actor,
+        int                                  tipBoneIdx,
+        const glm::vec3&                     targetWorld,
+        int                                  chainLength     = 3,
+        float                                weight          = 1.0f,
+        float                                coneLimitDeg    = 75.0f,
+        const glm::vec3*                     customPoleWorld = nullptr,
+        const std::vector<PinnedBoneTarget>* pinnedBones     = nullptr
+    );
+
+    // FK local bone rotation helper (propagates cleanly to descendants + refreshes skin palette)
+    static bool ApplyFKBoneRotation(
+        GameObject&      actor,
+        int              boneIdx,
+        const glm::quat& deltaWorldRot
+    );
+
+    // Blender-style X-axis Pose Mirror (L <-> R bone local rotation & position symmetry)
+    static int MirrorSkeletonPoseLR(GameObject& actor);
 };
 
 } // namespace Cogent::Animation

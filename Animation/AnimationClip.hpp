@@ -152,6 +152,12 @@ struct AnimationClip {
     AnimationTrack* findTrack(uint64_t uuid, const std::string& name, AnimPropertyType prop);
     AnimationTrack& getOrCreateTrack(uint64_t uuid, const std::string& name, AnimPropertyType prop);
 
+    // [FIX-111] Blender-Style Action Keyframing for Skeletal Poses (Auto-IK / FK -> BoneKeyTrack!)
+    int                insertBonePoseKeyframe(const GameObject& actor, float timeSec, const std::vector<int>& boneIndices = {});
+    bool               removeBoneKeyframeAt(float timeSec, float tolerance = 0.04f);
+    std::vector<float> collectBoneKeyframeTimes() const;
+    size_t             countTotalBoneKeyframes() const;
+
     bool saveToFile(const std::string& filepath) const;
     bool loadFromFile(const std::string& filepath);
 };

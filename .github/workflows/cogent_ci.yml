@@ -14,7 +14,7 @@ on:
 
 jobs:
   shader-and-headless-tests:
-    name: "Stage 1-4: Vulkan SDK + Shaders + Build + 105 CTest Suites"
+    name: "Stage 1-4: Vulkan SDK + Shaders + Build + 107 CTest Suites"
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
@@ -99,15 +99,15 @@ jobs:
       - name: Build Engine, Runtime, Relay & Test Suite (Release)
         run: cmake --build build --config Release --target COGENT_Engine COGENT_Runtime CogentRelayServer cogent_test_suite -- /m
 
-      - name: Run Tier 1 Unit Tests (57 Suites via CTest)
+      - name: Run Tier 1 Unit Tests (58 Suites via CTest)
         working-directory: build
         run: ctest -C Release -R "^Cogent_Unit_Tests$" --output-on-failure
 
-      - name: Run Tier 2 Feature Tests (48 Suites via CTest)
+      - name: Run Tier 2 Feature Tests (49 Suites via CTest)
         working-directory: build
         run: ctest -C Release -R "^Cogent_Feature_Tests$" --output-on-failure
 
-      - name: Generate Unit & Feature Scorecard (105 Suites)
+      - name: Generate Unit & Feature Scorecard (107 Suites)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path logs | Out-Null

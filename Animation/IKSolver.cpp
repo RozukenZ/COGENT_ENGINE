@@ -1,7 +1,10 @@
 #include "IKSolver.hpp"
 #include "SkeletonSystem.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
+#include <functional>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace Cogent::Animation {
@@ -505,6 +508,313 @@ bool IKSolver::SolveLookAtIK(
 
     RefreshSkinPalette(actor);
     return true;
+}
+
+// ============================================================================
+// [FIX-111] UNIVERSAL AUTO-IK FOR EVERY EXISTING BONE (ANY RIG!) + PINNING + MIRROR
+// ============================================================================
+std::vector<int> IKSolver::BuildAutoIKChain(
+    const SkeletonRootComponent& skel,
+    int                          tipBoneIdx,
+    int                          maxChainLength,
+    bool                         stopAtRootOrPelvis
+) {
+    std::vector<int> rev;
+    const int n = static_cast<int>(skel.bones.size());
+    if (tipBoneIdx < 0 || tipBoneIdx >= n) return rev;
+
+    const int limit = std::clamp(maxChainLength, 2, 12);
+    int cur = tipBoneIdx;
+    int guard = 0;
+    while (cur >= 0 && cur < n && static_cast<int>(rev.size()) < limit && guard++ < n) {
+        rev.push_back(cur);
+        const auto& b = skel.bones[static_cast<size_t>(cur)];
+        if (stopAtRootOrPelvis && rev.size() >= 2) {
+            std::string lo = b.name;
+            for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            const bool isPelvis = (b.parentBoneIndex < 0) ||
+                                  (b.role == BodyPartRole::Pelvis) ||
+                                  (lo == "hips" || lo == "pelvis" || lo == "root_m" || lo == "root");
+            if (isPelvis) break;
+        }
+        cur = b.parentBoneIndex;
+    }
+
+    std::reverse(rev.begin(), rev.end());
+    return rev;
+}
+
+glm::vec3 IKSolver::ComputeAutoPoleHintWorld(
+    const GameObject&       actor,
+    const std::vector<int>& chain
+) {
+    const auto& skel = actor.skeleton;
+    if (chain.size() < 3) return glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 rW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(chain.front())].currentLocalMatrix[3]), 1.0f));
+    const glm::vec3 mW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(chain[1])].currentLocalMatrix[3]), 1.0f));
+    const glm::vec3 tW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(chain.back())].currentLocalMatrix[3]), 1.0f));
+
+    const glm::vec3 rt = tW - rW;
+    const float rtLen = glm::length(rt);
+    if (rtLen > 1e-4f) {
+        const glm::vec3 dir = rt / rtLen;
+        const glm::vec3 proj = rW + dir * glm::dot(mW - rW, dir);
+        const glm::vec3 bend = mW - proj;
+        if (glm::length(bend) > 0.025f) {
+            return mW + glm::normalize(bend) * 0.65f;
+        }
+    }
+
+    glm::vec3 charFwd = glm::vec3(actor.model * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    if (glm::length(charFwd) < 1e-4f) charFwd = glm::vec3(0.0f, 1.0f, 0.0f);
+    else charFwd = glm::normalize(charFwd);
+
+    std::string midLo = skel.bones[static_cast<size_t>(chain[1])].name;
+    for (char& ch : midLo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool isLeg = (midLo.find("knee") != std::string::npos || midLo.find("leg") != std::string::npos ||
+                        midLo.find("calf") != std::string::npos || midLo.find("shin") != std::string::npos);
+    return mW + charFwd * (isLeg ? 0.65f : -0.65f);
+}
+
+AutoIKResult IKSolver::SolveAutoIKForBone(
+    GameObject&                          actor,
+    int                                  tipBoneIdx,
+    const glm::vec3&                     targetWorld,
+    int                                  chainLength,
+    float                                weight,
+    float                                coneLimitDeg,
+    const glm::vec3*                     customPoleWorld,
+    const std::vector<PinnedBoneTarget>* pinnedBones
+) {
+    AutoIKResult res{};
+    auto& skel = actor.skeleton;
+    const int n = static_cast<int>(skel.bones.size());
+    if (!skel.enabled || tipBoneIdx < 0 || tipBoneIdx >= n || weight <= 0.001f) return res;
+
+    const auto& tipBone = skel.bones[static_cast<size_t>(tipBoneIdx)];
+    std::string tipLo = tipBone.name;
+    for (char& ch : tipLo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool isRootTranslate = (tipBone.parentBoneIndex < 0) ||
+                                 (tipLo == "hips" || tipLo == "pelvis" || tipLo == "root_m");
+
+    if (isRootTranslate) {
+        const glm::mat4 invModel = glm::inverse(actor.model);
+        const glm::vec3 curLocal = glm::vec3(tipBone.currentLocalMatrix[3]);
+        const glm::vec3 dstLocal = glm::vec3(invModel * glm::vec4(targetWorld, 1.0f));
+        const glm::vec3 delta    = (dstLocal - curLocal) * std::clamp(weight, 0.0f, 1.0f);
+        ApplyDeltaTransformToSubtree(skel, tipBoneIdx, glm::translate(glm::mat4(1.0f), delta));
+        res.chainBones = { tipBoneIdx };
+        res.solved = true;
+    } else {
+        const bool stopAtPelvis = (chainLength <= 4);
+        res.chainBones = BuildAutoIKChain(skel, tipBoneIdx, chainLength, stopAtPelvis);
+        if (res.chainBones.size() < 2) return res;
+
+        std::vector<float> origLens;
+        for (size_t i = 0; i + 1 < res.chainBones.size(); ++i) {
+            const glm::vec3 a = glm::vec3(skel.bones[static_cast<size_t>(res.chainBones[i])].currentLocalMatrix[3]);
+            const glm::vec3 b = glm::vec3(skel.bones[static_cast<size_t>(res.chainBones[i + 1])].currentLocalMatrix[3]);
+            origLens.push_back(glm::length(b - a));
+        }
+
+        if (res.chainBones.size() == 3) {
+            const glm::vec3 pole = customPoleWorld ? *customPoleWorld : ComputeAutoPoleHintWorld(actor, res.chainBones);
+            res.solved = ApplyTwoBoneIKToSkeleton(
+                actor, res.chainBones[0], res.chainBones[1], res.chainBones[2],
+                targetWorld, pole, weight);
+        } else {
+            res.solved = ApplyFABRIKToSkeleton(actor, res.chainBones, targetWorld, weight, coneLimitDeg);
+        }
+
+        for (size_t i = 0; i + 1 < res.chainBones.size(); ++i) {
+            const glm::vec3 a = glm::vec3(skel.bones[static_cast<size_t>(res.chainBones[i])].currentLocalMatrix[3]);
+            const glm::vec3 b = glm::vec3(skel.bones[static_cast<size_t>(res.chainBones[i + 1])].currentLocalMatrix[3]);
+            res.maxLengthError = std::max(res.maxLengthError, std::abs(glm::length(b - a) - origLens[i]));
+        }
+    }
+
+    if (res.solved && pinnedBones && !pinnedBones->empty()) {
+        for (const auto& pin : *pinnedBones) {
+            if (pin.boneIndex < 0 || pin.boneIndex >= n || pin.boneIndex == tipBoneIdx) continue;
+            auto pChain = BuildAutoIKChain(skel, pin.boneIndex, std::clamp(pin.chainLength, 2, 6), true);
+            if (pChain.size() == 3) {
+                glm::vec3 pole = ComputeAutoPoleHintWorld(actor, pChain);
+                if (ApplyTwoBoneIKToSkeleton(actor, pChain[0], pChain[1], pChain[2], pin.worldPos, pole, 1.0f)) {
+                    ++res.pinsMaintained;
+                }
+            } else if (pChain.size() >= 2) {
+                if (ApplyFABRIKToSkeleton(actor, pChain, pin.worldPos, 1.0f, coneLimitDeg)) {
+                    ++res.pinsMaintained;
+                }
+            }
+        }
+    }
+
+    if (res.solved) {
+        for (auto& b : skel.bones) b.basePoseLocalMatrix = b.currentLocalMatrix;
+        skel.hasActivePoseOverride = true;
+        RefreshSkinPalette(actor);
+        const glm::vec3 finalTipW = glm::vec3(actor.model * glm::vec4(glm::vec3(skel.bones[static_cast<size_t>(tipBoneIdx)].currentLocalMatrix[3]), 1.0f));
+        res.targetError = glm::length(finalTipW - targetWorld);
+    }
+    return res;
+}
+
+bool IKSolver::ApplyFKBoneRotation(
+    GameObject&      actor,
+    int              boneIdx,
+    const glm::quat& deltaWorldRot
+) {
+    auto& skel = actor.skeleton;
+    const int n = static_cast<int>(skel.bones.size());
+    if (!skel.enabled || boneIdx < 0 || boneIdx >= n) return false;
+    const glm::vec3 pivotL = glm::vec3(skel.bones[static_cast<size_t>(boneIdx)].currentLocalMatrix[3]);
+    ApplyDeltaTransformToSubtree(skel, boneIdx, RotationAroundPivot(pivotL, glm::normalize(deltaWorldRot)));
+    for (auto& b : skel.bones) b.basePoseLocalMatrix = b.currentLocalMatrix;
+    skel.hasActivePoseOverride = true;
+    RefreshSkinPalette(actor);
+    return true;
+}
+
+int IKSolver::MirrorSkeletonPoseLR(GameObject& actor) {
+    auto& skel = actor.skeleton;
+    const int n = static_cast<int>(skel.bones.size());
+    if (!skel.enabled || n == 0) return 0;
+
+    auto findBoneByName = [&](const std::string& candidate) -> int {
+        for (int i = 0; i < n; ++i) {
+            if (skel.bones[static_cast<size_t>(i)].name == candidate) return i;
+        }
+        return -1;
+    };
+
+    // Build avatar-based L<->R mirror lookup as universal fallback for any custom bone naming
+    std::vector<int> avatarMirror(static_cast<size_t>(n), -1);
+    if (skel.humanoidAvatar.configured) {
+        static const std::pair<HumanoidBoneSlot, HumanoidBoneSlot> kMirrorSlots[] = {
+            { HumanoidBoneSlot::LeftShoulder,  HumanoidBoneSlot::RightShoulder  },
+            { HumanoidBoneSlot::LeftUpperArm,  HumanoidBoneSlot::RightUpperArm  },
+            { HumanoidBoneSlot::LeftLowerArm,  HumanoidBoneSlot::RightLowerArm  },
+            { HumanoidBoneSlot::LeftHand,      HumanoidBoneSlot::RightHand      },
+            { HumanoidBoneSlot::LeftUpperLeg,  HumanoidBoneSlot::RightUpperLeg  },
+            { HumanoidBoneSlot::LeftLowerLeg,  HumanoidBoneSlot::RightLowerLeg  },
+            { HumanoidBoneSlot::LeftFoot,      HumanoidBoneSlot::RightFoot      },
+            { HumanoidBoneSlot::LeftToes,      HumanoidBoneSlot::RightToes      },
+        };
+        for (const auto& pr : kMirrorSlots) {
+            const int lIdx = skel.humanoidAvatar.getBone(pr.first);
+            const int rIdx = skel.humanoidAvatar.getBone(pr.second);
+            if (lIdx >= 0 && lIdx < n && rIdx >= 0 && rIdx < n && lIdx != rIdx) {
+                avatarMirror[static_cast<size_t>(lIdx)] = rIdx;
+                avatarMirror[static_cast<size_t>(rIdx)] = lIdx;
+            }
+        }
+    }
+
+    auto findMirrorPartner = [&](int boneIdx) -> int {
+        const std::string& nm = skel.bones[static_cast<size_t>(boneIdx)].name;
+
+        auto tryCandidate = [&](const std::string& cand) -> int {
+            if (cand == nm) return -1;
+            int idx = findBoneByName(cand);
+            return (idx >= 0 && idx != boneIdx) ? idx : -1;
+        };
+
+        // 1. Prefix conventions: L_/R_, l_/r_, L./R., FL_/FR_, BL_/BR_
+        static const std::pair<const char*, const char*> kPrefixes[] = {
+            { "L_",  "R_"  }, { "R_",  "L_"  },
+            { "l_",  "r_"  }, { "r_",  "l_"  },
+            { "L.",  "R."  }, { "R.",  "L."  },
+            { "FL_", "FR_" }, { "FR_", "FL_" },
+            { "BL_", "BR_" }, { "BR_", "BL_" },
+        };
+        for (const auto& pr : kPrefixes) {
+            const size_t len = std::strlen(pr.first);
+            if (nm.size() > len && nm.compare(0, len, pr.first) == 0) {
+                int hit = tryCandidate(std::string(pr.second) + nm.substr(len));
+                if (hit >= 0) return hit;
+            }
+        }
+
+        // 2. Suffix & substring conventions: _L/_R, _l/_r, .L/.R, .l/.r, -L/-R, Left/Right, left/right
+        static const std::pair<const char*, const char*> kTokens[] = {
+            { "_L", "_R" }, { "_R", "_L" },
+            { "_l", "_r" }, { "_r", "_l" },
+            { ".L", ".R" }, { ".R", ".L" },
+            { ".l", ".r" }, { ".r", ".l" },
+            { "-L", "-R" }, { "-R", "-L" },
+            { "Left", "Right" }, { "Right", "Left" },
+            { "left", "right" }, { "right", "left" },
+            { "LEFT", "RIGHT" }, { "RIGHT", "LEFT" },
+        };
+        for (const auto& pr : kTokens) {
+            const size_t len = std::strlen(pr.first);
+            size_t pos = nm.find(pr.first);
+            while (pos != std::string::npos) {
+                std::string cand = nm;
+                cand.replace(pos, len, pr.second);
+                int hit = tryCandidate(cand);
+                if (hit >= 0) return hit;
+                pos = nm.find(pr.first, pos + 1);
+            }
+        }
+
+        // 3. Universal HumanoidAvatar slot pair fallback
+        return avatarMirror[static_cast<size_t>(boneIdx)];
+    };
+
+    std::vector<glm::mat4> relLocal(static_cast<size_t>(n), glm::mat4(1.0f));
+    for (int i = 0; i < n; ++i) {
+        const int p = skel.bones[static_cast<size_t>(i)].parentBoneIndex;
+        if (p >= 0 && p < n) {
+            relLocal[static_cast<size_t>(i)] = glm::inverse(skel.bones[static_cast<size_t>(p)].currentLocalMatrix) *
+                                               skel.bones[static_cast<size_t>(i)].currentLocalMatrix;
+        } else {
+            relLocal[static_cast<size_t>(i)] = skel.bones[static_cast<size_t>(i)].currentLocalMatrix;
+        }
+    }
+
+    glm::mat4 mx(1.0f);
+    mx[0][0] = -1.0f;
+
+    std::vector<uint8_t> done(static_cast<size_t>(n), 0);
+    std::vector<glm::mat4> newRel = relLocal;
+    int mirroredPairs = 0;
+
+    for (int i = 0; i < n; ++i) {
+        if (done[static_cast<size_t>(i)]) continue;
+        int partner = findMirrorPartner(i);
+        if (partner >= 0 && partner != i && !done[static_cast<size_t>(partner)]) {
+            newRel[static_cast<size_t>(i)]       = mx * relLocal[static_cast<size_t>(partner)] * mx;
+            newRel[static_cast<size_t>(partner)] = mx * relLocal[static_cast<size_t>(i)]       * mx;
+            done[static_cast<size_t>(i)]       = 1;
+            done[static_cast<size_t>(partner)] = 1;
+            ++mirroredPairs;
+        } else if (partner < 0) {
+            // Center bone (Hips/Spine/Chest/Neck/Head): reflect its local rotation & lateral offset across YZ plane
+            newRel[static_cast<size_t>(i)] = mx * relLocal[static_cast<size_t>(i)] * mx;
+            done[static_cast<size_t>(i)] = 1;
+        }
+    }
+
+    std::vector<uint8_t> built(static_cast<size_t>(n), 0);
+    std::function<void(int)> rebuild = [&](int idx) {
+        if (built[static_cast<size_t>(idx)]) return;
+        built[static_cast<size_t>(idx)] = 1;
+        int p = skel.bones[static_cast<size_t>(idx)].parentBoneIndex;
+        if (p >= 0 && p < n) {
+            rebuild(p);
+            skel.bones[static_cast<size_t>(idx)].currentLocalMatrix =
+                skel.bones[static_cast<size_t>(p)].currentLocalMatrix * newRel[static_cast<size_t>(idx)];
+        } else {
+            skel.bones[static_cast<size_t>(idx)].currentLocalMatrix = newRel[static_cast<size_t>(idx)];
+        }
+    };
+    for (int i = 0; i < n; ++i) rebuild(i);
+    for (auto& b : skel.bones) b.basePoseLocalMatrix = b.currentLocalMatrix;
+    skel.hasActivePoseOverride = true;
+    RefreshSkinPalette(actor);
+    return mirroredPairs;
 }
 
 } // namespace Cogent::Animation

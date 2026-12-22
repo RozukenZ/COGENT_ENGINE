@@ -13,6 +13,7 @@
 #include "../../Resources/Model.hpp"
 #include "../../Renderer/ModelPreviewPass.hpp"
 #include "../../Animation/AnimationClip.hpp"
+#include "../../Animation/IKSolver.hpp"
 
 namespace Cogent::Editor::UI {
 
@@ -24,13 +25,13 @@ struct EditModelActions {
 };
 
 // ============================================================================
-// [FIX-104] Character & Animation Studio Sub-Tab: "Edit Model"
-// Unites in one dedicated workspace:
-//   1. Isolated Live 3D Model Preview (ModelPreviewPass, Clay/Lit/Tex + Grid)
-//   2. SubMesh Weapon/Prop Manager: Detach as Standalone Actor (parentId=-1)
-//      & Delete Part / Restore Part / Restore All
-//   3. Unified Animation Apply & Authoring (1-Click Apply Clip, + New Clip,
-//      Batch Import Anims / Folder, Play Preview & Reset T-Pose)
+// [FIX-104 / FIX-111] Character & Animation Studio Sub-Tab: "Edit Model & Pose/Auto-IK"
+// Unites in one Blender-grade dedicated workspace:
+//   1. Interactive 3D Vulkan Studio Viewport with Click-to-Select & Drag ANY Bone
+//      using Universal Auto-IK (FABRIK + Two-Bone Pole Vector + Full-Body Pinning) or FK!
+//   2. Blender-Style Action / Clip Bank (multiple independent bone-keyframed Actions,
+//      Duplicate/Delete/Mirror/Save .canim + Golden Diamond Timeline Scrubber + Auto-Key!)
+//   3. SubMesh Weapon/Prop Manager: Detach as Standalone Actor (parentId=-1) & Delete/Restore
 // ============================================================================
 class EditModelScene {
 public:
@@ -62,7 +63,7 @@ private:
     bool m_visibleThisFrame = false;
     bool m_visibleLastFrame = false;
 
-    // Independent Studio Camera for Edit Model tab
+    // Independent Studio Camera for Edit Model / Pose Studio tab
     float     m_camYawDeg     = 0.0f;
     float     m_camPitchDeg   = 10.0f;
     float     m_camDistance   = 2.65f;
@@ -71,7 +72,20 @@ private:
     bool      m_showGrid      = true;
     int       m_lastActorId   = -1;
 
-    // SubMesh filter + Animation Authoring state
+    // [FIX-111] Interactive 3D Pose & Universal Auto-IK Authoring State
+    bool      m_poseModeEnabled  = true;
+    bool      m_autoIkEnabled    = true;
+    bool      m_autoKeyEnabled   = false;
+    int       m_autoIkChainLen   = 3;
+    float     m_autoIkWeight     = 1.0f;
+    float     m_autoIkConeDeg    = 75.0f;
+    int       m_selectedBoneIdx  = -1;
+    bool      m_draggingBone     = false;
+    glm::vec3 m_dragPlaneOrigin  = glm::vec3(0.0f);
+    std::vector<int> m_lastTouchedChain;
+    std::vector<Cogent::Animation::PinnedBoneTarget> m_pinnedBones;
+
+    // SubMesh filter + Blender-Style Action/Clip Authoring state
     char  m_partFilter[64]    = "";
     char  m_newClipName[64]   = "CustomAnim_01";
     float m_newClipDuration   = 2.0f;

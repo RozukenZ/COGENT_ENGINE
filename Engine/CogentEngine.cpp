@@ -4778,6 +4778,62 @@ void CogentEngine::initResources() {
                 reflBOk ? "OK" : "ERR", ptBOk ? "OK" : "ERR");
             LOG_INFO(std::string(f110Buf));
         }
+        // [TEST-UI] FIX-111: Interactive 3D Pose & Universal Auto-IK Authoring + Blender Multi-Action Clips
+        {
+            using namespace Cogent::Animation;
+            GameObject ikRig{};
+            ikRig.model = glm::mat4(1.0f);
+            ikRig.skeleton.enabled = true;
+            SkeletonSystem::BuildBoneHierarchy(ikRig.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(ikRig.skeleton);
+            SkeletonSystem::ResetToBindPose(ikRig);
+
+            const int rHand = ikRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightHand);
+            const int lFoot = ikRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftFoot);
+            const int rFoot = ikRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightFoot);
+            const int hips  = ikRig.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Hips);
+            bool ikReachOk = false, pinOk = false, actionDiffOk = false;
+            float zDiff = 0.0f;
+            if (rHand >= 0 && lFoot >= 0 && rFoot >= 0 && hips >= 0) {
+                const glm::vec3 h0 = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3]);
+                auto rArm = IKSolver::SolveAutoIKForBone(ikRig, rHand, h0 + glm::vec3(-0.06f, 0.18f, 0.26f), 3, 1.0f);
+                ikReachOk = rArm.solved && (rArm.targetError < 0.01f) && (rArm.maxLengthError < 1e-4f);
+
+                AnimationClip clipA{}; clipA.name = "CI_ActA"; clipA.duration = 1.0f;
+                clipA.insertBonePoseKeyframe(ikRig, 0.5f);
+
+                SkeletonSystem::ResetToBindPose(ikRig);
+                IKSolver::SolveAutoIKForBone(ikRig, rHand, h0 + glm::vec3(-0.04f, 0.14f, -0.22f), 3, 1.0f);
+                AnimationClip clipB{}; clipB.name = "CI_ActB"; clipB.duration = 1.0f;
+                clipB.insertBonePoseKeyframe(ikRig, 0.5f);
+
+                SkeletonSystem::ResetToBindPose(ikRig);
+                SkeletonSystem::EvaluateBoneClip(ikRig, clipA, 0.5f, true, 1.0f);
+                const float zA = ikRig.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3].z;
+                SkeletonSystem::ResetToBindPose(ikRig);
+                SkeletonSystem::EvaluateBoneClip(ikRig, clipB, 0.5f, true, 1.0f);
+                const float zB = ikRig.skeleton.bones[static_cast<size_t>(rHand)].currentLocalMatrix[3].z;
+                zDiff = zA - zB;
+                actionDiffOk = (zDiff > 0.20f);
+
+                SkeletonSystem::ResetToBindPose(ikRig);
+                const glm::vec3 lf0 = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(lFoot)].currentLocalMatrix[3]);
+                const glm::vec3 rf0 = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(rFoot)].currentLocalMatrix[3]);
+                std::vector<PinnedBoneTarget> pins = { { lFoot, lf0, 3 }, { rFoot, rf0, 3 } };
+                const glm::vec3 hp0 = glm::vec3(ikRig.skeleton.bones[static_cast<size_t>(hips)].currentLocalMatrix[3]);
+                auto sq = IKSolver::SolveAutoIKForBone(ikRig, hips, hp0 + glm::vec3(0.0f, 0.0f, -0.12f), 3, 1.0f, 75.0f, nullptr, &pins);
+                pinOk = sq.solved && (sq.pinsMaintained == 2);
+            }
+            const bool f111Pass = ikReachOk && pinOk && actionDiffOk;
+            char f111Buf[260];
+            snprintf(f111Buf, sizeof(f111Buf),
+                "[TEST-UI] FIX-111 AUTO-IK-AUTHORING %s: AutoIK3=%s | FullBodyFootPins=%s | ActionAB_ZDiff=%.2fm",
+                f111Pass ? "PASS" : "FAIL",
+                ikReachOk ? "OK" : "ERR",
+                pinOk ? "OK" : "ERR",
+                zDiff);
+            LOG_INFO(std::string(f111Buf));
+        }
     }
 }
 
