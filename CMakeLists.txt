@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.20)
 project(COGENT_Engine)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -20,6 +20,13 @@ execute_process(
 find_package(Vulkan REQUIRED)
 find_package(Threads REQUIRED)
 
+# [CI/CD PORTABLE] Setup External & Vendor Dependencies:
+#   1. Uses local Vendor/ and D:/SDK/... automatically if present (0s overhead on local workstation!)
+#   2. Automatically falls back to pinned CMake FetchContent (JoltPhysics v5.2.0, Luau 0.749,
+#      GLFW 3.4, GLM 1.0.1, tinyobjloader v2.0.0rc13) on clean GitHub Actions runners or any new PC!
+include(FetchContent)
+option(COGENT_FORCE_FETCH_DEPS "Ignore local Vendor/JoltPhysics, Vendor/luau, and D:/SDK paths and fetch via FetchContent" OFF)
+
 # [PHASE 4] Real Physics Engine — Jolt Physics v5.2.0 (MIT, Lock-Free Multi-Threaded)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
@@ -33,9 +40,22 @@ set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
 set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
 set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
 set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
-add_subdirectory(Vendor/JoltPhysics/Build)
+if(NOT COGENT_FORCE_FETCH_DEPS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/JoltPhysics/Build/CMakeLists.txt")
+    message(STATUS "COGENT Vendor: Using local JoltPhysics at Vendor/JoltPhysics/Build")
+    add_subdirectory(Vendor/JoltPhysics/Build)
+else()
+    message(STATUS "COGENT Vendor: Local JoltPhysics not found — fetching JoltPhysics v5.2.0 via FetchContent")
+    FetchContent_Declare(
+        JoltPhysics
+        GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+        GIT_TAG        v5.2.0
+        GIT_SHALLOW    TRUE
+        SOURCE_SUBDIR  Build
+    )
+    FetchContent_MakeAvailable(JoltPhysics)
+endif()
 
-# [PHASE 6] High-Performance Scripting Engine — Luau (MIT, Sandboxed Bytecode VM)
+# [PHASE 6] High-Performance Scripting Engine — Luau 0.749 (MIT, Sandboxed Bytecode VM)
 set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
@@ -43,14 +63,19 @@ set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
 set(LUAU_STATIC_CRT OFF CACHE BOOL "" FORCE)
 set(LUAU_EXTERN_C OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-add_subdirectory(Vendor/luau)
-
-# [CI/CD PORTABLE] Setup SDK Dependencies:
-#   1. Uses local D:/SDK/... automatically if present (0s overhead on local workstation!)
-#   2. Automatically falls back to pinned CMake FetchContent (GLFW 3.4, GLM 1.0.1, tinyobjloader v2.0.0rc13)
-#      on clean GitHub Actions runners or any new developer machine!
-include(FetchContent)
-option(COGENT_FORCE_FETCH_DEPS "Ignore local D:/SDK paths and fetch GLFW/GLM/tinyobjloader via FetchContent" OFF)
+if(NOT COGENT_FORCE_FETCH_DEPS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/luau/CMakeLists.txt")
+    message(STATUS "COGENT Vendor: Using local Luau at Vendor/luau")
+    add_subdirectory(Vendor/luau)
+else()
+    message(STATUS "COGENT Vendor: Local Luau not found — fetching Luau 0.749 via FetchContent")
+    FetchContent_Declare(
+        luau
+        GIT_REPOSITORY https://github.com/luau-lang/luau.git
+        GIT_TAG        0.749
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(luau)
+endif()
 
 set(GLFW_INCLUDE_DIR    "D:/SDK/GLFW/glfw-3.4.bin.WIN64/include"    CACHE PATH "GLFW include dir")
 set(GLFW_LIBRARY_DIR    "D:/SDK/GLFW/glfw-3.4.bin.WIN64/lib-vc2022" CACHE PATH "GLFW library dir")
@@ -253,7 +278,6 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Tools/CogentRelayServer/RelayServer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/VFX/VFXSystem.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.hpp
@@ -299,8 +323,6 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/SmartSurfaceStitcher.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/WFCGenerator.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MarchingCubes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/TerrainGenerator.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MeshSimplifier.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/MeshSimplifier.hpp
@@ -350,7 +372,6 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Diagnostics/GpuBreadcrumbs.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/ShaderSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/HDRPipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/DeferredLightingPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/RayTracing/ReflectionPass.cpp
