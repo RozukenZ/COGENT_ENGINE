@@ -4895,6 +4895,48 @@ void CogentEngine::initResources() {
                 peakDefl);
             LOG_INFO(std::string(f112Buf));
         }
+
+        // [FIX-113] Fluid Critically-Damped Hair & Cloth Self-Test (Bind-Pose Clearance, Idle Calm vs Run Fluidity, Fast Settle)
+        {
+            using namespace Cogent::Animation;
+            GameObject fRig{};
+            fRig.id = 11301; fRig.model = glm::mat4(1.0f);
+            fRig.skeleton.enabled = true; fRig.skeleton.enableBonePhysics = true;
+            SkeletonSystem::BuildBoneHierarchy(fRig.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(fRig.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(fRig.skeleton);
+            SkeletonSystem::ResetToBindPose(fRig);
+
+            float idlePk = 0.0f;
+            for (int f = 0; f < 45; ++f) {
+                float t = static_cast<float>(f) / 60.0f;
+                fRig.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.008f * std::sin(t * 3.0f)));
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(fRig, 1.0f / 60.0f, nullptr, t, &d);
+                idlePk = std::max(idlePk, d);
+            }
+            float runPk = 0.0f;
+            for (int f = 0; f < 45; ++f) {
+                float t = static_cast<float>(f) / 60.0f;
+                fRig.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.8f * t, 0.05f * std::sin(t * 14.0f)));
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(fRig, 1.0f / 60.0f, nullptr, 1.0f + t, &d);
+                runPk = std::max(runPk, d);
+            }
+            float settleD = 99.0f;
+            for (int f = 0; f < 45; ++f) {
+                float d = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(fRig, 1.0f / 60.0f, nullptr, 2.0f + static_cast<float>(f) / 60.0f, &d);
+                settleD = d;
+            }
+            const bool f113Pass = (idlePk < 6.0f) && (runPk > 8.0f) && (runPk < 45.0f) && (settleD < 2.5f);
+            char f113Buf[260];
+            snprintf(f113Buf, sizeof(f113Buf),
+                "[TEST-UI] FIX-113 FLUID-HAIR-CLOTH %s: IdleCalm=%.2fdeg(<6) | RunFluid=%.1fdeg(8..45) | Settle=%.2fdeg(<2.5)",
+                f113Pass ? "PASS" : "FAIL",
+                idlePk, runPk, settleD);
+            LOG_INFO(std::string(f113Buf));
+        }
     }
 }
 

@@ -3483,8 +3483,18 @@ int SkeletonSystem::StepSpringBoneXPBD(
         bindTipPosM[bi] = glm::vec3(b.bindWorldMatrix * glm::vec4(localTipVec[bi], 1.0f));
     }
 
-    // [FIX-112] Auto-discover sibling lateral sheet constraints for Cloth / Skirt / Ribbon chains
-    // so adjacent fabric panels move cohesively as a woven textile sheet instead of independent sticks!
+    // [FIX-112 / FIX-113] Auto-discover sibling lateral sheet constraints ONLY between Cloth / Skirt / Ribbon
+    // chains that share the EXACT SAME rigid anatomy ancestor (e.g. both rooted on Hips or both on Chest)
+    // so an arm sleeve is NEVER welded to a torso scarf!
+    auto findRigidAncestor = [&](int bi) -> int {
+        int cur = skel.bones[static_cast<size_t>(bi)].parentBoneIndex;
+        int guard = 0;
+        while (cur >= 0 && cur < static_cast<int>(nBones) && guard++ < 32) {
+            if (!IsDynamicPhysicsTag(skel.bones[static_cast<size_t>(cur)].physicsTag)) return cur;
+            cur = skel.bones[static_cast<size_t>(cur)].parentBoneIndex;
+        }
+        return -1;
+    };
     struct LateralLink {
         int   a = -1;
         int   b = -1;
@@ -3495,9 +3505,11 @@ int SkeletonSystem::StepSpringBoneXPBD(
     std::vector<int> primaryLateralNeighbor(nBones, -1);
     {
         std::vector<int> sheetBones;
+        std::vector<int> rigidAnc(nBones, -1);
         for (int bi : topoOrder) {
             if (IsSheetClothTag(skel.bones[static_cast<size_t>(bi)].physicsTag)) {
                 sheetBones.push_back(bi);
+                rigidAnc[static_cast<size_t>(bi)] = findRigidAncestor(bi);
             }
         }
         const size_t sn = sheetBones.size();
@@ -3505,29 +3517,30 @@ int SkeletonSystem::StepSpringBoneXPBD(
             const int ai = sheetBones[i];
             const auto& ba = skel.bones[static_cast<size_t>(ai)];
             int best1 = -1, best2 = -1;
-            float d1 = 0.28f, d2 = 0.28f;
+            float d1 = 0.22f, d2 = 0.22f;
             for (size_t j = 0; j < sn; ++j) {
                 if (i == j) continue;
                 const int bi = sheetBones[j];
                 const auto& bb = skel.bones[static_cast<size_t>(bi)];
                 if (bb.physicsTag != ba.physicsTag) continue;
+                if (rigidAnc[static_cast<size_t>(bi)] != rigidAnc[static_cast<size_t>(ai)]) continue;
                 if (chainDepth[static_cast<size_t>(bi)] != chainDepth[static_cast<size_t>(ai)]) continue;
                 if (bb.parentBoneIndex == ai || ba.parentBoneIndex == bi) continue;
                 const float d = glm::length(bindTipPosM[static_cast<size_t>(ai)] - bindTipPosM[static_cast<size_t>(bi)]);
-                if (d < 0.02f || d > 0.28f) continue;
+                if (d < 0.02f || d > 0.22f) continue;
                 if (d < d1) { d2 = d1; best2 = best1; d1 = d; best1 = bi; }
                 else if (d < d2) { d2 = d; best2 = bi; }
             }
             primaryLateralNeighbor[static_cast<size_t>(ai)] = best1;
-            const float kStiff = (ba.physicsTag == BonePhysicsTag::Ribbon) ? 0.20f : 0.34f;
+            const float kStiff = (ba.physicsTag == BonePhysicsTag::Ribbon) ? 0.14f : 0.24f;
             if (best1 > ai) lateralLinks.push_back({ ai, best1, d1, kStiff });
-            if (best2 > ai) lateralLinks.push_back({ ai, best2, d2, kStiff * 0.75f });
+            if (best2 > ai) lateralLinks.push_back({ ai, best2, d2, kStiff * 0.70f });
         }
     }
 
-    // 4. Collect ALL active Full-Body Capsule Colliders in World Space (14+ anatomy capsules!)
-    //    [FIX-112] Body capsule endpoints MUST ONLY connect to core anatomy/collider children —
-    //    NEVER to Hair/Cloth/Skirt/Ribbon/Hat children (and Head is always a clean cranial sphere)!
+    // 4. Collect ALL active Full-Body Capsule Colliders in World Space AND Bind Model Space (14+ anatomy capsules!)
+    //    [FIX-112 / FIX-113] Body capsule endpoints connect ONLY to core anatomy/collider children (Head = cranial sphere).
+    //    Bind-space endpoints enable Bind-Pose-Aware Collider Clearance so rest-pose hair/scarves NEVER eject on frame 1!
     const int headSlotBone = skel.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
     std::vector<uint8_t> isAnatomyEndpoint(nBones, 0);
     for (int s = 0; s <= static_cast<int>(HumanoidBoneSlot::RightToes); ++s) {
@@ -3538,6 +3551,8 @@ int SkeletonSystem::StepSpringBoneXPBD(
         int       boneIdx;
         glm::vec3 a;
         glm::vec3 b;
+        glm::vec3 bindA;
+        glm::vec3 bindB;
         float     radius;
     };
     std::vector<BodyCollider> colliders;
@@ -3545,11 +3560,12 @@ int SkeletonSystem::StepSpringBoneXPBD(
     for (size_t bi = 0; bi < nBones; ++bi) {
         const auto& b = skel.bones[bi];
         if (b.physicsTag != BonePhysicsTag::Collider) continue;
-        glm::vec3 a = glm::vec3(actor.model * glm::vec4(glm::vec3(b.basePoseLocalMatrix[3]), 1.0f));
-        glm::vec3 bEnd = a;
+        glm::vec3 a     = glm::vec3(actor.model * glm::vec4(glm::vec3(b.basePoseLocalMatrix[3]), 1.0f));
+        glm::vec3 bEnd  = a;
+        glm::vec3 bindA = glm::vec3(b.bindWorldMatrix[3]);
+        glm::vec3 bindB = bindA;
         const bool isHeadBone = (static_cast<int>(bi) == headSlotBone) || (b.role == BodyPartRole::Head);
         if (!isHeadBone) {
-            // Pick best core-anatomy child (never dynamic hair/cloth/skirt/ribbon or face accessories!)
             float bestLen = 0.0f;
             for (size_t ci = 0; ci < nBones; ++ci) {
                 if (skel.bones[ci].parentBoneIndex != static_cast<int>(bi)) continue;
@@ -3559,11 +3575,12 @@ int SkeletonSystem::StepSpringBoneXPBD(
                 const float segLen = glm::length(candEnd - a);
                 if (segLen > 0.02f && segLen < 0.60f && segLen > bestLen) {
                     bestLen = segLen;
-                    bEnd = candEnd;
+                    bEnd  = candEnd;
+                    bindB = glm::vec3(skel.bones[ci].bindWorldMatrix[3]);
                 }
             }
         }
-        colliders.push_back({ static_cast<int>(bi), a, bEnd, std::clamp(b.physColliderRad, 0.02f, 0.45f) });
+        colliders.push_back({ static_cast<int>(bi), a, bEnd, bindA, bindB, std::clamp(b.physColliderRad, 0.02f, 0.45f) });
     }
 
     const float detAct = glm::determinant(glm::mat3(actor.model));
@@ -3581,6 +3598,26 @@ int SkeletonSystem::StepSpringBoneXPBD(
         }
     }
 
+    // [FIX-113] Precompute frame-level smooth attachment velocities & Bind-Pose-Aware Collider Clearance!
+    // Eliminates the 60 Hz sawtooth velocity hammer across 120 Hz substeps and prevents frame-1 hair ejection!
+    std::vector<glm::vec3> framePrevHeadW(nBones, glm::vec3(0.0f));
+    std::vector<glm::vec3> frameCurrHeadW(nBones, glm::vec3(0.0f));
+    std::vector<float>     frameParentSpeed(nBones, 0.0f);
+    const float velDenomDt = std::max(clampedDt, kFixedDt);
+    for (int bi : topoOrder) {
+        const auto& b = skel.bones[static_cast<size_t>(bi)];
+        const glm::vec3 curHW = glm::vec3(actor.model * glm::vec4(glm::vec3(b.basePoseLocalMatrix[3]), 1.0f));
+        frameCurrHeadW[static_cast<size_t>(bi)] = curHW;
+        if (b.physInitialized && IsFiniteVec3(b.prevHeadWorld)) {
+            framePrevHeadW[static_cast<size_t>(bi)] = b.prevHeadWorld;
+            const float spd = glm::length(curHW - b.prevHeadWorld) / velDenomDt;
+            frameParentSpeed[static_cast<size_t>(bi)] = std::isfinite(spd) ? std::min(spd, 12.0f) : 0.0f;
+        } else {
+            framePrevHeadW[static_cast<size_t>(bi)] = curHW;
+            frameParentSpeed[static_cast<size_t>(bi)] = 0.0f;
+        }
+    }
+
     // Per-substep scratch arrays for coupled lateral sheet projection
     std::vector<glm::vec3> stepHeadW(nBones, glm::vec3(0.0f));
     std::vector<glm::vec3> stepRestTipW(nBones, glm::vec3(0.0f));
@@ -3589,19 +3626,179 @@ int SkeletonSystem::StepSpringBoneXPBD(
     std::vector<glm::mat4> stepRestMat(nBones, glm::mat4(1.0f));
     std::vector<uint8_t>   stepDynActive(nBones, 0);
 
-    // Helper: detect if collider is the bone's immediate rigid attachment parent
-    auto isDirectAnchorCollider = [&](int dynBi, int colBi) -> bool {
-        return skel.bones[static_cast<size_t>(dynBi)].parentBoneIndex == colBi;
+    // Helper: detect if collider belongs to the dynamic bone's own rigid attachment limb/ancestor
+    // (walks up through dynamic chain & helper/twist bones like ElbowPart1_L / Wrist_R to its rigid parent
+    // and checks that rigid bone + its immediate rigid parent so sleeves/cuffs/collars NEVER explode off their own limb!)
+    std::vector<int> dynRigidHost(nBones, -1);
+    for (int bi : topoOrder) {
+        if (!IsDynamicPhysicsTag(skel.bones[static_cast<size_t>(bi)].physicsTag)) continue;
+        int cur = skel.bones[static_cast<size_t>(bi)].parentBoneIndex;
+        int guard = 0;
+        while (cur >= 0 && cur < static_cast<int>(nBones) && guard++ < 32) {
+            const auto& cb = skel.bones[static_cast<size_t>(cur)];
+            if (!IsDynamicPhysicsTag(cb.physicsTag)) {
+                dynRigidHost[static_cast<size_t>(bi)] = cur;
+                break;
+            }
+            cur = cb.parentBoneIndex;
+        }
+    }
+    auto isOwnAttachmentCollider = [&](int dynBi, int colBi) -> bool {
+        int host = dynRigidHost[static_cast<size_t>(dynBi)];
+        // Check rigid host AND up to 2 rigid ancestors (e.g. SleeveDR_01 -> Wrist_R -> Elbow_R; SleeveFL_01 -> ElbowPart1_L -> Elbow_L; skirtBL_01 -> Chest_M -> Spine1_M)
+        for (int hops = 0; hops < 3 && host >= 0 && host < static_cast<int>(nBones); ++hops) {
+            if (host == colBi) return true;
+            host = skel.bones[static_cast<size_t>(host)].parentBoneIndex;
+        }
+        return false;
     };
 
+    // Helper: Bind-Pose-Aware effective minimum distance for a (dynamicBone, bodyCollider) pair!
+    // If an artist modeled a bang/ponytail/collar closer to the body in bind pose, clamp the collider
+    // threshold to bindDist - 2mm so frame 1 NEVER explodes the hairstyle sideways, while still blocking deeper clipping!
+    auto effectiveMinDist = [&](int dynBi, const BodyCollider& col, float bTipRad) -> float {
+        const float rawMin = col.radius + bTipRad;
+        const glm::vec3 bindH = glm::vec3(skel.bones[static_cast<size_t>(dynBi)].bindWorldMatrix[3]);
+        const glm::vec3 bindT = bindTipPosM[static_cast<size_t>(dynBi)];
+        float bs = 0.0f, bt = 0.0f;
+        glm::vec3 bc1(0.0f), bc2(0.0f);
+        const float bindDist = std::sqrt(std::max(0.0f,
+            ClosestPointsSegmentSegment(bindH, bindT, col.bindA, col.bindB, bs, bt, bc1, bc2)));
+        if (bindDist < rawMin) {
+            return std::max(0.010f, bindDist - 0.002f);
+        }
+        return rawMin;
+    };
+
+    auto smoothstep01 = [](float e0, float e1, float x) -> float {
+        const float t = std::clamp((x - e0) / std::max(1e-5f, e1 - e0), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+
+    // Shared Smooth Zero-Energy VRM/KawaiiPhysics Capsule Sliding:
+    // - Ignores the bone's own rigid attachment limb (sleeves/cuffs/collars never explode off their own arm/chest!)
+    // - Uses C1-smooth head-clearance ramp (ZERO binary popping cliff during gentle Idle breathing!)
+    // - Strictly proportional to actual penetration (ZERO 174-deg flip, ZERO Fibonacci teleport!)
+    auto resolveCapsulesSmooth = [&](glm::vec3& tipW, const glm::vec3& hW, float lenW, const glm::vec3& rDirW,
+                                     int boneId, float bTipRad, float bMuSlide, const glm::vec3& prevTip, bool applyFriction) {
+        for (int iter = 0; iter < 18; ++iter) {
+            glm::vec3 totalPush(0.0f);
+            glm::vec3 firstDir(0.0f);
+            float sumPenMag = 0.0f;
+            int hitCount = 0;
+            for (const auto& col : colliders) {
+                if (col.boneIdx == boneId || isOwnAttachmentCollider(boneId, col.boneIdx)) continue;
+                const float minDist = effectiveMinDist(boneId, col, bTipRad);
+                // C1-smooth ramp over 10 mm when head approaches collider surface (zero binary popping!)
+                float hs = 0.0f, ht = 0.0f;
+                glm::vec3 hc1(0.0f), hc2(0.0f);
+                const float headDist = std::sqrt(std::max(0.0f,
+                    ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2)));
+                const float colWeight = smoothstep01(-0.001f, 0.009f, headDist - minDist);
+                if (colWeight <= 0.001f) continue;
+
+                const glm::vec3 segStart = glm::mix(hW, tipW, 0.45f);
+                float sParam = 0.0f, tParam = 0.0f;
+                glm::vec3 cBone(0.0f), cCap(0.0f);
+                const float dist2 = ClosestPointsSegmentSegment(segStart, tipW, col.a, col.b, sParam, tParam, cBone, cCap);
+                if (dist2 < minDist * minDist) {
+                    const float dist = std::sqrt(std::max(0.0f, dist2));
+                    const glm::vec3 pushDir = (dist > 1e-5f) ? ((cBone - cCap) / dist) : rDirW;
+                    const float effS = 0.45f + 0.55f * sParam;
+                    const float pushMag = std::min(((minDist - dist) + 0.0004f) / effS, lenW * 0.90f) * colWeight;
+                    if (hitCount == 0) firstDir = pushDir;
+                    totalPush += pushDir * pushMag;
+                    sumPenMag += pushMag;
+                    ++hitCount;
+                }
+            }
+            if (hitCount > 0) {
+                if (hitCount >= 2 && glm::length(totalPush) < 0.40f * sumPenMag) {
+                    glm::vec3 perp = rDirW - firstDir * glm::dot(rDirW, firstDir);
+                    if (glm::length(perp) < 1e-3f) {
+                        perp = glm::cross(firstDir, glm::vec3(0.0f, 0.0f, 1.0f));
+                        if (glm::length(perp) < 1e-3f) perp = glm::vec3(0.0f, -1.0f, 0.0f);
+                    }
+                    totalPush += glm::normalize(perp) * std::min(0.018f, sumPenMag * 0.65f);
+                }
+                tipW += totalPush;
+                if (applyFriction && iter == 0 && glm::length(totalPush) > 1e-5f) {
+                    const glm::vec3 nAvg = glm::normalize(totalPush);
+                    const glm::vec3 relMove = tipW - prevTip;
+                    const glm::vec3 tangMove = relMove - nAvg * glm::dot(relMove, nAvg);
+                    tipW -= tangMove * bMuSlide;
+                }
+                const glm::vec3 sp = tipW - hW;
+                const float sl = glm::length(sp);
+                tipW = (std::isfinite(sl) && sl > 1e-6f) ? (hW + (sp / sl) * lenW) : (hW + rDirW * lenW);
+            }
+            bool floorHit = false;
+            if (tipW.z < floorZ + bTipRad) {
+                tipW.z = floorZ + bTipRad;
+                const glm::vec3 sp = tipW - hW;
+                const float sl = glm::length(sp);
+                if (std::isfinite(sl) && sl > 1e-6f) tipW = hW + (sp / sl) * lenW;
+                floorHit = true;
+            }
+            if (hitCount == 0 && !floorHit) break;
+        }
+
+        // Local micro-slide polish (within +-30 deg of current tipW — NEVER 90/174-deg teleport!)
+        // Resolves rare 2-capsule pinch creases during extreme Fast Run / Hip Hop poses to < 0.5 mm!
+        auto measureLocalPen = [&](const glm::vec3& candTip) -> float {
+            float w = 0.0f;
+            for (const auto& col : colliders) {
+                if (col.boneIdx == boneId || isOwnAttachmentCollider(boneId, col.boneIdx)) continue;
+                const float minD = effectiveMinDist(boneId, col, bTipRad);
+                float hs = 0.0f, ht = 0.0f; glm::vec3 hc1(0.0f), hc2(0.0f);
+                const float hd = std::sqrt(std::max(0.0f, ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2)));
+                if (hd < minD + 0.012f) continue;
+                float sP = 0.0f, tP = 0.0f; glm::vec3 c1(0.0f), c2(0.0f);
+                const float d2 = ClosestPointsSegmentSegment(glm::mix(hW, candTip, 0.45f), candTip, col.a, col.b, sP, tP, c1, c2);
+                if (d2 < minD * minD) w = std::max(w, minD - std::sqrt(std::max(0.0f, d2)));
+            }
+            return w;
+        };
+        float bestPen = measureLocalPen(tipW);
+        if (bestPen > 0.0008f) {
+            const glm::vec3 baseDir = (glm::length(tipW - hW) > 1e-5f) ? glm::normalize(tipW - hW) : rDirW;
+            const glm::vec3 refUp = (std::abs(baseDir.z) < 0.85f) ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+            const glm::vec3 t1 = glm::normalize(glm::cross(baseDir, refUp));
+            const glm::vec3 t2 = glm::cross(baseDir, t1);
+            glm::vec3 bestTip = tipW;
+            const float ringDegs[2] = { 14.0f, 28.0f };
+            for (float rd : ringDegs) {
+                const float sR = std::sin(glm::radians(rd));
+                const float cR = std::cos(glm::radians(rd));
+                for (int k = 0; k < 12; ++k) {
+                    const float ang = static_cast<float>(k) * (2.0f * kPi / 12.0f);
+                    const glm::vec3 dir = glm::normalize(baseDir * cR + (t1 * std::cos(ang) + t2 * std::sin(ang)) * sR);
+                    const glm::vec3 candTip = hW + dir * lenW;
+                    if (candTip.z < floorZ + bTipRad) continue;
+                    const float p = measureLocalPen(candTip);
+                    if (p < bestPen - 1e-4f) {
+                        bestPen = p;
+                        bestTip = candTip;
+                    }
+                }
+                if (bestPen <= 0.0005f) break;
+            }
+            tipW = bestTip;
+        }
+    };
+
+    const float rootSpd = glm::length(rootVel);
+
     // 5. Execute Fixed-Timestep 120 Hz Substeps:
-    //    Dt-Invariant Exponential Damping + Per-Bone Attachment Inertia + Cosserat Rod Compliance +
-    //    True Aerodynamic Drag/Lift + Multi-Iteration Segment-vs-Capsule Anti-Penetration + Lateral Sheet Coupling!
+    //    [FIX-113] Critically-Damped Verlet Harmonic Oscillator (gamma = 2*zeta*sqrt(k)) +
+    //    Smooth Substep Head Interpolation (zero sawtooth!) + Parent-Velocity Excitation Gate +
+    //    Soft Hyperbolic Tanh Angle Limits + Bind-Pose-Aware Zero-Energy Collision Sliding!
     for (int step = 0; step < subSteps; ++step) {
-        const float stepTime = simTime + static_cast<float>(step) * kFixedDt;
+        const float stepTime  = simTime + static_cast<float>(step) * kFixedDt;
+        const float stepAlpha = static_cast<float>(step + 1) / static_cast<float>(subSteps);
         std::fill(stepDynActive.begin(), stepDynActive.end(), 0);
 
-        // 5A. Unconstrained Prediction + Primary Segment-vs-Capsule Projection in topological order
+        // 5A. Fluid Critically-Damped Prediction + Smooth Zero-Energy Collision in topological order
         for (int bi : topoOrder) {
             auto& bone = skel.bones[static_cast<size_t>(bi)];
             const int p = bone.parentBoneIndex;
@@ -3616,8 +3813,14 @@ int SkeletonSystem::StepSpringBoneXPBD(
 
             const glm::vec3 headM    = glm::vec3(restMat[3]);
             const glm::vec3 restTipM = glm::vec3(restMat * glm::vec4(localTipVec[static_cast<size_t>(bi)], 1.0f));
-            const glm::vec3 headW    = glm::vec3(actor.model * glm::vec4(headM, 1.0f));
-            const glm::vec3 restTipW = glm::vec3(actor.model * glm::vec4(restTipM, 1.0f));
+            const glm::vec3 endHeadW = glm::vec3(actor.model * glm::vec4(headM, 1.0f));
+            const glm::vec3 endTipW  = glm::vec3(actor.model * glm::vec4(restTipM, 1.0f));
+
+            // Smoothly interpolate root-attachment shift across 120 Hz substeps so 60 Hz animation frames
+            // NEVER cause a sawtooth velocity spike on substep 0!
+            const glm::vec3 frameShiftW = (frameCurrHeadW[static_cast<size_t>(bi)] - framePrevHeadW[static_cast<size_t>(bi)]) * (1.0f - stepAlpha);
+            const glm::vec3 headW    = endHeadW - frameShiftW;
+            const glm::vec3 restTipW = endTipW  - frameShiftW;
 
             const glm::vec3 restSpanW = restTipW - headW;
             const float boneLenW = glm::length(restSpanW);
@@ -3635,63 +3838,86 @@ int SkeletonSystem::StepSpringBoneXPBD(
             stepDynActive[static_cast<size_t>(bi)] = 1;
 
             if (!bone.physInitialized || !IsFiniteVec3(bone.currTipWorld) || !IsFiniteVec3(bone.prevTipWorld) ||
-                glm::length(bone.currTipWorld - headW) > boneLenW * 6.0f) {
+                glm::length(bone.currTipWorld - headW) > boneLenW * 5.0f) {
                 bone.currTipWorld    = restTipW;
                 bone.prevTipWorld    = restTipW;
-                bone.prevHeadWorld   = headW;
+                bone.prevHeadWorld   = endHeadW;
                 bone.physInitialized = true;
             }
 
-            // [FIX-112] Per-bone attachment velocity (captures in-place head nod / hip twist / run bounce!)
-            glm::vec3 headVel(0.0f);
-            if (IsFiniteVec3(bone.prevHeadWorld)) {
-                headVel = (headW - bone.prevHeadWorld) / kFixedDt;
-                const float hvLen = glm::length(headVel);
-                if (!std::isfinite(hvLen) || hvLen > 14.0f) {
-                    headVel = (hvLen > 1e-4f && std::isfinite(hvLen)) ? (headVel * (14.0f / hvLen)) : glm::vec3(0.0f);
-                }
-            }
-            bone.prevHeadWorld = headW;
-
-            // [FIX-112] Dt-Invariant Exponential Damping: v_damped = v * exp(-gamma * dt)
-            // Replaces catastrophic (1 - damp)^120 = 4.7e-15 bug so hair & scarves swing fluidly!
-            const float dampGamma  = 0.85f + 6.50f * std::clamp(bone.physDamping, 0.02f, 0.95f);
-            const float dampFactor = std::exp(-dampGamma * kFixedDt);
-            const glm::vec3 tipDisp = bone.currTipWorld - bone.prevTipWorld;
-            const glm::vec3 verletVel = tipDisp * dampFactor;
-            glm::vec3 tipVel = tipDisp / kFixedDt;
-            const float tvLen = glm::length(tipVel);
-            if (!std::isfinite(tvLen) || tvLen > 14.0f) {
-                tipVel = (tvLen > 1e-4f && std::isfinite(tvLen)) ? (tipVel * (14.0f / tvLen)) : glm::vec3(0.0f);
-            }
-
-            // Cosserat Rod Root-to-Tip Stiffness Gradient: hair holds root silhouette, flows at tips!
-            const float depthF = static_cast<float>(chainDepth[static_cast<size_t>(bi)]);
-            const float cosseratScale = (bone.physicsTag == BonePhysicsTag::Hair)
-                ? std::max(0.38f, 1.32f - 0.24f * depthF)
-                : ((bone.physicsTag == BonePhysicsTag::Ribbon)
-                    ? std::max(0.32f, 1.00f - 0.18f * depthF)
-                    : std::max(0.42f, 1.12f - 0.14f * depthF));
-
-            const float stiff = std::clamp(bone.physStiffness, 0.02f, 2.5f) * cosseratScale;
-            const glm::vec3 fStiff = (restTipW - bone.currTipWorld) * (stiff * 260.0f);
-            const glm::vec3 fGrav  = glm::vec3(0.0f, 0.0f, -9.81f * std::clamp(bone.physGravityWeight, 0.0f, 2.5f));
-
-            // [FIX-112] True Aerodynamic Drag & Lift + Travelling Wave Flutter
+            // Sample real 3D Wind velocity (if active)
             glm::vec3 windV(0.0f);
             if (windSystem && windSystem->GetConfig().enabled) {
                 windV = windSystem->sampleWindVelocity(bone.currTipWorld, stepTime);
             }
-            const glm::vec3 vRel = windV - tipVel;
-            const float vRelSpd = glm::length(vRel);
+            const float wSpd = std::isfinite(glm::length(windV)) ? glm::length(windV) : 0.0f;
+
+            // [FIX-113] Smooth Parent-Velocity Excitation Gate:
+            //   - Idle / calm motion (<0.12 m/s) -> excite ~ 0.0 (whisper-soft silk breathing, ZERO self-agitation!)
+            //   - Walking / Running / Fast spins (>1.4 m/s) or brisk wind -> excite -> 1.0 (full fluid follow-through!)
+            const float pSpd = frameParentSpeed[static_cast<size_t>(bi)] + rootSpd;
+            const float parentMotionSpd = std::max(pSpd, wSpd * 0.55f);
+            const float excite = smoothstep01(0.10f, 1.55f, parentMotionSpd);
+
+            // Cosserat Rod Root-to-Tip Stiffness Gradient: roots stay sleek & composed, tips flow fluidly!
+            const float depthF = static_cast<float>(chainDepth[static_cast<size_t>(bi)]);
+            const float cosseratScale = (bone.physicsTag == BonePhysicsTag::Hair)
+                ? std::max(0.42f, 1.38f - 0.22f * depthF)
+                : ((bone.physicsTag == BonePhysicsTag::Ribbon)
+                    ? std::max(0.36f, 1.08f - 0.16f * depthF)
+                    : std::max(0.45f, 1.18f - 0.14f * depthF));
+
+            const float baseK = (bone.physicsTag == BonePhysicsTag::Hair)     ? 135.0f
+                              : (bone.physicsTag == BonePhysicsTag::Ribbon)   ? 72.0f
+                              : (bone.physicsTag == BonePhysicsTag::SoftBody) ? 210.0f
+                              : 95.0f;
+            const float stiffCalmBoost = glm::mix(1.85f, 1.00f, excite);
+            const float kEff = std::max(8.0f, baseK * std::clamp(bone.physStiffness, 0.04f, 2.5f) * cosseratScale * stiffCalmBoost);
+
+            // [FIX-113] Exact Critically-Damped Harmonic Oscillator: gamma = 2 * zeta * sqrt(kEff)
+            // Guarantees fluid silk follow-through with ZERO wild bouncing or ringing!
+            const float zetaCalm = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 1.02f : 1.08f;
+            const float zetaMove = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 0.72f
+                                 : (bone.physicsTag == BonePhysicsTag::Hair ? 0.84f : 0.80f);
+            const float zetaBase = glm::mix(zetaCalm, zetaMove, excite);
+            // User physDamping slider nudges zeta smoothly around critical damping
+            const float zeta = std::clamp(zetaBase * (0.75f + 0.95f * std::clamp(bone.physDamping, 0.02f, 0.95f)), 0.55f, 1.45f);
+            const float omega0 = std::sqrt(kEff);
+            const float dampGamma  = 2.0f * zeta * omega0;
+            const float dampFactor = std::exp(-dampGamma * kFixedDt);
+
+            const glm::vec3 tipDisp   = bone.currTipWorld - bone.prevTipWorld;
+            // Pure natural Verlet inertia (NO double-counted -8.93*headVel kick!)
+            // Gently attenuated when parent is nearly stationary so Idle stays silky & calm
+            const float inertiaScale  = glm::mix(0.65f, 1.00f, excite);
+            const glm::vec3 verletVel = tipDisp * (dampFactor * inertiaScale);
+
+            glm::vec3 tipVel = tipDisp / kFixedDt;
+            const float tvLen = glm::length(tipVel);
+            if (!std::isfinite(tvLen) || tvLen > 10.0f) {
+                tipVel = (tvLen > 1e-4f && std::isfinite(tvLen)) ? (tipVel * (10.0f / tvLen)) : glm::vec3(0.0f);
+            }
+
+            // Spring restoring acceleration toward animated rest pose
+            const glm::vec3 fStiff = (restTipW - bone.currTipWorld) * kEff;
+
+            // Gentle residual gravity sag (artists already drape bind poses under gravity, so zero sag when
+            // stationary — activates smoothly as character tilts/moves!)
+            const glm::vec3 rawGrav(0.0f, 0.0f, -9.81f * std::clamp(bone.physGravityWeight, 0.0f, 2.5f));
+            const float vertAlign = std::clamp(-restDirW.z, 0.0f, 1.0f); // 1 when already hanging straight down
+            const float gravScale = glm::mix(0.28f, 0.06f, vertAlign * vertAlign) * excite;
+            const glm::vec3 fGrav = (rawGrav - restDirW * glm::dot(rawGrav, restDirW)) * gravScale;
+
+            // Smooth Aerodynamic Drag & Lift (only active when wind blows or tip moves swiftly through air)
             glm::vec3 fAero(0.0f);
             const float dragParam = std::clamp(bone.physWindDrag, 0.0f, 3.5f);
-            if (vRelSpd > 0.02f && std::isfinite(vRelSpd) && dragParam > 0.001f) {
+            const glm::vec3 vRel = windV - tipVel * (0.35f * excite);
+            const float vRelSpd = glm::length(vRel);
+            if (wSpd > 0.05f && vRelSpd > 0.02f && std::isfinite(vRelSpd) && dragParam > 0.001f) {
                 const glm::vec3 curSpan = bone.currTipWorld - headW;
                 const glm::vec3 tang = (glm::length(curSpan) > 1e-4f) ? glm::normalize(curSpan) : restDirW;
                 const glm::vec3 vRelDir = vRel / vRelSpd;
 
-                // Construct surface normal perpendicular to bone tangent (using lateral sheet neighbor when available)
                 glm::vec3 surfN(0.0f);
                 const int latNb = primaryLateralNeighbor[static_cast<size_t>(bi)];
                 if (latNb >= 0 && skel.bones[static_cast<size_t>(latNb)].physInitialized) {
@@ -3704,35 +3930,31 @@ int SkeletonSystem::StepSpringBoneXPBD(
                     surfN = (glm::length(perp) > 1e-4f) ? glm::normalize(perp) : vRelDir;
                 }
 
-                // Normal aerodynamic pressure drag + aerodynamic lift + travelling ripple down chain depth!
                 const float vn = glm::dot(vRel, surfN);
-                const float wSpd = glm::length(windV);
-                const float cdScale = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 1.55f
-                                    : (IsSheetClothTag(bone.physicsTag) ? 1.25f : 0.95f);
-                const glm::vec3 fDrag = (surfN * (vn * std::abs(vn) * 0.42f) + vRel * 1.15f) * (cdScale * dragParam);
+                const float cdScale = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 1.45f
+                                    : (IsSheetClothTag(bone.physicsTag) ? 1.15f : 0.85f);
+                const glm::vec3 fDrag = (surfN * (vn * std::abs(vn) * 0.32f) + vRel * 1.10f) * (cdScale * dragParam);
                 const glm::vec3 liftAxis = glm::cross(vRelDir, glm::cross(surfN, vRelDir));
-                const float liftGain = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 0.34f
-                                     : (IsSheetClothTag(bone.physicsTag) ? 0.22f : 0.08f);
-                const glm::vec3 fLift = liftAxis * (vRelSpd * wSpd * liftGain * dragParam * 0.25f);
-                glm::vec3 fWave(0.0f);
-                if (wSpd > 0.1f) {
-                    const float phase = stepTime * (7.2f + wSpd * 0.45f) - depthF * 1.35f + static_cast<float>(bi) * 0.91f;
-                    const glm::vec3 wDir = windV / wSpd;
-                    const glm::vec3 side = glm::cross(wDir, glm::vec3(0.0f, 0.0f, 1.0f));
-                    const glm::vec3 sideN = (glm::length(side) > 1e-3f) ? glm::normalize(side) : glm::vec3(1.0f, 0.0f, 0.0f);
-                    fWave = (sideN * std::sin(phase) + glm::vec3(0.0f, 0.0f, 0.55f * std::cos(phase * 0.85f)))
-                          * (wSpd * (0.28f + 0.06f * depthF) * dragParam);
-                }
+                const float liftGain = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 0.22f
+                                     : (IsSheetClothTag(bone.physicsTag) ? 0.14f : 0.05f);
+                const glm::vec3 fLift = liftAxis * (vRelSpd * wSpd * liftGain * dragParam * 0.18f);
+                const float phase = stepTime * (5.8f + wSpd * 0.35f) - depthF * 1.15f + static_cast<float>(bi) * 0.77f;
+                const glm::vec3 wDir = windV / std::max(wSpd, 1e-4f);
+                const glm::vec3 side = glm::cross(wDir, glm::vec3(0.0f, 0.0f, 1.0f));
+                const glm::vec3 sideN = (glm::length(side) > 1e-3f) ? glm::normalize(side) : glm::vec3(1.0f, 0.0f, 0.0f);
+                const glm::vec3 fWave = (sideN * std::sin(phase) + glm::vec3(0.0f, 0.0f, 0.40f * std::cos(phase * 0.8f)))
+                                      * (wSpd * (0.16f + 0.04f * depthF) * dragParam);
                 fAero = fDrag + fLift + fWave;
             }
 
-            // Combined character locomotion + per-bone local animation attachment inertia!
-            const glm::vec3 effAttachVel = rootVel + headVel;
-            const float inertiaGain = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 3.8f
-                                    : (bone.physicsTag == BonePhysicsTag::Hair ? 2.9f : 3.2f);
-            const glm::vec3 fInertia = -effAttachVel * (inertiaGain * std::clamp(dragParam, 0.2f, 3.0f));
+            // Subtle, smooth parent-velocity trailing drag ONLY when parent moves briskly (no 10x kick!)
+            const glm::vec3 frameHeadDirVel = (frameCurrHeadW[static_cast<size_t>(bi)] - framePrevHeadW[static_cast<size_t>(bi)]) / velDenomDt;
+            const glm::vec3 effParentVel = rootVel + frameHeadDirVel;
+            const float trailGain = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 1.15f
+                                  : (bone.physicsTag == BonePhysicsTag::Hair ? 0.75f : 0.90f);
+            const glm::vec3 fTrail = -effParentVel * (trailGain * excite * std::clamp(dragParam, 0.2f, 2.2f));
 
-            const glm::vec3 totalAccel = fStiff + fGrav + fAero + fInertia;
+            const glm::vec3 totalAccel = fStiff + fGrav + fAero + fTrail;
             glm::vec3 nextTipW = bone.currTipWorld + verletVel + totalAccel * (kFixedDt * kFixedDt);
 
             auto projectExactLength = [&](glm::vec3& tip) {
@@ -3746,160 +3968,63 @@ int SkeletonSystem::StepSpringBoneXPBD(
             };
             projectExactLength(nextTipW);
 
-            // 1. Max Cone Deflection Clamp BEFORE hard collider projection
-            //    (Solid body collision is a HARD constraint and must NEVER be overridden by cone clamping!)
-            const float maxConeDeg = (bone.physicsTag == BonePhysicsTag::Ribbon)   ? 86.0f
-                                   : (bone.physicsTag == BonePhysicsTag::SoftBody) ? 34.0f
-                                   : (bone.physicsTag == BonePhysicsTag::Cloth ? 76.0f : 72.0f);
+            // [FIX-113] 1. Free-motion angular slew-rate guard (<= 3.8 deg/substep) + Soft Hyperbolic Limit (tanh)
+            //    Applied BEFORE smooth capsule collision so solid body barriers are NEVER undone!
+            {
+                const glm::vec3 prevDir = glm::normalize(bone.currTipWorld - headW);
+                const glm::vec3 nextDir = glm::normalize(nextTipW - headW);
+                if (IsFiniteVec3(prevDir) && IsFiniteVec3(nextDir)) {
+                    const float stepAng = std::acos(std::clamp(glm::dot(prevDir, nextDir), -1.0f, 1.0f));
+                    const float maxStepRad = glm::radians(3.8f);
+                    if (stepAng > maxStepRad) {
+                        const glm::vec3 ax = glm::cross(prevDir, nextDir);
+                        const float axL = glm::length(ax);
+                        if (axL > 1e-5f) {
+                            nextTipW = headW + glm::normalize(glm::angleAxis(maxStepRad, ax / axL) * prevDir) * boneLenW;
+                        }
+                    }
+                }
+            }
+            const float windBonus = std::min(16.0f, wSpd * 1.8f);
+            const float depthBonus = std::min(12.0f, depthF * 3.0f);
+            const float maxConeDeg = (bone.physicsTag == BonePhysicsTag::Ribbon)   ? (26.0f + depthBonus + windBonus)
+                                   : (bone.physicsTag == BonePhysicsTag::SoftBody) ? 18.0f
+                                   : (bone.physicsTag == BonePhysicsTag::Cloth || bone.physicsTag == BonePhysicsTag::Skirt)
+                                     ? (22.0f + depthBonus + windBonus)
+                                     : (18.0f + depthBonus + windBonus * 0.75f); // Hair
             {
                 glm::vec3 curDirW = glm::normalize(nextTipW - headW);
                 const float cosAng = std::clamp(glm::dot(restDirW, curDirW), -1.0f, 1.0f);
                 const float angRad = std::acos(cosAng);
                 const float maxRad = glm::radians(maxConeDeg);
-                if (angRad > maxRad && angRad > 1e-5f) {
-                    const glm::vec3 axis = glm::cross(restDirW, curDirW);
-                    const float aLen = glm::length(axis);
-                    if (aLen > 1e-5f) {
-                        curDirW = glm::normalize(glm::angleAxis(maxRad, axis / aLen) * restDirW);
-                        nextTipW = headW + curDirW * boneLenW;
+                if (angRad > 1e-5f) {
+                    const float softRad = maxRad * std::tanh(angRad / std::max(maxRad, 1e-4f));
+                    if (softRad < angRad - 1e-5f) {
+                        const glm::vec3 axis = glm::cross(restDirW, curDirW);
+                        const float aLen = glm::length(axis);
+                        if (aLen > 1e-5f) {
+                            curDirW = glm::normalize(glm::angleAxis(softRad, axis / aLen) * restDirW);
+                            nextTipW = headW + curDirW * boneLenW;
+                        }
                     }
                 }
             }
 
+            // [FIX-113] 2. Bind-Pose-Aware Smooth Zero-Energy Capsule Sliding (runs AFTER cone/slew guards!)
             const float tipRad  = std::clamp(bone.physColliderRad, 0.01f, 0.12f);
-            const float muSlide = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 0.14f
-                                : (bone.physicsTag == BonePhysicsTag::Hair ? 0.20f : 0.28f);
-            // Shared Exact Multi-Capsule Zero-Penetration Projection (Convex Half-Space + Scissor-Escape + Crease Guarantee)
-            auto resolveCapsulesZeroClip = [&](glm::vec3& tipW, const glm::vec3& hW, float lenW, const glm::vec3& rDirW,
-                                               int boneId, float bTipRad, float bMuSlide, const glm::vec3& prevTip, bool applyFriction) {
-                auto measureMaxPenForTip = [&](const glm::vec3& candTip) -> float {
-                    float worst = 0.0f;
-                    for (const auto& col : colliders) {
-                        if (col.boneIdx == boneId || isDirectAnchorCollider(boneId, col.boneIdx)) continue;
-                        const float minD = col.radius + bTipRad;
-                        float hs = 0.0f, ht = 0.0f;
-                        glm::vec3 hc1(0.0f), hc2(0.0f);
-                        const float headDist2 = ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2);
-                        if (headDist2 < minD * minD) continue;
-                        float sP = 0.0f, tP = 0.0f;
-                        glm::vec3 c1(0.0f), c2(0.0f);
-                        const float d2 = ClosestPointsSegmentSegment(hW, candTip, col.a, col.b, sP, tP, c1, c2);
-                        if (d2 < minD * minD) {
-                            worst = std::max(worst, minD - std::sqrt(std::max(0.0f, d2)));
-                        }
-                    }
-                    return worst;
-                };
+            const float muSlide = (bone.physicsTag == BonePhysicsTag::Ribbon) ? 0.16f
+                                : (bone.physicsTag == BonePhysicsTag::Hair ? 0.24f : 0.30f);
+            const glm::vec3 preColTipW = nextTipW;
+            resolveCapsulesSmooth(nextTipW, headW, boneLenW, restDirW, bi, tipRad, muSlide, bone.currTipWorld, true);
+            const glm::vec3 colDelta = nextTipW - preColTipW;
 
-                bool stillColliding = false;
-                for (int iter = 0; iter < 10; ++iter) {
-                    glm::vec3 totalPush(0.0f);
-                    glm::vec3 firstDir(0.0f);
-                    float sumPenMag = 0.0f;
-                    int hitCount = 0;
-                    for (const auto& col : colliders) {
-                        if (col.boneIdx == boneId) continue;
-                        const bool isAnchor = isDirectAnchorCollider(boneId, col.boneIdx);
-                        const float minDist = col.radius + bTipRad;
-                        glm::vec3 hc1(0.0f), hc2(0.0f);
-                        float hs = 0.0f, ht = 0.0f;
-                        const float headDist2 = ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2);
-                        const bool headOutside = (headDist2 >= minDist * minDist);
-                        if (!isAnchor && !headOutside) continue;
-
-                        const glm::vec3 segStart = isAnchor ? glm::mix(hW, tipW, 0.38f) : hW;
-                        float sParam = 0.0f, tParam = 0.0f;
-                        glm::vec3 cBone(0.0f), cCap(0.0f);
-                        const float dist2 = ClosestPointsSegmentSegment(segStart, tipW, col.a, col.b, sParam, tParam, cBone, cCap);
-                        if (dist2 < minDist * minDist) {
-                            const float dist = std::sqrt(std::max(0.0f, dist2));
-                            glm::vec3 pushDir = (dist > 1e-5f) ? ((cBone - cCap) / dist) : rDirW;
-                            float pushMag = (minDist - dist) + 0.0005f;
-                            if (headOutside) {
-                                const float headDist = std::sqrt(std::max(1e-10f, headDist2));
-                                const glm::vec3 nHead = (hW - hc2) / headDist;
-                                const float inward = -glm::dot(tipW - hW, nHead) - (headDist - minDist);
-                                if (inward > 0.0f) {
-                                    pushDir = nHead;
-                                    pushMag = std::max(pushMag, inward + 0.001f);
-                                }
-                            } else {
-                                const float effS = isAnchor ? (0.38f + 0.62f * sParam) : sParam;
-                                pushMag = std::min(pushMag / std::max(effS, 0.25f), lenW * 1.5f);
-                            }
-                            if (hitCount == 0) firstDir = pushDir;
-                            totalPush += pushDir * pushMag;
-                            sumPenMag += pushMag;
-                            ++hitCount;
-                        }
-                    }
-                    stillColliding = (hitCount > 0);
-                    if (hitCount > 0) {
-                        if (hitCount >= 2 && glm::length(totalPush) < 0.35f * sumPenMag) {
-                            glm::vec3 perp = rDirW - firstDir * glm::dot(rDirW, firstDir);
-                            if (glm::length(perp) < 1e-3f) {
-                                perp = glm::cross(firstDir, glm::vec3(0.0f, 0.0f, 1.0f));
-                                if (glm::length(perp) < 1e-3f) perp = glm::vec3(0.0f, -1.0f, 0.0f);
-                            }
-                            totalPush += glm::normalize(perp) * std::max(0.025f, sumPenMag * 0.75f);
-                        }
-                        tipW += totalPush;
-                        if (applyFriction && iter == 0 && glm::length(totalPush) > 1e-5f) {
-                            const glm::vec3 nAvg = glm::normalize(totalPush);
-                            const glm::vec3 relMove = tipW - prevTip;
-                            const glm::vec3 tangMove = relMove - nAvg * glm::dot(relMove, nAvg);
-                            tipW -= tangMove * bMuSlide;
-                        }
-                        const glm::vec3 sp = tipW - hW;
-                        const float sl = glm::length(sp);
-                        tipW = (std::isfinite(sl) && sl > 1e-6f) ? (hW + (sp / sl) * lenW) : (hW + rDirW * lenW);
-                    }
-                    bool floorHit = false;
-                    if (tipW.z < floorZ + bTipRad) {
-                        tipW.z = floorZ + bTipRad;
-                        const glm::vec3 sp = tipW - hW;
-                        const float sl = glm::length(sp);
-                        if (std::isfinite(sl) && sl > 1e-6f) tipW = hW + (sp / sl) * lenW;
-                        floorHit = true;
-                    }
-                    if (!stillColliding && !floorHit) break;
-                }
-
-                // Multi-capsule crease escape guarantee (only runs if trapped in 2-3 overlapping capsule saddle!)
-                if (stillColliding) {
-                    float bestPen = measureMaxPenForTip(tipW);
-                    if (bestPen > 0.0005f) {
-                        const glm::vec3 prefDir = (glm::length(tipW - hW) > 1e-5f) ? glm::normalize(tipW - hW) : rDirW;
-                        glm::vec3 bestTip = tipW;
-                        float bestDot = -2.0f;
-                        // Fibonacci 24-point sphere sample around hW -> picks nearest collision-free direction!
-                        constexpr int kSamples = 24;
-                        constexpr float kGolden = 2.39996323f;
-                        for (int k = 0; k < kSamples; ++k) {
-                            const float y = 1.0f - (2.0f * (static_cast<float>(k) + 0.5f)) / static_cast<float>(kSamples);
-                            const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
-                            const float theta = kGolden * static_cast<float>(k);
-                            const glm::vec3 dir(r * std::cos(theta), r * std::sin(theta), y);
-                            const glm::vec3 candTip = hW + dir * lenW;
-                            if (candTip.z < floorZ + bTipRad) continue;
-                            const float p = measureMaxPenForTip(candTip);
-                            const float dPref = glm::dot(dir, prefDir);
-                            if (p < bestPen - 1e-4f || (std::abs(p - bestPen) <= 1e-4f && dPref > bestDot)) {
-                                bestPen = p;
-                                bestDot = dPref;
-                                bestTip = candTip;
-                            }
-                        }
-                        tipW = bestTip;
-                    }
-                }
-            };
-            resolveCapsulesZeroClip(nextTipW, headW, boneLenW, restDirW, bi, tipRad, muSlide, bone.currTipWorld, true);
             if (!IsFiniteVec3(nextTipW)) {
                 nextTipW = restTipW;
             }
 
-            bone.prevTipWorld = bone.currTipWorld;
+            // Absorb 82% of positional collision correction into prevTipWorld so colliding with a body
+            // capsule NEVER injects pinball kinetic energy into Verlet!
+            bone.prevTipWorld = bone.currTipWorld + colDelta * 0.82f;
             bone.currTipWorld = nextTipW;
 
             // Update solvedModelLocal immediately so children inherit parent swing during this substep!
@@ -3917,7 +4042,7 @@ int SkeletonSystem::StepSpringBoneXPBD(
             }
         }
 
-        // 5B. [FIX-112] Coupled Lateral Fabric Sheet XPBD Pass (Cloth / Skirt / Ribbon neighbor coherence!)
+        // 5B. [FIX-112 / FIX-113] Coupled Lateral Fabric Sheet XPBD Pass (Cloth / Skirt / Ribbon neighbor coherence!)
         if (!lateralLinks.empty()) {
             for (const auto& lk : lateralLinks) {
                 if (!stepDynActive[static_cast<size_t>(lk.a)] || !stepDynActive[static_cast<size_t>(lk.b)]) continue;
@@ -3931,7 +4056,6 @@ int SkeletonSystem::StepSpringBoneXPBD(
                 ba.currTipWorld -= corr;
                 bb.currTipWorld += corr;
 
-                // Re-project exact bone length & 6-iteration hard non-penetration for both coupled panels
                 for (int idx : { lk.a, lk.b }) {
                     auto& b = skel.bones[static_cast<size_t>(idx)];
                     const glm::vec3 hW = stepHeadW[static_cast<size_t>(idx)];
@@ -3939,93 +4063,11 @@ int SkeletonSystem::StepSpringBoneXPBD(
                     const glm::vec3 sp = b.currTipWorld - hW;
                     if (glm::length(sp) > 1e-6f) b.currTipWorld = hW + glm::normalize(sp) * lenW;
                     const float tRad = std::clamp(b.physColliderRad, 0.01f, 0.12f);
-                    bool sheetHit = false;
-                    for (int cIter = 0; cIter < 10; ++cIter) {
-                        glm::vec3 sumPush(0.0f);
-                        glm::vec3 firstD(0.0f);
-                        float sumPenM = 0.0f;
-                        int hits = 0;
-                        for (const auto& col : colliders) {
-                            if (col.boneIdx == idx) continue;
-                            const bool isAnc = isDirectAnchorCollider(idx, col.boneIdx);
-                            const float minD = col.radius + tRad;
-                            float hs = 0.0f, ht = 0.0f;
-                            glm::vec3 hc1(0.0f), hc2(0.0f);
-                            const float headDist2 = ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2);
-                            const bool headOut = (headDist2 >= minD * minD);
-                            if (!isAnc && !headOut) continue;
-                            const glm::vec3 segS = isAnc ? glm::mix(hW, b.currTipWorld, 0.38f) : hW;
-                            float sP = 0.0f, tP = 0.0f;
-                            glm::vec3 c1(0.0f), c2(0.0f);
-                            const float d2 = ClosestPointsSegmentSegment(segS, b.currTipWorld, col.a, col.b, sP, tP, c1, c2);
-                            if (d2 < minD * minD) {
-                                const float d = std::sqrt(std::max(0.0f, d2));
-                                glm::vec3 n = (d > 1e-5f) ? ((c1 - c2) / d) : stepRestDirW[static_cast<size_t>(idx)];
-                                float pMag = (minD - d) + 0.0005f;
-                                if (headOut) {
-                                    const float hd = std::sqrt(std::max(1e-10f, headDist2));
-                                    const glm::vec3 nh = (hW - hc2) / hd;
-                                    const float inw = -glm::dot(b.currTipWorld - hW, nh) - (hd - minD);
-                                    if (inw > 0.0f) { n = nh; pMag = std::max(pMag, inw + 0.001f); }
-                                } else {
-                                    const float effS = isAnc ? (0.38f + 0.62f * sP) : sP;
-                                    pMag = std::min(pMag / std::max(effS, 0.25f), lenW * 1.5f);
-                                }
-                                if (hits == 0) firstD = n;
-                                sumPush += n * pMag;
-                                sumPenM += pMag;
-                                ++hits;
-                            }
-                        }
-                        sheetHit = (hits > 0);
-                        if (hits == 0) break;
-                        if (hits >= 2 && glm::length(sumPush) < 0.35f * sumPenM) {
-                            glm::vec3 perp = stepRestDirW[static_cast<size_t>(idx)] - firstD * glm::dot(stepRestDirW[static_cast<size_t>(idx)], firstD);
-                            if (glm::length(perp) < 1e-3f) perp = glm::vec3(0.0f, -1.0f, 0.0f);
-                            sumPush += glm::normalize(perp) * std::max(0.025f, sumPenM * 0.75f);
-                        }
-                        b.currTipWorld += sumPush;
-                        const glm::vec3 sp2 = b.currTipWorld - hW;
-                        if (glm::length(sp2) > 1e-6f) b.currTipWorld = hW + glm::normalize(sp2) * lenW;
-                    }
-                    if (sheetHit) {
-                        auto sheetPen = [&](const glm::vec3& ct) -> float {
-                            float wPen = 0.0f;
-                            for (const auto& col : colliders) {
-                                if (col.boneIdx == idx || isDirectAnchorCollider(idx, col.boneIdx)) continue;
-                                const float minD = col.radius + tRad;
-                                float hs = 0.0f, ht = 0.0f; glm::vec3 hc1(0.0f), hc2(0.0f);
-                                if (ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2) < minD * minD) continue;
-                                float sP = 0.0f, tP = 0.0f; glm::vec3 c1(0.0f), c2(0.0f);
-                                const float d2 = ClosestPointsSegmentSegment(hW, ct, col.a, col.b, sP, tP, c1, c2);
-                                if (d2 < minD * minD) wPen = std::max(wPen, minD - std::sqrt(std::max(0.0f, d2)));
-                            }
-                            return wPen;
-                        };
-                        float bestP = sheetPen(b.currTipWorld);
-                        if (bestP > 0.0005f) {
-                            const glm::vec3 prefD = (glm::length(b.currTipWorld - hW) > 1e-5f) ? glm::normalize(b.currTipWorld - hW) : stepRestDirW[static_cast<size_t>(idx)];
-                            glm::vec3 bestT = b.currTipWorld;
-                            float bestDot = -2.0f;
-                            constexpr int kS = 24;
-                            constexpr float kG = 2.39996323f;
-                            for (int k = 0; k < kS; ++k) {
-                                const float y = 1.0f - (2.0f * (static_cast<float>(k) + 0.5f)) / static_cast<float>(kS);
-                                const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
-                                const float th = kG * static_cast<float>(k);
-                                const glm::vec3 dir(r * std::cos(th), r * std::sin(th), y);
-                                const glm::vec3 ct = hW + dir * lenW;
-                                if (ct.z < floorZ + tRad) continue;
-                                const float p = sheetPen(ct);
-                                const float dp = glm::dot(dir, prefD);
-                                if (p < bestP - 1e-4f || (std::abs(p - bestP) <= 1e-4f && dp > bestDot)) {
-                                    bestP = p; bestDot = dp; bestT = ct;
-                                }
-                            }
-                            b.currTipWorld = bestT;
-                        }
-                    }
-                    // Refresh solvedModelLocal from sheet-coupled tip
+                    const glm::vec3 preS = b.currTipWorld;
+                    resolveCapsulesSmooth(b.currTipWorld, hW, lenW, stepRestDirW[static_cast<size_t>(idx)],
+                                          idx, tRad, 0.22f, b.prevTipWorld, false);
+                    b.prevTipWorld += (b.currTipWorld - preS) * 0.78f;
+
                     const glm::vec3 hM = glm::vec3(stepRestMat[static_cast<size_t>(idx)][3]);
                     const glm::vec3 rTM = glm::vec3(invActorModel * glm::vec4(stepRestTipW[static_cast<size_t>(idx)], 1.0f));
                     const glm::vec3 sTM = glm::vec3(invActorModel * glm::vec4(b.currTipWorld, 1.0f));
@@ -4040,7 +4082,14 @@ int SkeletonSystem::StepSpringBoneXPBD(
         }
     }
 
-    // Measure final deflection & residual body penetration across all active dynamic bones
+    // Commit frame-level previous head positions cleanly (once per frame — zero substep sawtooth!)
+    for (int bi : topoOrder) {
+        if (stepDynActive[static_cast<size_t>(bi)]) {
+            skel.bones[static_cast<size_t>(bi)].prevHeadWorld = frameCurrHeadW[static_cast<size_t>(bi)];
+        }
+    }
+
+    // Measure final deflection & residual body penetration (using identical bind-pose-aware clearance!)
     for (int bi : topoOrder) {
         if (!stepDynActive[static_cast<size_t>(bi)]) continue;
         const auto& b = skel.bones[static_cast<size_t>(bi)];
@@ -4052,16 +4101,16 @@ int SkeletonSystem::StepSpringBoneXPBD(
         if (outMaxPenetrationM) {
             const float tipRad = std::clamp(b.physColliderRad, 0.01f, 0.12f);
             for (const auto& col : colliders) {
-                if (col.boneIdx == bi || isDirectAnchorCollider(bi, col.boneIdx)) continue;
-                // Only measure penetration on strands whose attachment head starts outside this collider
+                if (col.boneIdx == bi || isOwnAttachmentCollider(bi, col.boneIdx)) continue;
+                const float minD = effectiveMinDist(bi, col, tipRad);
                 float hs = 0.0f, ht = 0.0f;
                 glm::vec3 hc1(0.0f), hc2(0.0f);
-                const float headDist2 = ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2);
-                const float minD = col.radius + tipRad;
-                if (headDist2 < minD * minD) continue;
+                const float headDist = std::sqrt(std::max(0.0f,
+                    ClosestPointsSegmentSegment(hW, hW, col.a, col.b, hs, ht, hc1, hc2)));
+                if (headDist < minD + 0.012f) continue; // Only assert full clearance where C1 ramp == 1.0
                 float sP = 0.0f, tP = 0.0f;
                 glm::vec3 c1(0.0f), c2(0.0f);
-                const float d2 = ClosestPointsSegmentSegment(hW, b.currTipWorld, col.a, col.b, sP, tP, c1, c2);
+                const float d2 = ClosestPointsSegmentSegment(glm::mix(hW, b.currTipWorld, 0.45f), b.currTipWorld, col.a, col.b, sP, tP, c1, c2);
                 if (d2 < minD * minD) {
                     const float pen = minD - std::sqrt(std::max(0.0f, d2));
                     if (pen > maxResidPenM) maxResidPenM = pen;

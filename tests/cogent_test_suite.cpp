@@ -2355,6 +2355,81 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U60: Fluid Critically-Damped Hair/Cloth — Bind-Pose Clearance (0 Ejection), Idle Calm vs Brisk Parent Motion & Fast Settle (Fix-113)
+    RunTest("UNIT", "U60", "FluidHairCloth_BindPoseClearance_CriticallyDamped_IdleVsRun", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+
+        // Place a close-fitting nape ponytail 5.5 cm from Head collider (inside raw 11cm radius!) -> Bind-Pose Clearance MUST NOT eject it!
+        const int headIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
+        if (headIdx < 0) { detail = "Missing Head bone"; return false; }
+        const glm::vec3 headPos = glm::vec3(ch.skeleton.bones[static_cast<size_t>(headIdx)].bindWorldMatrix[3]);
+        SkeletonBoneRuntime nape{};
+        nape.name = "HairNape_01";
+        nape.parentBoneIndex = headIdx;
+        nape.role = BodyPartRole::Hair;
+        nape.localRestPos = headPos + glm::vec3(0.0f, -0.055f, -0.02f);
+        nape.bindWorldMatrix = glm::translate(glm::mat4(1.0f), nape.localRestPos);
+        nape.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -nape.localRestPos);
+        nape.basePoseLocalMatrix = nape.bindWorldMatrix;
+        nape.currentLocalMatrix  = nape.bindWorldMatrix;
+        SkeletonSystem::ApplyPhysicsTagPreset(nape, BonePhysicsTag::Hair);
+        ch.skeleton.bones.push_back(nape);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        // 1. Stationary Bind Pose (60 frames, 0 wind, 0 motion) -> MUST remain calm (< 2 deg), ZERO collider ejection!
+        float restMaxDeg = 0.0f;
+        for (int f = 0; f < 60; ++f) {
+            float d = 0.0f;
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, static_cast<float>(f) / 60.0f, &d);
+            restMaxDeg = std::max(restMaxDeg, d);
+        }
+        const bool bindCalmOk = (restMaxDeg < 2.0f);
+
+        // 2. Gentle Idle Breathing (0.06 m/s root bob, 60 frames) -> whisper-soft (< 6 deg)
+        float idlePeakDeg = 0.0f;
+        for (int f = 0; f < 60; ++f) {
+            float t = static_cast<float>(f) / 60.0f;
+            ch.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.008f * std::sin(t * 3.0f)));
+            float d = 0.0f;
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, 1.0f + t, &d);
+            idlePeakDeg = std::max(idlePeakDeg, d);
+        }
+        const bool idleOk = (idlePeakDeg < 6.0f);
+
+        // 3. Brisk Sprint Movement (2.8 m/s acceleration, 45 frames) -> fluid follow-through (8..42 deg, > 2x idle!)
+        float runPeakDeg = 0.0f;
+        for (int f = 0; f < 45; ++f) {
+            float t = static_cast<float>(f) / 60.0f;
+            ch.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.8f * t, 0.05f * std::sin(t * 14.0f)));
+            float d = 0.0f;
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, 2.0f + t, &d);
+            runPeakDeg = std::max(runPeakDeg, d);
+        }
+        const bool runOk = (runPeakDeg > 8.0f) && (runPeakDeg < 45.0f) && (runPeakDeg > idlePeakDeg * 2.0f);
+
+        // 4. Sudden Stop -> critically damped settling to < 2.5 deg within 0.75s (45 frames)!
+        float settleDeg = 99.0f;
+        for (int f = 0; f < 45; ++f) {
+            float d = 0.0f;
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, 3.0f + static_cast<float>(f) / 60.0f, &d);
+            settleDeg = d;
+        }
+        const bool settleOk = (settleDeg < 2.5f);
+
+        const bool ok = bindCalmOk && idleOk && runOk && settleOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "BindCalm=%.2fdeg(<2)=%d, Idle=%.2fdeg(<6)=%d, Run=%.1fdeg(8..45)=%d, Settle=%.2fdeg(<2.5)=%d",
+            restMaxDeg, bindCalmOk ? 1 : 0, idlePeakDeg, idleOk ? 1 : 0, runPeakDeg, runOk ? 1 : 0, settleDeg, settleOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -5024,6 +5099,181 @@ void RunFeatureSuite() {
             hasRealAssets ? "RealRappa" : "PortableFallback",
             sceneObjs[0].skeleton.bones.size(), capCount, hairCount, clothScarfCount,
             peakClothDeg, peakHairDeg, maxPenM, nanMats);
+        detail = buf;
+        return ok;
+    });
+
+    // F51: Real-FBX Rappa Idle Calmness (< 8 deg avg, Zero Sideways Ponytail Ejection) vs Brisk Fast Run Fluidity (Fix-113)
+    RunTest("FEATURE", "F51", "RealFBX_Rappa_IdleCalm_Vs_FastRunFluid_ZeroSideEjection", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        const std::string rappaPath = "D:/Model/HSR/Rappa/Art_Rappa_00/Art_Rappa_00/Art_Rappa_00.fbx";
+        const std::string idlePath  = "D:/Game Kaum Misqueen/The Impregnation of the elves/Idle.fbx";
+        const std::string runPath   = "D:/Game Kaum Misqueen/The Impregnation of the elves/Fast Run.fbx";
+        std::error_code ec;
+        const bool hasReal = std::filesystem::exists(rappaPath, ec) &&
+                             std::filesystem::exists(idlePath, ec) &&
+                             std::filesystem::exists(runPath, ec);
+
+        GameObject ch{};
+        ch.id = 888;
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        ch.skeleton.enableBonePhysics = true;
+
+        AnimationController animCtrl;
+        int clipIdle = -1, clipRun = -1;
+
+        if (hasReal) {
+            ufbx_load_opts opts{};
+            opts.target_axes = ufbx_axes_right_handed_z_up;
+            opts.target_unit_meters = 1.0f;
+            opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            ufbx_error uerr{};
+            ufbx_scene* scene = ufbx_load_file(rappaPath.c_str(), &opts, &uerr);
+            if (!scene) { detail = "Failed loading Art_Rappa_00.fbx"; return false; }
+            std::vector<const ufbx_node*> fbxBones;
+            std::unordered_map<const ufbx_node*, int> nodeToIdx;
+            auto addNode = [&](const ufbx_node* n) {
+                if (!n || nodeToIdx.count(n)) return;
+                nodeToIdx[n] = static_cast<int>(fbxBones.size());
+                fbxBones.push_back(n);
+            };
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* mn = scene->nodes.data[ni];
+                if (!mn || !mn->mesh) continue;
+                for (size_t di = 0; di < mn->mesh->skin_deformers.count; ++di) {
+                    const ufbx_skin_deformer* sd = mn->mesh->skin_deformers.data[di];
+                    if (!sd) continue;
+                    for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                        if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addNode(sd->clusters.data[ci]->bone_node);
+                    }
+                }
+            }
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                if (scene->nodes.data[ni] && scene->nodes.data[ni]->bone) addNode(scene->nodes.data[ni]);
+            }
+            ch.skeleton.bones.reserve(fbxBones.size());
+            float minZ = 1e9f, maxZ = -1e9f;
+            for (const ufbx_node* n : fbxBones) {
+                SkeletonBoneRuntime b{};
+                b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
+                const ufbx_matrix& m = n->node_to_world;
+                glm::mat4 bw(1.0f);
+                bw[0] = glm::vec4(static_cast<float>(m.m00), static_cast<float>(m.m10), static_cast<float>(m.m20), 0.0f);
+                bw[1] = glm::vec4(static_cast<float>(m.m01), static_cast<float>(m.m11), static_cast<float>(m.m21), 0.0f);
+                bw[2] = glm::vec4(static_cast<float>(m.m02), static_cast<float>(m.m12), static_cast<float>(m.m22), 0.0f);
+                bw[3] = glm::vec4(static_cast<float>(m.m03), static_cast<float>(m.m13), static_cast<float>(m.m23), 1.0f);
+                b.bindWorldMatrix = bw;
+                float det = glm::determinant(glm::mat3(bw));
+                b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(bw) : glm::mat4(1.0f);
+                b.currentLocalMatrix = bw;
+                b.basePoseLocalMatrix = bw;
+                minZ = std::min(minZ, bw[3].z);
+                maxZ = std::max(maxZ, bw[3].z);
+                const ufbx_node* p = n->parent;
+                while (p) {
+                    auto it = nodeToIdx.find(p);
+                    if (it != nodeToIdx.end()) { b.parentBoneIndex = it->second; break; }
+                    p = p->parent;
+                }
+                ch.skeleton.bones.push_back(std::move(b));
+            }
+            ch.skeleton.heightMeters = std::max(0.5f, maxZ - minZ);
+            ufbx_free_scene(scene);
+            SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+            SkeletonSystem::ResetToBindPose(ch);
+
+            auto br = animCtrl.importClipsFromFiles({ idlePath, runPath }, false);
+            if (br.importedCount < 2) { detail = "Failed importing Idle/Fast Run FBX"; return false; }
+            clipIdle = br.firstAddedIdx;
+            clipRun  = br.firstAddedIdx + 1;
+        } else {
+            SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+            SkeletonSystem::ResetToBindPose(ch);
+            const int chestIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+            const int headIdx  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
+            auto makeClip = [&](const char* nm, float amp) {
+                AnimationClip c{}; c.name = nm; c.duration = 1.0f; c.fps = 30.0f;
+                for (int k = 0; k <= 8; ++k) {
+                    float t = static_cast<float>(k) / 8.0f;
+                    SkeletonSystem::ResetToBindPose(ch);
+                    float s = std::sin(t * 6.2831853f * 2.0f) * amp;
+                    if (chestIdx >= 0) IKSolver::ApplyFKBoneRotation(ch, chestIdx, glm::angleAxis(s, glm::vec3(0.0f, 0.0f, 1.0f)));
+                    if (headIdx >= 0)  IKSolver::ApplyFKBoneRotation(ch, headIdx,  glm::angleAxis(s * 0.8f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                    c.insertBonePoseKeyframe(ch, t);
+                }
+                animCtrl.getClips().push_back(std::move(c));
+                return static_cast<int>(animCtrl.getClips().size()) - 1;
+            };
+            clipIdle = makeClip("SynIdle", 0.03f);
+            clipRun  = makeClip("SynRun",  0.48f);
+            SkeletonSystem::ResetToBindPose(ch);
+        }
+
+        auto evalClipFluidity = [&](int cIdx, int frames, float& outAvgDeg, float& outP95Deg, float& outPeakPerJointDeg, float& outAvgSnapDeg) {
+            SkeletonSystem::ResetBonePhysicsState(ch);
+            const auto& clip = animCtrl.getClips()[static_cast<size_t>(cIdx)];
+            const float dur = std::max(0.2f, clip.duration);
+            std::vector<float> allSamples;
+            allSamples.reserve(static_cast<size_t>(frames) * 140u);
+            double sumDeg = 0.0, sumSnap = 0.0;
+            int snapSamples = 0;
+            float peakDeg = 0.0f;
+            std::vector<float> prevPerBone(ch.skeleton.bones.size(), 0.0f);
+            for (int f = 0; f < frames; ++f) {
+                float t = std::fmod(static_cast<float>(f) / 60.0f, dur);
+                SkeletonSystem::EvaluateBoneClip(ch, clip, t, true, 1.0f, nullptr);
+                float stepMaxDefl = 0.0f;
+                SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, nullptr, t, &stepMaxDefl);
+                if (f >= 15) {
+                    peakDeg = std::max(peakDeg, stepMaxDefl);
+                    for (size_t bi = 0; bi < ch.skeleton.bones.size(); ++bi) {
+                        const auto& b = ch.skeleton.bones[bi];
+                        if (b.physicsTag != BonePhysicsTag::Hair && b.physicsTag != BonePhysicsTag::Cloth &&
+                            b.physicsTag != BonePhysicsTag::Skirt && b.physicsTag != BonePhysicsTag::Ribbon) continue;
+                        const glm::vec3 restDir = glm::vec3(b.basePoseLocalMatrix[2]);
+                        const glm::vec3 currDir = glm::vec3(b.currentLocalMatrix[2]);
+                        float deg = 0.0f;
+                        if (glm::length(restDir) > 1e-4f && glm::length(currDir) > 1e-4f) {
+                            deg = glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(restDir), glm::normalize(currDir)), -1.0f, 1.0f)));
+                        }
+                        if (f > 15) { sumSnap += static_cast<double>(std::abs(deg - prevPerBone[bi])); ++snapSamples; }
+                        prevPerBone[bi] = deg;
+                        sumDeg += static_cast<double>(deg);
+                        allSamples.push_back(deg);
+                    }
+                }
+            }
+            outAvgDeg = allSamples.empty() ? 0.0f : static_cast<float>(sumDeg / static_cast<double>(allSamples.size()));
+            if (!allSamples.empty()) {
+                std::sort(allSamples.begin(), allSamples.end());
+                outP95Deg = allSamples[std::min(allSamples.size() - 1, (allSamples.size() * 95u) / 100u)];
+            } else {
+                outP95Deg = 0.0f;
+            }
+            outPeakPerJointDeg = peakDeg;
+            outAvgSnapDeg = (snapSamples > 0) ? static_cast<float>(sumSnap / static_cast<double>(snapSamples)) : 0.0f;
+        };
+
+        float idleAvg = 0.0f, idleP95 = 0.0f, idlePeak = 0.0f, idleAvgSnap = 0.0f;
+        float runAvg  = 0.0f, runP95  = 0.0f, runPeak  = 0.0f, runAvgSnap  = 0.0f;
+        evalClipFluidity(clipIdle, 90, idleAvg, idleP95, idlePeak, idleAvgSnap);
+        evalClipFluidity(clipRun,  90, runAvg,  runP95,  runPeak,  runAvgSnap);
+
+        // Idle MUST stay whisper-calm & smooth (avg < 6 deg, 95th-pct < 16 deg, avg frame delta < 0.8 deg/frame);
+        // Fast Run MUST respond fluidly strictly stronger than Idle (> 2.5x avg) without 178-deg wild curling!
+        const bool idleCalmOk = (idleAvg < 6.0f) && (idleP95 < 16.0f) && (idleAvgSnap < 0.8f);
+        const bool runFluidOk = (runPeak > 8.0f) && (runPeak < 90.0f) && (runAvg > idleAvg * 2.5f);
+        const bool ok = idleCalmOk && runFluidOk;
+
+        char buf[240];
+        snprintf(buf, sizeof(buf), "%s Idle(avg=%.2f<6,p95=%.1f<16,dF=%.2f)=%d, Run(avg=%.2f,pk=%.1f<90,ratio=%.1fx)=%d",
+            hasReal ? "RealRappa" : "Portable",
+            idleAvg, idleP95, idleAvgSnap, idleCalmOk ? 1 : 0,
+            runAvg, runPeak, (idleAvg > 0.01f ? runAvg / idleAvg : 99.0f), runFluidOk ? 1 : 0);
         detail = buf;
         return ok;
     });
