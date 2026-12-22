@@ -20,19 +20,51 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            choco install vulkan-sdk --yes --no-progress
+            if ($LASTEXITCODE -eq 0) {
+              break
+            }
+            if ($attempt -eq 3) {
+              throw "Vulkan SDK installation failed after three attempts"
+            }
+            Start-Sleep -Seconds (15 * $attempt)
+          }
+
+          $sdk = Get-ChildItem "C:\VulkanSDK" -Directory |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1
+          if (-not $sdk) {
+            throw "Vulkan SDK was installed but C:\VulkanSDK was not found"
+          }
+
+          "VULKAN_SDK=$($sdk.FullName)" >> $env:GITHUB_ENV
+          "VK_SDK_PATH=$($sdk.FullName)" >> $env:GITHUB_ENV
+          "$($sdk.FullName)\Bin" >> $env:GITHUB_PATH
+
       - name: Verify SPIR-V Shaders & Embed
         shell: pwsh
         run: |
-          if (Get-Command glslangValidator -ErrorAction SilentlyContinue) {
-            glslangValidator -V Shaders/rt_denoise.comp -o Shaders/rt_denoise.comp.spv
-            glslangValidator -V Shaders/rt_svgf_atrous.comp -o Shaders/rt_svgf_atrous.comp.spv
-            glslangValidator -V Shaders/rt_reflect.comp -o Shaders/rt_reflect.comp.spv
-            glslangValidator -V Shaders/radiance_cascades.comp -o Shaders/radiance_cascades.comp.spv
-            glslangValidator -V Shaders/restir_di.comp -o Shaders/restir_di.comp.spv
-            glslangValidator -V Shaders/pathtrace.comp -o Shaders/pathtrace.comp.spv
-            glslangValidator -V Shaders/sdfgi_cone.comp -o Shaders/sdfgi_cone.comp.spv
-            glslangValidator -V Shaders/lighting.frag -o Shaders/lighting.frag.spv
-          }
+          $glslang = Get-Command glslangValidator -ErrorAction Stop
+          & $glslang.Source -V Shaders/rt_denoise.comp -o Shaders/rt_denoise.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile rt_denoise.comp" }
+          & $glslang.Source -V Shaders/rt_svgf_atrous.comp -o Shaders/rt_svgf_atrous.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile rt_svgf_atrous.comp" }
+          & $glslang.Source -V Shaders/rt_reflect.comp -o Shaders/rt_reflect.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile rt_reflect.comp" }
+          & $glslang.Source -V Shaders/radiance_cascades.comp -o Shaders/radiance_cascades.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile radiance_cascades.comp" }
+          & $glslang.Source -V Shaders/restir_di.comp -o Shaders/restir_di.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile restir_di.comp" }
+          & $glslang.Source -V Shaders/pathtrace.comp -o Shaders/pathtrace.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile pathtrace.comp" }
+          & $glslang.Source -V Shaders/sdfgi_cone.comp -o Shaders/sdfgi_cone.comp.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile sdfgi_cone.comp" }
+          & $glslang.Source -V Shaders/lighting.frag -o Shaders/lighting.frag.spv
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile lighting.frag" }
           python embed_shaders.py
 
       - name: Configure CMake (x64)
