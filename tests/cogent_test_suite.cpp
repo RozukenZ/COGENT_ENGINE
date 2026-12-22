@@ -2867,6 +2867,151 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U67: COGENT_SCENE_V2 Full Serializer — Escaped Names/Paths, SubMesh/Skeleton/VFX, Custom Layers, Atomic .bak & V1 Backward Compat (Fix-120)
+    RunTest("UNIT", "U67", "SceneSerializerV2_EscapedNamesPaths_FullActor_CustomLayers_V1Compat", [](std::string& detail) {
+        using namespace Cogent::SceneIO;
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        const fs::path tmpDir  = fs::temp_directory_path() / "cogent_u67_v2";
+        std::error_code ec;
+        fs::remove_all(tmpDir, ec);
+        const std::string scPath = (tmpDir / "nested" / "Scenes" / "Main.cogent").string();
+
+        Cogent::Core::EngineSettings sOut{};
+        sOut.exposure            = 1.42f;
+        sOut.rtReflectionBounces = 4;
+        sOut.giDiffuseBounces    = 3;
+        sOut.pathTraceMaxBounces = 7;
+        sOut.shaderStyle.shaderPreset   = 2;
+        sOut.shaderStyle.styleName      = "Animation / Toon (100%)";
+        sOut.shaderStyle.outlineEnabled = true;
+        sOut.AddCustomTag("BossElite");
+        const int layerIdx = sOut.AddCustomLayer("BossHitbox", 0xFF3366u);
+        sOut.SetLayersCollide(static_cast<uint8_t>(layerIdx), 3, false);
+
+        Cogent::Physics::WindConfig wOut{};
+        wOut.azimuthDeg = 135.0f;
+        wOut.baseSpeed  = 9.25f;
+        Cogent::Physics::WaterGlobalConfig waOut{};
+        waOut.flowAzimuthDeg = -45.0f;
+        waOut.flowSpeed      = 3.8f;
+
+        GameObject hero{};
+        hero.id                    = 12;
+        hero.uuid                  = 120001ULL;
+        hero.name                  = "Art_Rappa_00";
+        hero.tag                   = "BossElite";
+        hero.layer                 = static_cast<uint8_t>(layerIdx);
+        hero.meshAssetPath         = "D:\\Game Kaum Misqueen\\Model Folder\\Art_Rappa_00.fbx";
+        hero.subMeshVisible        = { 1u, 0u, 1u };
+        hero.subMeshRemoved        = { 0u, 1u, 0u };
+        hero.subMeshMaterialOverride = { -1, 5, -1 };
+        hero.attachedBoneParentId  = 12;
+        hero.attachedBoneIndex     = 7;
+        hero.isFoliageInstance     = true;
+        hero.vfx.enabled           = true;
+        hero.vfx.particleCount     = 8192;
+        hero.vfx.customTexturePath = "Assets/VFX/Spark Sheet.png";
+        hero.animator.enabled      = true;
+        hero.animator.controllerPath = "Assets/Anim/Hero.canimctrl";
+        hero.skeleton.enabled      = true;
+        SkeletonSystem::BuildBoneHierarchy(hero.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(hero.skeleton);
+        SkeletonSystem::ApplyPhysicsFeelPreset(hero.skeleton, PhysicsFeelPreset::Natural);
+        hero.skeleton.useDualQuatSkinning   = true;
+        hero.skeleton.enableChestSoftTissue = false;
+        hero.skeleton.ikConfig.enableFootIK = true;
+        hero.skeleton.ikConfig.footIKWeight = 0.88f;
+        if (!hero.skeleton.bones.empty()) {
+            hero.skeleton.bones.back().physicsTag    = BonePhysicsTag::Hair;
+            hero.skeleton.bones.back().physStiffness = 0.63f;
+        }
+
+        std::vector<GameObject> objsOut = { hero };
+        Camera camOut{};
+        camOut.position      = glm::vec3(2.0f, -5.0f, 3.5f);
+        camOut.fovDegrees    = 62.0f;
+        camOut.movementSpeed = 9.5f;
+        glm::vec4 bgOut(0.05f, 0.08f, 0.12f, 1.0f);
+
+        SceneProjectContext ctxOut{};
+        ctxOut.settings    = &sOut;
+        ctxOut.windConfig  = &wOut;
+        ctxOut.waterConfig = &waOut;
+
+        // Save twice to verify auto-mkdir AND atomic .bak generation!
+        const bool saved1 = SceneSerializer::SaveProjectScene(scPath, objsOut, camOut, bgOut, ctxOut);
+        const bool saved2 = SceneSerializer::SaveProjectScene(scPath, objsOut, camOut, bgOut, ctxOut);
+        const bool bakExists = fs::exists(scPath + ".bak", ec);
+
+        // Load back into clean targets
+        Cogent::Core::EngineSettings sIn{};
+        Cogent::Physics::WindConfig wIn{};
+        Cogent::Physics::WaterGlobalConfig waIn{};
+        std::vector<GameObject> objsIn;
+        Camera camIn{};
+        glm::vec4 bgIn(0.0f);
+        SceneProjectContext ctxIn{};
+        ctxIn.settings    = &sIn;
+        ctxIn.windConfig  = &wIn;
+        ctxIn.waterConfig = &waIn;
+
+        const bool loaded = SceneSerializer::LoadProjectScene(scPath, objsIn, camIn, bgIn, ctxIn);
+
+        bool v2Ok = false;
+        if (saved1 && saved2 && bakExists && loaded && objsIn.size() == 1) {
+            const auto& h = objsIn[0];
+            v2Ok = (h.name == "Art_Rappa_00") &&
+                   (h.meshAssetPath == hero.meshAssetPath) &&
+                   (h.subMeshVisible.size() == 3 && h.subMeshVisible[1] == 0u) &&
+                   (h.subMeshRemoved.size() == 3 && h.subMeshRemoved[1] == 1u) &&
+                   (h.subMeshMaterialOverride.size() == 3 && h.subMeshMaterialOverride[1] == 5) &&
+                   (h.attachedBoneParentId == 12 && h.attachedBoneIndex == 7) &&
+                   h.isFoliageInstance &&
+                   (h.vfx.enabled && h.vfx.particleCount == 8192 && h.vfx.customTexturePath == "Assets/VFX/Spark Sheet.png") &&
+                   (h.animator.enabled && h.animator.controllerPath == "Assets/Anim/Hero.canimctrl") &&
+                   (h.skeleton.enabled && h.skeleton.physicsFeelPreset == PhysicsFeelPreset::Natural &&
+                    h.skeleton.useDualQuatSkinning && !h.skeleton.enableChestSoftTissue &&
+                    h.skeleton.ikConfig.enableFootIK && std::abs(h.skeleton.ikConfig.footIKWeight - 0.88f) < 1e-3f &&
+                    h.skeleton.humanoidAvatar.configured && !h.skeleton.bones.empty()) &&
+                   (sIn.FindLayerByName("BossHitbox") == layerIdx) &&
+                   (sIn.GetLayerColor(static_cast<uint8_t>(layerIdx)) == 0xFF3366u) &&
+                   !sIn.LayersCollide(static_cast<uint8_t>(layerIdx), 3) &&
+                   sIn.HasTag("BossElite") &&
+                   (sIn.rtReflectionBounces == 4 && sIn.giDiffuseBounces == 3 && sIn.pathTraceMaxBounces == 7) &&
+                   (sIn.shaderStyle.shaderPreset == 2 && sIn.shaderStyle.styleName == "Animation / Toon (100%)") &&
+                   (std::abs(wIn.azimuthDeg - 135.0f) < 1e-2f && std::abs(waIn.flowAzimuthDeg + 45.0f) < 1e-2f) &&
+                   (std::abs(camIn.fovDegrees - 62.0f) < 1e-2f);
+        }
+
+        // Legacy COGENT_SCENE_V1 backward compatibility check
+        const std::string v1Path = (tmpDir / "legacy_v1.cogent").string();
+        {
+            std::ofstream v1(v1Path);
+            v1 << "COGENT_SCENE_V1\n"
+               << "CAMERA 1 2 3 -45 10\n"
+               << "BGCOLOR 0.1 0.2 0.3 1\n"
+               << "OBJECT_COUNT 1\n"
+               << "OBJECT 7 -1 0 Legacy_Crate\n"
+               << "MATRIX 1 0 0 0 0 1 0 0 0 0 1 0 4 5 6 1\n";
+        }
+        std::vector<GameObject> v1Objs;
+        Camera v1Cam{}; glm::vec4 v1Bg(0.0f);
+        const bool v1Loaded = SceneSerializer::Load(v1Path, v1Objs, v1Cam, v1Bg) &&
+                              (v1Objs.size() == 1) && (v1Objs[0].id == 7) &&
+                              (std::abs(v1Objs[0].model[3].x - 4.0f) < 1e-3f);
+
+        fs::remove_all(tmpDir, ec);
+        const bool ok = v2Ok && v1Loaded;
+        char buf[220];
+        snprintf(buf, sizeof(buf), "V2=%d(Bak=%d,RT=%d,Layer=%d) | V1Compat=%d",
+            v2Ok ? 1 : 0, bakExists ? 1 : 0, sIn.rtReflectionBounces,
+            sIn.FindLayerByName("BossHitbox"), v1Loaded ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -6500,6 +6645,202 @@ void RunFeatureSuite() {
         char buf[240];
         snprintf(buf, sizeof(buf), "%s Off=%.2fdeg | RelIdle=%.2f(<=5) | RelRun=%.1f<Dyn=%.1f | Soft(C=%.1f<=8.5,T=%.1f<=5.5)",
             hasReal ? "RealRappa" : "Portable", offDeg, relIdleDeg, relRunDeg, dynRunDeg, relRunC, relRunT);
+        detail = buf;
+        return ok;
+    });
+
+    // F58: Full Project & Scene Round-Trip — Authored/Imported AnimClips, Skeleton Rehydration & Detached .cmesh Sidecar (Zero Data Loss) (Fix-120)
+    RunTest("FEATURE", "F58", "FullProjectSceneRoundTrip_AnimClips_SkeletonRehydrate_CMeshSidecar_ZeroDataLoss", [&](std::string& detail) {
+        using namespace Cogent::SceneIO;
+        using namespace Cogent::Animation;
+        using namespace Cogent::Resources;
+        namespace fs = std::filesystem;
+
+        const fs::path projDir = scratch / "fix120_full_project";
+        std::error_code ec;
+        fs::remove_all(projDir, ec);
+        const fs::path scenePath = projDir / "Scenes" / "Main.cogent";
+        const fs::path meshDir   = projDir / "Scenes" / ".cogent_scene_assets" / "meshes";
+        fs::create_directories(meshDir, ec);
+
+        // 1. Author a multi-actor project: Rigged Character + Detached Standalone Weapon (.cmesh sidecar)
+        GameObject hero{};
+        hero.id   = 1;
+        hero.uuid = 580001ULL;
+        hero.name = "Art_Hanya_00";
+        hero.subMeshRemoved = { 0u, 1u, 0u, 1u };
+        hero.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(hero.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(hero.skeleton);
+        SkeletonSystem::AutoTagPhysicsBones(hero.skeleton);
+        SkeletonSystem::ApplyPhysicsFeelPreset(hero.skeleton, PhysicsFeelPreset::Dynamic);
+        hero.skeleton.humanoidAvatar.tposeEnforced = true;
+        std::string customBoneName;
+        if (!hero.skeleton.bones.empty()) {
+            auto& bn = hero.skeleton.bones.back();
+            bn.physicsTag    = BonePhysicsTag::Skirt;
+            bn.physStiffness = 0.71f;
+            customBoneName   = bn.name;
+        }
+        SkeletonSystem::ResetToBindPose(hero);
+
+        GameObject weapon{};
+        weapon.id       = 2;
+        weapon.parentId = -1; // Detached standalone root actor!
+        weapon.uuid     = 580002ULL;
+        weapon.name     = "Brush_Weapon_Detached";
+        weapon.model    = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, 0.25f, 1.2f));
+        weapon.localModel = weapon.model;
+
+        PrimitiveMesh bladeMesh;
+        bladeMesh.createCube();
+        CMeshBinaryData bladeBin{};
+        bladeBin.vertices = bladeMesh.vertices;
+        bladeBin.indices  = bladeMesh.indices;
+        const std::string relBladeCMesh = ".cogent_scene_assets/meshes/actor_580002.cmesh";
+        const bool savedBlade = SaveCMeshBinary((projDir / "Scenes" / relBladeCMesh).string(), bladeBin);
+
+        // 2. Build Animation Library with (a) Authored Skeletal + Property Clip AND (b) Second Trimmed Clip
+        AnimationController acOut{};
+        acOut.getClips().clear();
+        {
+            AnimationClip c0{};
+            c0.name     = "Custom_Slash_EditModel";
+            c0.duration = 1.5f;
+            c0.fps      = 30.0f;
+            auto& posTr = c0.getOrCreateTrack(weapon.uuid, weapon.name, AnimPropertyType::Position);
+            posTr.setOrInsertKeyframe(0.0f, glm::vec4(1.5f, 0.25f, 1.2f, 0.0f));
+            posTr.setOrInsertKeyframe(1.0f, glm::vec4(2.5f, 0.75f, 1.8f, 0.0f));
+            // Insert real skeletal bone pose keyframes via Fix-111 API
+            const int headIdx = hero.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
+            c0.insertBonePoseKeyframe(hero, 0.0f);
+            if (headIdx >= 0) IKSolver::ApplyFKBoneRotation(hero, headIdx, glm::angleAxis(0.45f, glm::vec3(0, 0, 1)));
+            c0.insertBonePoseKeyframe(hero, 0.75f);
+            SkeletonSystem::ResetToBindPose(hero);
+            acOut.getClips().push_back(std::move(c0));
+        }
+        {
+            AnimationClip c1{};
+            c1.name          = "Idle_Trimmed";
+            c1.duration      = 2.0f;
+            c1.trimStart     = 0.25f;
+            c1.trimEnd       = 1.75f;
+            c1.playbackSpeed = 1.25f;
+            c1.loop          = false;
+            const std::string realIdle = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx";
+            if (fs::exists(realIdle)) {
+                AnimationController tmpImp;
+                tmpImp.getClips().clear();
+                if (tmpImp.importClipFromFile(realIdle) >= 0 && !tmpImp.getClips().empty()) {
+                    c1.sourceFilePath = realIdle;
+                    c1.boneTracks     = std::move(tmpImp.getClips().back().boneTracks);
+                }
+            }
+            acOut.getClips().push_back(std::move(c1));
+        }
+        acOut.setActiveClipIndex(1);
+
+        Cogent::Core::EngineSettings sOut{};
+        const int wLayer = sOut.AddCustomLayer("WeaponPickup", 0x33CCFFu);
+        weapon.layer = static_cast<uint8_t>(wLayer);
+        sOut.rtReflectionBounces = 3;
+        Cogent::Physics::WindConfig windOut{}; windOut.azimuthDeg = 72.0f; windOut.baseSpeed = 8.4f;
+        Cogent::Physics::WaterGlobalConfig waterOut{}; waterOut.flowAzimuthDeg = 120.0f; waterOut.flowSpeed = 3.1f;
+
+        SceneProjectContext ctxOut{};
+        ctxOut.settings            = &sOut;
+        ctxOut.animationController = &acOut;
+        ctxOut.windConfig          = &windOut;
+        ctxOut.waterConfig         = &waterOut;
+        ctxOut.customCMeshByUuid[weapon.uuid] = relBladeCMesh;
+
+        std::vector<GameObject> saveObjs = { hero, weapon };
+        Camera camOut{}; camOut.position = glm::vec3(-3.0f, 4.0f, 2.0f); camOut.fovDegrees = 55.0f;
+        glm::vec4 bgOut(0.11f, 0.12f, 0.15f, 1.0f);
+
+        const bool savedScene = savedBlade && SceneSerializer::SaveProjectScene(scenePath.string(), saveObjs, camOut, bgOut, ctxOut);
+
+        // 3. Wipe ALL in-memory state and reload from disk
+        Cogent::Core::EngineSettings sIn{};
+        Cogent::Physics::WindConfig windIn{};
+        Cogent::Physics::WaterGlobalConfig waterIn{};
+        AnimationController acIn{};
+        std::vector<GameObject> loadObjs;
+        Camera camIn{}; glm::vec4 bgIn(0.0f);
+
+        SceneProjectContext ctxIn{};
+        ctxIn.settings            = &sIn;
+        ctxIn.animationController = &acIn;
+        ctxIn.windConfig          = &windIn;
+        ctxIn.waterConfig         = &waterIn;
+
+        const bool loadedScene = savedScene && SceneSerializer::LoadProjectScene(scenePath.string(), loadObjs, camIn, bgIn, ctxIn);
+
+        // 4. Simulate CogentEngine::resolveLoadedSceneAssets() skeleton rebuild + override rehydration & .cmesh reload
+        bool rehydrateOk = false;
+        bool cmeshReloadOk = false;
+        if (loadedScene && loadObjs.size() == 2) {
+            // Rehydrate Hero skeleton (rebuild full bind hierarchy + re-apply saved overrides!)
+            auto& hIn = loadObjs[0];
+            const SkeletonRootComponent savedSkel = hIn.skeleton;
+            hIn.skeleton.bones.clear();
+            SkeletonSystem::BuildBoneHierarchy(hIn.skeleton);
+            SceneSerializer::ReapplySkeletonOverrides(hIn, savedSkel);
+            SkeletonSystem::ResetToBindPose(hIn);
+
+            bool customBoneMatched = false;
+            for (const auto& b : hIn.skeleton.bones) {
+                if (b.name == customBoneName && b.physicsTag == BonePhysicsTag::Skirt &&
+                    std::abs(b.physStiffness - 0.71f) < 1e-3f) {
+                    customBoneMatched = true;
+                    break;
+                }
+            }
+            rehydrateOk = (hIn.name == "Art_Hanya_00") &&
+                          (hIn.subMeshRemoved.size() == 4 && hIn.subMeshRemoved[1] == 1u && hIn.subMeshRemoved[3] == 1u) &&
+                          (hIn.skeleton.bones.size() == hero.skeleton.bones.size()) &&
+                          (hIn.skeleton.physicsFeelPreset == PhysicsFeelPreset::Dynamic) &&
+                          hIn.skeleton.humanoidAvatar.tposeEnforced &&
+                          customBoneMatched;
+
+            // Reload detached weapon .cmesh sidecar
+            const auto& wIn = loadObjs[1];
+            auto cmIt = ctxIn.loadedCMeshByUuid.find(wIn.uuid);
+            if (cmIt != ctxIn.loadedCMeshByUuid.end()) {
+                CMeshBinaryData loadedBlade{};
+                if (LoadCMeshBinaryMapped(cmIt->second, loadedBlade)) {
+                    cmeshReloadOk = (wIn.name == "Brush_Weapon_Detached") &&
+                                    (wIn.parentId == -1) &&
+                                    (wIn.layer == static_cast<uint8_t>(wLayer)) &&
+                                    (loadedBlade.vertices.size() == bladeMesh.vertices.size()) &&
+                                    (loadedBlade.indices.size() == bladeMesh.indices.size());
+                }
+            }
+        }
+
+        const bool animOk = (acIn.getClips().size() == 2) &&
+                            (acIn.getActiveClipIndex() == 1) &&
+                            (acIn.getClips()[0].name == "Custom_Slash_EditModel") &&
+                            (!acIn.getClips()[0].tracks.empty()) &&
+                            (!acIn.getClips()[0].boneTracks.empty()) &&
+                            (acIn.getClips()[1].name == "Idle_Trimmed") &&
+                            (std::abs(acIn.getClips()[1].trimStart - 0.25f) < 1e-3f) &&
+                            (std::abs(acIn.getClips()[1].trimEnd - 1.75f) < 1e-3f) &&
+                            (std::abs(acIn.getClips()[1].playbackSpeed - 1.25f) < 1e-3f) &&
+                            (!acIn.getClips()[1].loop);
+
+        const bool worldOk = (sIn.FindLayerByName("WeaponPickup") == wLayer) &&
+                             (sIn.rtReflectionBounces == 3) &&
+                             (std::abs(windIn.azimuthDeg - 72.0f) < 1e-2f) &&
+                             (std::abs(waterIn.flowAzimuthDeg - 120.0f) < 1e-2f);
+
+        fs::remove_all(projDir, ec);
+        const bool ok = savedScene && loadedScene && rehydrateOk && cmeshReloadOk && animOk && worldOk;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "Save=%d Load=%d SkelRehyd=%d CMesh=%d AnimLib=%d(clips=%zu,boneTr=%zu) World=%d",
+            savedScene ? 1 : 0, loadedScene ? 1 : 0, rehydrateOk ? 1 : 0, cmeshReloadOk ? 1 : 0,
+            animOk ? 1 : 0, acIn.getClips().size(),
+            acIn.getClips().empty() ? 0 : acIn.getClips()[0].boneTracks.size(), worldOk ? 1 : 0);
         detail = buf;
         return ok;
     });

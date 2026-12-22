@@ -419,7 +419,17 @@ void EditorUI::RenderProjectHub(AppState& currentState, ProjectMode& projectMode
                         if (clicked) selectedProjectCard = idx;
                         if (dblClick) {
                             projectMode = proj.is2D ? ProjectMode::MODE_2D : ProjectMode::MODE_3D;
-                            settings.pendingTemplateLoad = proj.templateId;
+                            std::filesystem::path mainScenePath = std::filesystem::path(proj.path) / "Scenes" / "Main.cogent";
+                            if (!proj.path.empty()) {
+                                sceneFilePath = mainScenePath.generic_string();
+                            }
+                            std::error_code ec;
+                            if (!proj.path.empty() && std::filesystem::exists(mainScenePath, ec)) {
+                                settings.pendingTemplateLoad = -1;
+                                requestLoadScene = true;
+                            } else {
+                                settings.pendingTemplateLoad = proj.templateId;
+                            }
                             currentState = AppState::EDITOR;
                             showCursor = true;
                         }

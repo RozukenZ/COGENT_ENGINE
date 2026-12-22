@@ -217,6 +217,8 @@ private:
     void updateSkinPaletteDescriptor(uint32_t frameIndex); // [FIX-41] Binding 2 = GPU Skinning Bone Palette SSBO
     void importAssetFromFile(const std::string& filepath, bool autoSpawn = true);
     void resolveLoadedSceneAssets();
+    bool saveCurrentScene(const std::string& pathOverride = ""); // [FIX-120] Full COGENT_SCENE_V2 project & scene save
+    bool loadCurrentScene(const std::string& pathOverride = ""); // [FIX-120] Full COGENT_SCENE_V2 project & scene load + rehydration
     void syncSceneSahBvh(); // [FIX-68] Lazy / toggleable 16-bin SAH-BVH BLAS/TLAS sync & refit
     void syncRadianceCascadesState(); // [FIX-70] True lazy allocate (<24MB ON) / release (0MB OFF) Radiance Cascades GI
     void syncReSTIRState();           // [FIX-71] True lazy allocate (<14MB ON) / release (0MB OFF) ReSTIR DI Pass

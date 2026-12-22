@@ -136,7 +136,9 @@ int PrefabSystem::InstantiatePrefab(
 
     std::string header;
     if (!std::getline(in, header) ||
-        (header.rfind("COGENT_PREFAB_V1", 0) != 0 && header.rfind("COGENT_SCENE_V1", 0) != 0)) {
+        (header.rfind("COGENT_PREFAB_V1", 0) != 0 &&
+         header.rfind("COGENT_SCENE_V1", 0) != 0 &&
+         header.rfind("COGENT_SCENE_V2", 0) != 0)) {
         LOG_ERROR("PrefabSystem: Invalid .cprefab header in " + filepath);
         return -1;
     }

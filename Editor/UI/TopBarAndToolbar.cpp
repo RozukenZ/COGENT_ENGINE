@@ -212,19 +212,11 @@ void EditorUI::RenderWorkspaceTopBarAndMenu(
 
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("Save Scene", "Ctrl+S")) {
-            if (Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                sceneDirty = false;
-                PushToast("Scene Saved", sceneFilePath, 0);
-            }
+            requestSaveScene = true;
         }
         if (ImGui::MenuItem("Load Scene", "Ctrl+O")) {
             PushUndoState(gameObjects);
-            if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                selectedIndex = gameObjects.empty() ? -1 : 0;
-                sceneDirty = false;
-                requestResolveSceneAssets = true;
-                PushToast("Scene Loaded", sceneFilePath, 0);
-            }
+            requestLoadScene = true;
         }
         ImGui::Separator();
         if (ImGui::MenuItem("QuickSave Game Slot", "F5")) {

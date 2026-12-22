@@ -800,8 +800,8 @@ void EditorUI::RenderUnsavedChangesModal() {
     ImGui::SameLine(0.0f, 8.0f);
     if (Cogent::UI::PrimaryButton("Confirm Save", ImVec2(106.0f, 28.0f))) {
         showUnsavedChangesModal = false;
+        requestSaveScene = true;
         sceneDirty = false;
-        PushToast("Changes Confirmed", sceneFilePath, 0);
         if (pendingExitAfterSavePrompt) {
             requestReturnToHub = true;
             pendingExitAfterSavePrompt = false;

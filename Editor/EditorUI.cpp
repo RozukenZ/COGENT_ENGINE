@@ -121,7 +121,7 @@ void EditorUI::Init(GLFWwindow* window, VkInstance instance, VkPhysicalDevice ph
 
     // Register Quick Command Palette Actions (preserving all existing commands + adding Obsidian Editor actions)
     auto& cmd = Cogent::Editor::UI::UIContext::Get().GetCommandPalette();
-    cmd.RegisterCommand("file.save", "Save Scene", "Ctrl+S", [this](){ LOG_INFO("Command: Save Scene Executed"); PushToast("Scene Saved", sceneFilePath, 0); });
+    cmd.RegisterCommand("file.save", "Save Scene", "Ctrl+S", [this](){ requestSaveScene = true; });
     cmd.RegisterCommand("edit.undo", "Undo Action", "Ctrl+Z", [this](){ LOG_INFO("Command: Undo Executed"); PushToast("Undo Triggered", "", 0); });
     cmd.RegisterCommand("create.cube", "Create 3D Cube", "Ctrl+Shift+C", [this](){ LOG_INFO("Command: Create Cube Executed"); PushToast("Spawn Cue: Cube", "Use Scene View right-click or Content Browser", 0); });
     cmd.RegisterCommand("bp.open", "Open Blueprint Editor", "Ctrl+B", [this](){ activeCenterTab = 1; ImGui::SetWindowFocus("PlayerController.bp"); PushToast("Blueprint Opened", "PlayerController.bp", 0); });
@@ -1827,19 +1827,11 @@ void EditorUI::RenderFolderBrowserModal() {
     if (!ImGui::GetIO().WantTextInput) {
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K)) showCommandPalette = true;
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
-            if (Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                sceneDirty = false;
-                PushToast("Scene Saved", sceneFilePath, 0);
-            }
+            requestSaveScene = true;
         }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O)) {
             PushUndoState(gameObjects);
-            if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                selectedIndex = gameObjects.empty() ? -1 : 0;
-                sceneDirty = false;
-                requestResolveSceneAssets = true;
-                PushToast("Scene Loaded", sceneFilePath, 0);
-            }
+            requestLoadScene = true;
         }
         if (!editModelScene.IsVisibleLastFrame()) {
             if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) { Undo(gameObjects, selectedIndex); PushToast("Undo Applied", "", 0); }
@@ -1989,19 +1981,11 @@ void EditorUI::RenderFolderBrowserModal() {
 
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("Save Scene", "Ctrl+S")) {
-                if (Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                    sceneDirty = false;
-                    PushToast("Scene Saved", sceneFilePath, 0);
-                }
+                requestSaveScene = true;
             }
             if (ImGui::MenuItem("Load Scene", "Ctrl+O")) {
                 PushUndoState(gameObjects);
-                if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                    selectedIndex = gameObjects.empty() ? -1 : 0;
-                    sceneDirty = false;
-                    requestResolveSceneAssets = true;
-                    PushToast("Scene Loaded", sceneFilePath, 0);
-                }
+                requestLoadScene = true;
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Import Asset & Material...")) {
@@ -2419,19 +2403,11 @@ void EditorUI::RenderFolderBrowserModal() {
             showCommandPalette = true;
         }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
-            if (Cogent::SceneIO::SceneSerializer::Save(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                sceneDirty = false;
-                PushToast("Scene Saved", sceneFilePath, 0);
-            }
+            requestSaveScene = true;
         }
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O)) {
             PushUndoState(gameObjects);
-            if (Cogent::SceneIO::SceneSerializer::Load(sceneFilePath, gameObjects, camera, sceneBackgroundColor)) {
-                selectedIndex = gameObjects.empty() ? -1 : 0;
-                sceneDirty = false;
-                requestResolveSceneAssets = true;
-                PushToast("Scene Loaded", sceneFilePath, 0);
-            }
+            requestLoadScene = true;
         }
         if (!editModelScene.IsVisibleLastFrame()) {
             if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {

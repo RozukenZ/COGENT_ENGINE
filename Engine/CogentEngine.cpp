@@ -5261,6 +5261,110 @@ void CogentEngine::initResources() {
                 f119Pass ? "PASS" : "FAIL", defRel ? 1 : 0, pOff, pRel, pNat, pDyn);
             LOG_INFO(std::string(f119Buf));
         }
+
+        // [FIX-120] Full-Fidelity COGENT_SCENE_V2 Save/Load Round-Trip (Actors, SkeletonV2, Layers, Wind/Water, RT Bounces, AnimLib)
+        {
+            namespace fs = std::filesystem;
+            const fs::path tmpDir  = fs::temp_directory_path() / "cogent_fix120_testui";
+            const std::string scP  = (tmpDir / "TestProject.cogent").string();
+            std::error_code ec;
+            fs::remove_all(tmpDir, ec);
+
+            Cogent::Core::EngineSettings sOut{};
+            sOut.rtReflectionBounces = 4;
+            sOut.giDiffuseBounces    = 3;
+            sOut.exposure            = 1.35f;
+            int customLayerIdx = sOut.AddCustomLayer("BossHitbox", 0xFF3366u);
+            sOut.SetLayersCollide(static_cast<uint8_t>(customLayerIdx), 3, false);
+
+            Cogent::Physics::WindConfig wOut{};
+            wOut.azimuthDeg = 135.0f;
+            wOut.baseSpeed  = 9.5f;
+
+            Cogent::Physics::WaterGlobalConfig waOut{};
+            waOut.flowAzimuthDeg = -45.0f;
+            waOut.flowSpeed      = 4.2f;
+
+            Cogent::Animation::AnimationController acOut{};
+            acOut.getClips().clear();
+            Cogent::Animation::AnimationClip authClip{};
+            authClip.name     = "Boss_Intro_Pose";
+            authClip.duration = 2.0f;
+            auto& tr = authClip.getOrCreateTrack(99001ULL, "Art_Rappa_00", Cogent::Animation::AnimPropertyType::Position);
+            tr.setOrInsertKeyframe(0.0f, glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
+            tr.setOrInsertKeyframe(1.0f, glm::vec4(2.5f, -1.0f, 0.5f, 0.0f));
+            acOut.getClips().push_back(authClip);
+            acOut.setActiveClipIndex(0);
+
+            GameObject hero{};
+            hero.id   = 10;
+            hero.uuid = 99001ULL;
+            hero.name = "Art_Rappa_00";
+            hero.layer = static_cast<uint8_t>(customLayerIdx);
+            hero.subMeshRemoved = { 0u, 1u, 0u };
+            hero.attachedBoneParentId = 10;
+            hero.attachedBoneIndex    = 5;
+            hero.skeleton.enabled = true;
+            Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(hero.skeleton);
+            Cogent::Animation::SkeletonSystem::AutoMapHumanoidAvatar(hero.skeleton);
+            Cogent::Animation::SkeletonSystem::ApplyPhysicsFeelPreset(hero.skeleton, PhysicsFeelPreset::Natural);
+            hero.skeleton.enableChestSoftTissue = false;
+            if (!hero.skeleton.bones.empty()) {
+                hero.skeleton.bones.back().physicsTag    = BonePhysicsTag::Hair;
+                hero.skeleton.bones.back().physStiffness = 0.61f;
+            }
+
+            std::vector<GameObject> saveObjs = { hero };
+            Camera camOut{}; camOut.position = glm::vec3(1.5f, -4.0f, 2.2f); camOut.fovDegrees = 58.0f;
+            glm::vec4 bgOut(0.08f, 0.10f, 0.14f, 1.0f);
+
+            Cogent::SceneIO::SceneProjectContext ctxOut{};
+            ctxOut.settings            = &sOut;
+            ctxOut.animationController = &acOut;
+            ctxOut.windConfig          = &wOut;
+            ctxOut.waterConfig         = &waOut;
+
+            bool saved = Cogent::SceneIO::SceneSerializer::SaveProjectScene(scP, saveObjs, camOut, bgOut, ctxOut);
+
+            Cogent::Core::EngineSettings sIn{};
+            Cogent::Physics::WindConfig wIn{};
+            Cogent::Physics::WaterGlobalConfig waIn{};
+            Cogent::Animation::AnimationController acIn{};
+            std::vector<GameObject> loadObjs;
+            Camera camIn{}; glm::vec4 bgIn(0.0f);
+
+            Cogent::SceneIO::SceneProjectContext ctxIn{};
+            ctxIn.settings            = &sIn;
+            ctxIn.animationController = &acIn;
+            ctxIn.windConfig          = &wIn;
+            ctxIn.waterConfig         = &waIn;
+
+            bool loaded = saved && Cogent::SceneIO::SceneSerializer::LoadProjectScene(scP, loadObjs, camIn, bgIn, ctxIn);
+            bool f120Pass = false;
+            if (loaded && loadObjs.size() == 1) {
+                const auto& hIn = loadObjs[0];
+                const bool nameOk   = (hIn.name == "Art_Rappa_00");
+                const bool remOk    = (hIn.subMeshRemoved.size() == 3 && hIn.subMeshRemoved[1] == 1u);
+                const bool skelOk   = hIn.skeleton.enabled &&
+                                      hIn.skeleton.physicsFeelPreset == PhysicsFeelPreset::Natural &&
+                                      !hIn.skeleton.enableChestSoftTissue &&
+                                      !hIn.skeleton.bones.empty();
+                const bool layerOk  = (sIn.FindLayerByName("BossHitbox") == customLayerIdx) &&
+                                      !sIn.LayersCollide(static_cast<uint8_t>(customLayerIdx), 3);
+                const bool envOk    = (sIn.rtReflectionBounces == 4) && (std::abs(wIn.azimuthDeg - 135.0f) < 1e-2f) &&
+                                      (std::abs(waIn.flowAzimuthDeg + 45.0f) < 1e-2f);
+                const bool animOk   = (!acIn.getClips().empty() && acIn.getClips()[0].name == "Boss_Intro_Pose" &&
+                                       !acIn.getClips()[0].tracks.empty());
+                f120Pass = nameOk && remOk && skelOk && layerOk && envOk && animOk;
+            }
+            fs::remove_all(tmpDir, ec);
+            char f120Buf[256];
+            snprintf(f120Buf, sizeof(f120Buf),
+                "[TEST-UI] FIX-120 FULL-SCENE-SAVE-LOAD %s: Saved=%d Loaded=%d Objs=%zu Clips=%zu RTBounces=%d",
+                f120Pass ? "PASS" : "FAIL", saved ? 1 : 0, loaded ? 1 : 0, loadObjs.size(),
+                acIn.getClips().size(), sIn.rtReflectionBounces);
+            LOG_INFO(std::string(f120Buf));
+        }
     }
 }
 
@@ -10232,6 +10336,10 @@ void CogentEngine::resolveLoadedSceneAssets() {
     vkDeviceWaitIdle(graphicsDevice.getDevice());
 
     for (auto& obj : gameObjects) {
+        // [FIX-120] Snapshot saved skeleton overrides before rebuilding native/procedural bones on load
+        const bool hadSavedSkel = obj.skeleton.enabled;
+        const SkeletonRootComponent savedSkel = hadSavedSkel ? obj.skeleton : SkeletonRootComponent{};
+
         if (!obj.meshAssetPath.empty()) {
             auto res = Cogent::Resources::AssetImporter::ImportMesh(
                 graphicsDevice, assetRegistry, meshes, importedTextures, obj.meshAssetPath, editorUI.settings.defaultImportScale
@@ -10253,6 +10361,29 @@ void CogentEngine::resolveLoadedSceneAssets() {
                 anyTextureUpdated = true;
             }
         }
+
+        // [FIX-120] Rehydrate live GPU-skinned skeleton from imported FBX/glTF/CMesh bones & re-apply saved Avatar/Physics overrides!
+        if (hadSavedSkel && obj.meshID >= 0 && obj.meshID < static_cast<int>(meshes.size())) {
+            const auto& mRef = meshes[static_cast<size_t>(obj.meshID)];
+            if (mRef.hasImportedBones()) {
+                Cogent::Animation::SkeletonSystem::BuildFromImportedBones(obj.skeleton, mRef.getImportedBones());
+            } else {
+                const bool needsProceduralRebuild =
+                    obj.skeleton.bones.empty() ||
+                    (obj.skeleton.bones[0].parentBoneIndex == -1 &&
+                     glm::length(glm::vec3(obj.skeleton.bones[0].bindWorldMatrix[3])) < 1e-5f &&
+                     obj.skeleton.bones.size() <= 8);
+                if (needsProceduralRebuild) {
+                    Cogent::Animation::SkeletonSystem::BuildBoneHierarchy(obj.skeleton);
+                }
+            }
+            Cogent::SceneIO::SceneSerializer::ReapplySkeletonOverrides(obj, savedSkel);
+            Cogent::Animation::SkeletonSystem::ResetToBindPose(obj);
+        }
+
+        if (obj.vfx.enabled) {
+            obj.vfx.dirty = true;
+        }
     }
     if (anyTextureUpdated) {
         for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
@@ -10260,6 +10391,123 @@ void CogentEngine::resolveLoadedSceneAssets() {
         }
     }
     updateSceneHierarchyAndAABBs();
+}
+
+bool CogentEngine::saveCurrentScene(const std::string& pathOverride) {
+    namespace fs = std::filesystem;
+    std::string targetPath = pathOverride.empty() ? editorUI.GetSceneFilePath() : pathOverride;
+    if (targetPath.empty()) targetPath = "scene.cogent";
+    editorUI.SetSceneFilePath(targetPath);
+
+    Cogent::SceneIO::SceneProjectContext ctx{};
+    ctx.settings            = &editorUI.settings;
+    ctx.animationController = &animationController;
+    ctx.windConfig          = &windSystem.GetConfig();
+    ctx.waterConfig         = &waterSystem.GetConfig();
+
+    // [FIX-120] Auto-cook sidecar .cmesh for detached standalone SubMesh actors & custom runtime meshes (zero geometry loss!)
+    const fs::path sceneDir = fs::path(targetPath).has_parent_path() ? fs::path(targetPath).parent_path() : fs::path(".");
+    const fs::path meshDir  = sceneDir / ".cogent_scene_assets" / "meshes";
+    std::error_code ec;
+    for (const auto& obj : gameObjects) {
+        if (obj.surface.isGeneratedChunk) continue;
+        if (obj.meshAssetPath.empty() && obj.meshID >= MESH_COUNT && obj.meshID < static_cast<int>(meshes.size())) {
+            const Model& m = meshes[static_cast<size_t>(obj.meshID)];
+            if (!m.getVertices().empty() && !m.getIndices().empty()) {
+                fs::create_directories(meshDir, ec);
+                const std::string relMesh = ".cogent_scene_assets/meshes/actor_" + std::to_string(obj.uuid) + ".cmesh";
+                const fs::path absMesh    = sceneDir / relMesh;
+                Cogent::Resources::CMeshBinaryData bin{};
+                bin.vertices  = m.getVertices();
+                bin.indices   = m.getIndices();
+                bin.subMeshes = m.getSubMeshes();
+                bin.bones     = m.getImportedBones();
+                bin.baseColor = obj.color;
+                bin.metallic  = obj.metallic;
+                bin.roughness = obj.roughness;
+                if (Cogent::Resources::SaveCMeshBinary(absMesh.string(), bin)) {
+                    ctx.customCMeshByUuid[obj.uuid] = relMesh;
+                }
+            }
+        }
+    }
+
+    if (Cogent::SceneIO::SceneSerializer::SaveProjectScene(
+            targetPath, gameObjects, mainCamera, editorUI.sceneBackgroundColor, ctx)) {
+        editorUI.settings.Save("engine_settings.cfg");
+        editorUI.SetSceneDirty(false);
+        editorUI.NotifyToast("Scene Saved (V2)", targetPath, 0);
+        return true;
+    }
+    editorUI.NotifyToast("Scene Save Failed", targetPath, 2);
+    return false;
+}
+
+bool CogentEngine::loadCurrentScene(const std::string& pathOverride) {
+    namespace fs = std::filesystem;
+    std::string targetPath = pathOverride.empty() ? editorUI.GetSceneFilePath() : pathOverride;
+    if (targetPath.empty()) targetPath = "scene.cogent";
+    editorUI.SetSceneFilePath(targetPath);
+
+    editorUI.isPlaying = false;
+    editorUI.StopAllAnimationPreviews(gameObjects);
+
+    Cogent::SceneIO::SceneProjectContext ctx{};
+    ctx.settings            = &editorUI.settings;
+    ctx.animationController = &animationController;
+    ctx.windConfig          = &windSystem.GetConfig();
+    ctx.waterConfig         = &waterSystem.GetConfig();
+
+    if (!Cogent::SceneIO::SceneSerializer::LoadProjectScene(
+            targetPath, gameObjects, mainCamera, editorUI.sceneBackgroundColor, ctx)) {
+        editorUI.NotifyToast("Scene Load Failed", targetPath, 2);
+        return false;
+    }
+
+    // [FIX-120] Rehydrate sidecar .cmesh geometry (detached weapons/props & custom runtime meshes)
+    bool anyCustomTex = false;
+    if (!ctx.loadedCMeshByUuid.empty()) {
+        vkDeviceWaitIdle(graphicsDevice.getDevice());
+        for (auto& obj : gameObjects) {
+            auto it = ctx.loadedCMeshByUuid.find(obj.uuid);
+            if (it == ctx.loadedCMeshByUuid.end()) continue;
+            Cogent::Resources::CMeshBinaryData bin{};
+            if (Cogent::Resources::LoadCMeshBinaryMapped(it->second, bin) &&
+                !bin.vertices.empty() && !bin.indices.empty()) {
+                for (auto& sm : bin.subMeshes) {
+                    if (!sm.albedoTexPath.empty()) {
+                        auto tres = Cogent::Resources::AssetImporter::ImportTexture(
+                            graphicsDevice, assetRegistry, importedTextures, sm.albedoTexPath);
+                        if (tres.success) {
+                            sm.materialID = tres.materialID;
+                            anyCustomTex  = true;
+                        }
+                    }
+                }
+                Model customM;
+                customM.loadFromMesh(graphicsDevice, bin.vertices, bin.indices);
+                if (!bin.subMeshes.empty()) customM.setSubMeshes(bin.subMeshes);
+                if (!bin.bones.empty())     customM.setImportedBones(bin.bones);
+                obj.meshID = static_cast<int>(meshes.size());
+                meshes.push_back(std::move(customM));
+            }
+        }
+    }
+
+    resolveLoadedSceneAssets();
+    if (anyCustomTex) {
+        for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+            assetRegistry.writeTextureArrayDescriptor(graphicsDevice.getDevice(), textureDescriptorSets[f], 0);
+        }
+    }
+
+    selectedObjectIndex = gameObjects.empty() ? -1 : 0;
+    if (selectedObjectIndex >= 0 && selectedObjectIndex < static_cast<int>(gameObjects.size())) {
+        selectedObject = gameObjects[static_cast<size_t>(selectedObjectIndex)].getPushConstant();
+    }
+    editorUI.SetSceneDirty(false);
+    editorUI.NotifyToast("Scene Loaded (V2)", targetPath, 0);
+    return true;
 }
 
 void CogentEngine::mainLoop() {
@@ -11250,6 +11498,14 @@ void CogentEngine::mainLoop() {
             auto files = std::move(editorUI.pendingImportPaths);
             editorUI.pendingImportPaths.clear();
             for (const auto& f : files) importAssetFromFile(f, true);
+        }
+        if (editorUI.requestSaveScene) {
+            editorUI.requestSaveScene = false;
+            saveCurrentScene();
+        }
+        if (editorUI.requestLoadScene) {
+            editorUI.requestLoadScene = false;
+            loadCurrentScene();
         }
         if (editorUI.requestResolveSceneAssets) {
             editorUI.requestResolveSceneAssets = false;

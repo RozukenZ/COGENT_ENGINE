@@ -186,6 +186,12 @@ public:
     Cogent::Resources::AssetRegistry* assetRegistry = nullptr;
     std::vector<std::string> pendingImportPaths;
     bool requestResolveSceneAssets = false;
+    bool requestSaveScene          = false; // [FIX-120] Full-fidelity COGENT_SCENE_V2 save trigger
+    bool requestLoadScene          = false; // [FIX-120] Full-fidelity COGENT_SCENE_V2 load + rehydration trigger
+    const std::string& GetSceneFilePath() const { return sceneFilePath; }
+    void SetSceneFilePath(const std::string& path) { if (!path.empty()) sceneFilePath = path; }
+    bool IsSceneDirty() const { return sceneDirty; }
+    void SetSceneDirty(bool dirty) { sceneDirty = dirty; }
     void NotifyToast(const std::string& title, const std::string& detail = "", int kind = 0) {
         PushToast(title, detail, kind);
     }
