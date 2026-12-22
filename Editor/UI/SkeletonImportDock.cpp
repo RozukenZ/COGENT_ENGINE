@@ -264,21 +264,55 @@ void SkeletonImportDock::TickDirectPreview(
 
     if (m_previewPlaying || m_previewPoseDirty) {
         m_previewTime = std::clamp(m_previewTime, tStart, tEnd);
-        /* [OLD CODE - Fix-42/48 mutated gameObjects[activeRootIdx] directly in Edit Mode]
+        const auto& srcActor = gameObjects[activeRootIdx];
+        const bool needReinit = (m_studioPreviewActorId != srcActor.id) ||
+                                (m_studioPreviewActor.skeleton.bones.size() != srcActor.skeleton.bones.size());
+        if (needReinit) {
+            m_studioPreviewActor = srcActor;
+            m_studioPreviewActor.model = glm::mat4(1.0f);
+            m_studioPreviewActorId = srcActor.id;
+            m_studioSimTime = 0.0f;
+            bool anyTagged = false;
+            for (const auto& b : m_studioPreviewActor.skeleton.bones) {
+                if (b.physicsTag != BonePhysicsTag::None) { anyTagged = true; break; }
+            }
+            if (!anyTagged) {
+                Cogent::Animation::SkeletonSystem::AutoTagPhysicsBones(m_studioPreviewActor.skeleton);
+            }
+            Cogent::Animation::SkeletonSystem::ResetBonePhysicsState(m_studioPreviewActor);
+        } else {
+            // Sync user-edited physics parameters/tags from scene actor while preserving live Verlet state!
+            m_studioPreviewActor.skeleton.enableBonePhysics = srcActor.skeleton.enableBonePhysics;
+            for (size_t bi = 0; bi < srcActor.skeleton.bones.size(); ++bi) {
+                const auto& sb = srcActor.skeleton.bones[bi];
+                auto& db       = m_studioPreviewActor.skeleton.bones[bi];
+                db.physicsTag        = sb.physicsTag;
+                db.physStiffness     = sb.physStiffness;
+                db.physDamping       = sb.physDamping;
+                db.physWindDrag      = sb.physWindDrag;
+                db.physGravityWeight = sb.physGravityWeight;
+                db.physColliderRad   = sb.physColliderRad;
+            }
+        }
+
+        // [FIX-49 / FIX-112] Evaluate clip on persistent isolated actor (main 3D Viewport stays calm!)
         Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
-            gameObjects[activeRootIdx], clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
-        m_previewSkinMatrices   = gameObjects[activeRootIdx].skeleton.skinMatrices;
-        m_previewAppliedToScene = true;
-        */
-        // [FIX-49] Evaluate clip on an ISOLATED preview actor copy so main 3D Viewport stays 100% untouched in Bind Pose!
-        GameObject isolatedCopy = gameObjects[activeRootIdx];
-        isolatedCopy.model = glm::mat4(1.0f);
-        Cogent::Animation::SkeletonSystem::EvaluateBoneClip(
-            isolatedCopy, clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
-        m_previewSkinMatrices = std::move(isolatedCopy.skeleton.skinMatrices);
-        m_previewBoneLocalPos.resize(isolatedCopy.skeleton.bones.size());
-        for (size_t bi = 0; bi < isolatedCopy.skeleton.bones.size(); ++bi) {
-            m_previewBoneLocalPos[bi] = glm::vec3(isolatedCopy.skeleton.bones[bi].currentLocalMatrix[3]);
+            m_studioPreviewActor, clip, m_previewTime, m_previewLockRoot, 1.0f, &m_lastRetargetStats);
+
+        // [FIX-112] Always-Live 120 Hz Cosserat Hair & Coupled XPBD Cloth/Scarf Simulation during animation!
+        if (m_previewPlaying && m_studioLiveBonePhysics && m_studioPreviewActor.skeleton.enableBonePhysics) {
+            const float simDt = std::clamp(deltaTime, 0.001f, 0.05f);
+            m_studioSimTime += simDt;
+            Cogent::Animation::SkeletonSystem::StepSpringBoneXPBD(
+                m_studioPreviewActor, simDt, nullptr, m_studioSimTime, &m_studioLastDeflectDeg);
+        } else if (!m_previewPlaying) {
+            m_studioLastDeflectDeg = 0.0f;
+        }
+
+        m_previewSkinMatrices = m_studioPreviewActor.skeleton.skinMatrices;
+        m_previewBoneLocalPos.resize(m_studioPreviewActor.skeleton.bones.size());
+        for (size_t bi = 0; bi < m_studioPreviewActor.skeleton.bones.size(); ++bi) {
+            m_previewBoneLocalPos[bi] = glm::vec3(m_studioPreviewActor.skeleton.bones[bi].currentLocalMatrix[3]);
         }
         m_hasIsolatedPose  = true;
         m_previewPoseDirty = false;
@@ -1406,7 +1440,14 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                         if (UI::ToggleSwitch("##SkelLockRoot", &m_previewLockRoot)) {
                             m_previewPoseDirty = true;
                         }
+                        UI::PropertyRow("Live Hair/Cloth");
+                        if (UI::ToggleSwitch("##SkelLivePhys", &m_studioLiveBonePhysics)) {
+                            m_studioPreviewActorId = -1;
+                        }
                         UI::EndPropertyTable();
+                    }
+                    if (m_studioLiveBonePhysics && m_previewPlaying && m_studioLastDeflectDeg > 0.1f) {
+                        ImGui::TextColored(C::InfoCyan, "120Hz Hair/Cloth Live: %.1f deg swing", m_studioLastDeflectDeg);
                     }
 
                     // Live Retarget Match Telemetry

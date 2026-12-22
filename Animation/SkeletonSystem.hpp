@@ -65,7 +65,8 @@ public:
     static const char* BonePhysicsTagName(BonePhysicsTag tag); // [FIX-44]
     static std::string FootstepWavForSurface(FootSurfaceKind k);
 
-    // [FIX-44] Per-Bone Physics Tagging, Preset Assignment & 120 Hz VRM SpringBone/XPBD Solver
+    // [FIX-44 / FIX-112] Per-Bone Physics Tagging, 14+ Full-Body Capsule Auto-Colliders &
+    // 120 Hz Cosserat Hair + Coupled Aerodynamic XPBD Cloth Solver (Zero-Penetration Segment-vs-Capsule!)
     static void ApplyPhysicsTagPreset(SkeletonBoneRuntime& bone, BonePhysicsTag tag);
     static int  ApplyPhysicsTagToChain(SkeletonRootComponent& skel, int rootBoneIdx, BonePhysicsTag tag);
     static int  AutoTagPhysicsBones(SkeletonRootComponent& skel);
@@ -75,7 +76,8 @@ public:
         float deltaTime,
         const Cogent::Physics::WindSystem* windSystem,
         float simTime,
-        float* outMaxDeflectDeg = nullptr
+        float* outMaxDeflectDeg = nullptr,
+        float* outMaxPenetrationM = nullptr
     );
 
     // Synthesizes 4 crisp studio procedural footstep WAV files in AudioAssets/ if missing

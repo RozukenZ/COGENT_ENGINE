@@ -135,6 +135,13 @@ private:
     std::vector<glm::vec3> m_previewBoneLocalPos; // [FIX-49] Isolated animated bone positions for Studio 3D overlay
     bool                   m_hasIsolatedPose = false;
     Cogent::Animation::BoneRetargetStats m_lastRetargetStats{};
+    // [FIX-112] Persistent isolated preview actor so 120 Hz Cosserat Hair & Coupled Cloth Physics
+    // carry real Verlet velocity & attachment inertia continuously during imported animations in Studio!
+    GameObject             m_studioPreviewActor{};
+    int                    m_studioPreviewActorId = -1;
+    float                  m_studioSimTime        = 0.0f;
+    float                  m_studioLastDeflectDeg = 0.0f;
+    bool                   m_studioLiveBonePhysics = true;
 };
 
 } // namespace Cogent::Editor::UI

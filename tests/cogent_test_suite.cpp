@@ -2255,6 +2255,106 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U59: Jolt LinearCast CCD High-Speed Anti-Tunneling (35 m/s vs 0.06m wall), XPBD Swept Box, 14+ Full-Body Capsules & Dt-Invariant Hair/Cloth (Fix-112)
+    RunTest("UNIT", "U59", "AntiTunnelCCD_DtInvariantDamping_14BodyCapsules_ZeroClip", [](std::string& detail) {
+        using namespace Cogent::Physics;
+        using namespace Cogent::Animation;
+
+        // 1. Jolt LinearCast CCD: 35 m/s dynamic sphere fired directly at thin 0.06m static wall -> MUST NOT tunnel!
+        Cogent::Core::EngineSettings es{};
+        es.InitDefaultLayers();
+        es.gravity[0] = 0.0f; es.gravity[1] = 0.0f; es.gravity[2] = 0.0f;
+        es.fixedStepPreset = 0; // 60 Hz
+
+        std::vector<GameObject> objs(2);
+        objs[0].id = 901; objs[0].name = "ThinWall"; objs[0].meshID = 0; objs[0].visible = true;
+        objs[0].physics.enabled = true; objs[0].physics.motionType = PhysicsMotionType::Static;
+        objs[0].physics.shapeType = ColliderShapeType::Box;
+        objs[0].model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.5f));
+
+        objs[1].id = 902; objs[1].name = "FastBullet"; objs[1].meshID = 1; objs[1].visible = true;
+        objs[1].physics.enabled = true; objs[1].physics.motionType = PhysicsMotionType::Dynamic;
+        objs[1].physics.shapeType = ColliderShapeType::Sphere;
+        objs[1].physics.enableCCD = true;
+        objs[1].physics.restitution = 0.5f;
+        objs[1].model = glm::translate(glm::mat4(1.0f), glm::vec3(-1.5f, 0.0f, 1.5f));
+
+        std::vector<MeshLocalBounds> bounds(2);
+        bounds[0].min = glm::vec3(-0.03f, -4.0f, -2.0f); bounds[0].max = glm::vec3(0.03f, 4.0f, 2.0f); // 0.06m thin wall
+        bounds[1].min = glm::vec3(-0.15f);               bounds[1].max = glm::vec3(0.15f);
+
+        PhysicsWorld pw;
+        pw.init();
+        bool ccdOk = false;
+        float bulletFinalX = 99.0f;
+        uint64_t colHits = 0;
+        if (pw.beginSimulation(objs, bounds, es)) {
+            pw.setLinearVelocity(1, glm::vec3(35.0f, 0.0f, 0.0f));
+            for (int f = 0; f < 20; ++f) pw.step(1.0f / 60.0f, objs, es);
+            bulletFinalX = objs[1].model[3].x;
+            colHits = pw.getTotalCollisionCount();
+            ccdOk = (bulletFinalX < 0.0f) && (colHits >= 1u); // Zero tunneling past X=0!
+            pw.endSimulation();
+        }
+        pw.shutdown();
+
+        // 2. XPBD Swept Thin-Box & Capsule Anti-Tunneling
+        XPBDSolver xpbd;
+        xpbd.buildClothGrid(4, 4, 0.8f, 0.8f, glm::vec3(0.0f, 0.0f, 0.35f), false, false, 0.0f, 0.005f);
+        XPBDCollider thinFloor{};
+        thinFloor.kind = XPBDCollider::Kind::Box;
+        thinFloor.center = glm::vec3(0.0f, 0.0f, 0.0f);
+        thinFloor.halfExtent = glm::vec3(3.0f, 3.0f, 0.03f);
+        thinFloor.friction = 0.35f;
+        XPBDCollider bodyCap{};
+        bodyCap.kind = XPBDCollider::Kind::Capsule;
+        bodyCap.center = glm::vec3(0.0f, 0.0f, 0.05f);
+        bodyCap.endB   = glm::vec3(0.0f, 0.0f, 0.28f);
+        bodyCap.radius = 0.14f;
+        std::vector<XPBDCollider> xCols = { thinFloor, bodyCap };
+        for (int f = 0; f < 18; ++f) {
+            xpbd.step(1.0f / 60.0f, 4, xCols, glm::vec3(0.0f), 0.0f, 0.02f, glm::vec3(0.0f, 0.0f, -28.0f));
+        }
+        int xpbdTunneled = 0;
+        for (const auto& p : xpbd.getPositions()) {
+            if (p.z < -0.04f || !std::isfinite(p.z)) ++xpbdTunneled;
+        }
+        const bool xpbdOk = (xpbdTunneled == 0);
+
+        // 3. 14+ Full-Body Capsule Auto-Colliders + Dt-Invariant Hair/Cloth Damping + Zero Body Clip (<1 mm)
+        GameObject ch{};
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+        SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+        SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+        SkeletonSystem::ResetToBindPose(ch);
+
+        int capCount = 0;
+        for (const auto& b : ch.skeleton.bones) {
+            if (b.physicsTag == BonePhysicsTag::Collider) ++capCount;
+        }
+        WindSystem wind;
+        wind.GetConfig().enabled    = true;
+        wind.GetConfig().baseSpeed  = 9.0f;
+        wind.GetConfig().azimuthDeg = 90.0f; // Push hair & back cape directly FORWARD into torso/head capsules!
+        wind.GetConfig().pitchDeg   = 0.0f;
+        float maxDefl = 0.0f, maxPen = 0.0f, peakDefl = 0.0f;
+        for (int f = 0; f < 60; ++f) {
+            SkeletonSystem::StepSpringBoneXPBD(ch, 1.0f / 60.0f, &wind, static_cast<float>(f) / 60.0f, &maxDefl, &maxPen);
+            peakDefl = std::max(peakDefl, maxDefl);
+        }
+        const bool bodyCapOk = (capCount >= 14) && (maxPen < 0.001f) && (peakDefl > 12.0f);
+
+        const bool ok = ccdOk && xpbdOk && bodyCapOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "CCD35ms(x=%.2f<0,hit=%llu)=%d, XPBDSwept(tun=%d)=%d, Caps=%d(>=14), Pen=%.4fm(<1mm), Swing=%.1fdeg",
+            bulletFinalX, static_cast<unsigned long long>(colHits), ccdOk ? 1 : 0,
+            xpbdTunneled, xpbdOk ? 1 : 0, capCount, maxPen, peakDefl);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -4739,6 +4839,191 @@ void RunFeatureSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "WaveUpZ=%.2fm, ReachDownZ=%.2fm, Delta=%.2fm(>0.25)=%d, Keys=%zu, RemKey=%d",
             zUp, zDown, zDelta, (zDelta > 0.25f) ? 1 : 0, timesUp.size(), remOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F50: Real-FBX Rappa (294-bone) Always-Live Cosserat Hair & Scarf/Cloth Physics During In-Place Fast Run & Hip Hop (Fix-112)
+    RunTest("FEATURE", "F50", "RealFBX_Rappa_AlwaysLiveScarfHairPhysics_FastRun_HipHop", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        using namespace Cogent::Physics;
+
+        const std::string rappaPath = "D:/Model/HSR/Rappa/Art_Rappa_00/Art_Rappa_00/Art_Rappa_00.fbx";
+        const std::string runPath   = "D:/Game Kaum Misqueen/The Impregnation of the elves/Fast Run.fbx";
+        const std::string hipPath   = "D:/Game Kaum Misqueen/The Impregnation of the elves/Hip Hop Dancing.fbx";
+        std::error_code ec;
+        const bool hasRealAssets = std::filesystem::exists(rappaPath, ec) &&
+                                   std::filesystem::exists(runPath, ec) &&
+                                   std::filesystem::exists(hipPath, ec);
+
+        GameObject ch{};
+        ch.id = 777;
+        ch.name = hasRealAssets ? "Art_Rappa_00" : "PortableHero";
+        ch.model = glm::mat4(1.0f);
+        ch.skeleton.enabled = true;
+        ch.skeleton.enableBonePhysics = true;
+        ch.skeleton.previewPhysicsInEdit = false; // Explicitly OFF to prove Always-Live during animations!
+
+        AnimationController animCtrl;
+        int clipRunIdx = -1, clipHipIdx = -1;
+
+        if (hasRealAssets) {
+            ufbx_load_opts opts{};
+            opts.target_axes = ufbx_axes_right_handed_z_up;
+            opts.target_unit_meters = 1.0f;
+            opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+            ufbx_error uerr{};
+            ufbx_scene* scene = ufbx_load_file(rappaPath.c_str(), &opts, &uerr);
+            if (!scene) {
+                detail = "Failed loading Art_Rappa_00.fbx";
+                return false;
+            }
+            std::vector<const ufbx_node*> fbxBones;
+            std::unordered_map<const ufbx_node*, int> nodeToIdx;
+            auto addNode = [&](const ufbx_node* n) {
+                if (!n || nodeToIdx.count(n)) return;
+                nodeToIdx[n] = static_cast<int>(fbxBones.size());
+                fbxBones.push_back(n);
+            };
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                const ufbx_node* mn = scene->nodes.data[ni];
+                if (!mn || !mn->mesh) continue;
+                for (size_t di = 0; di < mn->mesh->skin_deformers.count; ++di) {
+                    const ufbx_skin_deformer* sd = mn->mesh->skin_deformers.data[di];
+                    if (!sd) continue;
+                    for (size_t ci = 0; ci < sd->clusters.count; ++ci) {
+                        if (sd->clusters.data[ci] && sd->clusters.data[ci]->bone_node) addNode(sd->clusters.data[ci]->bone_node);
+                    }
+                }
+            }
+            for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+                if (scene->nodes.data[ni] && scene->nodes.data[ni]->bone) addNode(scene->nodes.data[ni]);
+            }
+            ch.skeleton.bones.reserve(fbxBones.size());
+            float minZ = 1e9f, maxZ = -1e9f;
+            for (const ufbx_node* n : fbxBones) {
+                SkeletonBoneRuntime b{};
+                b.name = (n->name.length > 0) ? std::string(n->name.data, n->name.length) : "Bone";
+                const ufbx_matrix& m = n->node_to_world;
+                glm::mat4 bw(1.0f);
+                bw[0] = glm::vec4(static_cast<float>(m.m00), static_cast<float>(m.m10), static_cast<float>(m.m20), 0.0f);
+                bw[1] = glm::vec4(static_cast<float>(m.m01), static_cast<float>(m.m11), static_cast<float>(m.m21), 0.0f);
+                bw[2] = glm::vec4(static_cast<float>(m.m02), static_cast<float>(m.m12), static_cast<float>(m.m22), 0.0f);
+                bw[3] = glm::vec4(static_cast<float>(m.m03), static_cast<float>(m.m13), static_cast<float>(m.m23), 1.0f);
+                b.bindWorldMatrix = bw;
+                float det = glm::determinant(glm::mat3(bw));
+                b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(bw) : glm::mat4(1.0f);
+                b.currentLocalMatrix = bw;
+                b.basePoseLocalMatrix = bw;
+                minZ = std::min(minZ, bw[3].z);
+                maxZ = std::max(maxZ, bw[3].z);
+                const ufbx_node* p = n->parent;
+                while (p) {
+                    auto it = nodeToIdx.find(p);
+                    if (it != nodeToIdx.end()) { b.parentBoneIndex = it->second; break; }
+                    p = p->parent;
+                }
+                ch.skeleton.bones.push_back(std::move(b));
+            }
+            ch.skeleton.heightMeters = std::max(0.5f, maxZ - minZ);
+            ufbx_free_scene(scene);
+            SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+            SkeletonSystem::ResetToBindPose(ch);
+
+            auto br = animCtrl.importClipsFromFiles({ runPath, hipPath }, false);
+            if (br.importedCount < 2) {
+                detail = "Failed importing Fast Run / Hip Hop FBX clips";
+                return false;
+            }
+            clipRunIdx = br.firstAddedIdx;
+            clipHipIdx = br.firstAddedIdx + 1;
+        } else {
+            // Portable headless CI fallback: 23-bone Humanoid + synthetic vigorous run/dance clip
+            SkeletonSystem::BuildBoneHierarchy(ch.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(ch.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(ch.skeleton);
+            SkeletonSystem::ResetToBindPose(ch);
+
+            AnimationClip syn{};
+            syn.name = "SyntheticRun"; syn.duration = 1.0f; syn.fps = 30.0f;
+            const int chestIdx = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Chest);
+            const int headIdx  = ch.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Head);
+            for (int k = 0; k <= 8; ++k) {
+                float t = static_cast<float>(k) / 8.0f;
+                SkeletonSystem::ResetToBindPose(ch);
+                float sway = std::sin(t * 6.2831853f * 2.0f);
+                if (chestIdx >= 0) IKSolver::ApplyFKBoneRotation(ch, chestIdx, glm::angleAxis(sway * 0.45f, glm::vec3(0.0f, 0.0f, 1.0f)) * glm::angleAxis(std::abs(sway) * 0.25f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                if (headIdx >= 0)  IKSolver::ApplyFKBoneRotation(ch, headIdx,  glm::angleAxis(sway * 0.40f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                syn.insertBonePoseKeyframe(ch, t);
+            }
+            animCtrl.getClips().push_back(std::move(syn));
+            clipRunIdx = static_cast<int>(animCtrl.getClips().size()) - 1;
+            clipHipIdx = clipRunIdx;
+            SkeletonSystem::ResetToBindPose(ch);
+        }
+
+        int capCount = 0, hairCount = 0, clothScarfCount = 0;
+        for (const auto& b : ch.skeleton.bones) {
+            if (b.physicsTag == BonePhysicsTag::Collider) ++capCount;
+            else if (b.physicsTag == BonePhysicsTag::Hair) ++hairCount;
+            else if (b.physicsTag == BonePhysicsTag::Cloth || b.physicsTag == BonePhysicsTag::Skirt || b.physicsTag == BonePhysicsTag::Ribbon) ++clothScarfCount;
+        }
+
+        // Run 90 frames of Fast Run + 60 frames of Hip Hop in EDIT MODE (isPlaying=false, ZERO Wind!)
+        // to prove Always-Live Built-In Secondary Physics responds purely to animation motion!
+        SkeletonSystem skelSys;
+        std::vector<GameObject> sceneObjs = { ch };
+        float peakHairDeg = 0.0f, peakClothDeg = 0.0f, maxPenM = 0.0f;
+        int nanMats = 0;
+
+        auto measureTags = [&](const GameObject& actor) {
+            for (size_t bi = 0; bi < actor.skeleton.bones.size(); ++bi) {
+                const auto& b = actor.skeleton.bones[bi];
+                if (b.physicsTag != BonePhysicsTag::Hair &&
+                    b.physicsTag != BonePhysicsTag::Cloth &&
+                    b.physicsTag != BonePhysicsTag::Skirt &&
+                    b.physicsTag != BonePhysicsTag::Ribbon) continue;
+                glm::vec3 dBase = glm::vec3(b.basePoseLocalMatrix[2]);
+                glm::vec3 dCurr = glm::vec3(b.currentLocalMatrix[2]);
+                if (glm::length(dBase) > 1e-4f && glm::length(dCurr) > 1e-4f) {
+                    float ang = glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(dBase), glm::normalize(dCurr)), -1.0f, 1.0f)));
+                    if (b.physicsTag == BonePhysicsTag::Hair) peakHairDeg = std::max(peakHairDeg, ang);
+                    else peakClothDeg = std::max(peakClothDeg, ang);
+                }
+            }
+            for (const auto& m : actor.skeleton.skinMatrices) {
+                if (!std::isfinite(m[3].x) || !std::isfinite(m[3].y) || !std::isfinite(m[3].z)) ++nanMats;
+            }
+        };
+
+        auto runClipFrames = [&](int cIdx, int frames) {
+            const auto& clip = animCtrl.getClips()[static_cast<size_t>(cIdx)];
+            const float dur = std::max(0.2f, clip.duration);
+            for (int f = 0; f < frames; ++f) {
+                float t = std::fmod(static_cast<float>(f) / 60.0f, dur);
+                SkeletonSystem::EvaluateBoneClip(sceneObjs[0], clip, t, true, 1.0f, nullptr);
+                // Calling SkeletonSystem::update with isPlaying=false & windSystem=nullptr proves Always-Live Edit-Mode Physics!
+                skelSys.update(1.0f / 60.0f, false, sceneObjs, nullptr, nullptr, nullptr);
+                float stepDefl = 0.0f, stepPen = 0.0f;
+                // Sample exact residual penetration telemetry
+                SkeletonSystem::StepSpringBoneXPBD(sceneObjs[0], 0.0f, nullptr, t, &stepDefl, &stepPen);
+                maxPenM = std::max(maxPenM, stepPen);
+                measureTags(sceneObjs[0]);
+            }
+        };
+
+        runClipFrames(clipRunIdx, 90);
+        if (clipHipIdx != clipRunIdx) runClipFrames(clipHipIdx, 60);
+
+        const bool ok = (capCount >= 14) && (hairCount > 0) && (clothScarfCount > 0) &&
+                        (peakClothDeg > 12.0f) && (peakHairDeg > 8.0f) &&
+                        (maxPenM < 0.001f) && (nanMats == 0);
+        char buf[240];
+        snprintf(buf, sizeof(buf), "%s(Bones=%zu,Caps=%d,Hair=%d,Cloth=%d), ScarfSwing=%.1fdeg(>12), HairSwing=%.1fdeg(>8), Clip=%.4fm(<1mm), NaN=%d",
+            hasRealAssets ? "RealRappa" : "PortableFallback",
+            sceneObjs[0].skeleton.bones.size(), capCount, hairCount, clothScarfCount,
+            peakClothDeg, peakHairDeg, maxPenM, nanMats);
         detail = buf;
         return ok;
     });

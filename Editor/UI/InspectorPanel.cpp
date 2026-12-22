@@ -990,6 +990,8 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                     if (Cogent::UI::GoldSliderFloat("##PhyRest", &curObj.physics.restitution, 0.0f, 0.98f, "%.2f")) sceneDirty = true;
                     Cogent::UI::PropertyRow("Is Sensor");
                     if (Cogent::UI::ToggleSwitch("##PhySens", &curObj.physics.isSensor)) sceneDirty = true;
+                    Cogent::UI::PropertyRow("Anti-Tunnel CCD");
+                    if (Cogent::UI::ToggleSwitch("##PhyCCD", &curObj.physics.enableCCD)) sceneDirty = true;
                     Cogent::UI::EndPropertyTable();
                 }
             }

@@ -23,12 +23,13 @@ namespace Cogent::Physics {
 // ============================================================================
 
 struct XPBDCollider {
-    enum class Kind : int { Sphere = 0, Box = 1, PlaneZ = 2 };
+    enum class Kind : int { Sphere = 0, Box = 1, PlaneZ = 2, Capsule = 3 };
     Kind      kind       = Kind::Sphere;
     int       actorId    = -1;
-    glm::vec3 center     = glm::vec3(0.0f);
+    glm::vec3 center     = glm::vec3(0.0f); // Sphere/Box center or Capsule segment start A
+    glm::vec3 endB       = glm::vec3(0.0f); // [FIX-112] Capsule segment end B
     glm::vec3 halfExtent = glm::vec3(0.5f); // Used for Box
-    float     radius     = 1.0f;            // Used for Sphere
+    float     radius     = 1.0f;            // Used for Sphere & Capsule
     float     planeZ     = 0.0f;            // Used for PlaneZ (z >= planeZ)
     float     friction   = 0.35f;
 };

@@ -366,12 +366,13 @@ JPH::ShapeRefC BuildShapeForObject(const GameObject& obj, const MeshLocalBounds&
         case ColliderShapeType::Box:
         default: {
             JPH::Vec3 he(
-                std::max(0.05f, scaledHalf.x),
-                std::max(0.05f, scaledHalf.y),
-                std::max(0.05f, scaledHalf.z)
+                std::max(0.015f, scaledHalf.x),
+                std::max(0.015f, scaledHalf.y),
+                std::max(0.015f, scaledHalf.z)
             );
             JPH::BoxShapeSettings bs(he);
-            bs.mConvexRadius = std::min(0.02f, std::min(he.GetX(), std::min(he.GetY(), he.GetZ())) * 0.25f);
+            const float minAxis = std::min(he.GetX(), std::min(he.GetY(), he.GetZ()));
+            bs.mConvexRadius = std::min(0.015f, minAxis * 0.25f);
             auto res = bs.Create();
             if (res.IsValid()) baseShape = res.Get();
             break;
@@ -512,8 +513,13 @@ bool PhysicsWorld::beginSimulation(
     impl->physicsSystem->SetGravity(JPH::Vec3(settings.gravity[0], settings.gravity[1], settings.gravity[2]));
 
     JPH::PhysicsSettings jSettings = impl->physicsSystem->GetPhysicsSettings();
-    jSettings.mNumVelocitySteps = std::clamp(settings.solverIterations, 2, 32);
-    jSettings.mNumPositionSteps = std::max(2, settings.solverIterations / 4);
+    jSettings.mNumVelocitySteps           = std::clamp(settings.solverIterations, 8, 32);
+    jSettings.mNumPositionSteps           = std::max(4, settings.solverIterations / 2);
+    // [FIX-112] Tight speculative contacts & LinearCast CCD thresholds prevent tunneling & interpenetration
+    jSettings.mSpeculativeContactDistance = 0.025f;
+    jSettings.mPenetrationSlop            = 0.004f;
+    jSettings.mLinearCastThreshold        = 0.50f;
+    jSettings.mLinearCastMaxPenetration   = 0.15f;
     impl->physicsSystem->SetPhysicsSettings(jSettings);
 
     impl->bodies.reserve(objects.size());
@@ -569,6 +575,10 @@ bool PhysicsWorld::beginSimulation(
         bcs.mUserData       = static_cast<JPH::uint64>(i);
 
         if (jMotion == JPH::EMotionType::Dynamic) {
+            // [FIX-112] Continuous Collision Detection (LinearCast) prevents fast objects from tunneling through thin walls!
+            bcs.mMotionQuality = obj.physics.enableCCD
+                ? JPH::EMotionQuality::LinearCast
+                : JPH::EMotionQuality::Discrete;
             bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             bcs.mMassPropertiesOverride.mMass = std::max(0.01f, obj.physics.mass);
             if (obj.physics.lockRotation) {

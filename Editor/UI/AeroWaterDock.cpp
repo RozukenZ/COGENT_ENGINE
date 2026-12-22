@@ -927,7 +927,13 @@ AeroWaterDockActions AeroWaterDock::RenderImGui(
                         }
                     }
                     if (m_liveBonePhysics) {
-                        ImGui::TextColored(C::InfoCyan, "Cloth/Hair Deflect: %.1f deg", m_lastBoneDeflectDeg);
+                        int colCnt = 0, dynCnt = 0;
+                        for (const auto& b : m_isolatedPhysicsActor.skeleton.bones) {
+                            if (b.physicsTag == BonePhysicsTag::Collider) ++colCnt;
+                            else if (b.physicsTag != BonePhysicsTag::None) ++dynCnt;
+                        }
+                        ImGui::TextColored(C::InfoCyan, "120Hz Hair/Cloth: %.1f deg | %d Dyn | %d Body Caps",
+                            m_lastBoneDeflectDeg, dynCnt, colCnt);
                     }
                 }
             }

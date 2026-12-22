@@ -521,6 +521,20 @@ void XPBDSolver::resolveColliderCollisions(
                     push   = normal * (minR - dist);
                     hit    = true;
                 }
+            } else if (col.kind == XPBDCollider::Kind::Capsule) {
+                // [FIX-112] Swept Capsule Collision (closest point on segment [center, endB])
+                const glm::vec3 ab = col.endB - col.center;
+                const float ab2 = glm::dot(ab, ab);
+                const float tCap = (ab2 > 1e-8f) ? std::clamp(glm::dot(p - col.center, ab) / ab2, 0.0f, 1.0f) : 0.0f;
+                const glm::vec3 closest = col.center + ab * tCap;
+                const glm::vec3 d = p - closest;
+                const float dist = glm::length(d);
+                const float minR = col.radius + 0.014f;
+                if (dist < minR) {
+                    normal = (dist > 1e-6f) ? (d / dist) : glm::vec3(0.0f, 0.0f, 1.0f);
+                    push   = normal * (minR - dist);
+                    hit    = true;
+                }
             } else if (col.kind == XPBDCollider::Kind::PlaneZ) {
                 const float minZ = col.planeZ + 0.01f;
                 if (p.z < minZ) {
@@ -530,19 +544,50 @@ void XPBDSolver::resolveColliderCollisions(
                 }
             } else if (col.kind == XPBDCollider::Kind::Box) {
                 const glm::vec3 he = col.halfExtent + glm::vec3(0.015f);
-                const glm::vec3 rel = p - col.center;
-                if (std::abs(rel.x) < he.x && std::abs(rel.y) < he.y && std::abs(rel.z) < he.z) {
-                    const float dx = he.x - std::abs(rel.x);
-                    const float dy = he.y - std::abs(rel.y);
-                    const float dz = he.z - std::abs(rel.z);
+                // [FIX-112] Continuous swept slab check so fast cloth particles NEVER tunnel through thin boxes!
+                const glm::vec3 relPrev = prev - col.center;
+                const glm::vec3 relCurr = p - col.center;
+                const glm::vec3 seg = relCurr - relPrev;
+                float tEnter = 0.0f, tExit = 1.0f;
+                int hitAxis = -1;
+                float hitSign = 1.0f;
+                bool slabOk = true;
+                for (int ax = 0; ax < 3; ++ax) {
+                    const float p0 = relPrev[ax];
+                    const float d  = seg[ax];
+                    const float e  = he[ax];
+                    if (std::abs(d) < 1e-7f) {
+                        if (p0 < -e || p0 > e) { slabOk = false; break; }
+                    } else {
+                        float t1 = (-e - p0) / d;
+                        float t2 = ( e - p0) / d;
+                        float sgn = -1.0f;
+                        if (t1 > t2) { std::swap(t1, t2); sgn = 1.0f; }
+                        if (t1 > tEnter) { tEnter = t1; hitAxis = ax; hitSign = sgn; }
+                        tExit = std::min(tExit, t2);
+                        if (tEnter > tExit) { slabOk = false; break; }
+                    }
+                }
+                const bool insideNow = (std::abs(relCurr.x) < he.x && std::abs(relCurr.y) < he.y && std::abs(relCurr.z) < he.z);
+                const bool tunneled  = (!insideNow && slabOk && tEnter > 0.0f && tEnter < 1.0f && hitAxis >= 0);
+                if (tunneled) {
+                    normal = glm::vec3(0.0f);
+                    normal[hitAxis] = hitSign;
+                    const glm::vec3 hitPt = prev + seg * std::max(0.0f, tEnter - 0.002f);
+                    push = (hitPt + normal * 0.004f) - p;
+                    hit  = true;
+                } else if (insideNow) {
+                    const float dx = he.x - std::abs(relCurr.x);
+                    const float dy = he.y - std::abs(relCurr.y);
+                    const float dz = he.z - std::abs(relCurr.z);
                     if (dx <= dy && dx <= dz) {
-                        normal = glm::vec3(rel.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+                        normal = glm::vec3(relCurr.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
                         push   = normal * dx;
                     } else if (dy <= dz) {
-                        normal = glm::vec3(0.0f, rel.y >= 0.0f ? 1.0f : -1.0f, 0.0f);
+                        normal = glm::vec3(0.0f, relCurr.y >= 0.0f ? 1.0f : -1.0f, 0.0f);
                         push   = normal * dy;
                     } else {
-                        normal = glm::vec3(0.0f, 0.0f, rel.z >= 0.0f ? 1.0f : -1.0f);
+                        normal = glm::vec3(0.0f, 0.0f, relCurr.z >= 0.0f ? 1.0f : -1.0f);
                         push   = normal * dz;
                     }
                     hit = true;
@@ -641,11 +686,15 @@ std::vector<XPBDCollisionImpulse> XPBDSolver::step(
         for (auto& c : m_distConstraints) c.lambda = 0.0f;
         for (int iter = 0; iter < 2; ++iter) {
             for (auto& c : m_distConstraints) SolveDistanceConstraint(m_positions, m_invMasses, c, invDt2);
+            // [FIX-112] Interleaved collision projection keeps cloth/soft-body strictly outside colliders (<1 mm)
+            if (iter == 0 && !colliders.empty()) {
+                resolveColliderCollisions(colliders, h, impulses);
+            }
         }
         for (auto& c : m_bendConstraints) { c.lambda = 0.0f; SolveDihedralBendingConstraint(m_positions, m_invMasses, c, invDt2); }
         for (auto& c : m_tetConstraints)  { c.lambda = 0.0f; SolveTetVolumeConstraint(m_positions, m_invMasses, c, invDt2); }
 
-        // 3. Resolve RigidBody / Ground collision constraints (with reaction impulse output)
+        // 3. Final RigidBody / Ground / Capsule collision pass (guarantees zero residual penetration after bending/volume!)
         resolveColliderCollisions(colliders, h, impulses);
 
         // 4. Derive XPBD velocities from corrected positions

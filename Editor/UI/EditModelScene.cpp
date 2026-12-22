@@ -133,19 +133,21 @@ EditModelActions EditModelScene::RenderImGui(
     }
 
     // Helper: evaluate active Action clip at a given time directly onto selObj's skeleton!
-    auto sampleActionAtTime = [&](float tSec) {
+    auto sampleActionAtTime = [&](float tSec, bool stepSecondaryPhys = false) {
         if (!selObj || !selObj->skeleton.enabled || !animController) return;
         auto& clips = animController->getClips();
         if (m_selectedClipIdx < 0 || m_selectedClipIdx >= static_cast<int>(clips.size())) return;
         const auto& c = clips[static_cast<size_t>(m_selectedClipIdx)];
         if (!c.hasBoneTracks()) return;
-        GameObject isoCopy = *selObj;
-        isoCopy.model = glm::mat4(1.0f);
-        Cogent::Animation::SkeletonSystem::EvaluateBoneClip(isoCopy, c, tSec, true, 1.0f, nullptr);
-        selObj->skeleton.bones        = isoCopy.skeleton.bones;
-        selObj->skeleton.skinMatrices = isoCopy.skeleton.skinMatrices;
-        m_previewSkinMatrices         = isoCopy.skeleton.skinMatrices;
-        m_hasPreviewPose              = true;
+        const glm::mat4 savedModel = selObj->model;
+        selObj->model = glm::mat4(1.0f);
+        Cogent::Animation::SkeletonSystem::EvaluateBoneClip(*selObj, c, tSec, true, 1.0f, nullptr);
+        if (stepSecondaryPhys && selObj->skeleton.enableBonePhysics) {
+            Cogent::Animation::SkeletonSystem::StepSpringBoneXPBD(*selObj, std::clamp(deltaTime, 0.001f, 0.05f), nullptr, tSec, nullptr);
+        }
+        selObj->model = savedModel;
+        m_previewSkinMatrices = selObj->skeleton.skinMatrices;
+        m_hasPreviewPose      = true;
     };
 
     // Advance isolated animation preview if playing
@@ -158,7 +160,7 @@ EditModelActions EditModelScene::RenderImGui(
             const float tEnd   = std::max(tStart + 0.05f, c.getEffectiveEnd());
             m_previewTime += std::max(0.0f, deltaTime);
             if (m_previewTime > tEnd) m_previewTime = tStart + std::fmod(m_previewTime - tStart, tEnd - tStart);
-            sampleActionAtTime(m_previewTime);
+            sampleActionAtTime(m_previewTime, true);
         } else {
             m_previewPlaying = false;
         }

@@ -933,6 +933,7 @@ struct SkeletonBoneRuntime {
     float          physColliderRad   = 0.045f; // Sphere/capsule radius (m)
     glm::vec3      prevTipWorld      = glm::vec3(0.0f);
     glm::vec3      currTipWorld      = glm::vec3(0.0f);
+    glm::vec3      prevHeadWorld     = glm::vec3(0.0f); // [FIX-112] Per-bone attachment velocity for in-place animations
     bool           physInitialized   = false;
 };
 
@@ -1220,6 +1221,7 @@ struct PhysicsComponent {
     float             gravityFactor  = 1.0f;
     bool              isSensor       = false;
     bool              lockRotation   = false;
+    bool              enableCCD      = true;  // [FIX-112] Jolt LinearCast Continuous Collision Detection (zero tunneling!)
 };
 
 // [PHASE 8] 3D Spatial Audio Source Component (miniaudio)

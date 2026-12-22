@@ -4834,6 +4834,67 @@ void CogentEngine::initResources() {
                 zDiff);
             LOG_INFO(std::string(f111Buf));
         }
+
+        // [FIX-112] Zero-Penetration Anti-Tunneling Jolt CCD + 14-Capsule Always-Live Hair & Cloth Self-Test
+        {
+            using namespace Cogent::Physics;
+            using namespace Cogent::Animation;
+            Cogent::Core::EngineSettings es{};
+            es.InitDefaultLayers();
+            es.gravity[0] = 0.0f; es.gravity[1] = 0.0f; es.gravity[2] = 0.0f;
+            std::vector<GameObject> ccdObjs(2);
+            ccdObjs[0].id = 11201; ccdObjs[0].meshID = 0; ccdObjs[0].visible = true;
+            ccdObjs[0].physics.enabled = true; ccdObjs[0].physics.motionType = PhysicsMotionType::Static;
+            ccdObjs[0].physics.shapeType = ColliderShapeType::Box;
+            ccdObjs[0].model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.5f));
+            ccdObjs[1].id = 11202; ccdObjs[1].meshID = 1; ccdObjs[1].visible = true;
+            ccdObjs[1].physics.enabled = true; ccdObjs[1].physics.motionType = PhysicsMotionType::Dynamic;
+            ccdObjs[1].physics.shapeType = ColliderShapeType::Sphere; ccdObjs[1].physics.enableCCD = true;
+            ccdObjs[1].model = glm::translate(glm::mat4(1.0f), glm::vec3(-1.5f, 0.0f, 1.5f));
+            std::vector<MeshLocalBounds> ccdBounds(2);
+            ccdBounds[0].min = glm::vec3(-0.03f, -4.0f, -2.0f); ccdBounds[0].max = glm::vec3(0.03f, 4.0f, 2.0f);
+            ccdBounds[1].min = glm::vec3(-0.15f);               ccdBounds[1].max = glm::vec3(0.15f);
+            PhysicsWorld ccdPw;
+            ccdPw.init();
+            bool ccdOk = false;
+            if (ccdPw.beginSimulation(ccdObjs, ccdBounds, es)) {
+                ccdPw.setLinearVelocity(1, glm::vec3(35.0f, 0.0f, 0.0f));
+                for (int f = 0; f < 20; ++f) ccdPw.step(1.0f / 60.0f, ccdObjs, es);
+                ccdOk = (ccdObjs[1].model[3].x < 0.0f) && (ccdPw.getTotalCollisionCount() >= 1u);
+                ccdPw.endSimulation();
+            }
+            ccdPw.shutdown();
+
+            GameObject liveRig{};
+            liveRig.id = 11203; liveRig.model = glm::mat4(1.0f);
+            liveRig.skeleton.enabled = true; liveRig.skeleton.enableBonePhysics = true;
+            liveRig.skeleton.previewPhysicsInEdit = false;
+            SkeletonSystem::BuildBoneHierarchy(liveRig.skeleton);
+            SkeletonSystem::AutoMapHumanoidAvatar(liveRig.skeleton);
+            SkeletonSystem::AutoTagPhysicsBones(liveRig.skeleton);
+            SkeletonSystem::ResetToBindPose(liveRig);
+            int capCnt = 0;
+            for (const auto& b : liveRig.skeleton.bones) {
+                if (b.physicsTag == BonePhysicsTag::Collider) ++capCnt;
+            }
+            WindSystem w112;
+            w112.GetConfig().enabled = true; w112.GetConfig().baseSpeed = 9.0f; w112.GetConfig().azimuthDeg = 90.0f;
+            float defl = 0.0f, pen = 0.0f, peakDefl = 0.0f;
+            for (int f = 0; f < 45; ++f) {
+                SkeletonSystem::StepSpringBoneXPBD(liveRig, 1.0f / 60.0f, &w112, static_cast<float>(f) / 60.0f, &defl, &pen);
+                peakDefl = std::max(peakDefl, defl);
+            }
+            const bool f112Pass = ccdOk && (capCnt >= 14) && (pen < 0.001f) && (peakDefl > 12.0f);
+            char f112Buf[260];
+            snprintf(f112Buf, sizeof(f112Buf),
+                "[TEST-UI] FIX-112 ANTI-PEN-HAIR-CLOTH %s: CCD35ms=%s | BodyCaps=%d(>=14) | Clip=%.4fm(<1mm) | Swing=%.1fdeg",
+                f112Pass ? "PASS" : "FAIL",
+                ccdOk ? "OK" : "ERR",
+                capCnt,
+                pen,
+                peakDefl);
+            LOG_INFO(std::string(f112Buf));
+        }
     }
 }
 
