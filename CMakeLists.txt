@@ -249,6 +249,8 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ViewportUIRenderer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/ViewportUIRenderer.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/ShaderStyleConfig.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/CustomShaderLibrary.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/CustomShaderLibrary.cpp
     # [OLD CODE - Unified in Fase UI-3 TimelineMixerPanel.cpp / StudioPanels.cpp]
     # ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor/UI/AnimationPanel.hpp
@@ -685,6 +687,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/RayTracing/BVHBuilder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Graphics/GraphicsDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Graph/RenderGraph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/CustomShaderLibrary.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Renderer/Lighting2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/AnimationClip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Animation/SkeletonSystem.cpp

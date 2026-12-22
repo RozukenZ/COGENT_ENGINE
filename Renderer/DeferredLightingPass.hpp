@@ -65,14 +65,21 @@ public:
     // [OLD CODE] void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0);
     void execute(VkCommandBuffer cmd, VkDescriptorSet sceneGlobalDescSet, VkDescriptorSet clusterDescSet, uint32_t frameIndex = 0, const AtmospherePushConstant* atmosphere = nullptr);
 
+    // [FIX-110] Atomic zero-crash runtime custom fragment shader SPIR-V hot-reload & revert!
+    bool hotReloadFragmentShader(const std::vector<char>& spirvBytes, std::string* outError = nullptr);
+    bool revertToDefaultFragmentShader();
+    bool isUsingCustomFragmentShader() const { return usingCustomShader; }
+
 private:
     void createDescriptorSetLayout();
     void createPipeline(VkRenderPass renderPass);
+    bool buildPipelineWithFragSpirv(const std::vector<char>& fragSpirv, VkPipeline& outPipeline, std::string* outError = nullptr);
     void createDescriptorPool();
 
     GraphicsDevice& device;
     VkExtent2D extent;
-    VkRenderPass renderPass; 
+    VkRenderPass renderPass;
+    bool usingCustomShader = false;
 
     // [OLD BUG] Uninitialized Vulkan handles caused UB/crash in destructor:
     // VkPipelineLayout pipelineLayout;

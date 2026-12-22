@@ -20,6 +20,7 @@
 #include "../Core/EmbeddedShaders.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
 #include "../Editor/UI/PopupLayoutGuard.hpp"
+#include "../Renderer/CustomShaderLibrary.hpp"
 #include <filesystem>
 
 #ifdef _WIN32
@@ -550,10 +551,17 @@ void CogentEngine::initResources() {
             syncPathTracerState();
         });
     cvarSystem.registerInt("r.pathtrace_bounces", editorUI.settings.pathTraceMaxBounces,
-        "Progressive Path Tracer max bounce depth (2..8, Russian Roulette at bounce >= 3)",
+        "Progressive Path Tracer max bounce depth (1..8, Russian Roulette at bounce >= 3)",
         [this](const Cogent::Core::CVarEntry& e) {
-            editorUI.settings.pathTraceMaxBounces = std::clamp(e.intVal, 2, 8);
+            editorUI.settings.pathTraceMaxBounces = std::clamp(e.intVal, 1, 8);
             if (pathTracerPass) pathTracerPass->resetAccumulation();
+        });
+    // [FIX-110] User-configurable Multi-Bounce RT Reflection depth (1..4)
+    cvarSystem.registerInt("r.rt_reflection_bounces", editorUI.settings.rtReflectionBounces,
+        "Ray-Traced Reflection max light bounce depth (1..4)",
+        [this](const Cogent::Core::CVarEntry& e) {
+            editorUI.settings.rtReflectionBounces = std::clamp(e.intVal, 1, 4);
+            Cogent::Renderer::RT::ReflectionPass::ReflectionMaxBounces() = editorUI.settings.rtReflectionBounces;
         });
     // [FIX-73] Sparse Voxel Octree (SVO) & 3D SDF Global Illumination + DFAO Toggle (0 = 0 MB / 0 ms!)
     cvarSystem.registerBool("r.sdfgi", editorUI.settings.enableSDFGI,
@@ -4728,6 +4736,47 @@ void CogentEngine::initResources() {
                 posDiff,
                 minZeroOk ? "OK" : "ERR");
             LOG_INFO(std::string(f109Buf));
+        }
+        // [TEST-UI] FIX-110: Custom User GLSL Shader Creator, Runtime SPIR-V Hot-Reload & RT/Reflection Light Bounces
+        {
+            using namespace Cogent::Renderer;
+            // 1. Compile starter template #2 (Fresnel Hologram) -> SPIR-V & live hot-reload Vulkan pipeline!
+            const std::string holoSrc = CustomShaderLibrary::GetTemplateSnippet(2);
+            auto compOk = CustomShaderLibrary::CompileUserSnippetToSPIRV(holoSrc, "CI_Fix110_Holo");
+            bool swapOk = false, revertOk = false;
+            if (compOk.ok && deferredLightingPass) {
+                std::string err;
+                swapOk   = deferredLightingPass->hotReloadFragmentShader(compOk.spirvBytes, &err) &&
+                           deferredLightingPass->isUsingCustomFragmentShader();
+                revertOk = deferredLightingPass->revertToDefaultFragmentShader() &&
+                           !deferredLightingPass->isUsingCustomFragmentShader();
+            }
+
+            // 2. Verify invalid GLSL is cleanly rejected without crashing!
+            auto compBad = CustomShaderLibrary::CompileUserSnippetToSPIRV("vec3 EvaluateCustomShader(SurfaceInput s) { BROKEN_SYNTAX }", "CI_Fix110_Bad");
+            const bool badRejOk = !compBad.ok && !compBad.compilerLog.empty();
+
+            // 3. Verify RT reflection bounce CVar (1..4) & Path Trace bounces (1..8) live clamping!
+            const int savedReflB = editorUI.settings.rtReflectionBounces;
+            const int savedPtB   = editorUI.settings.pathTraceMaxBounces;
+            auto cR = cvarSystem.executeCommand("r.rt_reflection_bounces 4");
+            const bool reflBOk = cR.ok && (editorUI.settings.rtReflectionBounces == 4) &&
+                                 (Cogent::Renderer::RT::ReflectionPass::ReflectionMaxBounces() == 4);
+            auto cP = cvarSystem.executeCommand("r.pathtrace_bounces 8");
+            const bool ptBOk   = cP.ok && (editorUI.settings.pathTraceMaxBounces == 8);
+            editorUI.settings.rtReflectionBounces = savedReflB;
+            editorUI.settings.pathTraceMaxBounces = savedPtB;
+            Cogent::Renderer::RT::ReflectionPass::ReflectionMaxBounces() = savedReflB;
+
+            const bool f110Pass = compOk.ok && swapOk && revertOk && badRejOk && reflBOk && ptBOk;
+            char f110Buf[280];
+            snprintf(f110Buf, sizeof(f110Buf),
+                "[TEST-UI] FIX-110 CUSTOM-SHADER-RTBOUNCE %s: HoloSPIRV=%zuB | HotSwap=%s | Revert=%s | BadGLSLRej=%s | ReflBounce4=%s | PTBounce8=%s",
+                f110Pass ? "PASS" : "FAIL",
+                compOk.spirvBytes.size(),
+                swapOk ? "OK" : "ERR", revertOk ? "OK" : "ERR", badRejOk ? "OK" : "ERR",
+                reflBOk ? "OK" : "ERR", ptBOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f110Buf));
         }
     }
 }
@@ -12709,6 +12758,24 @@ void CogentEngine::updateUniformBuffer(uint32_t frameIndex) {
     syncRadianceCascadesState();
     // [FIX-71] Lazy-allocate (<14MB) or release (0MB) ReSTIR DI on Inspector/CVar toggle
     syncReSTIRState();
+    // [FIX-110] Sync RT Reflection Bounces & Atomic Custom GLSL Fragment Shader Hot-Reload (outside active render pass!)
+    Cogent::Renderer::RT::ReflectionPass::ReflectionMaxBounces() = std::clamp(editorUI.settings.rtReflectionBounces, 1, 4);
+    if (deferredLightingPass) {
+        if (!editorUI.pendingCustomShaderSpirv.empty()) {
+            std::string hrErr;
+            if (deferredLightingPass->hotReloadFragmentShader(editorUI.pendingCustomShaderSpirv, &hrErr)) {
+                editorUI.isCustomShaderActive = true;
+            } else {
+                LOG_WARN("Custom Shader Hot-Reload failed: " + hrErr);
+            }
+            editorUI.pendingCustomShaderSpirv.clear();
+        }
+        if (editorUI.pendingRevertCustomShader) {
+            deferredLightingPass->revertToDefaultFragmentShader();
+            editorUI.isCustomShaderActive = false;
+            editorUI.pendingRevertCustomShader = false;
+        }
+    }
     // [FIX-72] Lazy-allocate (<16MB) or release (0MB) Progressive Path Tracer & upload SAH-BVH scene when ON
     syncPathTracerState();
     if (pathTracerPass && editorUI.settings.enablePathTracing && pathTracerPass->isAllocated()) {

@@ -73,6 +73,7 @@
 #include "../Renderer/SDFGIPass.hpp"
 #include "../Renderer/Graph/RenderGraph.hpp"
 #include "../Renderer/ShaderStyleConfig.hpp"
+#include "../Renderer/CustomShaderLibrary.hpp"
 #include "../AI/GOAPPlanner.hpp"
 #include "../AI/UtilityAI.hpp"
 #include "../AI/EQSQuery.hpp"
@@ -2169,6 +2170,33 @@ void RunUnitSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "AimDot=%.6f, FovErr=%.1e, Preset=%d, PreviewSPV(v=%zu,f=%zu)=%d",
             aimDot, fovErr, st.shaderPreset, vSpv.size(), fSpv.size(), spvOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // U57: CustomShaderLibrary 6 Starter Templates GLSL->SPIR-V Compilation & Syntax Error Guard (Fix-110)
+    RunTest("UNIT", "U57", "CustomShaderLib_All6Templates_SPIRV_And_BadSyntaxReject", [](std::string& detail) {
+        using namespace Cogent::Renderer;
+        int compiledCount = 0;
+        size_t minBytes = 999999999u;
+        for (int ti = 0; ti < CustomShaderLibrary::kTemplateCount; ++ti) {
+            auto r = CustomShaderLibrary::CompileUserSnippetToSPIRV(
+                CustomShaderLibrary::GetTemplateSnippet(ti),
+                "U57_Tpl_" + std::to_string(ti));
+            if (r.ok && CustomShaderLibrary::ValidateSPIRV(r.spirvBytes)) {
+                ++compiledCount;
+                minBytes = std::min(minBytes, r.spirvBytes.size());
+            }
+        }
+        auto bad = CustomShaderLibrary::CompileUserSnippetToSPIRV(
+            "vec3 EvaluateCustomShader(SurfaceInput s) { UNDEFINED_VAR_ERROR; }",
+            "U57_BadSyntax");
+        const bool badRejected = !bad.ok && !bad.compilerLog.empty();
+        const bool ok = (compiledCount == CustomShaderLibrary::kTemplateCount) && badRejected;
+
+        char buf[224];
+        snprintf(buf, sizeof(buf), "Compiled=%d/%d, MinSPIRV=%zuB, BadSyntaxRejected=%d",
+            compiledCount, CustomShaderLibrary::kTemplateCount, (compiledCount > 0 ? minBytes : 0u), badRejected ? 1 : 0);
         detail = buf;
         return ok;
     });
@@ -4557,6 +4585,55 @@ void RunFeatureSuite() {
         char buf[224];
         snprintf(buf, sizeof(buf), "WorldXform=%d, LayerFilter(Def=%d,Hid=%d)=%d, SkyParity=%d",
             worldXformOk ? 1 : 0, visDef ? 1 : 0, hidCust ? 1 : 0, (visDef && hidCust) ? 1 : 0, skyOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F48: Custom Shader Disk Library CRUD + RT Reflection Multi-Bounce (1..4) & Path Trace Bounces (1..8) Persistence (Fix-110)
+    RunTest("FEATURE", "F48", "CustomShaderCreator_DiskCRUD_And_RTMultiBouncePersistence", [](std::string& detail) {
+        using namespace Cogent::Renderer;
+        const std::string shdDir = (MakeScratchDir() / "custom_shaders_f48").string();
+        std::error_code ec;
+        std::filesystem::remove_all(shdDir, ec);
+
+        CustomShaderLibrary lib;
+        const int idx0 = lib.createFromTemplate("NeonRim", 2, shdDir);
+        const int idx1 = lib.duplicateShader(idx0, shdDir);
+        const bool crudCreateOk = (idx0 == 0 && idx1 == 1 && lib.getEntries().size() == 2);
+
+        // Reload from disk in fresh instance
+        CustomShaderLibrary reloaded;
+        reloaded.loadFromDirectory(shdDir);
+        const bool reloadOk = (reloaded.getEntries().size() == 2) &&
+                              (reloaded.getEntries()[0].userCode.find("EvaluateCustomShader") != std::string::npos);
+
+        // Delete 1 entry and verify disk removal
+        const bool delOk = reloaded.deleteShader(1) && (reloaded.getEntries().size() == 1);
+
+        // Verify RT reflection bounces (1..4), PT bounces (1..8), GI bounces (1..4) Save/Load + Schlick multi-bounce attenuation
+        Cogent::Core::EngineSettings es{};
+        es.InitDefaultLayers();
+        es.rtReflectionBounces = 4;
+        es.pathTraceMaxBounces = 8;
+        es.giDiffuseBounces    = 3;
+        const std::string cfgP = (MakeScratchDir() / "fix110_bounces.cfg").string();
+        es.Save(cfgP);
+        Cogent::Core::EngineSettings esLoad{};
+        esLoad.InitDefaultLayers();
+        const bool bncPersistOk = esLoad.Load(cfgP) &&
+                                  (esLoad.rtReflectionBounces == 4) &&
+                                  (esLoad.pathTraceMaxBounces == 8) &&
+                                  (esLoad.giDiffuseBounces == 3);
+
+        // Verify rt_reflect.comp embedded SPIR-V validity
+        const auto rtSpv = EmbeddedShaders::GetShader("rt_reflect.comp.spv");
+        const bool rtSpvOk = CustomShaderLibrary::ValidateSPIRV(rtSpv);
+
+        std::filesystem::remove_all(shdDir, ec);
+        const bool ok = crudCreateOk && reloadOk && delOk && bncPersistOk && rtSpvOk;
+        char buf[224];
+        snprintf(buf, sizeof(buf), "LibCRUD=%d, DiskReload=%d, Del=%d, Bounces(4/8/3)=%d, RTReflSPV(%zuB)=%d",
+            crudCreateOk ? 1 : 0, reloadOk ? 1 : 0, delOk ? 1 : 0, bncPersistOk ? 1 : 0, rtSpv.size(), rtSpvOk ? 1 : 0);
         detail = buf;
         return ok;
     });

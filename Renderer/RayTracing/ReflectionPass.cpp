@@ -919,12 +919,15 @@ void ReflectionPass::execute(VkCommandBuffer cmd,
 
     uint32_t qBits = static_cast<uint32_t>(std::clamp(qualityTier, 0, 3)) & 0x3u;
     uint32_t bBits = (static_cast<uint32_t>(std::clamp(backendMode, 0, 2)) & 0x3u) << 2u;
+    uint32_t reflBounces = static_cast<uint32_t>(std::clamp(ReflectionMaxBounces(), 1, 4));
+    telemetry.maxBounces = reflBounces;
     uint32_t flags = qBits | bBits
                    | (1u << 4u) // enabled
                    | (globalGlossFallback ? (1u << 5u) : 0u)
                    | (denoiseEnabled      ? (1u << 6u) : 0u)
                    | (!historyValid       ? (1u << 7u) : 0u)
-                   | (svgfRun             ? (1u << 8u) : 0u); // [FIX-69] SVGF mode bit
+                   | (svgfRun             ? (1u << 8u) : 0u) // [FIX-69] SVGF mode bit
+                   | ((reflBounces & 0x7u) << 9u);           // [FIX-110] Multi-bounce reflection count (1..4)
 
     ReflectionPushConstant pc{};
     pc.skyZenithAndAmbient  = glm::vec4(skyZenith, ambientStrength);

@@ -86,6 +86,7 @@ struct ReflectionTelemetry {
     bool     active         = false;
     bool     svgfActive     = false; // [FIX-69] SVGF Spatiotemporal Variance-Guided Filter active
     uint32_t svgfIterations = 3;     // [FIX-69] A-Trous wavelet iterations (strides 1, 2, 4)
+    uint32_t maxBounces     = 2;     // [FIX-110] Active RT reflection bounce count (1..4)
 };
 
 class ReflectionPass {
@@ -138,6 +139,11 @@ public:
     static int& SVGFIterations() {
         static int iters = 3;
         return iters;
+    }
+    // [FIX-110] User-configurable Multi-Bounce RT Reflection count (1..4) via UI & `r.rt_reflection_bounces`
+    static int& ReflectionMaxBounces() {
+        static int bounces = 2;
+        return bounces;
     }
 
 private:

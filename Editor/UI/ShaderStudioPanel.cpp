@@ -5,10 +5,12 @@
 #include "ShaderStudioPanel.hpp"
 #include "ThemeComponents.hpp"
 #include "../../Core/Platform/NativeFileDialog.hpp"
+#include "../../Renderer/RayTracing/ReflectionPass.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 namespace Cogent::Editor::UI {
@@ -21,9 +23,18 @@ void ShaderStudioPanel::RenderImGui(
     bool* pOpen,
     Cogent::Renderer::SceneShaderStyle& style,
     int* viewportShadingMode,
-    const std::function<void(const std::string&, const std::string&, int)>& onToast)
+    const std::function<void(const std::string&, const std::string&, int)>& onToast,
+    Cogent::Core::EngineSettings* engineSettings,
+    const std::function<bool(const std::vector<char>&, const std::string&)>& onApplyCustomSpirv,
+    const std::function<void()>& onRevertCustomShader,
+    bool isCustomShaderLive)
 {
     if (!pOpen || !*pOpen) return;
+
+    if (!m_libraryLoaded) {
+        m_customLib.loadFromDirectory("Assets/Shaders/Custom");
+        m_libraryLoaded = true;
+    }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(560.0f, 360.0f), ImVec2(FLT_MAX, FLT_MAX));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -42,11 +53,193 @@ void ShaderStudioPanel::RenderImGui(
     const float leftW  = std::max(160.0f, totalW - rightW);
 
     // =========================================================================
-    // 1. LEFT PANE: INTERACTIVE VISUAL NODE-FLOW SHADER GRAPH (Unity Shader Graph Feel)
+    // 1. LEFT PANE: VISUAL NODE GRAPH  |  CUSTOM GLSL SHADER CREATOR (FIX-110)
     // =========================================================================
     ImGui::PushStyleColor(ImGuiCol_ChildBg, C::BgCanvas);
     ImGui::BeginChild("##ShaderGraphCanvas", ImVec2(leftW, totalH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
+        // Top 2-Mode Tab Strip (Visual Node Graph | Custom GLSL Studio)
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 5.0f));
+        ImGui::BeginChild("##ShdLeftTabs", ImVec2(leftW, 34.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        {
+            ImGui::SetCursorPos(ImVec2(8.0f, 5.0f));
+            if (UI::OutlineButton("Visual Node Graph", ImVec2(148.0f, 24.0f), m_leftTab == 0)) m_leftTab = 0;
+            ImGui::SameLine(0.0f, 6.0f);
+            if (UI::OutlineButton("Custom GLSL Studio", ImVec2(158.0f, 24.0f), m_leftTab == 1)) {
+                m_leftTab = 1;
+                if (m_customLib.getEntries().empty()) {
+                    m_customLib.createFromTemplate("HoloShield_Custom", 2);
+                }
+                if (m_customLib.getActiveShaderIndex() < 0 && !m_customLib.getEntries().empty()) {
+                    m_customLib.setActiveShaderIndex(0);
+                }
+            }
+            if (isCustomShaderLive) {
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(C::Success, "CUSTOM SHADER LIVE");
+                ImGui::SameLine(0.0f, 8.0f);
+                if (UI::SecondaryButton("Revert Built-in", ImVec2(108.0f, 22.0f))) {
+                    if (onRevertCustomShader) onRevertCustomShader();
+                    if (onToast) onToast("Shader Reverted", "Restored built-in Deferred PBR pipeline", 0);
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+
+        const float bodyH = std::max(120.0f, totalH - 34.0f);
+        if (m_leftTab == 1) {
+            // -----------------------------------------------------------------
+            // [FIX-110] CUSTOM USER GLSL SHADER CREATOR, TEMPLATES & HOT-RELOAD
+            // -----------------------------------------------------------------
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+            ImGui::BeginChild("##CustomShaderStudioBody", ImVec2(leftW, bodyH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
+                // Row 1: Create New Shader From Starter Template
+                ImGui::TextColored(C::GoldPrimary, "New Shader:");
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::SetNextItemWidth(std::clamp(leftW * 0.24f, 110.0f, 190.0f));
+                ImGui::InputTextWithHint("##NewShdNm", "Shader name...", m_newShaderName, sizeof(m_newShaderName));
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::SetNextItemWidth(std::clamp(leftW * 0.30f, 130.0f, 210.0f));
+                if (ImGui::BeginCombo("##NewShdTpl", Cogent::Renderer::CustomShaderLibrary::GetTemplateName(m_selectedTemplate))) {
+                    for (int ti = 0; ti < Cogent::Renderer::CustomShaderLibrary::kTemplateCount; ++ti) {
+                        bool sel = (m_selectedTemplate == ti);
+                        if (ImGui::Selectable(Cogent::Renderer::CustomShaderLibrary::GetTemplateName(ti), sel)) {
+                            m_selectedTemplate = ti;
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", Cogent::Renderer::CustomShaderLibrary::GetTemplateDescription(ti));
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (UI::PrimaryButton("+ Create", ImVec2(82.0f, 22.0f))) {
+                    int idx = m_customLib.createFromTemplate(m_newShaderName, m_selectedTemplate);
+                    if (idx >= 0) {
+                        m_loadedEditIdx = -1; // Force reload code buffer
+                        if (onToast) onToast("Custom Shader Created", m_customLib.getEntries()[static_cast<size_t>(idx)].name, 0);
+                    }
+                }
+                ImGui::Separator();
+
+                const float splitH = std::max(100.0f, bodyH - 42.0f);
+                const float libW   = std::clamp(leftW * 0.26f, 145.0f, 210.0f);
+                const float editW  = std::max(140.0f, leftW - libW - 22.0f);
+
+                // Left Column: User Custom Shader Library
+                ImGui::BeginChild("##CustomShdLib", ImVec2(libW, splitH), true);
+                {
+                    ImGui::TextColored(C::GoldHover, "My Shaders (%zu)", m_customLib.getEntries().size());
+                    ImGui::Separator();
+                    int actIdx = m_customLib.getActiveShaderIndex();
+                    auto& entries = m_customLib.getEntries();
+                    for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+                        ImGui::PushID(i);
+                        bool sel = (i == actIdx);
+                        if (ImGui::Selectable(entries[static_cast<size_t>(i)].name.c_str(), sel)) {
+                            m_customLib.setActiveShaderIndex(i);
+                            m_loadedEditIdx = -1;
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                    ImGui::Separator();
+                    const bool validSel = (actIdx >= 0 && actIdx < static_cast<int>(entries.size()));
+                    ImGui::BeginDisabled(!validSel);
+                    if (UI::SecondaryButton("Duplicate", ImVec2(-FLT_MIN, 22.0f))) {
+                        int dup = m_customLib.duplicateShader(actIdx);
+                        if (dup >= 0) m_loadedEditIdx = -1;
+                    }
+                    if (UI::SecondaryButton("Delete", ImVec2(-FLT_MIN, 22.0f))) {
+                        m_customLib.deleteShader(actIdx);
+                        m_loadedEditIdx = -1;
+                    }
+                    ImGui::EndDisabled();
+                }
+                ImGui::EndChild();
+
+                ImGui::SameLine(0.0f, 6.0f);
+
+                // Right Column: Live GLSL Code Editor + Compile & Hot-Reload
+                ImGui::BeginChild("##CustomShdEditor", ImVec2(editW, splitH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                {
+                    auto& entries = m_customLib.getEntries();
+                    int actIdx = m_customLib.getActiveShaderIndex();
+                    if (actIdx >= 0 && actIdx < static_cast<int>(entries.size())) {
+                        auto& entry = entries[static_cast<size_t>(actIdx)];
+                        if (m_loadedEditIdx != actIdx) {
+                            snprintf(m_codeEditBuf, sizeof(m_codeEditBuf), "%s", entry.userCode.c_str());
+                            m_loadedEditIdx = actIdx;
+                        }
+
+                        // Action toolbar
+                        if (UI::PrimaryButton("Compile & Hot-Reload", ImVec2(168.0f, 24.0f))) {
+                            entry.userCode = std::string(m_codeEditBuf);
+                            m_customLib.saveShader(actIdx);
+                            auto cres = Cogent::Renderer::CustomShaderLibrary::CompileUserSnippetToSPIRV(entry.userCode, entry.name);
+                            entry.compiledOk     = cres.ok;
+                            entry.lastCompileLog = cres.compilerLog;
+                            entry.lastSpirvBytes = cres.spirvBytes.size();
+                            m_lastCompileSuccess = cres.ok;
+                            m_lastCompileStatus  = cres.compilerLog;
+                            if (cres.ok && onApplyCustomSpirv) {
+                                bool applied = onApplyCustomSpirv(cres.spirvBytes, entry.name);
+                                if (applied && onToast) {
+                                    onToast("Custom Shader Live", entry.name + " (" + std::to_string(cres.spirvBytes.size()) + " B SPIR-V)", 0);
+                                } else if (!applied && onToast) {
+                                    onToast("Pipeline Swap Failed", "Vulkan rejected custom SPIR-V", 1);
+                                }
+                            } else if (!cres.ok && onToast) {
+                                onToast("GLSL Compile Error", "Check diagnostics below (engine safe)", 1);
+                            }
+                        }
+                        ImGui::SameLine(0.0f, 6.0f);
+                        if (UI::SecondaryButton("Save .glsl", ImVec2(80.0f, 24.0f))) {
+                            entry.userCode = std::string(m_codeEditBuf);
+                            if (m_customLib.saveShader(actIdx) && onToast) {
+                                onToast("Shader Saved", entry.filePath, 0);
+                            }
+                        }
+                        ImGui::SameLine(0.0f, 6.0f);
+                        if (UI::SecondaryButton("Reset Template", ImVec2(108.0f, 24.0f))) {
+                            entry.userCode = Cogent::Renderer::CustomShaderLibrary::GetTemplateSnippet(entry.templateId);
+                            snprintf(m_codeEditBuf, sizeof(m_codeEditBuf), "%s", entry.userCode.c_str());
+                        }
+
+                        const float logH  = 64.0f;
+                        const float codeH = std::max(80.0f, splitH - 34.0f - logH - 8.0f);
+                        if (Theme::GetFonts().mono) ImGui::PushFont(Theme::GetFonts().mono);
+                        if (ImGui::InputTextMultiline("##CustomGLSLCode", m_codeEditBuf, sizeof(m_codeEditBuf),
+                                                      ImVec2(editW - 4.0f, codeH), ImGuiInputTextFlags_AllowTabInput)) {
+                            entry.userCode = std::string(m_codeEditBuf);
+                        }
+                        if (Theme::GetFonts().mono) ImGui::PopFont();
+
+                        // Live Compiler Output / Diagnostics Console
+                        ImGui::BeginChild("##ShdCompLog", ImVec2(editW - 4.0f, logH), true);
+                        if (m_lastCompileStatus.empty()) {
+                            ImGui::TextColored(C::TextMuted, "Ready. Edit EvaluateCustomShader(SurfaceInput s) & click Compile & Hot-Reload.");
+                        } else {
+                            ImGui::TextColored(m_lastCompileSuccess ? C::Success : C::Danger, "%s", m_lastCompileStatus.c_str());
+                        }
+                        ImGui::EndChild();
+                    } else {
+                        ImGui::TextColored(C::TextMuted, "Click '+ Create' above to create your own custom GLSL shader from a template.");
+                    }
+                }
+                ImGui::EndChild();
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        } else {
+            // -----------------------------------------------------------------
+            // VISUAL NODE-FLOW SHADER GRAPH (Existing interactive graph!)
+            // -----------------------------------------------------------------
+            ImGui::BeginChild("##ShaderGraphInner", ImVec2(leftW, bodyH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImVec2 cMin = ImGui::GetCursorScreenPos();
         ImVec2 cSz  = ImGui::GetContentRegionAvail();
@@ -226,6 +419,9 @@ void ShaderStudioPanel::RenderImGui(
         ImGui::PopStyleVar();
 
         dl->PopClipRect();
+            }
+            ImGui::EndChild();
+        } // end if (m_leftTab == 1) else Visual Node Graph
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -289,6 +485,41 @@ void ShaderStudioPanel::RenderImGui(
                 }
             }
             UI::StudioGroupEnd();
+
+            // 1B. [FIX-110] Ray Tracing & Reflection Light Bounce Controls
+            if (engineSettings && UI::StudioGroupBegin("ShdRTBounces", "Ray Tracing & Light Bounces", true)) {
+                if (UI::BeginPropertyTable("##ShdRTTbl")) {
+                    UI::PropertyRow("Ray Tracing");
+                    UI::ToggleSwitch("##ShdRTOn", &engineSettings->rayTracing);
+
+                    UI::PropertyRow("Refl Bounces");
+                    if (UI::GoldSliderInt("ShdRTReflB", &engineSettings->rtReflectionBounces, 1, 4, "%d bounce(s)")) {
+                        Cogent::Renderer::RT::ReflectionPass::ReflectionMaxBounces() = engineSettings->rtReflectionBounces;
+                        engineSettings->Save("engine_settings.cfg");
+                    }
+
+                    UI::PropertyRow("Path Tracing");
+                    if (UI::ToggleSwitch("##ShdPTOn", &engineSettings->enablePathTracing)) {
+                        engineSettings->debugViewMode = engineSettings->enablePathTracing ? 10 : 0;
+                    }
+
+                    UI::PropertyRow("PT Bounces");
+                    if (UI::GoldSliderInt("ShdPTBnc", &engineSettings->pathTraceMaxBounces, 1, 8, "%d bounce(s)")) {
+                        engineSettings->Save("engine_settings.cfg");
+                    }
+
+                    UI::PropertyRow("GI Bounces");
+                    if (UI::GoldSliderInt("ShdGIBnc", &engineSettings->giDiffuseBounces, 1, 4, "%d bounce(s)")) {
+                        engineSettings->Save("engine_settings.cfg");
+                    }
+                    UI::EndPropertyTable();
+                }
+                const int totalCost = engineSettings->rtReflectionBounces + (engineSettings->enablePathTracing ? engineSettings->pathTraceMaxBounces : 0);
+                const char* tier = (totalCost <= 2) ? "Low-Spec Friendly" : ((totalCost <= 5) ? "Balanced" : "High / Cinematic");
+                ImGui::TextColored(C::TextMuted, "Light Bounce Profile: %s (Refl=%d, PT=%d, GI=%d)",
+                    tier, engineSettings->rtReflectionBounces, engineSettings->pathTraceMaxBounces, engineSettings->giDiffuseBounces);
+            }
+            if (engineSettings) UI::StudioGroupEnd();
 
             // 2. Core Lighting Model
             if (UI::StudioGroupBegin("ShdModel", "Lighting Model", true)) {

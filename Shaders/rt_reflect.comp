@@ -217,82 +217,118 @@ vec3 shadeHit(vec3 albedo, vec3 N, float emissive) {
     return albedo * ambFill + direct + albedo * emissive;
 }
 
-// [FIX-27] Two-Level Instance TLAS -> Triangle BLAS Traversal (Exact 3D Object Shape Reflections!)
-vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist) {
+// [FIX-27 / FIX-110] Multi-Bounce Two-Level Instance TLAS -> Triangle BLAS Traversal (1..4 Reflection Bounces!)
+vec3 traceLBVH(vec3 ro, vec3 rd, float maxDist, uint maxBounces) {
     uint nodeCount = pc.bvhCounts.x;
     uint primCount = pc.bvhCounts.y;
     if (nodeCount == 0u || primCount == 0u) {
         return evalSky(rd);
     }
 
-    vec3 invDir = safeInvDir(rd);
+    vec3 accum      = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    vec3 curRo      = ro;
+    vec3 curRd      = rd;
+    uint bounces    = clamp(maxBounces, 1u, 4u);
 
-    float bestT = maxDist;
-    vec3  bestN = vec3(0.0, 0.0, 1.0);
-    int   bestPrim = -1;
+    for (uint bounce = 0u; bounce < bounces; ++bounce) {
+        vec3 invDir = safeInvDir(curRd);
 
-    int stack[24];
-    int sp = 0;
-    stack[sp++] = 0;
+        float bestT = maxDist;
+        vec3  bestN = vec3(0.0, 0.0, 1.0);
+        int   bestPrim = -1;
 
-    int iterBudget = 56;
-    while (sp > 0 && iterBudget-- > 0) {
-        int nodeIdx = stack[--sp];
-        if (nodeIdx < 0 || uint(nodeIdx) >= nodeCount) continue;
+        int stack[24];
+        int sp = 0;
+        stack[sp++] = 0;
 
-        LBVHNode node = nodes[nodeIdx];
-        if (intersectAABB(ro, invDir, node.bMin, node.bMax, bestT) >= bestT) continue;
+        int iterBudget = (bounce == 0u) ? 56 : 36;
+        while (sp > 0 && iterBudget-- > 0) {
+            int nodeIdx = stack[--sp];
+            if (nodeIdx < 0 || uint(nodeIdx) >= nodeCount) continue;
 
-        if (node.leftChild < 0) {
-            int pIdx = -(node.leftChild + 1);
-            if (pIdx >= 0 && uint(pIdx) < primCount) {
-                RTPrimitive prim = primitives[pIdx];
-                // Transform ray into instance's exact local space
-                vec3 localRo = (prim.invModel * vec4(ro, 1.0)).xyz;
-                vec3 localRd = mat3(prim.invModel) * rd;
-                int  blasRoot = int(prim.boundsMinAndBlas.w + (prim.boundsMinAndBlas.w >= 0.0 ? 0.5 : -0.5));
+            LBVHNode node = nodes[nodeIdx];
+            if (intersectAABB(curRo, invDir, node.bMin, node.bMax, bestT) >= bestT) continue;
 
-                float hitT = bestT;
-                vec3  localN = vec3(0.0, 0.0, 1.0);
-                bool  hit = false;
+            if (node.leftChild < 0) {
+                int pIdx = -(node.leftChild + 1);
+                if (pIdx >= 0 && uint(pIdx) < primCount) {
+                    RTPrimitive prim = primitives[pIdx];
+                    vec3 localRo = (prim.invModel * vec4(curRo, 1.0)).xyz;
+                    vec3 localRd = mat3(prim.invModel) * curRd;
+                    int  blasRoot = int(prim.boundsMinAndBlas.w + (prim.boundsMinAndBlas.w >= 0.0 ? 0.5 : -0.5));
 
-                if (blasRoot >= 0) {
-                    hit = intersectMeshBLAS(localRo, localRd, blasRoot, hitT, localN);
-                } else {
-                    hit = intersectUnitOBB(localRo, safeInvDir(localRd), bestT, hitT, localN);
+                    float hitT = bestT;
+                    vec3  localN = vec3(0.0, 0.0, 1.0);
+                    bool  hit = false;
+
+                    if (blasRoot >= 0) {
+                        hit = intersectMeshBLAS(localRo, localRd, blasRoot, hitT, localN);
+                    } else {
+                        hit = intersectUnitOBB(localRo, safeInvDir(localRd), bestT, hitT, localN);
+                    }
+
+                    if (hit && hitT < bestT) {
+                        bestT = hitT;
+                        vec3 worldN = transpose(mat3(prim.invModel)) * localN;
+                        float nl = length(worldN);
+                        worldN = (nl > 1e-5) ? (worldN / nl) : vec3(0.0, 0.0, 1.0);
+                        if (dot(worldN, curRd) > 0.0) worldN = -worldN;
+                        bestN = worldN;
+                        bestPrim = pIdx;
+                    }
                 }
-
-                if (hit && hitT < bestT) {
-                    bestT = hitT;
-                    // Transform local normal to world space via inverse-transpose = transpose(mat3(invModel))
-                    vec3 worldN = transpose(mat3(prim.invModel)) * localN;
-                    float nl = length(worldN);
-                    worldN = (nl > 1e-5) ? (worldN / nl) : vec3(0.0, 0.0, 1.0);
-                    if (dot(worldN, rd) > 0.0) worldN = -worldN;
-                    bestN = worldN;
-                    bestPrim = pIdx;
-                }
-            }
-        } else {
-            int lc = node.leftChild;
-            int rc = node.rightChild;
-            float tL = (lc >= 0 && uint(lc) < nodeCount) ? intersectAABB(ro, invDir, nodes[lc].bMin, nodes[lc].bMax, bestT) : 1e30;
-            float tR = (rc >= 0 && uint(rc) < nodeCount) ? intersectAABB(ro, invDir, nodes[rc].bMin, nodes[rc].bMax, bestT) : 1e30;
-            if (tL < tR) {
-                if (tR < bestT && sp < 24) stack[sp++] = rc;
-                if (tL < bestT && sp < 24) stack[sp++] = lc;
             } else {
-                if (tL < bestT && sp < 24) stack[sp++] = lc;
-                if (tR < bestT && sp < 24) stack[sp++] = rc;
+                int lc = node.leftChild;
+                int rc = node.rightChild;
+                float tL = (lc >= 0 && uint(lc) < nodeCount) ? intersectAABB(curRo, invDir, nodes[lc].bMin, nodes[lc].bMax, bestT) : 1e30;
+                float tR = (rc >= 0 && uint(rc) < nodeCount) ? intersectAABB(curRo, invDir, nodes[rc].bMin, nodes[rc].bMax, bestT) : 1e30;
+                if (tL < tR) {
+                    if (tR < bestT && sp < 24) stack[sp++] = rc;
+                    if (tL < bestT && sp < 24) stack[sp++] = lc;
+                } else {
+                    if (tL < bestT && sp < 24) stack[sp++] = lc;
+                    if (tR < bestT && sp < 24) stack[sp++] = rc;
+                }
             }
         }
+
+        if (bestPrim < 0) {
+            accum += throughput * evalSky(curRd);
+            break;
+        }
+
+        RTPrimitive hp = primitives[bestPrim];
+        vec3  hitAlb   = hp.albedoAndRoughness.rgb;
+        float hitRough = clamp(hp.albedoAndRoughness.w, 0.04, 1.0);
+        float hitMetal = clamp(hp.centerAndMeta.w, 0.0, 1.0);
+        float hitEmiss = hp.boundsMaxAndEmiss.w;
+
+        vec3 directCol = shadeHit(hitAlb, bestN, hitEmiss);
+
+        // Compute Schlick Fresnel reflectivity for next specular bounce
+        float cosTheta = clamp(dot(-curRd, bestN), 0.0, 1.0);
+        vec3  F0       = mix(vec3(0.04), hitAlb, hitMetal);
+        vec3  fresnel  = F0 + (vec3(1.0) - F0) * pow(1.0 - cosTheta, 5.0);
+        float glossW   = (1.0 - hitRough * 0.75);
+        vec3  reflFrac = fresnel * glossW;
+
+        bool canBounceMore = (bounce + 1u < bounces) && (hitRough < 0.72) && (max(reflFrac.r, max(reflFrac.g, reflFrac.b)) > 0.03);
+        if (!canBounceMore) {
+            accum += throughput * directCol;
+            break;
+        }
+
+        accum      += throughput * (vec3(1.0) - reflFrac) * directCol;
+        throughput *= reflFrac;
+        if (max(throughput.r, max(throughput.g, throughput.b)) < 0.02) break;
+
+        vec3 hitPos = curRo + curRd * bestT;
+        curRo = hitPos + bestN * 0.02;
+        curRd = normalize(reflect(curRd, bestN));
     }
 
-    if (bestPrim >= 0) {
-        RTPrimitive hp = primitives[bestPrim];
-        return shadeHit(hp.albedoAndRoughness.rgb, bestN, hp.boundsMaxAndEmiss.w);
-    }
-    return evalSky(rd);
+    return accum;
 }
 
 // [FIX-27] Zoom-Consistent View-Space Depth-Crossing SSR + 5-Step Binary Search Refinement
@@ -386,6 +422,7 @@ void main() {
     uint qualityTier = flags & 3u;
     uint backendMode = (flags >> 2u) & 3u;
     bool globalGloss = ((flags >> 5u) & 1u) != 0u;
+    uint maxBounces  = clamp((flags >> 9u) & 7u, 1u, 4u); // [FIX-110] User-configurable RT reflection bounces (1..4)
 
     if (qualityTier == 0u) {
         if ((uint(px.x) & 1u) != (frameIdx & 1u) || (uint(px.y) & 1u) != ((frameIdx >> 1u) & 1u)) {
@@ -449,8 +486,8 @@ void main() {
 
     vec3 finalColor = vec3(0.0);
     if (backendMode == 1u) {
-        // Pure Triangle-Accurate TLAS->BLAS Ray Tracing
-        finalColor = traceLBVH(rayOrigin, R, maxDist);
+        // Pure Triangle-Accurate TLAS->BLAS Multi-Bounce Ray Tracing
+        finalColor = traceLBVH(rayOrigin, R, maxDist, maxBounces);
     } else if (backendMode == 2u) {
         // Ultra-Light Binary-Search SSR-Only + Sky
         vec3 ssrCol; float ssrW;
@@ -460,17 +497,17 @@ void main() {
             finalColor = evalSky(R);
         }
     } else {
-        // Auto Universal Hybrid: Zoom-Consistent Binary-Search SSR -> Seamless Triangle-Accurate BLAS/TLAS Fallback!
+        // Auto Universal Hybrid: Zoom-Consistent Binary-Search SSR -> Seamless Multi-Bounce BLAS/TLAS Fallback!
         vec3 ssrCol; float ssrW;
         if (traceSSR(rayOrigin, R, camDist, ssrSteps, maxDist * 0.75, ssrCol, ssrW)) {
             if (ssrW > 0.94) {
                 finalColor = ssrCol;
             } else {
-                vec3 bvhCol = traceLBVH(rayOrigin, R, maxDist);
+                vec3 bvhCol = traceLBVH(rayOrigin, R, maxDist, maxBounces);
                 finalColor = mix(bvhCol, ssrCol, ssrW);
             }
         } else {
-            finalColor = traceLBVH(rayOrigin, R, maxDist);
+            finalColor = traceLBVH(rayOrigin, R, maxDist, maxBounces);
         }
     }
 

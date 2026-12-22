@@ -54,6 +54,8 @@ struct EngineSettings {
     int   rtBackendMode   = 0;     // 0=Auto Universal (SSR->Compute LBVH), 1=Pure Software LBVH, 2=SSR-Only
     bool  rtDenoiser      = true;  // Temporal + Bilateral Spatial Denoiser
     bool  rtGlobalGloss   = false; // Optional: also reflect metallic glossy actors without ReflectionComponent
+    int   rtReflectionBounces = 2; // [FIX-110] User-configurable RT reflection bounces (1..4)
+    int   giDiffuseBounces    = 2; // [FIX-110] User-configurable GI indirect diffuse bounces (1..4)
     bool  globalIllum     = true;
     bool  frameGen        = false;
     int   textureQuality  = 2;     // 0=Low, 1=Med, 2=High, 3=Ultra
@@ -609,6 +611,9 @@ struct EngineSettings {
         out << "\n";
         out << "viewportCullingMask=" << viewportCullingMask << "\n";
         out << "layerLockMask=" << layerLockMask << "\n";
+        out << "rtReflectionBounces=" << rtReflectionBounces << "\n";
+        out << "pathTraceMaxBounces=" << pathTraceMaxBounces << "\n";
+        out << "giDiffuseBounces=" << giDiffuseBounces << "\n";
         for (int i = 1; i < MAX_LAYERS; ++i) {
             if (!layerNames[i].empty()) {
                 out << "layerName_" << i << "=" << TrimTag(layerNames[i]) << "\n";
@@ -706,6 +711,15 @@ struct EngineSettings {
                 }
                 else if (k == "layerLockMask") {
                     layerLockMask = static_cast<uint32_t>(std::stoul(v));
+                }
+                else if (k == "rtReflectionBounces") {
+                    rtReflectionBounces = std::clamp(std::stoi(v), 1, 4);
+                }
+                else if (k == "pathTraceMaxBounces") {
+                    pathTraceMaxBounces = std::clamp(std::stoi(v), 1, 8);
+                }
+                else if (k == "giDiffuseBounces") {
+                    giDiffuseBounces = std::clamp(std::stoi(v), 1, 4);
                 }
                 else if (k.rfind("layerName_", 0) == 0) {
                     int idx = std::stoi(k.substr(10));

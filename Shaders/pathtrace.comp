@@ -267,7 +267,7 @@ void main() {
     vec3 sunDir     = normalize(pc.sunDirAndInt.xyz + vec3(1e-5));
     float sunInt    = max(pc.sunDirAndInt.w, 0.0);
 
-    uint maxBounces = clamp(pc.dimsAndCounts.w, 2u, 8u);
+    uint maxBounces = clamp(pc.dimsAndCounts.w, 1u, 8u);
     for (uint bounce = 0u; bounce < maxBounces; ++bounce) {
         HitInfo h = traceScene(ro, rd, false, 1e6);
         if (!h.hit) {

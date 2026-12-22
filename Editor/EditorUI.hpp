@@ -311,6 +311,11 @@ public:
     int                                        pendingRevertPrefabActorIdx = -1;
     bool                                       pendingInstantiatePrefab    = false;
     int                                        rebindingActionIdx          = -1;
+    // [FIX-110] Deferred Atomic Custom GLSL Fragment Shader Hot-Reload State
+    std::vector<char>                          pendingCustomShaderSpirv;
+    std::string                                pendingCustomShaderName;
+    bool                                       pendingRevertCustomShader   = false;
+    bool                                       isCustomShaderActive        = false;
     
 
 private:
@@ -497,7 +502,7 @@ private:
     Cogent::Editor::UI::NavMeshDock navMeshDock;
     Cogent::Editor::UI::AnimStateMachineScene animStateMachineScene;
     Cogent::Editor::UI::AnimBehaviorSyncScene animBehaviorSyncScene;
-    Cogent::Editor::UI::ShaderStudioPanel shaderStudioPanel; // [FIX-46] Scene Shader & LookDev Studio
+    Cogent::Editor::UI::ShaderStudioPanel shaderStudioPanel; // [FIX-46 / FIX-110] Scene Shader, Custom GLSL & RT Bounces Studio
     Cogent::Editor::UI::ViewportUIRenderer viewportUIRenderer; // [FIX-53] In-Game UI Designer & Runtime UI Tester
     bool showCommandPalette = false;
 

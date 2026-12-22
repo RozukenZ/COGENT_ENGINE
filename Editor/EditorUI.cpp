@@ -4814,13 +4814,24 @@ void EditorUI::RenderFolderBrowserModal() {
     editModelScene.EndFrameVisibilitySync();
     aeroWaterDock.EndFrameVisibilitySync();
     animBehaviorSyncScene.EndFrameVisibilitySync();
-    // [FIX-46] Unity-Style Scene Shader & LookDev Studio
+    // [FIX-46 / FIX-110] Unity-Style Scene Shader, Custom GLSL Creator & RT Light Bounce Studio
     if (settings.panelShaderStudio) {
         shaderStudioPanel.RenderImGui(
             &settings.panelShaderStudio,
             settings.shaderStyle,
             &settings.viewportShadingMode,
-            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); });
+            [this](const std::string& t, const std::string& d, int k) { PushToast(t, d, k); },
+            &settings,
+            [this](const std::vector<char>& spirv, const std::string& nm) -> bool {
+                if (spirv.empty()) return false;
+                pendingCustomShaderSpirv = spirv;
+                pendingCustomShaderName  = nm;
+                return true;
+            },
+            [this]() {
+                pendingRevertCustomShader = true;
+            },
+            isCustomShaderActive);
     }
     if (uiStressActive) {
         TickUIStressTest(deltaTime);
