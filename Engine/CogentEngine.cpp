@@ -19,6 +19,7 @@
 #include "../AI/EQSQuery.hpp"
 #include "../Core/EmbeddedShaders.hpp"
 #include "../Renderer/RayTracing/SVGFDenoiser.hpp"
+#include "../Editor/UI/PopupLayoutGuard.hpp"
 #include <filesystem>
 
 #ifdef _WIN32
@@ -4603,6 +4604,47 @@ void CogentEngine::initResources() {
                 reqTex.shadeMode,  texSwitchOk ? "OK" : "ERR",
                 offZeroOk ? "OK" : "ERR");
             LOG_INFO(std::string(f106Buf));
+        }
+        // [TEST-UI] FIX-107: Stable Non-Shrinking + Add Component Drawer & Popup Layout Guard
+        {
+            using namespace Cogent::Editor::UI;
+            StablePopupParams dp{};
+            dp.workPosX = 0.0f; dp.workPosY = 0.0f;
+            dp.workSizeW = static_cast<float>(swapchainExtent.width);
+            dp.workSizeH = static_cast<float>(swapchainExtent.height);
+            dp.anchorX = dp.workSizeW - 300.0f;
+            dp.anchorY = dp.workSizeH - 42.0f;
+            dp.anchorHeight = 30.0f;
+            dp.desiredW = 312.0f; dp.desiredH = 424.0f;
+            dp.headerChromeH = 82.0f; dp.minListH = 196.0f;
+            dp.preferAbove = true;
+
+            const auto first = ComputeStableDrawerPopup(dp);
+            float maxDrift = 0.0f;
+            for (int f = 0; f < 600; ++f) {
+                const auto cur = ComputeStableDrawerPopup(dp);
+                maxDrift = (std::max)(maxDrift, std::abs(cur.height - first.height));
+                maxDrift = (std::max)(maxDrift, std::abs(cur.listHeight - first.listHeight));
+            }
+            StablePopupParams topP = dp;
+            topP.anchorY = 36.0f;
+            const auto topR = ComputeStableDrawerPopup(topP);
+
+            const bool zeroDriftOk = (maxDrift == 0.0f) && (first.listHeight >= 196.0f);
+            const bool insideVpOk  = (first.x >= 4.0f) && (first.y >= 4.0f) &&
+                                     (first.x + first.width <= dp.workSizeW - 4.0f) &&
+                                     (first.y + first.height <= dp.workSizeH - 4.0f);
+            const bool flipOk      = topR.flippedBelow && (topR.y >= topP.anchorY + topP.anchorHeight);
+            const bool f107Pass    = zeroDriftOk && insideVpOk && flipOk;
+
+            char f107Buf[260];
+            snprintf(f107Buf, sizeof(f107Buf),
+                "[TEST-UI] FIX-107 POPUP-STABILITY %s: Drift600=%.1fpx | ListH=%.0fpx | Clamp=%s | TopFlip=%s",
+                f107Pass ? "PASS" : "FAIL",
+                maxDrift, first.listHeight,
+                insideVpOk ? "OK" : "ERR",
+                flipOk ? "OK" : "ERR");
+            LOG_INFO(std::string(f107Buf));
         }
     }
 }

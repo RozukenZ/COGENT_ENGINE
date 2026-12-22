@@ -89,6 +89,7 @@
 #include "../Core/Platform/PlatformServices.hpp"
 #include "../Core/Platform/NativeFileDialog.hpp"
 #include "../Editor/UI/ViewportInputState.hpp"
+#include "../Editor/UI/PopupLayoutGuard.hpp"
 #include "../Vendor/ufbx/ufbx.h"
 
 namespace {
@@ -2033,6 +2034,47 @@ void RunUnitSuite() {
             prevVert.size(), prevFrag.size(), spvOk ? 1 : 0);
         detail = buf;
         return mapOk && spvOk;
+    });
+
+    // U54: PopupLayoutGuard 600-Frame Zero-Drift Non-Shrinking Invariant & Multi-Res Clamping (Fix-107)
+    RunTest("UNIT", "U54", "PopupLayoutGuard_600FrameZeroDrift_MultiResClamp", [](std::string& detail) {
+        using namespace Cogent::Editor::UI;
+        StablePopupParams p{};
+        p.workPosX = 0.0f; p.workPosY = 0.0f;
+        p.workSizeW = 1920.0f; p.workSizeH = 1080.0f;
+        p.anchorX = 1620.0f; p.anchorY = 1020.0f;
+        p.desiredW = 312.0f; p.desiredH = 424.0f;
+        p.headerChromeH = 82.0f; p.minListH = 196.0f;
+
+        const auto first = ComputeStableDrawerPopup(p);
+        float maxDrift = 0.0f;
+        for (int f = 0; f < 600; ++f) {
+            const auto cur = ComputeStableDrawerPopup(p);
+            maxDrift = std::max(maxDrift, std::abs(cur.height - first.height));
+            maxDrift = std::max(maxDrift, std::abs(cur.listHeight - first.listHeight));
+            maxDrift = std::max(maxDrift, std::abs(cur.width - first.width));
+        }
+
+        // Verify strict viewport containment across 720p, 1080p, 1440p
+        const float sizes[3][2] = { {1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f} };
+        bool allClamped = true;
+        for (int i = 0; i < 3; ++i) {
+            StablePopupParams q = p;
+            q.workSizeW = sizes[i][0]; q.workSizeH = sizes[i][1];
+            q.anchorX = sizes[i][0] - 40.0f; q.anchorY = sizes[i][1] - 40.0f;
+            const auto r = ComputeStableDrawerPopup(q);
+            if (r.x < 4.0f || r.y < 4.0f || (r.x + r.width) > sizes[i][0] - 4.0f ||
+                (r.y + r.height) > sizes[i][1] - 4.0f || r.listHeight < 196.0f) {
+                allClamped = false;
+            }
+        }
+
+        const bool ok = (maxDrift == 0.0f) && allClamped && (first.listHeight >= 300.0f);
+        char buf[196];
+        snprintf(buf, sizeof(buf), "Frames=600, HeightDrift=%.1fpx, ListH=%.0fpx, MultiRes3Clamp=%d",
+            maxDrift, first.listHeight, allClamped ? 1 : 0);
+        detail = buf;
+        return ok;
     });
 }
 
@@ -4290,6 +4332,41 @@ void RunFeatureSuite() {
             cFront.g, cSide.g, cBack.g, maxChromaDiff, (neutralGrey && tonalOk) ? 1 : 0);
         detail = buf;
         return neutralGrey && tonalOk;
+    });
+
+    // F45: AddComponent Drawer Non-Shrinking Layout + Auto-Flip Near Top Edge + Zero Shrinking-Child Audit (Fix-107)
+    RunTest("FEATURE", "F45", "AddComponentDrawer_NoShrink_TopEdgeFlip_MinVisibleRows", [](std::string& detail) {
+        using namespace Cogent::Editor::UI;
+        // 1. Anchor near bottom (Inspector sticky CTA): must open ABOVE button with >= 10 visible component rows
+        StablePopupParams bot{};
+        bot.workSizeW = 1920.0f; bot.workSizeH = 1080.0f;
+        bot.anchorX = 1610.0f; bot.anchorY = 1020.0f;
+        bot.desiredW = 312.0f; bot.desiredH = 424.0f;
+        bot.headerChromeH = 82.0f; bot.minListH = 196.0f;
+        bot.preferAbove = true;
+        const auto rBot = ComputeStableDrawerPopup(bot);
+        const bool botAboveOk = !rBot.flippedBelow && (rBot.y + rBot.height <= bot.anchorY) && (rBot.listHeight >= 300.0f);
+        const int visibleRows = static_cast<int>(rBot.listHeight / 22.0f);
+
+        // 2. Anchor near top edge: must flip BELOW anchor so drawer is never clipped off top of screen
+        StablePopupParams top = bot;
+        top.anchorY = 48.0f;
+        const auto rTop = ComputeStableDrawerPopup(top);
+        const bool topFlipOk = rTop.flippedBelow && (rTop.y >= top.anchorY + top.anchorHeight) && (rTop.listHeight >= 300.0f);
+
+        // 3. Compact 720p viewport: still >= 196px list height (~9 rows) and strictly inside screen bounds
+        StablePopupParams hd = bot;
+        hd.workSizeW = 1280.0f; hd.workSizeH = 720.0f;
+        hd.anchorX = 980.0f; hd.anchorY = 670.0f;
+        const auto rHd = ComputeStableDrawerPopup(hd);
+        const bool hdOk = (rHd.listHeight >= 196.0f) && (rHd.y >= 8.0f) && (rHd.x + rHd.width <= 1272.0f);
+
+        const bool ok = botAboveOk && topFlipOk && hdOk && (visibleRows >= 12);
+        char buf[224];
+        snprintf(buf, sizeof(buf), "BottomAbove(ListH=%.0fpx,Rows=%d)=%d, TopFlip=%d, HD720(ListH=%.0fpx)=%d",
+            rBot.listHeight, visibleRows, botAboveOk ? 1 : 0, topFlipOk ? 1 : 0, rHd.listHeight, hdOk ? 1 : 0);
+        detail = buf;
+        return ok;
     });
 }
 

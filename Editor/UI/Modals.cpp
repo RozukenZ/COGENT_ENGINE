@@ -334,7 +334,7 @@ void EditorUI::RenderCommandPaletteOverlay(std::vector<GameObject>& gameObjects,
     static int selIdx = 0;
     if (selIdx >= static_cast<int>(results.size())) selIdx = 0;
 
-    ImGui::BeginChild("##CmdResults", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
+    ImGui::BeginChild("##CmdResults", ImVec2(0.0f, std::max(180.0f, ImGui::GetWindowHeight() - 118.0f)), false);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (int r = 0; r < static_cast<int>(results.size()); ++r) {
         const auto& res = results[r];

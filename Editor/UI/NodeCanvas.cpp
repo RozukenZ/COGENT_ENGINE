@@ -1470,8 +1470,14 @@ float DistPointToCubicBezier(const ImVec2& pt, const ImVec2& p0, const ImVec2& p
             }
             ImGui::PushStyleColor(ImGuiCol_PopupBg, C::ModalBg);
             ImGui::PushStyleColor(ImGuiCol_Border, C::GoldPrimary);
-            ImGui::SetNextWindowSize(ImVec2(320.0f, 360.0f), ImGuiCond_Appearing);
-            if (ImGui::BeginPopup("##BPNodeSearchPalette")) {
+            {
+                ImVec2 vpWork = ImGui::GetMainViewport()->WorkSize;
+                const float popW = 324.0f;
+                const float popH = std::clamp(vpWork.y * 0.55f, 300.0f, 376.0f);
+                ImGui::SetNextWindowSize(ImVec2(popW, popH), ImGuiCond_Always);
+                ImGui::SetNextWindowSizeConstraints(ImVec2(popW, 280.0f), ImVec2(380.0f, std::max(320.0f, vpWork.y * 0.72f)));
+            }
+            if (ImGui::BeginPopup("##BPNodeSearchPalette", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
                 if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
                 ImGui::TextColored(C::GoldPrimary, _contextAutoConnectPinId != 0 ? "ADD & AUTO-CONNECT NODE" : "ADD BLUEPRINT NODE");
                 if (Theme::GetFonts().semibold) ImGui::PopFont();
@@ -1508,7 +1514,8 @@ float DistPointToCubicBezier(const ImVec2& pt, const ImVec2& p0, const ImVec2& p
                 };
 
                 ImGui::Separator();
-                ImGui::BeginChild("##CtxNodeList", ImVec2(0.0f, 280.0f), false);
+                const float bpListH = std::max(180.0f, ImGui::GetWindowHeight() - 88.0f);
+                ImGui::BeginChild("##CtxNodeList", ImVec2(0.0f, bpListH), false);
                 const auto& cats = BlueprintRegistry::GetCategories();
                 for (const auto& cat : cats) {
                     std::vector<const BlueprintNodeTemplate*> catMatches;

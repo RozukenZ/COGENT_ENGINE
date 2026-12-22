@@ -9,6 +9,7 @@
 #include "../../Core/Localization.hpp"
 #include "../../Scene/Tilemap2D.hpp"
 #include "ThemeComponents.hpp"
+#include "PopupLayoutGuard.hpp"
 #include "../../Vendor/ImGuizmo/ImGuizmo.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -289,10 +290,16 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 ImGui::OpenPopup("##CogentLayerManagerPopup");
             }
 
-            ImGui::SetNextWindowSize(ImVec2(340.0f, 380.0f), ImGuiCond_Appearing);
+            {
+                ImGuiViewport* lvp = ImGui::GetMainViewport();
+                const float lmW = 344.0f;
+                const float lmH = std::clamp(lvp->WorkSize.y * 0.56f, 320.0f, 410.0f);
+                ImGui::SetNextWindowSize(ImVec2(lmW, lmH), ImGuiCond_Appearing);
+                ImGui::SetNextWindowSizeConstraints(ImVec2(lmW, 300.0f), ImVec2(420.0f, std::max(340.0f, lvp->WorkSize.y * 0.78f)));
+            }
             ImGui::PushStyleColor(ImGuiCol_PopupBg, C::SurfaceL2);
             ImGui::PushStyleColor(ImGuiCol_Border, C::GoldBorderSoft);
-            if (ImGui::BeginPopup("##CogentLayerManagerPopup")) {
+            if (ImGui::BeginPopup("##CogentLayerManagerPopup", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
                 if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
                 ImGui::TextColored(C::GoldPrimary, "Layer Manager (32-Bit Layers)");
                 if (Theme::GetFonts().semibold) ImGui::PopFont();
@@ -2980,24 +2987,35 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
             ImGui::OpenPopup("##AddComponentDrawerV2");
         }
 
-        // Auto-clamp popup position inside MainViewport edges (flips left/up if near screen edge!)
+        // [FIX-107] Stable Non-Shrinking Floating Drawer: explicit viewport-clamped outer + scroll-list height
+        // (Eliminates Dear ImGui AlwaysAutoResize + GetContentRegionAvail().y feedback shrinking loop!)
         ImGuiViewport* vp = ImGui::GetMainViewport();
-        const float popW = 280.0f;
-        const float popH = 380.0f;
-        float px = btnPos.x - 16.0f;
-        float py = btnPos.y - popH - 6.0f; // Open above sticky button cleanly!
-        if (px + popW > vp->WorkPos.x + vp->WorkSize.x - 8.0f) px = vp->WorkPos.x + vp->WorkSize.x - popW - 8.0f;
-        if (px < vp->WorkPos.x + 8.0f) px = vp->WorkPos.x + 8.0f;
-        if (py < vp->WorkPos.y + 8.0f) py = vp->WorkPos.y + 8.0f;
+        Cogent::Editor::UI::StablePopupParams dp{};
+        dp.workPosX      = vp->WorkPos.x;
+        dp.workPosY      = vp->WorkPos.y;
+        dp.workSizeW     = vp->WorkSize.x;
+        dp.workSizeH     = vp->WorkSize.y;
+        dp.anchorX       = btnPos.x;
+        dp.anchorY       = btnPos.y;
+        dp.anchorHeight  = 30.0f;
+        dp.desiredW      = 312.0f;
+        dp.desiredH      = 424.0f;
+        dp.minW          = 284.0f;
+        dp.minH          = 280.0f;
+        dp.headerChromeH = 82.0f;
+        dp.minListH      = 196.0f;
+        dp.preferAbove   = true;
+        const auto drawer = Cogent::Editor::UI::ComputeStableDrawerPopup(dp);
 
-        ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Appearing);
-        ImGui::SetNextWindowSize(ImVec2(popW, std::min(popH, vp->WorkSize.y * 0.78f)), ImGuiCond_Appearing);
+        ImGui::SetNextWindowPos(ImVec2(drawer.x, drawer.y), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(ImVec2(drawer.width, drawer.height), ImGuiCond_Always);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(drawer.minWidth, drawer.minHeight), ImVec2(drawer.maxWidth, drawer.maxHeight));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, C::ModalBg);
         ImGui::PushStyleColor(ImGuiCol_Border, C::GoldPrimary);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 10.0f));
 
-        if (ImGui::BeginPopup("##AddComponentDrawerV2")) {
+        if (ImGui::BeginPopup("##AddComponentDrawerV2", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             auto& curObj = gameObjects[selectedIndex];
             if (Theme::GetFonts().semibold) ImGui::PushFont(Theme::GetFonts().semibold);
             ImGui::TextColored(C::GoldPrimary, "%s  Add Component", Icons::Plus);
@@ -3019,12 +3037,23 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 return s.find(q) != std::string::npos;
             };
 
+            const char* pendingCatIcon  = nullptr;
+            const char* pendingCatTitle = nullptr;
+            int totalShownItems = 0;
+
             auto drawCat = [&](const char* icon, const char* title) {
-                ImGui::Dummy(ImVec2(0.0f, 4.0f));
-                ImGui::TextColored(C::GoldBorderSoft, "%s  %s", icon, title);
+                pendingCatIcon  = icon;
+                pendingCatTitle = title;
             };
             auto compItem = [&](const char* name) -> bool {
                 if (!matchQ(name)) return false;
+                if (pendingCatTitle) {
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImGui::TextColored(C::GoldBorderSoft, "%s  %s", pendingCatIcon ? pendingCatIcon : "", pendingCatTitle);
+                    pendingCatIcon  = nullptr;
+                    pendingCatTitle = nullptr;
+                }
+                ++totalShownItems;
                 ImGui::Indent(14.0f);
                 bool clicked = ImGui::Selectable(name);
                 ImGui::Unindent(14.0f);
@@ -3036,7 +3065,7 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 return clicked;
             };
 
-            ImGui::BeginChild("##AddCompList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
+            ImGui::BeginChild("##AddCompList", ImVec2(0.0f, drawer.listHeight), false);
             {
                 drawCat(Icons::Layers, "Physics");
                 if (compItem("RigidBody & Collider (Jolt)")) {
@@ -3285,6 +3314,11 @@ void EditorUI::RenderInspectorPanel(ObjectPushConstant& selectedObject, std::vec
                 if (compItem("UI Progress Bar")) {
                     curObj.hasUIWidget = true;
                     curObj.uiWidget = Cogent::UIWidgetComponent::MakeDefault(Cogent::UIWidgetType::ProgressBar);
+                }
+
+                if (totalShownItems == 0) {
+                    ImGui::Dummy(ImVec2(0.0f, 16.0f));
+                    ImGui::TextColored(C::TextMuted, "  No components matching \"%s\"", compSearch);
                 }
             }
             ImGui::EndChild();
