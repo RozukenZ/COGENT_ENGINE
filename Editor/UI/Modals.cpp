@@ -641,7 +641,7 @@ void EditorUI::RenderAssetImporterModal() {
                 for (const auto& f : found) addUniquePath(f);
                 lastStatusNote = "Scanned folder: found " + std::to_string(found.size()) + " supported asset(s).";
                 if (found.empty()) {
-                    PushToast("No Supported Assets", "No .fbx/.gltf/.glb/.obj/.png/.jpg/.wav found in folder", 2);
+                    PushToast("No Supported Assets", "No .fbx/.gltf/.glb/.obj/.blend/.png/.jpg/.wav found in folder", 2);
                 }
             }
         }
@@ -652,7 +652,7 @@ void EditorUI::RenderAssetImporterModal() {
         ImGui::TextColored(C::TextSecondary, "Subfolders");
 
         ImGui::SetCursorScreenPos(ImVec2(dropMin.x, dropMax.y + 8.0f));
-        ImGui::TextColored(C::TextMuted, "Supported: .fbx (ufbx), .gltf/.glb (cgltf), .obj, .png/.jpg/.tga, .wav/.mp3/.ogg");
+        ImGui::TextColored(C::TextMuted, "Supported: .fbx (ufbx), .gltf/.glb (cgltf), .blend (Native SDNA), .obj, .png/.jpg/.tga, .wav/.mp3/.ogg");
         if (!lastStatusNote.empty()) {
             ImGui::TextColored(C::Success, "%s", lastStatusNote.c_str());
         }

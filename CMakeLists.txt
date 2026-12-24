@@ -167,9 +167,10 @@ set(SOURCE_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/AssetImporter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/GltfCpuLoader.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/GltfCpuLoader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BlendLoader.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BlendLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/GltfCpuLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Streaming/Streamer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Types.hpp
@@ -547,6 +548,7 @@ set(RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Scene/SaveGameManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/GltfCpuLoader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BlendLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf/cgltf_impl.c
     ${CMAKE_CURRENT_SOURCE_DIR}/AI/Navigation/NavGrid.cpp
@@ -679,6 +681,7 @@ add_executable(cogent_test_suite
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/VirtualCamera.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BinaryAssetFormat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/GltfCpuLoader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/BlendLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/ufbx/ufbx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Vendor/cgltf/cgltf_impl.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Geometry/PrimitiveMesh.cpp

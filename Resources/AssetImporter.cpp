@@ -583,7 +583,7 @@ std::string AssetImporter::ToLowerExt(const std::string& path) {
 
 bool AssetImporter::IsMeshExtension(const std::string& path) {
     std::string ext = ToLowerExt(path);
-    return (ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj");
+    return (ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".blend");
 }
 
 bool AssetImporter::IsTextureExtension(const std::string& path) {
@@ -626,7 +626,7 @@ ImportResult AssetImporter::ImportAsset(
     }
     ImportResult r{};
     r.sourcePath = filepath;
-    r.errorMessage = "Unsupported file format: " + ToLowerExt(filepath) + " (Supported: .fbx, .gltf, .glb, .obj, .png, .jpg, .tga)";
+    r.errorMessage = "Unsupported file format: " + ToLowerExt(filepath) + " (Supported: .fbx, .gltf, .glb, .obj, .blend, .png, .jpg, .tga)";
     LOG_WARN("AssetImporter: " + r.errorMessage);
     return r;
 }
@@ -1406,6 +1406,81 @@ ImportResult AssetImporter::ImportMesh(
         }
         FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes);
     }
+    // ========================================================================
+    // 4. NATIVE ZERO-DEPENDENCY BLENDER (.blend) LOADER [FIX-122] (SDNA/DNA1 + Packed PNGs!)
+    // ========================================================================
+    else if (ext == ".blend") {
+        BlendCpuMeshData cpu{};
+        if (!BlendLoader::LoadBlendMeshCPU(filepath, cpu, importScale, autoNormalize)) {
+            res.errorMessage = cpu.errorMessage;
+            LOG_ERROR("AssetImporter: " + res.errorMessage);
+            return res;
+        }
+
+        LOG_INFO("AssetImporter [FIX-122]: Parsed Blender v" + std::to_string(cpu.blenderVersion) +
+                 " '" + res.assetName + "' in " + std::to_string(static_cast<int>(cpu.parseTimeMs)) +
+                 "ms (Meshes=" + std::to_string(cpu.meshObjectCount) +
+                 ", Mats=" + std::to_string(cpu.materials.size()) +
+                 ", PackedImgs=" + std::to_string(cpu.packedImageCount) + ")");
+
+        std::vector<uint32_t> uploadedMatIds(cpu.materials.size(), 0u);
+        for (size_t mi = 0; mi < cpu.materials.size(); ++mi) {
+            const auto& cm = cpu.materials[mi];
+            const unsigned char* albPtr = cm.albedoPackedBytes.empty() ? nullptr : cm.albedoPackedBytes.data();
+            const size_t albSz          = cm.albedoPackedBytes.size();
+            const uint32_t albSlot      = UploadEmbeddedOrDiskTexture(
+                device, registry, loadedTextures, albPtr, albSz, cm.albedoDiskPath, res.assetName + "_" + cm.name, true);
+
+            const unsigned char* nrmPtr = cm.normalPackedBytes.empty() ? nullptr : cm.normalPackedBytes.data();
+            const size_t nrmSz          = cm.normalPackedBytes.size();
+            const uint32_t nrmSlot      = UploadEmbeddedOrDiskTexture(
+                device, registry, loadedTextures, nrmPtr, nrmSz, cm.normalDiskPath, res.assetName + "_" + cm.name + "_N", false);
+
+            if ((albPtr && albSz > 0) || (nrmPtr && nrmSz > 0)) {
+                usedEmbeddedTextures = true;
+            }
+
+            MaterialAsset ma{};
+            ma.name           = "M_" + cm.name;
+            ma.albedoTexIndex = albSlot;
+            ma.normalTexIndex = nrmSlot;
+            if (nrmSlot != 0) ma.flags |= 1u;
+            ma.baseColorTint  = cm.baseColor;
+            ma.alphaMode      = cm.alphaMode;
+            ma.alphaCutoff    = cm.alphaCutoff;
+            ma.doubleSided    = cm.doubleSided;
+            uploadedMatIds[mi] = registry.registerMaterial(ma);
+
+            if (albSlot != 0) {
+                loadedTexCount++;
+                if (albedoTexSlot == 0) {
+                    albedoTexSlot     = albSlot;
+                    albedoTexDiskPath = cm.albedoDiskPath;
+                }
+            }
+            if (nrmSlot != 0) loadedTexCount++;
+        }
+
+        if (!cpu.materials.empty()) {
+            baseColor = cpu.materials[0].baseColor;
+            metallic  = cpu.materials[0].metallic;
+            roughness = cpu.materials[0].roughness;
+        }
+
+        for (auto& sm : cpu.subMeshes) {
+            const size_t mIdx = static_cast<size_t>(sm.materialID);
+            if (mIdx < uploadedMatIds.size()) {
+                sm.materialID = uploadedMatIds[mIdx];
+            }
+        }
+
+        vertices       = std::move(cpu.vertices);
+        indices        = std::move(cpu.indices);
+        subMeshes      = std::move(cpu.subMeshes);
+        importedBones  = std::move(cpu.bones);
+        importedMorphs = std::move(cpu.morphs);
+        hasAnyNormal   = true;
+    }
 
     if (vertices.empty() || indices.empty()) {
         res.errorMessage = "Imported mesh contains 0 triangles: " + filepath;
@@ -1417,8 +1492,8 @@ ImportResult AssetImporter::ImportMesh(
         GenerateMissingNormals(vertices, indices);
     }
 
-    // [FIX-121] Guard pathological CAD/FBX/OBJ scales & floating pivots too (glTF already ran inside LoadGltfMeshCPU)
-    if (!res.loadedFromCache && ext != ".gltf" && ext != ".glb" && autoNormalize) {
+    // [FIX-121 / FIX-122] Guard pathological CAD/FBX/OBJ scales & floating pivots too (glTF & .blend already ran inside CPU loaders)
+    if (!res.loadedFromCache && ext != ".gltf" && ext != ".glb" && ext != ".blend" && autoNormalize) {
         auto nrep = NormalizeImportedGeometry(vertices, importedBones, importedMorphs, true, 1.75f);
         if (nrep.normalized || nrep.recentered) {
             LOG_INFO("AssetImporter [FIX-121]: Normalized '" + res.assetName +

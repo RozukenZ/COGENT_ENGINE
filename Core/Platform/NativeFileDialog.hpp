@@ -27,7 +27,7 @@ inline std::string ToLowerExt(const std::filesystem::path& p) {
 
 inline bool Is3DModelExtension(const std::filesystem::path& p) {
     const std::string ext = ToLowerExt(p);
-    return ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj";
+    return ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".blend";
 }
 
 inline bool IsTextureExtension(const std::filesystem::path& p) {
@@ -149,20 +149,22 @@ inline std::vector<std::string> PickFilesNative(const wchar_t* title = L"Select 
 
         if (modelsOnly) {
             const COMDLG_FILTERSPEC filters[] = {
-                { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj)", L"*.fbx;*.gltf;*.glb;*.obj" },
+                { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj;*.blend)", L"*.fbx;*.gltf;*.glb;*.obj;*.blend" },
+                { L"Blender Files (*.blend)", L"*.blend" },
                 { L"All Files (*.*)", L"*.*" }
             };
-            pDialog->SetFileTypes(2, filters);
+            pDialog->SetFileTypes(3, filters);
             pDialog->SetFileTypeIndex(1);
         } else {
             const COMDLG_FILTERSPEC filters[] = {
-                { L"All Supported Assets (*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.tga;*.wav;*.mp3;*.ogg)", L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg" },
-                { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj)", L"*.fbx;*.gltf;*.glb;*.obj" },
+                { L"All Supported Assets (*.fbx;*.gltf;*.glb;*.obj;*.blend;*.png;*.jpg;*.tga;*.wav;*.mp3;*.ogg)", L"*.fbx;*.gltf;*.glb;*.obj;*.blend;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg" },
+                { L"3D Models & Rigs (*.fbx;*.gltf;*.glb;*.obj;*.blend)", L"*.fbx;*.gltf;*.glb;*.obj;*.blend" },
+                { L"Blender Files (*.blend)", L"*.blend" },
                 { L"Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp" },
                 { L"Audio Clips (*.wav;*.mp3;*.ogg;*.flac)", L"*.wav;*.mp3;*.ogg;*.flac" },
                 { L"All Files (*.*)", L"*.*" }
             };
-            pDialog->SetFileTypes(5, filters);
+            pDialog->SetFileTypes(6, filters);
             pDialog->SetFileTypeIndex(1);
         }
 

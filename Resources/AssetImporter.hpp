@@ -10,6 +10,7 @@
 #include "Texture.hpp"
 #include "AssetRegistry.hpp"
 #include "GltfCpuLoader.hpp"
+#include "BlendLoader.hpp"
 
 namespace Cogent::Resources {
 

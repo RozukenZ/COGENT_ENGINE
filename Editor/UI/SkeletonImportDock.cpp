@@ -1157,7 +1157,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
         {
             float halfBtnW = std::max(72.0f, (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
             if (UI::OutlineButton("Import Model...", ImVec2(halfBtnW, 24.0f), true)) {
-                auto files = Cogent::Platform::PickFilesNative(L"Select 3D Model / Rig (.fbx, .gltf, .glb, .obj)", true, true);
+                auto files = Cogent::Platform::PickFilesNative(L"Select 3D Model / Rig (.fbx, .gltf, .glb, .blend, .obj)", true, true);
                 if (!files.empty()) {
                     actions.requestImportPaths = std::move(files);
                     actions.enableAutoBoneForImport = true;
@@ -1176,7 +1176,7 @@ SkeletonPanelActions SkeletonImportDock::RenderImGui(
                         m_inspectedAssetName = std::filesystem::path(actions.requestImportPaths.front()).filename().string();
                         if (onToast) onToast("Importing Folder", "Found " + std::to_string(actions.requestImportPaths.size()) + " 3D model(s) for Auto-Bone", 0);
                     } else if (onToast) {
-                        onToast("No 3D Models Found", "No .fbx/.gltf/.glb/.obj in selected folder", 2);
+                        onToast("No 3D Models Found", "No .fbx/.gltf/.glb/.blend/.obj in selected folder", 2);
                     }
                 }
             }

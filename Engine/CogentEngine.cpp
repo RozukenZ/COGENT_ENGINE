@@ -5416,6 +5416,48 @@ void CogentEngine::initResources() {
                 f121Pass ? "PASS" : "FAIL", normH, subCnt, triCnt, nrmCnt, pbrGuarded ? 1 : 0);
             LOG_INFO(std::string(f121Buf));
         }
+
+        // [FIX-122] Native Zero-Dependency Blender (.blend) SDNA/DNA1 Mesh, Material & Packed PNG Importer
+        {
+            using namespace Cogent::Resources;
+            namespace fs = std::filesystem;
+            const std::string blendPath = "D:\\Model\\WuWa\\Fleurdelys\\Fleurdelys.blend";
+            bool f122Pass = false;
+            int bVer = 0;
+            size_t subCnt = 0, triCnt = 0, albPng = 0, nrmPng = 0;
+            float parseMs = 0.0f;
+
+            const bool extOk = AssetImporter::IsMeshExtension("Fleurdelys.blend") &&
+                               Cogent::Platform::Is3DModelExtension(fs::path("Fleurdelys.blend"));
+            if (fs::exists(blendPath)) {
+                BlendCpuMeshData bcpu{};
+                if (BlendLoader::LoadBlendMeshCPU(blendPath, bcpu, 1.0f, true)) {
+                    bVer    = bcpu.blenderVersion;
+                    subCnt  = bcpu.subMeshes.size();
+                    triCnt  = bcpu.indices.size() / 3;
+                    parseMs = bcpu.parseTimeMs;
+                    for (const auto& m : bcpu.materials) {
+                        if (m.albedoPackedBytes.size() >= 4 && m.albedoPackedBytes[0] == 0x89u && m.albedoPackedBytes[1] == 'P') ++albPng;
+                        if (m.normalPackedBytes.size() >= 4 && m.normalPackedBytes[0] == 0x89u && m.normalPackedBytes[1] == 'P') ++nrmPng;
+                    }
+                    f122Pass = extOk && (bVer == 402) && (subCnt == 8) && (triCnt == 85292) &&
+                               (albPng == 8) && (nrmPng >= 4);
+                }
+            } else {
+                const uint8_t mNone[8] = { 'B','L','E','N','D','E','R','-' };
+                const uint8_t mGzip[4] = { 0x1Fu, 0x8Bu, 0x08u, 0x00u };
+                const uint8_t mZstd[4] = { 0x28u, 0xB5u, 0x2Fu, 0xFDu };
+                f122Pass = extOk &&
+                           (BlendFile::DetectCompression(mNone, 8) == BlendCompressionKind::None) &&
+                           (BlendFile::DetectCompression(mGzip, 4) == BlendCompressionKind::Gzip) &&
+                           (BlendFile::DetectCompression(mZstd, 4) == BlendCompressionKind::Zstd);
+            }
+            char f122Buf[256];
+            snprintf(f122Buf, sizeof(f122Buf),
+                "[TEST-UI] FIX-122 BLEND-MESH-MAT %s: Ver=%d | Subs=%zu | Tris=%zu | PackedPNG(Alb=%zu,Nrm=%zu) | Parse=%.1fms",
+                f122Pass ? "PASS" : "FAIL", bVer, subCnt, triCnt, albPng, nrmPng, parseMs);
+            LOG_INFO(std::string(f122Buf));
+        }
     }
 }
 

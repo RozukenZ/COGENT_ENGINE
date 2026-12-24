@@ -1103,7 +1103,7 @@ void EditorUI::RenderViewportPanel(
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::Separator();
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
-        if (ImGui::MenuItem((std::string(Icons::FolderOpen) + "  Import 3D Model (.fbx / .gltf / .obj)...").c_str())) {
+        if (ImGui::MenuItem((std::string(Icons::FolderOpen) + "  Import 3D Model (.fbx / .gltf / .blend / .obj)...").c_str())) {
             showAssetImporterModal = true;
         }
         ImGui::Dummy(ImVec2(0.0f, 2.0f));

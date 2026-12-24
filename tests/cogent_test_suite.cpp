@@ -45,6 +45,7 @@
 #include "../Core/Diagnostics/GpuBreadcrumbs.hpp"
 #include "../Resources/BinaryAssetFormat.hpp"
 #include "../Resources/GltfCpuLoader.hpp"
+#include "../Resources/BlendLoader.hpp"
 #include "../Geometry/PrimitiveMesh.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
 #include "../Geometry/SplineSystem.hpp"
@@ -3104,6 +3105,138 @@ void RunUnitSuite() {
         char buf[240];
         snprintf(buf, sizeof(buf), "URI=%d B64=%d Giant6848->%.2fm=%d NormUntouch=%d Strip+PBRGuard=%d",
             uriOk ? 1 : 0, b64Ok ? 1 : 0, postH, giantOk ? 1 : 0, normalUntouched ? 1 : 0, synOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // U69: Native Blender (.blend) SDNA/DNA1 Parser — Compression Detect, RFC1952 Gzip Inflate, Legacy 3.x Quad Mesh & Ext Filter (Fix-122)
+    RunTest("UNIT", "U69", "BlendLoader_SDNA_GzipInflate_CompressionDetect_SyntheticQuadMesh", [](std::string& detail) {
+        using namespace Cogent::Resources;
+        namespace fs = std::filesystem;
+
+        // 1. Magic compression detection + File dialog extension filter
+        const uint8_t bNone[8] = { 'B','L','E','N','D','E','R','-' };
+        const uint8_t bGzip[4] = { 0x1Fu, 0x8Bu, 0x08u, 0x00u };
+        const uint8_t bZstd[4] = { 0x28u, 0xB5u, 0x2Fu, 0xFDu };
+        const bool magicOk = (BlendFile::DetectCompression(bNone, 8) == BlendCompressionKind::None) &&
+                             (BlendFile::DetectCompression(bGzip, 4) == BlendCompressionKind::Gzip) &&
+                             (BlendFile::DetectCompression(bZstd, 4) == BlendCompressionKind::Zstd) &&
+                             Cogent::Platform::Is3DModelExtension(fs::path("Fleurdelys.blend"));
+
+        // 2. Pure C++ RFC 1951/1952 Gzip Inflate verification (stored-block gzip of "BLENDER-v306")
+        const uint8_t sampleGzip[] = {
+            0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, // 10B Gzip header
+            0x01, 0x0C, 0x00, 0xF3, 0xFF,                               // Stored deflate block (BFINAL=1, len=12)
+            'B','L','E','N','D','E','R','-','v','3','0','6',            // Payload
+            0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00              // 8B Gzip trailer
+        };
+        std::vector<uint8_t> inflated;
+        const bool gzipOk = BlendFile::DecompressGzip(sampleGzip, sizeof(sampleGzip), inflated) &&
+                            (inflated.size() == 12) && (std::memcmp(inflated.data(), "BLENDER-v306", 12) == 0);
+
+        // 3. Build a minimal valid synthetic Blender 3.6 (.blend) file in memory with SDNA + 1 Quad Mesh (4 verts, 1 poly, 4 loops)
+        std::vector<uint8_t> bin;
+        auto pushBytes = [&](const void* p, size_t n) {
+            const auto* u = reinterpret_cast<const uint8_t*>(p);
+            bin.insert(bin.end(), u, u + n);
+        };
+        auto pushU16 = [&](uint16_t v) { pushBytes(&v, 2); };
+        auto pushU32 = [&](uint32_t v) { pushBytes(&v, 4); };
+        auto pushI32 = [&](int32_t v)  { pushBytes(&v, 4); };
+        auto pushU64 = [&](uint64_t v) { pushBytes(&v, 8); };
+        auto pushF32 = [&](float v)    { pushBytes(&v, 4); };
+        auto pushBHead = [&](const char code[4], uint32_t sz, uint64_t addr, uint32_t sdna, uint32_t cnt) {
+            pushBytes(code, 4); pushU32(sz); pushU64(addr); pushU32(sdna); pushU32(cnt);
+        };
+
+        // Header: BLENDER-v306 (64-bit LE, v306)
+        pushBytes("BLENDER-v306", 12);
+
+        // MVert[4] at addr 0x1000 (struct: float co[3] = 12 bytes each)
+        pushBHead("DATA", 48, 0x1000ULL, 1, 4);
+        const float qv[12] = { 0,0,0,  1,0,0,  1,1,0,  0,1,0 };
+        for (float f : qv) pushF32(f);
+
+        // MPoly[1] at addr 0x2000 (struct: int loopstart, int totloop, short mat_nr, short pad = 12 bytes)
+        pushBHead("DATA", 12, 0x2000ULL, 2, 1);
+        pushI32(0); pushI32(4); pushU16(0); pushU16(0);
+
+        // MLoop[4] at addr 0x3000 (struct: int v = 4 bytes each)
+        pushBHead("DATA", 16, 0x3000ULL, 3, 4);
+        pushI32(0); pushI32(1); pushI32(2); pushI32(3);
+
+        // Mesh[1] at addr 0x4000 (int totvert, totpoly, totloop, short totcol, short pad, *mvert, *mpoly, *mloop = 40 bytes)
+        pushBHead("ME\0\0", 40, 0x4000ULL, 0, 1);
+        pushI32(4); pushI32(1); pushI32(4); pushU16(0); pushU16(0);
+        pushU64(0x1000ULL); pushU64(0x2000ULL); pushU64(0x3000ULL);
+
+        // DNA1 block describing Mesh(0), MVert(1), MPoly(2), MLoop(3)
+        std::vector<uint8_t> dna;
+        auto dBytes = [&](const void* p, size_t n) { const auto* u = reinterpret_cast<const uint8_t*>(p); dna.insert(dna.end(), u, u + n); };
+        auto dU16 = [&](uint16_t v) { dBytes(&v, 2); };
+        auto dU32 = [&](uint32_t v) { dBytes(&v, 4); };
+        auto dAlign4 = [&]() { while (dna.size() & 3u) dna.push_back(0u); };
+
+        dBytes("SDNA", 4);
+        // NAME (11 names)
+        const char* kNames[] = { "totvert","totpoly","totloop","totcol","_pad","*mvert","*mpoly","*mloop","co[3]","loopstart","mat_nr","v" };
+        dBytes("NAME", 4); dU32(12);
+        for (const char* nm : kNames) dBytes(nm, std::strlen(nm) + 1);
+        dAlign4();
+        // TYPE (7 types: int=0, short=1, float=2, Mesh=3, MVert=4, MPoly=5, MLoop=6)
+        const char* kTypes[] = { "int","short","float","Mesh","MVert","MPoly","MLoop" };
+        const uint16_t kLens[] = { 4, 2, 4, 40, 12, 12, 4 };
+        dBytes("TYPE", 4); dU32(7);
+        for (const char* tp : kTypes) dBytes(tp, std::strlen(tp) + 1);
+        dAlign4();
+        dBytes("TLEN", 4);
+        for (uint16_t l : kLens) dU16(l);
+        dAlign4();
+        // STRC (4 structs)
+        dBytes("STRC", 4); dU32(4);
+        // Struct 0: Mesh (8 fields)
+        dU16(3); dU16(8);
+        dU16(0); dU16(0); // int totvert
+        dU16(0); dU16(1); // int totpoly
+        dU16(0); dU16(2); // int totloop
+        dU16(1); dU16(3); // short totcol
+        dU16(1); dU16(4); // short _pad
+        dU16(4); dU16(5); // MVert *mvert
+        dU16(5); dU16(6); // MPoly *mpoly
+        dU16(6); dU16(7); // MLoop *mloop
+        // Struct 1: MVert (1 field)
+        dU16(4); dU16(1);
+        dU16(2); dU16(8); // float co[3]
+        // Struct 2: MPoly (4 fields)
+        dU16(5); dU16(4);
+        dU16(0); dU16(9); // int loopstart
+        dU16(0); dU16(2); // int totloop
+        dU16(1); dU16(10);// short mat_nr
+        dU16(1); dU16(4); // short _pad
+        // Struct 3: MLoop (1 field)
+        dU16(6); dU16(1);
+        dU16(0); dU16(11);// int v
+
+        pushBHead("DNA1", static_cast<uint32_t>(dna.size()), 0, 0, 1);
+        pushBytes(dna.data(), dna.size());
+        pushBHead("ENDB", 0, 0, 0, 0);
+
+        const fs::path tmpBlend = fs::temp_directory_path() / "cogent_u69_syn.blend";
+        { std::ofstream out(tmpBlend, std::ios::binary); out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size())); }
+
+        BlendCpuMeshData syn{};
+        const bool synOk = BlendLoader::LoadBlendMeshCPU(tmpBlend.string(), syn, 1.0f, false) &&
+                           (syn.blenderVersion == 306) &&
+                           (syn.indices.size() == 6) && // 1 quad -> 2 triangles (6 indices)!
+                           (syn.vertices.size() == 4) &&
+                           (std::abs(syn.vertices[0].normal.z - 1.0f) < 1e-4f);
+        std::error_code ec;
+        fs::remove(tmpBlend, ec);
+
+        const bool ok = magicOk && gzipOk && synOk;
+        char buf[220];
+        snprintf(buf, sizeof(buf), "Magic+Ext=%d GzipInflate=%d SynBlend306(Quad->2Tris=%zu,Ver=%d)=%d",
+            magicOk ? 1 : 0, gzipOk ? 1 : 0, syn.indices.size() / 3, syn.blenderVersion, synOk ? 1 : 0);
         detail = buf;
         return ok;
     });
@@ -7031,6 +7164,64 @@ void RunFeatureSuite() {
         snprintf(buf, sizeof(buf), "%s Raw=%.0fm->%.2fm(minZ=%.3f) | Subs=%zu Tris=%zu | Alb=%zu Nrm=%zu Guard=%zu | Frustum=%d",
             hasReal ? "RealEndfield" : "Portable6848m", cpu.normReport.rawHeightMeters, normH, mn.z,
             cpu.subMeshes.size(), cpu.indices.size() / 3, albedoFound, normalFound, pbrGuards, inFrustum ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F60: Real Wuthering Waves Fleurdelys.blend (148MB Blender 4.2) — Native SDNA Parse, 85,292 Tris, 8 SubMeshes & 8 Albedo + 4 Normal Packed PNGs (Fix-122)
+    RunTest("FEATURE", "F60", "RealBlend_Fleurdelys_Blender42_SDNA_8SubMeshes_PackedPNGs", [&](std::string& detail) {
+        using namespace Cogent::Resources;
+        namespace fs = std::filesystem;
+
+        const std::string realBlend = "D:\\Model\\WuWa\\Fleurdelys\\Fleurdelys.blend";
+        const bool hasReal = fs::exists(realBlend);
+
+        if (!hasReal) {
+            // Portable headless check when D:\Model is absent on remote CI runners
+            const uint8_t mNone[8] = { 'B','L','E','N','D','E','R','-' };
+            const bool ok = (BlendFile::DetectCompression(mNone, 8) == BlendCompressionKind::None) &&
+                            Cogent::Platform::Is3DModelExtension(fs::path("Hero.blend"));
+            detail = "Portable(No D:\\Model): Detect+Ext=" + std::to_string(ok ? 1 : 0);
+            return ok;
+        }
+
+        BlendCpuMeshData cpu{};
+        if (!BlendLoader::LoadBlendMeshCPU(realBlend, cpu, 1.0f, true)) {
+            detail = "LoadBlendMeshCPU failed: " + cpu.errorMessage;
+            return false;
+        }
+
+        glm::vec3 mn(1e30f), mx(-1e30f);
+        size_t nanCnt = 0;
+        for (const auto& v : cpu.vertices) {
+            if (!std::isfinite(v.pos.x) || !std::isfinite(v.pos.y) || !std::isfinite(v.pos.z) ||
+                !std::isfinite(v.normal.x) || !std::isfinite(v.normal.y) || !std::isfinite(v.normal.z)) {
+                ++nanCnt;
+            }
+            mn = glm::min(mn, v.pos);
+            mx = glm::max(mx, v.pos);
+        }
+        const float h = mx.z - mn.z;
+
+        size_t albPng = 0, nrmPng = 0;
+        for (const auto& m : cpu.materials) {
+            if (m.albedoPackedBytes.size() >= 8 && m.albedoPackedBytes[0] == 0x89u && m.albedoPackedBytes[1] == 'P' &&
+                m.albedoPackedBytes[2] == 'N' && m.albedoPackedBytes[3] == 'G') ++albPng;
+            if (m.normalPackedBytes.size() >= 8 && m.normalPackedBytes[0] == 0x89u && m.normalPackedBytes[1] == 'P' &&
+                m.normalPackedBytes[2] == 'N' && m.normalPackedBytes[3] == 'G') ++nrmPng;
+        }
+
+        const bool ok = (cpu.blenderVersion == 402) &&
+                        (cpu.indices.size() / 3 == 85292) &&
+                        (cpu.subMeshes.size() == 8) &&
+                        (albPng == 8) && (nrmPng == 4) &&
+                        (h >= 2.5f && h <= 3.2f) &&
+                        (nanCnt == 0) &&
+                        (cpu.parseTimeMs < 1500.0f);
+
+        char buf[260];
+        snprintf(buf, sizeof(buf), "RealFleurdelys v%d | Tris=%zu | Subs=%zu | PackedPNG(Alb=%zu/8,Nrm=%zu/4) | H=%.2fm | Parse=%.1fms | NaN=%zu",
+            cpu.blenderVersion, cpu.indices.size() / 3, cpu.subMeshes.size(), albPng, nrmPng, h, cpu.parseTimeMs, nanCnt);
         detail = buf;
         return ok;
     });
