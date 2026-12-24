@@ -1417,11 +1417,13 @@ ImportResult AssetImporter::ImportMesh(
             return res;
         }
 
-        LOG_INFO("AssetImporter [FIX-122]: Parsed Blender v" + std::to_string(cpu.blenderVersion) +
+        LOG_INFO("AssetImporter [FIX-122/123]: Parsed Blender v" + std::to_string(cpu.blenderVersion) +
                  " '" + res.assetName + "' in " + std::to_string(static_cast<int>(cpu.parseTimeMs)) +
                  "ms (Meshes=" + std::to_string(cpu.meshObjectCount) +
                  ", Mats=" + std::to_string(cpu.materials.size()) +
-                 ", PackedImgs=" + std::to_string(cpu.packedImageCount) + ")");
+                 ", PackedImgs=" + std::to_string(cpu.packedImageCount) +
+                 ", Bones=" + std::to_string(cpu.bones.size()) +
+                 ", ShapeKeys=" + std::to_string(cpu.shapeKeyCount) + ")");
 
         std::vector<uint32_t> uploadedMatIds(cpu.materials.size(), 0u);
         for (size_t mi = 0; mi < cpu.materials.size(); ++mi) {

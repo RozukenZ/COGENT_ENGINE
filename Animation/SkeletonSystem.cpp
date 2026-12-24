@@ -1466,6 +1466,9 @@ std::string StripBoneNamespaceAndPunct(const std::string& raw) {
     if (s.rfind("bip01_", 0) == 0) s = s.substr(6);
     if (s.rfind("bip001 ", 0) == 0) s = s.substr(7);
     if (s.rfind("bip001_", 0) == 0) s = s.substr(7);
+    // [FIX-123] Support concatenated 3dsMax/UE/WuWa Bip001 naming (e.g. Bip001Pelvis, Bip001Spine2, Bip001LUpperArm)
+    if (s.rfind("bip001", 0) == 0 && s.size() > 6) s = s.substr(6);
+    else if (s.rfind("bip01", 0) == 0 && s.size() > 5) s = s.substr(5);
 
     std::string out;
     out.reserve(s.size());
@@ -1501,6 +1504,24 @@ int DetectBoneSide(const std::string& lowRaw) {
         lowRaw.rfind("l_", 0) == 0 || lowRaw.rfind("l.", 0) == 0 || lowRaw.find(" l ") != std::string::npos) return -1;
     if (endsWith("_r") || endsWith(".r") || endsWith("-r") || lowRaw.find("_r_") != std::string::npos ||
         lowRaw.rfind("r_", 0) == 0 || lowRaw.rfind("r.", 0) == 0 || lowRaw.find(" r ") != std::string::npos) return +1;
+    // [FIX-123] Concatenated Bip001L / Bip001R limb prefixes (e.g. Bip001LUpperArm, Bip001RThigh, Bip001LFoot)
+    auto checkBipConcatSide = [&](const char* pref) -> int {
+        const size_t pl = std::strlen(pref);
+        if (lowRaw.rfind(pref, 0) != 0 || lowRaw.size() <= pl + 2) return 0;
+        const char sc = lowRaw[pl];
+        if (sc != 'l' && sc != 'r') return 0;
+        const std::string tail = lowRaw.substr(pl + 1);
+        if (tail.rfind("clavicle", 0) == 0 || tail.rfind("upperarm", 0) == 0 || tail.rfind("forearm", 0) == 0 ||
+            tail.rfind("hand", 0) == 0 || tail.rfind("finger", 0) == 0 || tail.rfind("thigh", 0) == 0 ||
+            tail.rfind("calf", 0) == 0 || tail.rfind("foot", 0) == 0 || tail.rfind("toe", 0) == 0 ||
+            tail.rfind("shoulder", 0) == 0 || tail.rfind("elbow", 0) == 0 || tail.rfind("knee", 0) == 0 ||
+            tail.rfind("leg", 0) == 0 || tail.rfind("arm", 0) == 0) {
+            return (sc == 'l') ? -1 : +1;
+        }
+        return 0;
+    };
+    if (int bs = checkBipConcatSide("bip001")) return bs;
+    if (int bs = checkBipConcatSide("bip01"))  return bs;
     return 0;
 }
 

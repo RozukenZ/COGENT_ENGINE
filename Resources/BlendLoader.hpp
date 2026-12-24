@@ -139,6 +139,8 @@ struct BlendCpuMeshData {
     int                              blenderVersion     = 0;
     uint32_t                         meshObjectCount    = 0;
     uint32_t                         packedImageCount   = 0;
+    uint32_t                         skinnedVertexCount = 0; // [FIX-123] Vertices with valid MDeformVert weights
+    uint32_t                         shapeKeyCount      = 0; // [FIX-123] Extracted KeyBlock blendshape count
     float                            parseTimeMs        = 0.0f;
     std::string                      errorMessage;
 };

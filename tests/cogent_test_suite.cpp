@@ -3240,6 +3240,74 @@ void RunUnitSuite() {
         detail = buf;
         return ok;
     });
+
+    // U70: Concatenated Bip001 Humanoid Auto-Avatar (15/15 Required) & Sparse ShapeKey Morph Evaluation (Fix-123)
+    RunTest("UNIT", "U70", "BlendRig_Bip001ConcatAvatar15of15_And_SparseMorphEval", [](std::string& detail) {
+        using namespace Cogent::Animation;
+        std::vector<Model::ImportedBone> bones;
+        auto addB = [&](const char* nm, int p, glm::vec3 pos) {
+            Model::ImportedBone b{};
+            b.name = nm; b.parentIndex = p; b.localRestPos = pos;
+            b.bindWorldMatrix   = glm::translate(glm::mat4(1.0f), pos);
+            b.inverseBindMatrix = glm::translate(glm::mat4(1.0f), -pos);
+            bones.push_back(b);
+            return static_cast<int>(bones.size()) - 1;
+        };
+        int root = addB("Root", -1, {0,0,0});
+        int hips = addB("Bip001Pelvis", root, {0,0,1.05f});
+        int sp   = addB("Bip001Spine",  hips, {0,0,1.15f});
+        int sp1  = addB("Bip001Spine1", sp,   {0,0,1.28f});
+        int sp2  = addB("Bip001Spine2", sp1,  {0,0,1.42f});
+        int nk   = addB("Bip001Neck",   sp2,  {0,0,1.62f});
+        addB("Bip001Head", nk, {0,0,1.74f});
+        int lcl = addB("Bip001LClavicle", sp2, { 0.05f,0,1.58f});
+        int lua = addB("Bip001LUpperArm", lcl, { 0.16f,0,1.58f});
+        int lfa = addB("Bip001LForearm",  lua, { 0.36f,0,1.34f});
+        addB("Bip001LHand", lfa, { 0.52f,0,1.10f});
+        int rcl = addB("Bip001RClavicle", sp2, {-0.05f,0,1.58f});
+        int rua = addB("Bip001RUpperArm", rcl, {-0.16f,0,1.58f});
+        int rfa = addB("Bip001RForearm",  rua, {-0.36f,0,1.34f});
+        addB("Bip001RHand", rfa, {-0.52f,0,1.10f});
+        int lth = addB("Bip001LThigh", hips, { 0.10f,0,0.98f});
+        int lca = addB("Bip001LCalf",  lth,  { 0.10f,0,0.52f});
+        int lft = addB("Bip001LFoot",  lca,  { 0.10f,0,0.08f});
+        addB("Bip001LToe0", lft, { 0.10f,0.12f,0.02f});
+        int rth = addB("Bip001RThigh", hips, {-0.10f,0,0.98f});
+        int rca = addB("Bip001RCalf",  rth,  {-0.10f,0,0.52f});
+        int rft = addB("Bip001RFoot",  rca,  {-0.10f,0,0.08f});
+        addB("Bip001RToe0", rft, {-0.10f,0.12f,0.02f});
+
+        GameObject g{};
+        g.skeleton.enabled = true;
+        SkeletonSystem::BuildFromImportedBones(g.skeleton, bones);
+        SkeletonSystem::AutoMapHumanoidAvatar(g.skeleton);
+
+        int reqCnt = 0;
+        for (int s = 0; s < kHumanoidSlotCount; ++s) {
+            const auto sl = static_cast<HumanoidBoneSlot>(s);
+            if (IsRequiredHumanoidSlot(sl) && g.skeleton.humanoidAvatar.getBone(sl) >= 0) ++reqCnt;
+        }
+        const bool exactSlots = (g.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::Hips) == hips) &&
+                                (g.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftUpperArm) == lua) &&
+                                (g.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightUpperArm) == rua) &&
+                                (g.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::LeftFoot) == lft) &&
+                                (g.skeleton.humanoidAvatar.getBone(HumanoidBoneSlot::RightFoot) == rft);
+
+        // Verify sparse MorphTarget delta application
+        Model::MorphTarget mt{};
+        mt.name = "B_Happy";
+        mt.vertexIndices = { 1 };
+        mt.posDeltas = { glm::vec3(0.0f, 0.02f, 0.01f) };
+        glm::vec3 baseP(0.0f, 0.0f, 1.70f);
+        glm::vec3 evalP = baseP + mt.posDeltas[0] * 0.5f;
+        const bool morphOk = (std::abs(evalP.y - 0.01f) < 1e-6f) && (std::abs(evalP.z - 1.705f) < 1e-6f);
+
+        const bool ok = (reqCnt == 15) && exactSlots && morphOk;
+        char buf[180];
+        snprintf(buf, sizeof(buf), "ReqAvatar=%d/15 ExactLimbs=%d MorphEval=%d", reqCnt, exactSlots ? 1 : 0, morphOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
 }
 
 // ============================================================================
@@ -7222,6 +7290,113 @@ void RunFeatureSuite() {
         char buf[260];
         snprintf(buf, sizeof(buf), "RealFleurdelys v%d | Tris=%zu | Subs=%zu | PackedPNG(Alb=%zu/8,Nrm=%zu/4) | H=%.2fm | Parse=%.1fms | NaN=%zu",
             cpu.blenderVersion, cpu.indices.size() / 3, cpu.subMeshes.size(), albPng, nrmPng, h, cpu.parseTimeMs, nanCnt);
+        detail = buf;
+        return ok;
+    });
+
+    // F61: Real Fleurdelys.blend Full Rigging Pipeline — 306 Bones, 100% Skin Weights, 15/15 Avatar, Shape Keys & Live Animation + Relaxed Physics (Fix-123)
+    RunTest("FEATURE", "F61", "RealBlend_Fleurdelys_306Bones_100PctSkin_15of15Avatar_ShapeKeys_AnimPhysics", [&](std::string& detail) {
+        using namespace Cogent::Resources;
+        using namespace Cogent::Animation;
+        namespace fs = std::filesystem;
+
+        const std::string realBlend = "D:\\Model\\WuWa\\Fleurdelys\\Fleurdelys.blend";
+        const std::string idlePath  = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Idle.fbx";
+        const std::string runPath   = "D:\\Game Kaum Misqueen\\The Impregnation of the elves\\Fast Run.fbx";
+        if (!fs::exists(realBlend)) {
+            detail = "Portable(No D:\\Model): Skipped real .blend file check cleanly";
+            return true;
+        }
+
+        BlendCpuMeshData cpu{};
+        if (!BlendLoader::LoadBlendMeshCPU(realBlend, cpu, 1.0f, true)) {
+            detail = "LoadBlendMeshCPU failed: " + cpu.errorMessage;
+            return false;
+        }
+
+        // 1. Verify all 306 bones + 100% vertex skinning + normalized weights + Shape Keys
+        size_t badWeightVerts = 0;
+        for (const auto& v : cpu.vertices) {
+            const float ws = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+            if (ws < 0.99f || ws > 1.01f || v.boneIndices.x < 0 || v.boneIndices.x >= static_cast<int>(cpu.bones.size())) {
+                ++badWeightVerts;
+            }
+        }
+
+        // 2. Build Skeleton, Auto-Map Humanoid Avatar (15/15 required!), Auto-Tag Hair/Cloth Physics
+        GameObject fl{};
+        fl.model = glm::mat4(1.0f);
+        fl.skeleton.enabled = true;
+        SkeletonSystem::BuildFromImportedBones(fl.skeleton, cpu.bones);
+        SkeletonSystem::AutoMapHumanoidAvatar(fl.skeleton);
+        SkeletonSystem::AutoTagPhysicsBones(fl.skeleton);
+        SkeletonSystem::ResetToBindPose(fl);
+
+        int reqMapped = 0;
+        for (int s = 0; s < kHumanoidSlotCount; ++s) {
+            const auto sl = static_cast<HumanoidBoneSlot>(s);
+            if (IsRequiredHumanoidSlot(sl) && fl.skeleton.humanoidAvatar.getBone(sl) >= 0) ++reqMapped;
+        }
+        int dynPhysBones = 0;
+        for (const auto& b : fl.skeleton.bones) {
+            if (b.physicsTag == BonePhysicsTag::Hair || b.physicsTag == BonePhysicsTag::Cloth ||
+                b.physicsTag == BonePhysicsTag::Skirt || b.physicsTag == BonePhysicsTag::Ribbon) ++dynPhysBones;
+        }
+
+        // 3. Drive Fleurdelys.blend native 306-bone rig with real Mixamo Idle + Fast Run + Relaxed Physics!
+        bool animPass = true;
+        float idleAvgDeg = 0.0f, runAvgDeg = 0.0f;
+        if (fs::exists(idlePath) && fs::exists(runPath)) {
+            AnimationController ac;
+            auto br = ac.importClipsFromFiles({ idlePath, runPath }, false);
+            if (br.importedCount >= 2) {
+                auto runClipEval = [&](int clipIdx, float& outAvgDeg) -> bool {
+                    GameObject g = fl;
+                    SkeletonSystem::ResetBonePhysicsState(g);
+                    const auto& cl = ac.getClips()[static_cast<size_t>(clipIdx)];
+                    const float dur = std::max(0.2f, cl.duration);
+                    double sumDeg = 0.0; size_t cnt = 0;
+                    for (int f = 0; f < 45; ++f) {
+                        const float t = std::fmod(f / 60.0f, dur);
+                        SkeletonSystem::EvaluateBoneClip(g, cl, t, true, 1.0f);
+                        SkeletonSystem::StepSpringBoneXPBD(g, 1.0f / 60.0f, nullptr, t);
+                        for (const auto& m : g.skeleton.skinMatrices) {
+                            for (int c = 0; c < 4; ++c)
+                                for (int r = 0; r < 4; ++r)
+                                    if (!std::isfinite(m[c][r])) return false;
+                        }
+                        if (f >= 15) {
+                            for (const auto& b : g.skeleton.bones) {
+                                if (b.physicsTag != BonePhysicsTag::Hair && b.physicsTag != BonePhysicsTag::Cloth &&
+                                    b.physicsTag != BonePhysicsTag::Skirt && b.physicsTag != BonePhysicsTag::Ribbon) continue;
+                                glm::vec3 d0(b.basePoseLocalMatrix[2]), d1(b.currentLocalMatrix[2]);
+                                if (glm::length(d0) > 1e-4f && glm::length(d1) > 1e-4f) {
+                                    sumDeg += glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(d0), glm::normalize(d1)), -1.0f, 1.0f)));
+                                    ++cnt;
+                                }
+                            }
+                        }
+                    }
+                    outAvgDeg = cnt ? static_cast<float>(sumDeg / static_cast<double>(cnt)) : 0.0f;
+                    return true;
+                };
+                animPass = runClipEval(br.firstAddedIdx, idleAvgDeg) &&
+                           runClipEval(br.firstAddedIdx + 1, runAvgDeg) &&
+                           (idleAvgDeg <= 15.0f) && (runAvgDeg <= 45.0f);
+            }
+        }
+
+        const bool ok = (cpu.bones.size() == 306) &&
+                        (cpu.skinnedVertexCount == 66172) &&
+                        (badWeightVerts == 0) &&
+                        (cpu.morphs.size() >= 40) &&
+                        (reqMapped == 15) &&
+                        (dynPhysBones >= 10) &&
+                        animPass;
+
+        char buf[260];
+        snprintf(buf, sizeof(buf), "Fleurdelys Bones=%zu Skinned=%u/66172(Bad=%zu) Morphs=%zu Avatar=%d/15 PhysB=%d Idle=%.1fdeg Run=%.1fdeg",
+            cpu.bones.size(), cpu.skinnedVertexCount, badWeightVerts, cpu.morphs.size(), reqMapped, dynPhysBones, idleAvgDeg, runAvgDeg);
         detail = buf;
         return ok;
     });

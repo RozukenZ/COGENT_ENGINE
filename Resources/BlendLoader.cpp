@@ -897,8 +897,122 @@ bool BlendLoader::LoadBlendMeshCPU(
         return typeFallback;
     };
 
+    // Helper: compute Blender Object world transform (supports Blender 2.8-4.1 obmat AND Blender 4.2+ loc/rot/size)
+    auto computeObjectWorldMatrix = [&](const BlendBlock* obBlk) -> glm::mat4 {
+        if (!obBlk) return glm::mat4(1.0f);
+        float m16[16] = {};
+        if (bf.readF32Array("Object", obBlk->dataOffset, "obmat", m16, 16)) {
+            const glm::mat4 cand = glm::make_mat4(m16);
+            if (std::abs(glm::determinant(glm::mat3(cand))) > 1e-8f) return cand;
+        }
+        auto localFromOb = [&](const BlendBlock* ob) -> glm::mat4 {
+            float loc[3] = { 0, 0, 0 }, rot[3] = { 0, 0, 0 }, sz[3] = { 1, 1, 1 };
+            bf.readF32Array("Object", ob->dataOffset, "loc", loc, 3);
+            bf.readF32Array("Object", ob->dataOffset, "rot", rot, 3);
+            if (!bf.readF32Array("Object", ob->dataOffset, "size", sz, 3)) { sz[0] = sz[1] = sz[2] = 1.0f; }
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(loc[0], loc[1], loc[2]));
+            m = glm::rotate(m, rot[2], glm::vec3(0.0f, 0.0f, 1.0f));
+            m = glm::rotate(m, rot[1], glm::vec3(0.0f, 1.0f, 0.0f));
+            m = glm::rotate(m, rot[0], glm::vec3(1.0f, 0.0f, 0.0f));
+            m = glm::scale(m, glm::vec3(sz[0], sz[1], sz[2]));
+            return m;
+        };
+        glm::mat4 world = localFromOb(obBlk);
+        uint64_t pPtr = bf.readPtr("Object", obBlk->dataOffset, "parent");
+        int guard = 0;
+        while (const auto* pBlk = bf.findBlockByAddr(pPtr)) {
+            if (++guard > 32) break;
+            world = localFromOb(pBlk) * world;
+            pPtr = bf.readPtr("Object", pBlk->dataOffset, "parent");
+        }
+        return world;
+    };
+
+    // [FIX-123] 1. Extract Native Blender Armature Hierarchy (bArmature -> Bone::childbase -> Bone::arm_mat[4][4])
+    std::unordered_map<std::string, int> boneNameToIdx;
+    std::unordered_map<std::string, int> boneNameLowerToIdx;
+    {
+        struct ArmInst { const BlendBlock* arBlk; glm::mat4 obmat; };
+        std::vector<ArmInst> armInsts;
+        for (const auto& blk : bf.getBlocks()) {
+            if (blk.code != "OB") continue;
+            if (bf.readI16("Object", blk.dataOffset, "type", 0) != 25) continue; // 25 == OB_ARMATURE
+            const auto* arBlk = bf.findBlockByAddr(bf.readPtr("Object", blk.dataOffset, "data"));
+            if (arBlk && arBlk->code == "AR") {
+                armInsts.push_back({ arBlk, computeObjectWorldMatrix(&blk) });
+            }
+        }
+        if (armInsts.empty()) {
+            for (const auto& blk : bf.getBlocks()) {
+                if (blk.code == "AR") armInsts.push_back({ &blk, glm::mat4(1.0f) });
+            }
+        }
+
+        // Walk the first valid Armature (primary rig)
+        if (!armInsts.empty()) {
+            const auto& arm = armInsts.front();
+            size_t bbOff = 0, bbSz = 0;
+            if (bf.getFieldSpan("bArmature", arm.arBlk->dataOffset, "bonebase", bbOff, bbSz) && bbSz >= bf.getPointerSize()) {
+                auto walkBoneList = [&](auto&& self, uint64_t bonePtr, int parentIdx, int depth) -> void {
+                    if (depth > 96) return;
+                    int siblingGuard = 0;
+                    while (const auto* bBlk = bf.findBlockByAddr(bonePtr)) {
+                        if (++siblingGuard > 2048 || outData.bones.size() >= 1024) break;
+                        const size_t bo = bBlk->dataOffset;
+                        std::string bName = bf.readString("Bone", bo, "name");
+                        if (bName.empty()) bName = "Bone_" + std::to_string(outData.bones.size());
+
+                        glm::mat4 armMat(1.0f);
+                        float am16[16] = {};
+                        if (bf.readF32Array("Bone", bo, "arm_mat", am16, 16)) {
+                            const glm::mat4 cand = glm::make_mat4(am16);
+                            if (std::abs(glm::determinant(glm::mat3(cand))) > 1e-8f) {
+                                armMat = cand;
+                            } else {
+                                float ah[3] = { 0, 0, 0 };
+                                bf.readF32Array("Bone", bo, "arm_head", ah, 3);
+                                armMat = glm::translate(glm::mat4(1.0f), glm::vec3(ah[0], ah[1], ah[2]));
+                            }
+                        } else {
+                            float ah[3] = { 0, 0, 0 };
+                            bf.readF32Array("Bone", bo, "arm_head", ah, 3);
+                            armMat = glm::translate(glm::mat4(1.0f), glm::vec3(ah[0], ah[1], ah[2]));
+                        }
+
+                        glm::mat4 bindW = arm.obmat * armMat;
+                        bindW[3] = glm::vec4(glm::vec3(bindW[3]) * importScale, 1.0f);
+
+                        Model::ImportedBone ib{};
+                        ib.name              = bName;
+                        ib.parentIndex       = parentIdx;
+                        ib.bindWorldMatrix   = bindW;
+                        ib.localRestPos      = glm::vec3(bindW[3]);
+                        const float det      = glm::determinant(glm::mat3(bindW));
+                        ib.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(bindW) : glm::mat4(1.0f);
+
+                        const int myIdx = static_cast<int>(outData.bones.size());
+                        outData.bones.push_back(std::move(ib));
+                        if (boneNameToIdx.find(bName) == boneNameToIdx.end()) boneNameToIdx[bName] = myIdx;
+                        const std::string lowB = ToLowerStr(bName);
+                        if (boneNameLowerToIdx.find(lowB) == boneNameLowerToIdx.end()) boneNameLowerToIdx[lowB] = myIdx;
+
+                        size_t cbOff = 0, cbSz = 0;
+                        if (bf.getFieldSpan("Bone", bo, "childbase", cbOff, cbSz) && cbSz >= bf.getPointerSize()) {
+                            const uint64_t childFirst = bf.readPtrAt(cbOff);
+                            if (childFirst != 0) self(self, childFirst, myIdx, depth + 1);
+                        }
+                        bonePtr = bf.readPtr("Bone", bo, "next");
+                    }
+                };
+                const uint64_t firstRootBone = bf.readPtrAt(bbOff);
+                if (firstRootBone != 0) walkBoneList(walkBoneList, firstRootBone, -1, 0);
+            }
+        }
+    }
+
     // Gather all Mesh Object instances (OB type==1 -> ME); fallback to standalone ME blocks if no OB_MESH exists
     struct MeshInstance {
+        const BlendBlock* obBlk = nullptr;
         const BlendBlock* meBlk = nullptr;
         glm::mat4         obmat = glm::mat4(1.0f);
     };
@@ -910,18 +1024,11 @@ bool BlendLoader::LoadBlendMeshCPU(
         const uint64_t dataPtr = bf.readPtr("Object", blk.dataOffset, "data");
         const auto* meBlk = bf.findBlockByAddr(dataPtr);
         if (!meBlk || meBlk->code != "ME") continue;
-
-        glm::mat4 obmat(1.0f);
-        float m16[16] = {};
-        if (bf.readF32Array("Object", blk.dataOffset, "obmat", m16, 16)) {
-            glm::mat4 cand = glm::make_mat4(m16);
-            if (std::abs(glm::determinant(glm::mat3(cand))) > 1e-8f) obmat = cand;
-        }
-        instances.push_back({ meBlk, obmat });
+        instances.push_back({ &blk, meBlk, computeObjectWorldMatrix(&blk) });
     }
     if (instances.empty()) {
         for (const auto& blk : bf.getBlocks()) {
-            if (blk.code == "ME") instances.push_back({ &blk, glm::mat4(1.0f) });
+            if (blk.code == "ME") instances.push_back({ nullptr, &blk, glm::mat4(1.0f) });
         }
     }
     if (instances.empty()) {
@@ -929,9 +1036,16 @@ bool BlendLoader::LoadBlendMeshCPU(
         return false;
     }
 
-    struct Bucket { std::vector<Vertex> verts; std::vector<uint32_t> indices; };
+    struct Bucket {
+        std::vector<Vertex>   verts;
+        std::vector<uint32_t> indices;
+    };
     std::vector<Bucket> buckets;
     std::unordered_map<uint64_t, size_t> matAddrToSlot;
+    // [FIX-123] Pending Shape Key deltas indexed by (bucketIdx, localBucketVert) -> resolved after flattening!
+    struct PendingMorphDelta { size_t bucketIdx; uint32_t localVert; glm::vec3 dPos; };
+    std::unordered_map<std::string, std::vector<PendingMorphDelta>> pendingMorphs;
+    std::vector<std::string> pendingMorphOrder;
 
     auto ensureDefaultMatSlot = [&]() -> size_t {
         if (!outData.materials.empty()) return 0;
@@ -1108,7 +1222,97 @@ bool BlendLoader::LoadBlendMeshCPU(
             n = (len > 1e-6f && std::isfinite(len)) ? (n / len) : glm::vec3(0.0f, 0.0f, 1.0f);
         }
 
-        // 6. Emit Triangulated Faces into Per-Material Buckets (with per-bucket vertex welding by (vertIdx, quantUV))
+        // 5B. [FIX-123] Extract Per-Vertex GPU Skinning Weights (MDeformVert + vertex_group_names / Object::defbase)
+        std::vector<glm::ivec4> vertBoneIndices(static_cast<size_t>(totvert), glm::ivec4(-1));
+        std::vector<glm::vec4>  vertBoneWeights(static_cast<size_t>(totvert), glm::vec4(0.0f));
+        if (!outData.bones.empty()) {
+            // Read vertex group list from Mesh::vertex_group_names (Blender 3.x-4.x) or Object::defbase (Blender 2.8-2.9)
+            std::vector<int> vgroupToBone;
+            auto loadDeformGroups = [&](const char* structNm, size_t baseOff, const char* lbField) {
+                size_t lbOff = 0, lbSz = 0;
+                if (!bf.getFieldSpan(structNm, baseOff, lbField, lbOff, lbSz) || lbSz < bf.getPointerSize()) return;
+                uint64_t dgPtr = bf.readPtrAt(lbOff);
+                int guard = 0;
+                while (const auto* dgBlk = bf.findBlockByAddr(dgPtr)) {
+                    if (++guard > 4096) break;
+                    const std::string gName = bf.readString("bDeformGroup", dgBlk->dataOffset, "name");
+                    int bIdx = -1;
+                    auto it = boneNameToIdx.find(gName);
+                    if (it != boneNameToIdx.end()) {
+                        bIdx = it->second;
+                    } else {
+                        auto itL = boneNameLowerToIdx.find(ToLowerStr(gName));
+                        if (itL != boneNameLowerToIdx.end()) bIdx = itL->second;
+                    }
+                    vgroupToBone.push_back(bIdx);
+                    dgPtr = bf.readPtr("bDeformGroup", dgBlk->dataOffset, "next");
+                }
+            };
+            loadDeformGroups("Mesh", meOff, "vertex_group_names");
+            if (vgroupToBone.empty() && inst.obBlk) {
+                loadDeformGroups("Object", inst.obBlk->dataOffset, "defbase");
+            }
+
+            const auto* dvBlk = findCustomDataLayer(meOff, "vdata", "", 2); // 2 == CD_MDEFORMVERT
+            if (!dvBlk) {
+                const uint64_t dvertPtr = bf.readPtr("Mesh", meOff, "dvert");
+                if (dvertPtr != 0) dvBlk = bf.findBlockByAddr(dvertPtr);
+            }
+            const auto* dvSt = bf.findStruct("MDeformVert");
+            const auto* dwSt = bf.findStruct("MDeformWeight");
+            if (!vgroupToBone.empty() && dvBlk && dvSt && dwSt &&
+                dvBlk->dataSize >= static_cast<size_t>(totvert) * dvSt->byteSize) {
+                std::vector<std::pair<int, float>> wScratch;
+                wScratch.reserve(8);
+                for (int32_t vi = 0; vi < totvert; ++vi) {
+                    const size_t dvOff = dvBlk->dataOffset + static_cast<size_t>(vi) * dvSt->byteSize;
+                    const int32_t totw = bf.readI32("MDeformVert", dvOff, "totweight", 0);
+                    if (totw <= 0) continue;
+                    const uint64_t dwPtr = bf.readPtr("MDeformVert", dvOff, "dw");
+                    const auto* dwBlk = bf.findBlockByAddr(dwPtr);
+                    if (!dwBlk || dwBlk->dataSize < static_cast<size_t>(totw) * dwSt->byteSize) continue;
+
+                    wScratch.clear();
+                    for (int32_t wi = 0; wi < totw; ++wi) {
+                        const size_t wOff = dwBlk->dataOffset + static_cast<size_t>(wi) * dwSt->byteSize;
+                        const int32_t defNr = bf.readI32("MDeformWeight", wOff, "def_nr", -1);
+                        const float   wVal  = bf.readF32("MDeformWeight", wOff, "weight", 0.0f);
+                        if (defNr >= 0 && static_cast<size_t>(defNr) < vgroupToBone.size() && wVal > 1e-6f) {
+                            const int bIdx = vgroupToBone[static_cast<size_t>(defNr)];
+                            if (bIdx >= 0) wScratch.emplace_back(bIdx, wVal);
+                        }
+                    }
+                    if (!wScratch.empty()) {
+                        std::sort(wScratch.begin(), wScratch.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+                        int idx4[4] = { -1, -1, -1, -1 };
+                        float w4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                        float sum = 0.0f;
+                        const size_t cnt = std::min<size_t>(4, wScratch.size());
+                        for (size_t k = 0; k < cnt; ++k) {
+                            idx4[k] = std::min(wScratch[k].first, static_cast<int>(MAX_SKIN_BONES_PER_ACTOR - 1));
+                            w4[k]   = wScratch[k].second;
+                            sum    += w4[k];
+                        }
+                        if (sum > 1e-6f) {
+                            const float inv = 1.0f / sum;
+                            vertBoneIndices[static_cast<size_t>(vi)] = glm::ivec4(idx4[0], idx4[1], idx4[2], idx4[3]);
+                            vertBoneWeights[static_cast<size_t>(vi)] = glm::vec4(w4[0] * inv, w4[1] * inv, w4[2] * inv, w4[3] * inv);
+                            outData.skinnedVertexCount++;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check if this Mesh has Shape Keys (Mesh::key -> Key -> KeyBlock) so we track emitted vertex mapping only when needed!
+        const uint64_t keyPtr = bf.readPtr("Mesh", meOff, "key");
+        const auto* keyBlk = bf.findBlockByAddr(keyPtr);
+        std::vector<std::vector<std::pair<size_t, uint32_t>>> vertToEmitted;
+        if (keyBlk && keyBlk->code == "KE") {
+            vertToEmitted.resize(static_cast<size_t>(totvert));
+        }
+
+        // 6. Emit Triangulated Faces into Per-Material Buckets (with GPU Skinning Weights & Shape Key vertex tracking)
         for (int32_t fi = 0; fi < totpoly; ++fi) {
             const int32_t start = faceStarts[static_cast<size_t>(fi)];
             const int32_t cnt   = faceCounts[static_cast<size_t>(fi)];
@@ -1127,11 +1331,17 @@ bool BlendLoader::LoadBlendMeshCPU(
                 const int32_t vIdx = loopVerts[static_cast<size_t>(lIdx)];
                 if (vIdx < 0 || vIdx >= totvert) { faceValid = false; break; }
                 Vertex v{};
-                v.pos      = positions[static_cast<size_t>(vIdx)];
-                v.normal   = smoothNormals[static_cast<size_t>(vIdx)];
-                v.texCoord = loopUVs[static_cast<size_t>(lIdx)];
-                v.color    = glm::vec3(1.0f);
+                v.pos         = positions[static_cast<size_t>(vIdx)];
+                v.normal      = smoothNormals[static_cast<size_t>(vIdx)];
+                v.texCoord    = loopUVs[static_cast<size_t>(lIdx)];
+                v.color       = glm::vec3(1.0f);
+                v.boneIndices = vertBoneIndices[static_cast<size_t>(vIdx)];
+                v.boneWeights = vertBoneWeights[static_cast<size_t>(vIdx)];
+                const uint32_t localVertIdx = static_cast<uint32_t>(b.verts.size());
                 b.verts.push_back(v);
+                if (!vertToEmitted.empty()) {
+                    vertToEmitted[static_cast<size_t>(vIdx)].emplace_back(bIdx, localVertIdx);
+                }
             }
             if (!faceValid) {
                 b.verts.resize(baseV);
@@ -1141,6 +1351,56 @@ bool BlendLoader::LoadBlendMeshCPU(
                 b.indices.push_back(baseV);
                 b.indices.push_back(baseV + static_cast<uint32_t>(flipWinding ? (k + 1) : k));
                 b.indices.push_back(baseV + static_cast<uint32_t>(flipWinding ? k : (k + 1)));
+            }
+        }
+
+        // 7. [FIX-123] Extract Blender Shape Keys (Key -> KeyBlock[1..N] sparse deltas relative to KeyBlock[0] Basis!)
+        if (keyBlk && keyBlk->code == "KE" && !vertToEmitted.empty()) {
+            size_t kbLbOff = 0, kbLbSz = 0;
+            if (bf.getFieldSpan("Key", keyBlk->dataOffset, "block", kbLbOff, kbLbSz) && kbLbSz >= bf.getPointerSize()) {
+                uint64_t kbPtr = bf.readPtrAt(kbLbOff);
+                const BlendBlock* basisDataBlk = nullptr;
+                int kbIdx = 0;
+                const glm::mat3 obRotScale = glm::mat3(inst.obmat);
+
+                while (const auto* kb = bf.findBlockByAddr(kbPtr)) {
+                    if (kbIdx > 512) break;
+                    const int32_t totelem = bf.readI32("KeyBlock", kb->dataOffset, "totelem", 0);
+                    const uint64_t dPtr   = bf.readPtr("KeyBlock", kb->dataOffset, "data");
+                    const auto* dBlk      = bf.findBlockByAddr(dPtr);
+                    std::string kbName    = bf.readString("KeyBlock", kb->dataOffset, "name");
+                    if (kbName.empty()) kbName = "ShapeKey_" + std::to_string(kbIdx);
+
+                    if (kbIdx == 0) {
+                        if (dBlk && totelem == totvert && dBlk->dataSize >= static_cast<size_t>(totvert) * 12) {
+                            basisDataBlk = dBlk;
+                        }
+                    } else if (basisDataBlk && dBlk && totelem == totvert && dBlk->dataSize >= static_cast<size_t>(totvert) * 12) {
+                        std::vector<PendingMorphDelta>* targetVec = nullptr;
+                        for (int32_t vi = 0; vi < totvert; ++vi) {
+                            const size_t bOff = basisDataBlk->dataOffset + static_cast<size_t>(vi) * 12;
+                            const size_t tOff = dBlk->dataOffset + static_cast<size_t>(vi) * 12;
+                            const glm::vec3 dLocal(
+                                bf.readF32At(tOff + 0) - bf.readF32At(bOff + 0),
+                                bf.readF32At(tOff + 4) - bf.readF32At(bOff + 4),
+                                bf.readF32At(tOff + 8) - bf.readF32At(bOff + 8));
+                            if (glm::dot(dLocal, dLocal) < 1e-10f) continue;
+                            const glm::vec3 dWorld = obRotScale * dLocal * importScale;
+                            const auto& refs = vertToEmitted[static_cast<size_t>(vi)];
+                            if (refs.empty()) continue;
+                            if (!targetVec) {
+                                auto& vec = pendingMorphs[kbName];
+                                if (vec.empty()) pendingMorphOrder.push_back(kbName);
+                                targetVec = &vec;
+                            }
+                            for (const auto& r : refs) {
+                                targetVec->push_back({ r.first, r.second, dWorld });
+                            }
+                        }
+                    }
+                    kbPtr = bf.readPtr("KeyBlock", kb->dataOffset, "next");
+                    ++kbIdx;
+                }
             }
         }
         outData.meshObjectCount++;
@@ -1154,6 +1414,7 @@ bool BlendLoader::LoadBlendMeshCPU(
         return false;
     }
 
+    std::vector<uint32_t> bucketBaseVert(buckets.size(), 0u);
     outData.vertices.reserve(totalV);
     outData.indices.reserve(totalI);
     for (size_t bi = 0; bi < buckets.size(); ++bi) {
@@ -1161,6 +1422,7 @@ bool BlendLoader::LoadBlendMeshCPU(
         if (b.indices.empty()) continue;
         const uint32_t baseV  = static_cast<uint32_t>(outData.vertices.size());
         const uint32_t firstI = static_cast<uint32_t>(outData.indices.size());
+        bucketBaseVert[bi]    = baseV;
         outData.vertices.insert(outData.vertices.end(), b.verts.begin(), b.verts.end());
         for (uint32_t idx : b.indices) outData.indices.push_back(baseV + idx);
 
@@ -1181,6 +1443,24 @@ bool BlendLoader::LoadBlendMeshCPU(
         }
         outData.subMeshes.push_back(std::move(sm));
     }
+
+    // Finalize sparse Model::MorphTarget entries from collected KeyBlock deltas
+    for (const auto& mName : pendingMorphOrder) {
+        const auto& entries = pendingMorphs[mName];
+        if (entries.empty()) continue;
+        Model::MorphTarget mt{};
+        mt.name = mName;
+        mt.vertexIndices.reserve(entries.size());
+        mt.posDeltas.reserve(entries.size());
+        for (const auto& e : entries) {
+            if (e.bucketIdx < bucketBaseVert.size()) {
+                mt.vertexIndices.push_back(bucketBaseVert[e.bucketIdx] + e.localVert);
+                mt.posDeltas.push_back(e.dPos);
+            }
+        }
+        if (!mt.vertexIndices.empty()) outData.morphs.push_back(std::move(mt));
+    }
+    outData.shapeKeyCount = static_cast<uint32_t>(outData.morphs.size());
 
     outData.normReport = GltfCpuLoader::NormalizeImportedGeometry(outData.vertices, outData.bones, outData.morphs, autoNormalize, 1.75f);
 
