@@ -5365,6 +5365,57 @@ void CogentEngine::initResources() {
                 acIn.getClips().size(), sIn.rtReflectionBounces);
             LOG_INFO(std::string(f120Buf));
         }
+
+        // [FIX-121] glTF 2.0 / GLB Production Overhaul, Smart Unit Auto-Normalization & 1000m Camera Far Plane
+        {
+            using namespace Cogent::Resources;
+            namespace fs = std::filesystem;
+            const std::string endfieldPath = "D:\\Model\\Arknight Endfield\\arknights-endfield-yvonne\\source\\ENDFIELD\\ENDFIELD .gltf";
+            bool f121Pass = false;
+            float normH = 0.0f;
+            size_t subCnt = 0, nrmCnt = 0, triCnt = 0;
+            bool pbrGuarded = false;
+
+            if (fs::exists(endfieldPath)) {
+                GltfCpuMeshData cpu{};
+                if (AssetImporter::LoadGltfMeshCPU(endfieldPath, cpu, 1.0f, true)) {
+                    glm::vec3 mn(1e30f), mx(-1e30f);
+                    for (const auto& v : cpu.vertices) { mn = glm::min(mn, v.pos); mx = glm::max(mx, v.pos); }
+                    normH  = mx.z - mn.z;
+                    subCnt = cpu.subMeshes.size();
+                    triCnt = cpu.indices.size() / 3;
+                    for (const auto& m : cpu.materials) {
+                        if (!m.normalDiskPath.empty() || !m.normalEmbeddedBytes.empty()) ++nrmCnt;
+                        if (m.pbrGuardTriggered) pbrGuarded = true;
+                    }
+                    // Verify 1000m camera far plane sees a point 300m away cleanly inside NDC z in (0, 1)
+                    Camera testCam{};
+                    const glm::mat4 vp = testCam.getProjectionMatrix(16.0f / 9.0f) * testCam.getViewMatrix();
+                    const glm::vec4 clipFar = vp * glm::vec4(testCam.position + testCam.front * 300.0f, 1.0f);
+                    const float ndcZFar = (std::abs(clipFar.w) > 1e-5f) ? (clipFar.z / clipFar.w) : 99.0f;
+                    const bool farOk = (ndcZFar > 0.0f && ndcZFar < 1.0f);
+                    f121Pass = cpu.normReport.normalized && (normH > 1.70f && normH < 1.80f) &&
+                               (std::abs(mn.z) < 0.02f) && (subCnt == 8) && (nrmCnt >= 3) &&
+                               pbrGuarded && farOk;
+                }
+            } else {
+                // Portable fallback when D:\Model is absent (e.g. GitHub runner)
+                std::vector<Vertex> vs(2);
+                vs[0].pos = glm::vec3(-1924.0f, 0.0f, 195.74f);
+                vs[1].pos = glm::vec3( 1924.0f, 0.0f, 7043.75f);
+                std::vector<Model::ImportedBone> bs;
+                std::vector<Model::MorphTarget> ms;
+                auto rep = AssetImporter::NormalizeImportedGeometry(vs, bs, ms, true, 1.75f);
+                normH = vs[1].pos.z - vs[0].pos.z;
+                f121Pass = rep.normalized && rep.recentered && (std::abs(normH - 1.75f) < 1e-3f) &&
+                           (std::abs(vs[0].pos.z) < 1e-4f);
+            }
+            char f121Buf[256];
+            snprintf(f121Buf, sizeof(f121Buf),
+                "[TEST-UI] FIX-121 GLTF-OVERHAUL %s: H=%.2fm | Subs=%zu | Tris=%zu | NormalMaps=%zu | PBRGuard=%d",
+                f121Pass ? "PASS" : "FAIL", normH, subCnt, triCnt, nrmCnt, pbrGuarded ? 1 : 0);
+            LOG_INFO(std::string(f121Buf));
+        }
     }
 }
 
@@ -10248,7 +10299,8 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
         meshes,
         importedTextures,
         filepath,
-        editorUI.settings.defaultImportScale
+        editorUI.settings.defaultImportScale,
+        editorUI.settings.autoNormalizeImportScale
     );
 
     if (!res.success) {
@@ -10275,9 +10327,13 @@ void CogentEngine::importAssetFromFile(const std::string& filepath, bool autoSpa
             editorUI.NotifyToast("Texture Imported", res.assetName + " (Slot #" + std::to_string(res.texSlot) + ")", 0);
         }
     } else if (autoSpawn && res.meshID >= 0 && res.meshID < static_cast<int>(meshes.size())) {
-        glm::vec3 spawnPos = mainCamera.position + mainCamera.front * 4.5f;
-        glm::vec3 lmin = meshes[res.meshID].getLocalAabbMin();
-        if (spawnPos.z + lmin.z < 0.0f) spawnPos.z = -lmin.z;
+        const glm::vec3 lmin = meshes[res.meshID].getLocalAabbMin();
+        const glm::vec3 lmax = meshes[res.meshID].getLocalAabbMax();
+        const float meshSpan = std::max(0.5f, glm::length(lmax - lmin));
+        const float spawnDist = std::clamp(meshSpan * 1.8f, 3.0f, 18.0f);
+        glm::vec3 spawnPos = mainCamera.position + mainCamera.front * spawnDist;
+        // [FIX-121] Always rest imported mesh base cleanly on Z=0 floor instead of floating above camera!
+        spawnPos.z = -lmin.z;
 
         spawnObject(res.meshID, spawnPos);
         int newIdx = static_cast<int>(gameObjects.size()) - 1;

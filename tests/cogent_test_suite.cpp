@@ -44,6 +44,7 @@
 #include "../Core/EmbeddedShaders.hpp"
 #include "../Core/Diagnostics/GpuBreadcrumbs.hpp"
 #include "../Resources/BinaryAssetFormat.hpp"
+#include "../Resources/GltfCpuLoader.hpp"
 #include "../Geometry/PrimitiveMesh.hpp"
 #include "../Geometry/MeshSimplifier.hpp"
 #include "../Geometry/SplineSystem.hpp"
@@ -3009,6 +3010,100 @@ void RunUnitSuite() {
         snprintf(buf, sizeof(buf), "V2=%d(Bak=%d,RT=%d,Layer=%d) | V1Compat=%d",
             v2Ok ? 1 : 0, bakExists ? 1 : 0, sIn.rtReflectionBounces,
             sIn.FindLayerByName("BossHitbox"), v1Loaded ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // U68: glTF 2.0 Overhaul — Percent-URI, Base64 Data-URI, Pathological Scale/Pivot Norm, Strip/Fan, SpecGloss & PBR Guard (Fix-121)
+    RunTest("UNIT", "U68", "GltfOverhaul_PercentURI_Base64_ScaleNorm_StripFan_PBRGuard", [](std::string& detail) {
+        using namespace Cogent::Resources;
+        namespace fs = std::filesystem;
+
+        // 1. Percent URI decoding
+        const bool uriOk = (GltfCpuLoader::DecodePercentURI("ENDFIELD%20_textures/hero%20(1).png") ==
+                            "ENDFIELD _textures/hero (1).png");
+
+        // 2. Base64 data-URI decoding (8-byte PNG header)
+        std::vector<unsigned char> pngHdr;
+        const bool b64Ok = GltfCpuLoader::DecodeDataUriBase64("data:image/png;base64,iVBORw0KGgo=", pngHdr) &&
+                           (pngHdr.size() == 8) && (pngHdr[0] == 0x89u) && (pngHdr[1] == 'P') && (pngHdr[2] == 'N') && (pngHdr[3] == 'G');
+
+        // 3. Pathological 6,848m scale + floating pivot (+195.74m) normalization + bones/morphs sync; normal 1.70m untouched!
+        std::vector<Vertex> giantV(2);
+        giantV[0].pos = glm::vec3(-1924.59f, -571.48f,  195.74f);
+        giantV[1].pos = glm::vec3( 1924.60f, 3541.84f, 7043.75f);
+        std::vector<Model::ImportedBone> giantB(1);
+        giantB[0].name = "Head";
+        giantB[0].localRestPos = glm::vec3(0.0f, 0.0f, 6000.0f);
+        giantB[0].bindWorldMatrix = glm::translate(glm::mat4(1.0f), giantB[0].localRestPos);
+        giantB[0].inverseBindMatrix = glm::inverse(giantB[0].bindWorldMatrix);
+        std::vector<Model::MorphTarget> giantM(1);
+        giantM[0].name = "Smile";
+        giantM[0].vertexIndices = { 1 };
+        giantM[0].posDeltas = { glm::vec3(0.0f, 0.0f, 68.48f) };
+
+        auto repG = GltfCpuLoader::NormalizeImportedGeometry(giantV, giantB, giantM, true, 1.75f);
+        const float postH = giantV[1].pos.z - giantV[0].pos.z;
+        const glm::mat4 ibmCheck = giantB[0].bindWorldMatrix * giantB[0].inverseBindMatrix;
+        const bool giantOk = repG.normalized && repG.recentered &&
+                             (std::abs(postH - 1.75f) < 1e-3f) &&
+                             (std::abs(giantV[0].pos.z) < 1e-4f) &&
+                             (std::abs(ibmCheck[3][2]) < 1e-4f) &&
+                             (std::abs(giantM[0].posDeltas[0].z - 0.0175f) < 1e-3f);
+
+        std::vector<Vertex> normV(2);
+        normV[0].pos = glm::vec3(-0.3f, -0.2f, 0.0f);
+        normV[1].pos = glm::vec3( 0.3f,  0.2f, 1.70f);
+        std::vector<Model::ImportedBone> normB; std::vector<Model::MorphTarget> normM;
+        auto repN = GltfCpuLoader::NormalizeImportedGeometry(normV, normB, normM, true, 1.75f);
+        const bool normalUntouched = !repN.normalized && !repN.recentered && (std::abs(repN.appliedScale - 1.0f) < 1e-6f);
+
+        // 4. Synthetic glTF with triangle_strip (mode=5), data:image/png;base64 texture & glitched metallic=1/roughness=0 PBR guard!
+        const fs::path tmpDir = fs::temp_directory_path() / "cogent_u68_gltf";
+        std::error_code ec;
+        fs::remove_all(tmpDir, ec);
+        fs::create_directories(tmpDir, ec);
+        const fs::path binPath  = tmpDir / "quad strip.bin";
+        const fs::path gltfPath = tmpDir / "quad strip.gltf";
+        {
+            const float pts[12] = {
+                0.0f, 0.0f, 0.0f,
+                1.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, 0.0f,
+                1.0f, 1.0f, 0.0f
+            };
+            std::ofstream bf(binPath, std::ios::binary);
+            bf.write(reinterpret_cast<const char*>(pts), sizeof(pts));
+        }
+        {
+            std::ofstream gf(gltfPath);
+            gf << "{\n"
+               << "  \"asset\": { \"version\": \"2.0\" },\n"
+               << "  \"buffers\": [{ \"uri\": \"quad%20strip.bin\", \"byteLength\": 48 }],\n"
+               << "  \"bufferViews\": [{ \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48 }],\n"
+               << "  \"accessors\": [{ \"bufferView\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\", \"min\": [0,0,0], \"max\": [1,1,0] }],\n"
+               << "  \"images\": [{ \"uri\": \"data:image/png;base64,iVBORw0KGgo=\" }],\n"
+               << "  \"textures\": [{ \"source\": 0 }],\n"
+               << "  \"materials\": [{ \"name\": \"GlitchIris\", \"pbrMetallicRoughness\": { \"baseColorTexture\": { \"index\": 0 }, \"metallicFactor\": 1.0, \"roughnessFactor\": 0.0 } }],\n"
+               << "  \"meshes\": [{ \"primitives\": [{ \"mode\": 5, \"material\": 0, \"attributes\": { \"POSITION\": 0 } }] }],\n"
+               << "  \"nodes\": [{ \"mesh\": 0 }],\n"
+               << "  \"scenes\": [{ \"nodes\": [0] }], \"scene\": 0\n"
+               << "}\n";
+        }
+
+        GltfCpuMeshData syn{};
+        const bool synOk = GltfCpuLoader::LoadGltfMeshCPU(gltfPath.string(), syn, 1.0f, true) &&
+                           (syn.indices.size() == 6) && // 4-vert triangle_strip -> 2 triangles (6 indices)!
+                           (syn.materials.size() == 1) &&
+                           (syn.materials[0].albedoEmbeddedBytes.size() == 8) &&
+                           syn.materials[0].pbrGuardTriggered &&
+                           (syn.materials[0].metallic < 0.2f && syn.materials[0].roughness >= 0.30f);
+
+        fs::remove_all(tmpDir, ec);
+        const bool ok = uriOk && b64Ok && giantOk && normalUntouched && synOk;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "URI=%d B64=%d Giant6848->%.2fm=%d NormUntouch=%d Strip+PBRGuard=%d",
+            uriOk ? 1 : 0, b64Ok ? 1 : 0, postH, giantOk ? 1 : 0, normalUntouched ? 1 : 0, synOk ? 1 : 0);
         detail = buf;
         return ok;
     });
@@ -6841,6 +6936,101 @@ void RunFeatureSuite() {
             savedScene ? 1 : 0, loadedScene ? 1 : 0, rehydrateOk ? 1 : 0, cmeshReloadOk ? 1 : 0,
             animOk ? 1 : 0, acIn.getClips().size(),
             acIn.getClips().empty() ? 0 : acIn.getClips()[0].boneTracks.size(), worldOk ? 1 : 0);
+        detail = buf;
+        return ok;
+    });
+
+    // F59: Real Arknights Endfield Yvonne (.gltf) Production Import — 6848m Auto-Normalize, 8 SubMeshes, Albedo+Normal Maps & Camera Frustum Visibility (Fix-121)
+    RunTest("FEATURE", "F59", "RealGltf_EndfieldYvonne_AutoNormalize_SubMeshes_NormalMaps_FrustumVisible", [&](std::string& detail) {
+        using namespace Cogent::Resources;
+        namespace fs = std::filesystem;
+
+        const std::string realPath = "D:\\Model\\Arknight Endfield\\arknights-endfield-yvonne\\source\\ENDFIELD\\ENDFIELD .gltf";
+        const bool hasReal = fs::exists(realPath);
+
+        std::string targetPath = realPath;
+        fs::path synDir;
+        if (!hasReal) {
+            // Portable 6,848m OpenCASCADE-style fallback for headless CI runners without D:\Model
+            synDir = scratch / "f59_portable_gltf";
+            std::error_code ec;
+            fs::remove_all(synDir, ec);
+            fs::create_directories(synDir, ec);
+            const fs::path binP = synDir / "ENDFIELD .bin";
+            const fs::path gltfP = synDir / "ENDFIELD .gltf";
+            const float pts[9] = { -19.25f, 0.0f, 1.96f, 19.25f, 0.0f, 1.96f, 0.0f, 0.0f, 70.44f };
+            { std::ofstream bf(binP, std::ios::binary); bf.write(reinterpret_cast<const char*>(pts), sizeof(pts)); }
+            {
+                std::ofstream gf(gltfP);
+                gf << "{\n"
+                   << "  \"asset\": { \"version\": \"2.0\" },\n"
+                   << "  \"buffers\": [{ \"uri\": \"ENDFIELD .bin\", \"byteLength\": 36 }],\n"
+                   << "  \"bufferViews\": [{ \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36 }],\n"
+                   << "  \"accessors\": [{ \"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\", \"min\": [-19.25,0,1.96], \"max\": [19.25,0,70.44] }],\n"
+                   << "  \"materials\": [{ \"name\": \"mat_iris\", \"pbrMetallicRoughness\": { \"baseColorFactor\": [1,1,1,1], \"metallicFactor\": 1.0, \"roughnessFactor\": 0.0 } }],\n"
+                   << "  \"meshes\": [{ \"primitives\": [{ \"material\": 0, \"attributes\": { \"POSITION\": 0 } }] }],\n"
+                   << "  \"nodes\": [\n"
+                   << "    { \"children\": [1], \"rotation\": [-0.70710678, 0, 0, 0.70710678], \"scale\": [100, 100, 100] },\n"
+                   << "    { \"mesh\": 0 }\n"
+                   << "  ],\n"
+                   << "  \"scenes\": [{ \"nodes\": [0] }], \"scene\": 0\n"
+                   << "}\n";
+            }
+            targetPath = gltfP.string();
+        }
+
+        GltfCpuMeshData cpu{};
+        if (!GltfCpuLoader::LoadGltfMeshCPU(targetPath, cpu, 1.0f, true)) {
+            detail = "LoadGltfMeshCPU failed: " + cpu.errorMessage;
+            return false;
+        }
+
+        glm::vec3 mn(1e30f), mx(-1e30f);
+        size_t nanCnt = 0;
+        for (const auto& v : cpu.vertices) {
+            if (!std::isfinite(v.pos.x) || !std::isfinite(v.pos.y) || !std::isfinite(v.pos.z) ||
+                !std::isfinite(v.normal.x) || !std::isfinite(v.normal.y) || !std::isfinite(v.normal.z)) {
+                ++nanCnt;
+            }
+            mn = glm::min(mn, v.pos);
+            mx = glm::max(mx, v.pos);
+        }
+        const float normH = mx.z - mn.z;
+
+        size_t albedoFound = 0, normalFound = 0, pbrGuards = 0;
+        for (const auto& m : cpu.materials) {
+            if (!m.albedoDiskPath.empty() || !m.albedoEmbeddedBytes.empty()) ++albedoFound;
+            if (!m.normalDiskPath.empty() || !m.normalEmbeddedBytes.empty()) ++normalFound;
+            if (m.pbrGuardTriggered) ++pbrGuards;
+        }
+
+        // Verify spawned actor rests cleanly on Z=0 and is 100% inside the upgraded Camera (far=1000m) view frustum!
+        Camera cam{};
+        const glm::vec3 spawnPos(0.0f, 0.0f, -mn.z);
+        const glm::mat4 vp = cam.getProjectionMatrix(16.0f / 9.0f) * cam.getViewMatrix();
+        const glm::vec3 centerW = spawnPos + 0.5f * (mn + mx);
+        const glm::vec4 clipC = vp * glm::vec4(centerW, 1.0f);
+        const float ndcX = clipC.x / clipC.w;
+        const float ndcY = clipC.y / clipC.w;
+        const float ndcZ = clipC.z / clipC.w;
+        const bool inFrustum = (clipC.w > 0.0f) && (std::abs(ndcX) < 1.0f) && (std::abs(ndcY) < 1.0f) && (ndcZ > 0.0f && ndcZ < 1.0f);
+
+        bool ok = cpu.normReport.normalized && cpu.normReport.recentered &&
+                  (cpu.normReport.rawHeightMeters > 6000.0f) &&
+                  (normH >= 1.72f && normH <= 1.78f) &&
+                  (std::abs(mn.z) < 0.01f) &&
+                  (nanCnt == 0) && inFrustum;
+        if (hasReal) {
+            ok = ok && (cpu.subMeshes.size() == 8) && (cpu.indices.size() / 3 == 77833) &&
+                 (albedoFound >= 8) && (normalFound >= 3) && (pbrGuards >= 1);
+        }
+
+        if (!synDir.empty()) { std::error_code ec; fs::remove_all(synDir, ec); }
+
+        char buf[260];
+        snprintf(buf, sizeof(buf), "%s Raw=%.0fm->%.2fm(minZ=%.3f) | Subs=%zu Tris=%zu | Alb=%zu Nrm=%zu Guard=%zu | Frustum=%d",
+            hasReal ? "RealEndfield" : "Portable6848m", cpu.normReport.rawHeightMeters, normH, mn.z,
+            cpu.subMeshes.size(), cpu.indices.size() / 3, albedoFound, normalFound, pbrGuards, inFrustum ? 1 : 0);
         detail = buf;
         return ok;
     });

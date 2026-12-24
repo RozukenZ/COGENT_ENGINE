@@ -153,10 +153,10 @@ namespace {
             }
         }
 
-        // Resolve an explicit texture path/URI from FBX/glTF/OBJ (handles Windows/Unix slashes & .tga -> .png swaps!)
+        // Resolve an explicit texture path/URI from FBX/glTF/OBJ (handles Windows/Unix slashes, %20 URI decoding & .tga -> .png swaps!)
         std::string resolveHint(const fs::path& modelDir, const std::string& rawHint) const {
             if (rawHint.empty()) return "";
-            std::string normalized = rawHint;
+            std::string normalized = AssetImporter::DecodePercentURI(rawHint);
             std::replace(normalized.begin(), normalized.end(), '\\', '/');
             std::error_code ec;
             fs::path p(normalized);
@@ -232,8 +232,8 @@ namespace {
 
     std::string GetCacheFilePath(const std::string& sourcePath, float importScale) {
         std::hash<std::string> hasher;
-        // [OLD CODE] size_t h = hasher(sourcePath + "@v4@" + std::to_string(static_cast<int>(importScale * 100.0f)));
-        size_t h = hasher(sourcePath + "@v5bin@" + std::to_string(static_cast<int>(importScale * 100.0f)));
+        // [FIX-121] Bump cache tag to v6norm so old unnormalized 6,848m glTF caches rebuild cleanly!
+        size_t h = hasher(sourcePath + "@v6norm@" + std::to_string(static_cast<int>(importScale * 100.0f)));
         char buf[64];
         snprintf(buf, sizeof(buf), "%016llx.cmesh", static_cast<unsigned long long>(h));
         return (Cogent::Core::RuntimePaths::Get().GetMeshCacheDir() / buf).string();
@@ -615,13 +615,14 @@ ImportResult AssetImporter::ImportAsset(
     std::vector<Model>& meshes,
     std::vector<std::unique_ptr<Texture>>& loadedTextures,
     const std::string& filepath,
-    float importScale)
+    float importScale,
+    bool autoNormalize)
 {
     if (IsTextureExtension(filepath)) {
         return ImportTexture(device, registry, loadedTextures, filepath);
     }
     if (IsMeshExtension(filepath)) {
-        return ImportMesh(device, registry, meshes, loadedTextures, filepath, importScale);
+        return ImportMesh(device, registry, meshes, loadedTextures, filepath, importScale, autoNormalize);
     }
     ImportResult r{};
     r.sourcePath = filepath;
@@ -680,7 +681,8 @@ ImportResult AssetImporter::ImportMesh(
     std::vector<Model>& meshes,
     std::vector<std::unique_ptr<Texture>>& loadedTextures,
     const std::string& filepath,
-    float importScale)
+    float importScale,
+    bool autoNormalize)
 {
     ImportResult res{};
     res.isTexture  = false;
@@ -1215,321 +1217,80 @@ ImportResult AssetImporter::ImportMesh(
         ufbx_free_scene(scene);
     }
     // ========================================================================
-    // 2. glTF 2.0 / GLB LOADER (cgltf — Multi-Material SubMeshes + Embedded Textures!)
+    // 2. glTF 2.0 / GLB LOADER [FIX-121] (Full Overhaul: Smart Normalization, Normal Maps, Base64, SpecGloss, Multi-Skin & Strip/Fan!)
     // ========================================================================
     else if (ext == ".gltf" || ext == ".glb") {
-        cgltf_options options{};
-        cgltf_data* data = nullptr;
-        if (cgltf_parse_file(&options, filepath.c_str(), &data) != cgltf_result_success || !data) {
-            res.errorMessage = "cgltf failed to parse: " + filepath;
-            LOG_ERROR("AssetImporter: " + res.errorMessage);
-            return res;
-        }
-        if (cgltf_load_buffers(&options, data, filepath.c_str()) != cgltf_result_success) {
-            cgltf_free(data);
-            res.errorMessage = "cgltf failed to load buffers for: " + filepath;
+        GltfCpuMeshData cpu{};
+        if (!LoadGltfMeshCPU(filepath, cpu, importScale, autoNormalize)) {
+            res.errorMessage = cpu.errorMessage;
             LOG_ERROR("AssetImporter: " + res.errorMessage);
             return res;
         }
 
-        FolderTextureIndex texIndex;
-        texIndex.scan(baseDir);
+        if (cpu.normReport.normalized || cpu.normReport.recentered) {
+            LOG_INFO("AssetImporter [FIX-121]: Normalized glTF '" + res.assetName +
+                     "' (RawH=" + std::to_string(cpu.normReport.rawHeightMeters) +
+                     "m, Scale=" + std::to_string(cpu.normReport.appliedScale) +
+                     ", Recentered=" + (cpu.normReport.recentered ? "1" : "0") + ")");
+        }
 
-        auto toZUp = [](const glm::vec3& p) { return glm::vec3(p.x, -p.z, p.y); };
+        std::vector<uint32_t> uploadedMatIds(cpu.materials.size(), 0u);
+        for (size_t mi = 0; mi < cpu.materials.size(); ++mi) {
+            const auto& cm = cpu.materials[mi];
+            const unsigned char* albPtr = cm.albedoEmbeddedBytes.empty() ? nullptr : cm.albedoEmbeddedBytes.data();
+            const size_t albSz          = cm.albedoEmbeddedBytes.size();
+            const uint32_t albSlot      = UploadEmbeddedOrDiskTexture(
+                device, registry, loadedTextures, albPtr, albSz, cm.albedoDiskPath, res.assetName + "_" + cm.name, true);
 
-        std::unordered_map<const cgltf_material*, size_t> matPtrToSlot;
-        std::vector<ImportedMaterialSlot> matSlots;
-        std::vector<GeometryBucket> buckets;
+            const unsigned char* nrmPtr = cm.normalEmbeddedBytes.empty() ? nullptr : cm.normalEmbeddedBytes.data();
+            const size_t nrmSz          = cm.normalEmbeddedBytes.size();
+            const uint32_t nrmSlot      = UploadEmbeddedOrDiskTexture(
+                device, registry, loadedTextures, nrmPtr, nrmSz, cm.normalDiskPath, res.assetName + "_" + cm.name + "_N", false);
 
-        auto ensureDefaultSlot = [&]() -> size_t {
-            if (!matSlots.empty()) return 0;
-            ImportedMaterialSlot def{};
-            def.name = res.assetName + "_Default";
-            matSlots.push_back(def);
-            buckets.emplace_back();
-            return 0;
-        };
-
-        for (cgltf_size mi = 0; mi < data->materials_count; ++mi) {
-            const cgltf_material& mat = data->materials[mi];
-            ImportedMaterialSlot slot{};
-            slot.name = (mat.name && mat.name[0]) ? std::string(mat.name) : (res.assetName + "_Mat" + std::to_string(mi));
-
-            const unsigned char* embPtr = nullptr;
-            size_t embSize = 0;
-            std::string diskTex;
-
-            if (mat.has_pbr_metallic_roughness) {
-                const auto& pbr = mat.pbr_metallic_roughness;
-                slot.baseColor = glm::vec4(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2], pbr.base_color_factor[3]);
-                slot.metallic  = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
-                slot.roughness = std::clamp(pbr.roughness_factor, 0.08f, 1.0f);
-
-                if (pbr.base_color_texture.texture && pbr.base_color_texture.texture->image) {
-                    const cgltf_image* img = pbr.base_color_texture.texture->image;
-                    if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
-                        embPtr = reinterpret_cast<const unsigned char*>(img->buffer_view->buffer->data) + img->buffer_view->offset;
-                        embSize = img->buffer_view->size;
-                    }
-                    if (img->uri && std::strncmp(img->uri, "data:", 5) != 0) {
-                        diskTex = texIndex.resolveHint(baseDir, img->uri);
-                    }
-                }
-            }
-            if (embPtr == nullptr && diskTex.empty()) {
-                diskTex = texIndex.resolveByMaterialName(slot.name);
+            if ((albPtr && albSz > 0) || (nrmPtr && nrmSz > 0)) {
+                usedEmbeddedTextures = true;
             }
 
-            std::string label = res.assetName + "_" + slot.name;
-            slot.diskTexPath = diskTex;
-            slot.texSlot = UploadEmbeddedOrDiskTexture(device, registry, loadedTextures, embPtr, embSize, diskTex, label, true);
+            MaterialAsset ma{};
+            ma.name           = "M_" + cm.name;
+            ma.albedoTexIndex = albSlot;
+            ma.normalTexIndex = nrmSlot;
+            if (nrmSlot != 0) ma.flags |= 1u;
+            ma.baseColorTint  = cm.baseColor;
+            ma.alphaMode      = cm.alphaMode;
+            ma.alphaCutoff    = cm.alphaCutoff;
+            ma.doubleSided    = cm.doubleSided;
+            uploadedMatIds[mi] = registry.registerMaterial(ma);
 
-            // [FIX-36] Respect glTF 2.0 alpha_mode, alpha_cutoff, and double_sided directly (with HSR/cloth protection!)
-            const bool isGltfChar = (data->skins_count > 0 || data->materials_count > 1);
-            ClassifyMaterialRenderMode(slot.name, diskTex, isGltfChar, false, slot.alphaMode, slot.doubleSided);
-            if (mat.alpha_mode == cgltf_alpha_mode_mask) {
-                slot.alphaMode   = 1;
-                slot.alphaCutoff = std::clamp(mat.alpha_cutoff, 0.01f, 0.99f);
-            } else if (mat.alpha_mode == cgltf_alpha_mode_opaque) {
-                slot.alphaMode   = 0;
-            }
-            if (mat.double_sided) {
-                slot.doubleSided = true;
-            }
-
-            if (slot.texSlot != 0) {
-                slot.usedEmbeddedTexture = (embPtr != nullptr && embSize > 0);
-                if (slot.usedEmbeddedTexture) usedEmbeddedTextures = true;
-                MaterialAsset ma{};
-                ma.name           = "M_" + slot.name;
-                ma.albedoTexIndex = slot.texSlot;
-                ma.baseColorTint  = slot.baseColor;
-                ma.alphaMode      = slot.alphaMode;
-                ma.alphaCutoff    = slot.alphaCutoff;
-                ma.doubleSided    = slot.doubleSided;
-                slot.materialID   = registry.registerMaterial(ma);
+            if (albSlot != 0) {
                 loadedTexCount++;
                 if (albedoTexSlot == 0) {
-                    albedoTexSlot = slot.texSlot;
-                    albedoTexDiskPath = diskTex;
+                    albedoTexSlot     = albSlot;
+                    albedoTexDiskPath = cm.albedoDiskPath;
                 }
-            } else {
-                MaterialAsset ma{};
-                ma.name           = "M_" + slot.name;
-                ma.albedoTexIndex = 0;
-                ma.baseColorTint  = slot.baseColor;
-                ma.alphaMode      = slot.alphaMode;
-                ma.alphaCutoff    = slot.alphaCutoff;
-                ma.doubleSided    = slot.doubleSided;
-                slot.materialID   = registry.registerMaterial(ma);
             }
-
-            size_t slotIdx = matSlots.size();
-            matPtrToSlot[&mat] = slotIdx;
-            matSlots.push_back(std::move(slot));
-            buckets.emplace_back();
-        }
-        if (!matSlots.empty()) {
-            baseColor = matSlots[0].baseColor;
-            metallic  = matSlots[0].metallic;
-            roughness = matSlots[0].roughness;
+            if (nrmSlot != 0) loadedTexCount++;
         }
 
-        // [FIX-32 / FIX-41] Extract Native glTF/GLB Skin Joints + Z-up Inverse Bind Matrices BEFORE primitive loop!
-        const glm::mat4 yUpToZUpMat(
-            1.0f,  0.0f, 0.0f, 0.0f,
-            0.0f,  0.0f, 1.0f, 0.0f,
-            0.0f, -1.0f, 0.0f, 0.0f,
-            0.0f,  0.0f, 0.0f, 1.0f
-        ); // Maps (x, y, z) -> (x, -z, y)
-        const glm::mat4 zUpToYUpMat = glm::transpose(yUpToZUpMat);
-        if (data->skins_count > 0) {
-            const cgltf_skin& skin = data->skins[0];
-            std::unordered_map<const cgltf_node*, int> nodeToIdx;
-            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
-                if (skin.joints[ji]) nodeToIdx[skin.joints[ji]] = static_cast<int>(ji);
-            }
-            importedBones.reserve(skin.joints_count);
-            for (cgltf_size ji = 0; ji < skin.joints_count; ++ji) {
-                const cgltf_node* jn = skin.joints[ji];
-                Model::ImportedBone b{};
-                b.name = (jn && jn->name && jn->name[0]) ? std::string(jn->name) : ("Joint_" + std::to_string(ji));
-                if (jn) {
-                    cgltf_float wm[16] = {};
-                    cgltf_node_transform_world(jn, wm);
-                    glm::mat4 yMat = glm::make_mat4(wm);
-                    glm::mat4 zMat = yUpToZUpMat * yMat * zUpToYUpMat;
-                    zMat[3] = glm::vec4(glm::vec3(zMat[3]) * importScale, 1.0f);
-                    b.bindWorldMatrix   = zMat;
-                    float det = glm::determinant(glm::mat3(zMat));
-                    b.inverseBindMatrix = (std::abs(det) > 1e-7f) ? glm::inverse(zMat) : glm::mat4(1.0f);
-                    b.localRestPos      = glm::vec3(zMat[3]);
-                    const cgltf_node* p = jn->parent;
-                    while (p) {
-                        auto it = nodeToIdx.find(p);
-                        if (it != nodeToIdx.end()) { b.parentIndex = it->second; break; }
-                        p = p->parent;
-                    }
-                }
-                importedBones.push_back(std::move(b));
+        if (!cpu.materials.empty()) {
+            baseColor = cpu.materials[0].baseColor;
+            metallic  = cpu.materials[0].metallic;
+            roughness = cpu.materials[0].roughness;
+        }
+
+        for (auto& sm : cpu.subMeshes) {
+            const size_t mIdx = static_cast<size_t>(sm.materialID);
+            if (mIdx < uploadedMatIds.size()) {
+                sm.materialID = uploadedMatIds[mIdx];
             }
         }
 
-        std::vector<std::pair<int, float>> gltfWeightScratch;
-        gltfWeightScratch.reserve(4);
-        // [FIX-57] Extract glTF 2.0 Morph Targets (primitive.targets -> POSITION / NORMAL deltas)
-        struct PendingGltfMorph { size_t bucketIdx; uint32_t localVert; glm::vec3 dPos; glm::vec3 dNrm; };
-        std::unordered_map<std::string, std::vector<PendingGltfMorph>> pendingGltfMorphs;
-        std::vector<std::string> pendingGltfMorphOrder;
-
-        auto appendPrimitive = [&](const cgltf_mesh* ownerMesh, const cgltf_primitive& prim, const glm::mat4& worldMat) {
-            if (prim.type != cgltf_primitive_type_triangles) return;
-            const cgltf_accessor* posAcc = nullptr;
-            const cgltf_accessor* nrmAcc = nullptr;
-            const cgltf_accessor* uvAcc  = nullptr;
-            const cgltf_accessor* jntAcc = nullptr;
-            const cgltf_accessor* wgtAcc = nullptr;
-            for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
-                const auto& attr = prim.attributes[a];
-                if (attr.type == cgltf_attribute_type_position) posAcc = attr.data;
-                else if (attr.type == cgltf_attribute_type_normal) nrmAcc = attr.data;
-                else if (attr.type == cgltf_attribute_type_texcoord && attr.index == 0) uvAcc = attr.data;
-                else if (attr.type == cgltf_attribute_type_joints && attr.index == 0) jntAcc = attr.data;
-                else if (attr.type == cgltf_attribute_type_weights && attr.index == 0) wgtAcc = attr.data;
-            }
-            if (!posAcc || posAcc->count == 0) return;
-
-            size_t bucketIdx = ensureDefaultSlot();
-            if (prim.material) {
-                auto it = matPtrToSlot.find(prim.material);
-                if (it != matPtrToSlot.end()) bucketIdx = it->second;
-            }
-            auto& b = buckets[bucketIdx];
-
-            uint32_t baseVertex = static_cast<uint32_t>(b.verts.size());
-            glm::mat3 nrmMat = glm::transpose(glm::inverse(glm::mat3(worldMat)));
-
-            for (cgltf_size vi = 0; vi < posAcc->count; ++vi) {
-                Vertex v{};
-                float pf[3] = {0, 0, 0};
-                cgltf_accessor_read_float(posAcc, vi, pf, 3);
-                glm::vec4 wp = worldMat * glm::vec4(pf[0], pf[1], pf[2], 1.0f);
-                v.pos = toZUp(glm::vec3(wp)) * importScale;
-
-                if (nrmAcc) {
-                    float nf[3] = {0, 1, 0};
-                    cgltf_accessor_read_float(nrmAcc, vi, nf, 3);
-                    glm::vec3 wn = toZUp(nrmMat * glm::vec3(nf[0], nf[1], nf[2]));
-                    float nl = glm::length(wn);
-                    v.normal = (nl > 1e-6f) ? (wn / nl) : glm::vec3(0.0f, 0.0f, 1.0f);
-                    hasAnyNormal = true;
-                } else {
-                    v.normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                }
-
-                if (uvAcc) {
-                    float uvf[2] = {0, 0};
-                    cgltf_accessor_read_float(uvAcc, vi, uvf, 2);
-                    v.texCoord = glm::vec2(uvf[0], uvf[1]);
-                }
-                // [FIX-41] Extract glTF JOINTS_0 + WEIGHTS_0 for GPU Linear Blend Skinning!
-                if (jntAcc && wgtAcc) {
-                    cgltf_uint jv[4] = { 0, 0, 0, 0 };
-                    cgltf_float wv[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-                    cgltf_accessor_read_uint(jntAcc, vi, jv, 4);
-                    cgltf_accessor_read_float(wgtAcc, vi, wv, 4);
-                    gltfWeightScratch.clear();
-                    for (int k = 0; k < 4; ++k) {
-                        if (wv[k] > 1e-6f) gltfWeightScratch.emplace_back(static_cast<int>(jv[k]), static_cast<float>(wv[k]));
-                    }
-                    AssignTop4BoneWeights(v, gltfWeightScratch);
-                }
-                // [OLD CODE - Fix-25: Anime/HSR glTF/GLB meshes pack outline/ramp masks in COLOR_0]
-                v.color = glm::vec3(1.0f);
-                b.verts.push_back(v);
-            }
-
-            // [FIX-57] Extract glTF Morph Targets for this primitive
-            for (cgltf_size ti = 0; ti < prim.targets_count; ++ti) {
-                const cgltf_morph_target& mt = prim.targets[ti];
-                const cgltf_accessor* dPosAcc = nullptr;
-                const cgltf_accessor* dNrmAcc = nullptr;
-                for (cgltf_size a = 0; a < mt.attributes_count; ++a) {
-                    if (mt.attributes[a].type == cgltf_attribute_type_position) dPosAcc = mt.attributes[a].data;
-                    else if (mt.attributes[a].type == cgltf_attribute_type_normal) dNrmAcc = mt.attributes[a].data;
-                }
-                if (!dPosAcc) continue;
-                std::string tName = (ownerMesh && ti < ownerMesh->target_names_count && ownerMesh->target_names[ti])
-                    ? std::string(ownerMesh->target_names[ti])
-                    : ("Morph_" + std::to_string(ti));
-                for (cgltf_size vi = 0; vi < dPosAcc->count && vi < posAcc->count; ++vi) {
-                    float dp[3] = {0, 0, 0};
-                    cgltf_accessor_read_float(dPosAcc, vi, dp, 3);
-                    glm::vec3 dPos = toZUp(glm::mat3(worldMat) * glm::vec3(dp[0], dp[1], dp[2])) * importScale;
-                    if (glm::dot(dPos, dPos) < 1e-10f) continue;
-                    glm::vec3 dNrm(0.0f);
-                    if (dNrmAcc && vi < dNrmAcc->count) {
-                        float dn[3] = {0, 0, 0};
-                        cgltf_accessor_read_float(dNrmAcc, vi, dn, 3);
-                        dNrm = toZUp(nrmMat * glm::vec3(dn[0], dn[1], dn[2]));
-                    }
-                    auto& vec = pendingGltfMorphs[tName];
-                    if (vec.empty()) pendingGltfMorphOrder.push_back(tName);
-                    vec.push_back({ bucketIdx, baseVertex + static_cast<uint32_t>(vi), dPos, dNrm });
-                }
-            }
-
-            if (prim.indices) {
-                for (cgltf_size ii = 0; ii < prim.indices->count; ++ii) {
-                    b.indices.push_back(baseVertex + static_cast<uint32_t>(cgltf_accessor_read_index(prim.indices, ii)));
-                }
-            } else {
-                for (cgltf_size ii = 0; ii < posAcc->count; ++ii) {
-                    b.indices.push_back(baseVertex + static_cast<uint32_t>(ii));
-                }
-            }
-        };
-
-        bool loadedAnyNode = false;
-        for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
-            const cgltf_node* node = &data->nodes[ni];
-            if (!node->mesh) continue;
-            cgltf_float matRaw[16];
-            cgltf_node_transform_world(node, matRaw);
-            glm::mat4 worldMat = glm::make_mat4(matRaw);
-            for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
-                appendPrimitive(node->mesh, node->mesh->primitives[pi], worldMat);
-            }
-            loadedAnyNode = true;
-        }
-        if (!loadedAnyNode) {
-            for (cgltf_size mi = 0; mi < data->meshes_count; ++mi) {
-                for (cgltf_size pi = 0; pi < data->meshes[mi].primitives_count; ++pi) {
-                    appendPrimitive(&data->meshes[mi], data->meshes[mi].primitives[pi], glm::mat4(1.0f));
-                }
-            }
-        }
-
-        std::vector<uint32_t> bucketBaseVert;
-        FlattenBucketsToModel(matSlots, buckets, vertices, indices, subMeshes, &bucketBaseVert);
-        for (const auto& mName : pendingGltfMorphOrder) {
-            const auto& entries = pendingGltfMorphs[mName];
-            if (entries.empty()) continue;
-            Model::MorphTarget mt{};
-            mt.name = mName;
-            mt.vertexIndices.reserve(entries.size());
-            mt.posDeltas.reserve(entries.size());
-            mt.normalDeltas.reserve(entries.size());
-            for (const auto& e : entries) {
-                if (e.bucketIdx < bucketBaseVert.size()) {
-                    mt.vertexIndices.push_back(bucketBaseVert[e.bucketIdx] + e.localVert);
-                    mt.posDeltas.push_back(e.dPos);
-                    mt.normalDeltas.push_back(e.dNrm);
-                }
-            }
-            if (!mt.vertexIndices.empty()) importedMorphs.push_back(std::move(mt));
-        }
-        cgltf_free(data);
+        vertices       = std::move(cpu.vertices);
+        indices        = std::move(cpu.indices);
+        subMeshes      = std::move(cpu.subMeshes);
+        importedBones  = std::move(cpu.bones);
+        importedMorphs = std::move(cpu.morphs);
+        hasAnyNormal   = true;
     }
     // ========================================================================
     // 3. WAVEFRONT OBJ LOADER (tinyobjloader — Multi-Material SubMeshes + Recursive Textures!)
@@ -1654,6 +1415,15 @@ ImportResult AssetImporter::ImportMesh(
 
     if (!hasAnyNormal) {
         GenerateMissingNormals(vertices, indices);
+    }
+
+    // [FIX-121] Guard pathological CAD/FBX/OBJ scales & floating pivots too (glTF already ran inside LoadGltfMeshCPU)
+    if (!res.loadedFromCache && ext != ".gltf" && ext != ".glb" && autoNormalize) {
+        auto nrep = NormalizeImportedGeometry(vertices, importedBones, importedMorphs, true, 1.75f);
+        if (nrep.normalized || nrep.recentered) {
+            LOG_INFO("AssetImporter [FIX-121]: Normalized '" + res.assetName +
+                     "' (RawH=" + std::to_string(nrep.rawHeightMeters) + "m, Scale=" + std::to_string(nrep.appliedScale) + ")");
+        }
     }
 
     // [FIX-117] Stray Unskinned-Vertex Auto-Binding Guard for Rigged Meshes:

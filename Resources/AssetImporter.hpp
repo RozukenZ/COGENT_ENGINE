@@ -9,6 +9,7 @@
 #include "Model.hpp"
 #include "Texture.hpp"
 #include "AssetRegistry.hpp"
+#include "GltfCpuLoader.hpp"
 
 namespace Cogent::Resources {
 
@@ -38,6 +39,27 @@ public:
     static bool IsMeshExtension(const std::string& path);
     static bool IsTextureExtension(const std::string& path);
 
+    // [FIX-121] Forwarding helpers to GPU-independent GltfCpuLoader (shared by Engine + Headless CTest!)
+    static std::string DecodePercentURI(const std::string& uri) { return GltfCpuLoader::DecodePercentURI(uri); }
+    static bool        DecodeDataUriBase64(const std::string& uri, std::vector<unsigned char>& outBytes) {
+        return GltfCpuLoader::DecodeDataUriBase64(uri, outBytes);
+    }
+    static ImportNormalizationReport NormalizeImportedGeometry(
+        std::vector<Vertex>& vertices,
+        std::vector<Model::ImportedBone>& bones,
+        std::vector<Model::MorphTarget>& morphs,
+        bool enableAutoNormalize = true,
+        float targetHeightMeters = 1.75f) {
+        return GltfCpuLoader::NormalizeImportedGeometry(vertices, bones, morphs, enableAutoNormalize, targetHeightMeters);
+    }
+    static bool LoadGltfMeshCPU(
+        const std::string& filepath,
+        GltfCpuMeshData& outData,
+        float importScale = 1.0f,
+        bool autoNormalize = true) {
+        return GltfCpuLoader::LoadGltfMeshCPU(filepath, outData, importScale, autoNormalize);
+    }
+
     // Universal entry point: auto-detects .fbx / .gltf / .glb / .obj OR .png / .jpg / .tga / .bmp / .hdr
     static ImportResult ImportAsset(
         GraphicsDevice& device,
@@ -45,7 +67,8 @@ public:
         std::vector<Model>& meshes,
         std::vector<std::unique_ptr<Texture>>& loadedTextures,
         const std::string& filepath,
-        float importScale = 1.0f
+        float importScale = 1.0f,
+        bool autoNormalize = true
     );
 
     static ImportResult ImportMesh(
@@ -54,7 +77,8 @@ public:
         std::vector<Model>& meshes,
         std::vector<std::unique_ptr<Texture>>& loadedTextures,
         const std::string& filepath,
-        float importScale = 1.0f
+        float importScale = 1.0f,
+        bool autoNormalize = true
     );
 
     static ImportResult ImportTexture(

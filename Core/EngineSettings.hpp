@@ -246,6 +246,7 @@ struct EngineSettings {
     bool  autoGenMipmaps      = true;
     bool  optimizeMeshCache   = true;
     float defaultImportScale  = 1.0f;
+    bool  autoNormalizeImportScale = true; // [FIX-121] Auto-normalize pathological CAD/glTF scales (>50m or <0.05m) & ground floating pivots
     bool  autoBoneOnImport    = false; // [FIX-04] Auto-generate SkeletonRoot + Auto-Bone rig on imported 3D models
     bool  shaderHotReload     = true;
     int   lastScannedShaders  = 0;
@@ -603,6 +604,7 @@ struct EngineSettings {
         out << "buildPlatform=" << buildPlatform << "\n";
         out << "buildOutDir=" << buildOutDir << "\n";
         out << "autoReimport=" << (autoReimport ? 1 : 0) << "\n";
+        out << "autoNormalizeImportScale=" << (autoNormalizeImportScale ? 1 : 0) << "\n";
         out << "customTags=";
         for (size_t i = 0; i < customTags.size(); ++i) {
             if (i > 0) out << ",";
@@ -698,6 +700,7 @@ struct EngineSettings {
                 else if (k == "buildPlatform") buildPlatform = std::stoi(v);
                 else if (k == "buildOutDir" && !v.empty()) buildOutDir = v;
                 else if (k == "autoReimport") autoReimport = (std::stoi(v) != 0);
+                else if (k == "autoNormalizeImportScale") autoNormalizeImportScale = (std::stoi(v) != 0);
                 else if (k == "customTags") {
                     customTags.clear();
                     std::stringstream ts(v);

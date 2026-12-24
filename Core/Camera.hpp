@@ -73,11 +73,10 @@ public:
         if (isOrthographic) {
             float halfWidth = orthographicSize * aspectRatio;
             float halfHeight = orthographicSize;
-            proj = glm::ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, -100.0f, 100.0f);
+            proj = glm::ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, -500.0f, 500.0f);
         } else {
-            // [OLD BUG] Hardcoded 45 deg FOV; now driven live by EngineSettings::cameraFov:
-            // proj = glm::perspective(glm::radians(45.0f), aspectRatio, 0.1f, 100.0f);
-            proj = glm::perspective(glm::radians(fovDegrees), aspectRatio, 0.1f, 100.0f);
+            // [FIX-121] 1000m far plane prevents clipping large imported models & open-world scenes (D32_SFLOAT depth precision)
+            proj = glm::perspective(glm::radians(fovDegrees), aspectRatio, 0.1f, 1000.0f);
         }
         proj[1][1] *= -1;
         return proj;
